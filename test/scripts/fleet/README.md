@@ -1,0 +1,27 @@
+# Fleet Gateway Tests
+
+End-to-end checks for Olla in front of a small fleet of llama-swap hosts. Everything
+runs locally against `ollamock --llama-swap`: no Docker, no GPUs, no real models.
+
+```bash
+go build -o build/olla .
+python3 test/scripts/fleet/test-fleet.py build/olla
+```
+
+It needs Python 3 and, unless you pass `--mock`, Go to build the mock. Scenarios run in
+parallel on free ports and take about a minute, most of it waiting for a stopped host
+to rejoin. The exit code is non-zero if any check fails, and logs are kept in that case.
+
+| Scenario | Checks |
+|---|---|
+| `capacity` | Hosts fill in priority order up to `max_active`; overflow returns to the top host; nothing is rejected |
+| `shared_prompt` | New chats sharing a long system prompt spread out |
+| `sticky` | OpenAI and Anthropic chats, with and without tool calls, stay on one host with no special headers, even above its cap |
+| `failover` | An idle dead host is noticed within 5s; its chats move once and stay moved |
+| `dial_timeout` | A host that silently drops connections is skipped. Reported as `SKIP` if the network answers for unroutable addresses |
+| `swaps` | Interleaved chats on two models cause no swaps after the first loads |
+| `burst` | A burst for an unloaded model loads it on one host |
+| `drain` | A stopping host finishes its active stream while new requests go elsewhere |
+| `headers` | Priority headers and body fields reach the backend; endpoint headers override the client's |
+
+Use `--only NAME` (repeatable) to run a subset and `--keep-logs` to keep logs on success.
