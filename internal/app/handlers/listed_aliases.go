@@ -19,7 +19,8 @@ import (
 // They are added to a finished listing and never to the registry, where they would pass for
 // models.
 func (a *Application) listedAliases(ctx context.Context, provider string, taken []string) []string {
-	if a.aliasResolver == nil || a.Config == nil || len(a.Config.ModelAliases) == 0 {
+	aliases := a.naming().aliases
+	if len(aliases) == 0 {
 		return nil
 	}
 	endpoints, err := a.repository.GetHealthy(ctx)
@@ -35,7 +36,7 @@ func (a *Application) listedAliases(ctx context.Context, provider string, taken 
 	}
 
 	var names []string
-	for alias, models := range a.Config.ModelAliases {
+	for alias, models := range aliases {
 		if slices.ContainsFunc(taken, func(name string) bool { return strings.EqualFold(name, alias) }) {
 			continue
 		}

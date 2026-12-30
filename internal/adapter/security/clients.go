@@ -99,12 +99,18 @@ func (r *ClientRegistry) add(c *config.ClientConfig, endpoints map[string]*confi
 		return fmt.Errorf("max_concurrent must be >= 0, got %d", c.MaxConcurrent)
 	}
 
+	if c.SwapProtect != nil && *c.SwapProtect < 0 {
+		return fmt.Errorf("swap_protect must be >= 0, got %v", *c.SwapProtect)
+	}
+
 	client := &domain.Client{
 		Name:     c.Name,
 		MaxRank:  c.MaxRank,
 		Keychain: make(map[string]domain.ClientCredential, len(c.Keychain)),
 
 		MaxConcurrent: c.MaxConcurrent,
+		SwapProtect:   c.SwapProtect,
+		OrBetter:      c.OrBetter,
 		AllowAllPaths: c.AllowAllPaths,
 	}
 	for name, entry := range c.Keychain {

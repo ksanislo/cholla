@@ -157,6 +157,8 @@ Each new request takes the first of these that exists, by priority within a step
 6. The model is loaded nowhere, and every endpoint below its limit has another model in use: the one of those used least recently.
 7. Every endpoint is at its limit: strict priority.
 
+With a [ranking file](model-ranking.md), a request may name a task instead of a model, and any loaded model that is good enough then counts.
+
 A model is in use while its endpoint has active requests, and for `swap_protect` after the last turn of a conversation held there by [sticky sessions](sticky-sessions.md). Existing pins always win, so a pinned conversation can still cause a swap.
 
 If a backend keeps small helper models loaded next to the main one, for example a llama-swap group with `swap: false` and `exclusive: false`, list them in `model_affinity.alongside_models`. Otherwise a loaded helper makes the endpoint look occupied by another model, and new requests avoid it.

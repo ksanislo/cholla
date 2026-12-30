@@ -102,6 +102,12 @@ func runValidateConfig(configFile string) (string, int) {
 			source = "loaded from " + source
 		}
 		items = append(items, validationItem{Name: "config.yaml", Detail: source, IgnoredIn: cfg.Filename, Ignored: append(unknownKeyStrings(cfg.UnknownKeys), deprecatedProxyRetryKeys(cfg)...), Warnings: discovery.DuplicateEndpointURLWarnings(cfg.Discovery.Static.Endpoints), Err: errors.Join(endpointErrors(cfg.Discovery.Static.Endpoints), clientErrors(cfg))})
+		if ranking := cfg.Ranking(); cfg.ModelRankingFile != "" {
+			items = append(items, validationItem{
+				Name:   "ranking",
+				Detail: fmt.Sprintf("%d level(s), %d task(s) from %s", len(ranking.Tiers), len(ranking.Tasks), cfg.RankingPath()),
+			})
+		}
 	}
 
 	_, modelErr := unifier.LoadModelConfig()

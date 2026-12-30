@@ -9,12 +9,14 @@ import (
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
 	"github.com/thushan/olla/internal/core/ports"
+	"github.com/thushan/olla/internal/logger"
 )
 
 // PrioritySelector implements priority-based endpoint selection with connection tracking
 type PrioritySelector struct {
 	statsCollector ports.StatsCollector
 	loadedModels   *LoadedModels
+	logger         logger.StyledLogger // nil logs nothing
 	busyThreshold  int64
 	// reservedAbove is the rank above which a request may use reserved slots.
 	reservedAbove int
@@ -39,6 +41,11 @@ func WithLoadedModels(models *LoadedModels) PriorityOption {
 // WithReservedSlots keeps each endpoint's reserved slots for requests above rank.
 func WithReservedSlots(rank int) PriorityOption {
 	return func(p *PrioritySelector) { p.reservedAbove = rank }
+}
+
+// WithLogger logs why an endpoint is made to replace a loaded model.
+func WithLogger(log logger.StyledLogger) PriorityOption {
+	return func(p *PrioritySelector) { p.logger = log }
 }
 
 // WithQueue tells the selector that an Admission in front of it holds requests back.
@@ -78,8 +85,8 @@ func (p *PrioritySelector) Select(ctx context.Context, endpoints []*domain.Endpo
 		return nil, errors.New("no routable endpoints available")
 	}
 
-	if endpoint := p.selectAvoidingSwaps(ctx, routable); endpoint != nil {
-		return endpoint, nil
+	if endpoint, err := p.selectAvoidingSwaps(ctx, routable); endpoint != nil || err != nil {
+		return endpoint, err
 	}
 	return p.selectByPriority(p.belowCapacity(ctx, routable)), nil
 }

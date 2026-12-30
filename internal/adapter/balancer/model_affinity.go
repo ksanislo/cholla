@@ -3,6 +3,7 @@ package balancer
 import (
 	"context"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -24,6 +25,10 @@ const (
 	// pendingLoadMax bounds an expected load on a busy endpoint, where the swap may
 	// be queued behind long generations.
 	pendingLoadMax = 15 * time.Minute
+
+	// nothingSuitableRetryAfter is how soon a client may ask again when no suitable model is
+	// loaded and none may be.
+	nothingSuitableRetryAfter = 30 * time.Second
 )
 
 // LoadedModels tracks which models endpoints hold in memory, so the priority
@@ -32,7 +37,8 @@ const (
 type LoadedModels struct {
 	hosts map[string]*hostModels
 	// alongside names models that load without evicting others.
-	alongside   map[string]struct{}
+	alongside map[string]struct{}
+	ranking
 	hotOverflow int64
 	swapProtect time.Duration
 	mu          sync.Mutex
@@ -48,8 +54,12 @@ type hostModels struct {
 	alongside map[string]struct{}
 	// pending holds models a selected request will load, by when it was selected.
 	pending map[string]time.Time
-	// turns holds when a pinned conversation last used each model here.
+	// turns holds until when each model counts as in use after a pinned conversation's turn.
 	turns map[string]time.Time
+	// since holds when each loaded model was first seen, and needs when a request last
+	// needed it, by the worst tier that would have done.
+	since map[string]time.Time
+	needs map[string]map[int]time.Time
 	// peer is set instead of the models above when the endpoint is another Olla.
 	peer peerState
 }
@@ -95,6 +105,7 @@ func (l *LoadedModels) SetLoaded(endpointURL string, models []string, asOf time.
 			delete(host.pending, name)
 		}
 	}
+	host.noteLoaded(host.reportedAt)
 }
 
 // Forget drops everything known about an endpoint's memory, because a backend that
@@ -108,6 +119,8 @@ func (l *LoadedModels) Forget(endpointURL string) {
 		host.alongside = nil
 		host.peer.models = nil
 		clear(host.pending)
+		clear(host.since)
+		clear(host.needs)
 	}
 }
 
@@ -120,7 +133,7 @@ func (l *LoadedModels) NoteUse(endpointURL string, models []string) {
 		if l.loadsAlongside(model) {
 			continue
 		}
-		host.turns[normaliseModelName(model)], host.touched = now, now
+		host.turns[normaliseModelName(model)], host.touched = now.Add(l.swapProtect), now
 	}
 }
 
@@ -132,22 +145,25 @@ func (l *LoadedModels) loadsAlongside(model string) bool {
 func (l *LoadedModels) host(endpointURL string) *hostModels {
 	host, ok := l.hosts[endpointURL]
 	if !ok {
-		host = &hostModels{pending: make(map[string]time.Time), turns: make(map[string]time.Time)}
+		host = &hostModels{
+			pending: make(map[string]time.Time), turns: make(map[string]time.Time),
+			since: make(map[string]time.Time), needs: make(map[string]map[int]time.Time),
+		}
 		l.hosts[endpointURL] = host
 	}
 	return host
 }
 
 // expire drops state that has aged out, given the endpoint's active requests.
-func (h *hostModels) expire(now time.Time, active int64, swapProtect time.Duration) {
+func (h *hostModels) expire(now time.Time, active int64) {
 	for model, since := range h.pending {
 		age := now.Sub(since)
 		if age > pendingLoadMax || (age > pendingLoadGrace && active == 0) {
 			delete(h.pending, model)
 		}
 	}
-	for model, last := range h.turns {
-		if now.Sub(last) >= swapProtect {
+	for model, until := range h.turns {
+		if !now.Before(until) {
 			delete(h.turns, model)
 		}
 	}
@@ -187,6 +203,9 @@ func (h *hostModels) answerable() map[string]struct{} {
 type swapCandidate struct {
 	touched  time.Time
 	endpoint *domain.Endpoint
+	model    string // the one to ask for
+	replaces []string
+	cost     int // compares the loaded models that could answer, lower is better
 	active   int64
 	limit    int64 // 0 = no limit
 	kept     int64 // places under the limit that are not for this request
@@ -195,6 +214,10 @@ type swapCandidate struct {
 	inUse    bool  // what it holds would be missed
 	busy     bool  // what it holds is running requests right now
 	blocked  bool  // must not be chosen, but what it holds still matters
+	// unfit has no model that can answer loaded, and must not load one.
+	unfit bool
+	// downgrade replaces a better model than the request needs.
+	downgrade bool
 }
 
 func (c *swapCandidate) under(extra int64) bool {
@@ -219,13 +242,7 @@ func rankSwapCandidates(candidates []swapCandidate, hotOverflow int64, lowRank b
 		func(c *swapCandidate) bool { return !lowRank && c.hot },
 	}
 	for _, matches := range steps {
-		var picked []*domain.Endpoint
-		for i := range candidates {
-			if matches(&candidates[i]) {
-				picked = append(picked, candidates[i].endpoint)
-			}
-		}
-		if len(picked) > 0 {
+		if picked := cheapest(candidates, matches); len(picked) > 0 {
 			return picked
 		}
 	}
@@ -247,6 +264,26 @@ func rankSwapCandidates(candidates []swapCandidate, hotOverflow int64, lowRank b
 		return lowestPriority(all)
 	}
 	return all
+}
+
+// cheapest returns the endpoints that match and, of those with a loaded model that can
+// answer, hold the best suited one.
+func cheapest(candidates []swapCandidate, matches func(*swapCandidate) bool) []*domain.Endpoint {
+	var picked []*domain.Endpoint
+	var cost int
+	for i := range candidates {
+		c := &candidates[i]
+		if !matches(c) {
+			continue
+		}
+		if len(picked) == 0 || c.cost < cost {
+			picked, cost = picked[:0], c.cost
+		}
+		if c.cost == cost {
+			picked = append(picked, c.endpoint)
+		}
+	}
+	return picked
 }
 
 // sharedWithoutEviction returns the endpoints that hold the model, plus those not known
@@ -290,10 +327,10 @@ func leastRecentWithSlot(candidates []swapCandidate) []*domain.Endpoint {
 // The choice and its effect are recorded under one lock, so a burst for a model that
 // is not loaded settles on one endpoint rather than loading it on several. When several
 // models can answer, the endpoint and its model are chosen together.
-func (p *PrioritySelector) selectAvoidingSwaps(ctx context.Context, routable []*domain.Endpoint) *domain.Endpoint {
+func (p *PrioritySelector) selectAvoidingSwaps(ctx context.Context, routable []*domain.Endpoint) (*domain.Endpoint, error) {
 	l := p.loadedModels
 	if !p.weighsModels(ctx, routable) {
-		return nil
+		return nil, nil //nolint:nilnil // nil means that plain capacity routing decides
 	}
 
 	l.mu.Lock()
@@ -302,16 +339,71 @@ func (p *PrioritySelector) selectAvoidingSwaps(ctx context.Context, routable []*
 	now := time.Now()
 	candidates := make([]swapCandidate, 0, len(routable))
 	for _, endpoint := range routable {
-		candidates = append(candidates, p.swapCandidate(ctx, l, endpoint, now))
+		candidate := p.swapCandidate(ctx, l, endpoint, now)
+		if candidate.unfit {
+			continue
+		}
+		l.considerDowngrade(ctx, &candidate, now)
+		candidates = append(candidates, candidate)
+	}
+	if len(candidates) == 0 {
+		return nil, errNothingSuitable()
 	}
 
-	chosen := p.selectByPriority(rankSwapCandidates(candidates, l.hotOverflow, isLowRank(ctx)))
-	l.record(ctx, chosen, now)
-	return chosen
+	picked := rankSwapCandidates(candidates, l.hotOverflow, isLowRank(ctx))
+	if constants.GetModelChoice(ctx).Levels() != nil {
+		picked = sparingRunning(candidates, picked)
+	}
+	chosen := p.selectByPriority(picked)
+	p.commit(ctx, candidates, chosen, now)
+	return chosen, nil
+}
+
+// errNothingSuitable is for a request that accepts better models only where they are
+// loaded, when none is and no endpoint may load the one it names.
+func errNothingSuitable() error {
+	return &domain.AdmissionError{
+		Status: http.StatusServiceUnavailable, RetryAfter: nothingSuitableRetryAfter,
+		Reason: "no host has a suitable model loaded, and none may load one for this request",
+	}
+}
+
+// sparingRunning keeps a choice that has to replace a model in use away from models that
+// are running requests, if it can.
+func sparingRunning(candidates []swapCandidate, picked []*domain.Endpoint) []*domain.Endpoint {
+	var idle []swapCandidate
+	for i := range candidates {
+		c := &candidates[i]
+		chosen := slices.Contains(picked, c.endpoint)
+		if chosen && (!c.occupied || !c.busy) {
+			return picked
+		}
+		if c.occupied && !c.busy {
+			idle = append(idle, *c)
+		}
+	}
+	if spared := leastRecentWithSlot(idle); len(spared) > 0 {
+		return spared
+	}
+	return picked
+}
+
+// commit records the choice. The caller holds the lock.
+func (p *PrioritySelector) commit(ctx context.Context, candidates []swapCandidate, chosen *domain.Endpoint, now time.Time) {
+	for i := range candidates {
+		if c := &candidates[i]; c.endpoint == chosen {
+			p.logLoad(c)
+			p.loadedModels.record(ctx, chosen, c.model, now)
+			return
+		}
+	}
 }
 
 // weighsModels reports whether what endpoints have loaded matters to this request.
 func (p *PrioritySelector) weighsModels(ctx context.Context, endpoints []*domain.Endpoint) bool {
+	if p.loadedModels != nil && constants.GetModelChoice(ctx).Levels() != nil {
+		return true
+	}
 	return p.loadedModels != nil && requestedModel(ctx, endpoints[0]) != "" &&
 		slices.ContainsFunc(endpoints, func(e *domain.Endpoint) bool { return e.LoadedModelsURLString != "" })
 }
@@ -327,18 +419,21 @@ func (p *PrioritySelector) swapCandidate(ctx context.Context, l *LoadedModels, e
 	candidate.busy = candidate.active > 0
 	host := l.host(endpoint.URLString)
 	candidate.touched = host.touched
-	host.expire(now, candidate.active, l.swapProtect)
+	host.expire(now, candidate.active)
 	if !host.known(now) {
+		candidate.model, _, _ = pickModel(ctx, endpoint, nil)
+		candidate.unfit = unfit(ctx, candidate.model)
 		return candidate
 	}
 	if endpoint.Peer {
-		return host.peer.candidate(candidate, modelCandidates(ctx, endpoint), l.hotOverflow, isLowRank(ctx))
+		return host.peer.candidate(candidate, constants.GetModelChoice(ctx), modelCandidates(ctx, endpoint), l.hotOverflow, isLowRank(ctx))
 	}
 
 	models := host.models()
-	var model string
-	model, candidate.hot = pickModel(ctx, endpoint, host.answerable())
-	candidate.occupied = !candidate.hot && len(models) > 0 && !l.loadsAlongside(model)
+	candidate.model, candidate.hot, candidate.cost = pickModel(ctx, endpoint, host.answerable())
+	candidate.unfit = unfit(ctx, candidate.model)
+	candidate.occupied = !candidate.hot && len(models) > 0 && !l.loadsAlongside(candidate.model)
+	candidate.replaces = slices.Sorted(maps.Keys(models))
 	candidate.inUse = candidate.active > 0
 	for model := range models {
 		if _, ok := host.turns[model]; ok {
@@ -348,19 +443,19 @@ func (p *PrioritySelector) swapCandidate(ctx context.Context, l *LoadedModels, e
 	return candidate
 }
 
-// record notes that a request is on its way to endpoint. The caller holds the lock.
-func (l *LoadedModels) record(ctx context.Context, endpoint *domain.Endpoint, now time.Time) {
+// unfit reports whether pickModel found nothing that the request may use.
+func unfit(ctx context.Context, model string) bool {
+	return model == "" && constants.GetModelChoice(ctx).Levels() != nil
+}
+
+// record notes that a request for name is on its way to endpoint. The caller holds the lock.
+func (l *LoadedModels) record(ctx context.Context, endpoint *domain.Endpoint, name string, now time.Time) {
 	host := l.host(endpoint.URLString)
 	if endpoint.Peer {
 		l.recordPeer(ctx, endpoint, host, now)
 		return
 	}
 
-	var held map[string]struct{}
-	if host.known(now) {
-		held = host.answerable()
-	}
-	name, _ := pickModel(ctx, endpoint, held)
 	if choice := constants.GetModelChoice(ctx); choice != nil && name != "" {
 		choice.Pick(endpoint.URLString, name)
 	}
@@ -374,11 +469,32 @@ func (l *LoadedModels) record(ctx context.Context, endpoint *domain.Endpoint, no
 		return
 	}
 	if constants.GetStickyKey(ctx) != "" {
-		host.turns[model] = now
+		if until := now.Add(l.protectFor(ctx)); until.After(host.turns[model]) {
+			host.turns[model] = until
+		}
+	}
+	if floor, ok := l.floorOf(ctx, name); ok {
+		host.noteNeed(model, floor, now)
 	}
 	if _, ok := host.models()[model]; !ok {
+		if constants.GetModelChoice(ctx).Levels() != nil {
+			// This load ends any other that is still expected. Were both to count as
+			// loaded, the next request would pick the nearer one and swap it back in.
+			clear(host.pending)
+		}
 		host.pending[model] = now
 	}
+}
+
+// protectFor is how long a model is kept after a turn of the request's conversation.
+func (l *LoadedModels) protectFor(ctx context.Context) time.Duration {
+	if levels := constants.GetModelChoice(ctx).Levels(); levels != nil && levels.SwapProtect != nil {
+		return *levels.SwapProtect
+	}
+	if client := domain.ClientFrom(ctx); client != nil && client.SwapProtect != nil {
+		return *client.SwapProtect
+	}
+	return l.swapProtect
 }
 
 // recordPeer picks the model a peer is asked for and counts the request against the
@@ -386,8 +502,9 @@ func (l *LoadedModels) record(ctx context.Context, endpoint *domain.Endpoint, no
 func (l *LoadedModels) recordPeer(ctx context.Context, endpoint *domain.Endpoint, host *hostModels, now time.Time) {
 	if choice := constants.GetModelChoice(ctx); choice != nil && host.known(now) {
 		if candidates := choice.Candidates(endpoint.URLString); len(candidates) > 0 {
-			name, _, _ := host.peer.pick(candidates, isLowRank(ctx))
-			choice.Pick(endpoint.URLString, name)
+			if offer := host.peer.pick(choice, candidates, isLowRank(ctx)); offer.model != "" {
+				choice.Pick(endpoint.URLString, offer.model)
+			}
 		}
 	}
 	host.touched = now
@@ -407,8 +524,14 @@ func (p *PrioritySelector) ObservePinned(ctx context.Context, endpoint *domain.E
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
-	l.host(endpoint.URLString).expire(now, active, l.swapProtect)
-	l.record(ctx, endpoint, now)
+	host := l.host(endpoint.URLString)
+	host.expire(now, active)
+	var held map[string]struct{}
+	if host.known(now) {
+		held = host.answerable()
+	}
+	model, _, _ := pickModel(ctx, endpoint, held)
+	l.record(ctx, endpoint, model, now)
 }
 
 // requestedModel is the name the endpoint will be asked for, which an alias may make
@@ -421,16 +544,19 @@ func requestedModel(ctx context.Context, endpoint *domain.Endpoint) string {
 	return model
 }
 
-// pickModel returns the model endpoint should answer the request with, and whether it
-// is among those held: the most preferred one held, else the most preferred.
-func pickModel(ctx context.Context, endpoint *domain.Endpoint, held map[string]struct{}) (model string, hot bool) {
-	candidates := modelCandidates(ctx, endpoint)
-	for _, candidate := range candidates {
-		if _, ok := held[normaliseModelName(candidate)]; ok {
-			return candidate, true
-		}
+// pickModel returns the model endpoint should answer the request with, and whether it is
+// among those held. Without levels that is the most preferred one held, else the most
+// preferred. The model is empty if the request must not load any it could ask for.
+func pickModel(ctx context.Context, endpoint *domain.Endpoint, held map[string]struct{}) (model string, hot bool, cost int) {
+	loaded := func(name string) bool {
+		_, ok := held[normaliseModelName(name)]
+		return ok
 	}
-	return candidates[0], false
+	if choice := constants.GetModelChoice(ctx); choice != nil && len(choice.Candidates(endpoint.URLString)) > 0 {
+		return choice.PickAmong(endpoint.URLString, loaded)
+	}
+	model = requestedModel(ctx, endpoint)
+	return model, loaded(model), 0
 }
 
 // modelCandidates returns the models that may answer the request on endpoint, most

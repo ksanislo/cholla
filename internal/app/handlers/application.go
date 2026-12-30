@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/thushan/olla/internal/adapter/balancer"
@@ -149,9 +150,14 @@ type Application struct {
 	stickyStatsFn    func() *balancer.StickyStats
 	fleetFn          FleetFn
 	admissionStatsFn AdmissionStatsFn
+	modelsOnFn       ModelsOnFn
 	aliasResolver    *registry.AliasResolver
-	quality          *qualityRanking // nil when no tiers are configured
-	rejectLog        *rejectLogs
+	quality          *qualityRanking // nil without a ranking
+	// liveNaming replaces aliasResolver and quality, and changes with the ranking file.
+	liveNaming    atomic.Pointer[modelNaming]
+	rankingStatus atomic.Pointer[RankingStatus] // nil without a ranking file
+	pinnedModelFn func(ctx context.Context) string
+	rejectLog     *rejectLogs
 	// throttles holds every rejection-log throttle the application created, so shutdown
 	// can report the tail of a flood that stopped just before it.
 	throttles *logger.ThrottleSet
@@ -188,19 +194,23 @@ func NewApplication(
 	// Add path inspector
 	pathInspector := inspectorFactory.CreatePathInspector()
 	inspectorChain.AddInspector(pathInspector)
-	// Create alias resolver for model name aliasing (nil if no aliases configured)
-	aliasResolver := registry.NewAliasResolverWithUnification(cfg.ModelAliases, logger, cfg.ModelRegistry.EnableUnifier)
-	if aliasResolver != nil {
-		logger.Info("Model aliases configured", "alias_count", len(cfg.ModelAliases))
+	// What aliases, tasks and quality tiers stand for
+	naming := newModelNaming(cfg, cfg.Ranking(), logger)
+	if naming.resolver != nil {
+		logger.Info("Model aliases configured", "alias_count", len(naming.aliases))
 	}
+	var app *Application // assigned before any request can arrive
 
 	// Add body inspector for model extraction
 	bodyInspector, err := inspectorFactory.CreateBodyInspector()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create body inspector: %w", err)
 	}
-	if aliasResolver != nil && cfg.ModelRegistry.EnableUnifier {
-		bodyInspector.SetModelNameCasePreserver(aliasResolver.PreserveModelNameCase)
+	if cfg.ModelRegistry.EnableUnifier {
+		bodyInspector.SetModelNameCasePreserver(func(name string) bool {
+			resolver := app.naming().resolver
+			return resolver != nil && resolver.PreserveModelNameCase(name)
+		})
 	}
 	inspectorChain.AddInspector(bodyInspector)
 
@@ -250,7 +260,7 @@ func NewApplication(
 	// The Factory.GetAnthropicSupport method provides the required functionality
 	profileLookup := profileFactory
 
-	return &Application{
+	app = &Application{
 		Config:             cfg,
 		logger:             logger,
 		proxyService:       proxyService,
@@ -266,14 +276,14 @@ func NewApplication(
 		profileLookup:      profileLookup,
 		converterFactory:   converter.NewConverterFactory(),
 		translatorRegistry: translatorRegistry,
-		aliasResolver:      aliasResolver,
-		quality:            newQualityRanking(cfg.QualityTiers, cfg.Quality),
 		rejectLog:          newRejectLogs(logger, throttles),
 		throttles:          throttles,
 		server:             server,
 		errCh:              make(chan error, 1),
 		StartTime:          time.Now(),
-	}, nil
+	}
+	app.liveNaming.Store(naming)
+	return app, nil
 }
 
 // GetRouteRegistry returns the route registry for wiring up routes
@@ -317,6 +327,16 @@ func (a *Application) SetStickyStatsFn(fn func() *balancer.StickyStats) {
 // SetAdmissionStatsFn wires in the counts of running and waiting requests.
 func (a *Application) SetAdmissionStatsFn(fn AdmissionStatsFn) {
 	a.admissionStatsFn = fn
+}
+
+// SetModelsOnFn wires in what the balancer knows of each endpoint's loaded models.
+func (a *Application) SetModelsOnFn(fn ModelsOnFn) {
+	a.modelsOnFn = fn
+}
+
+// SetPinnedModelFn wires in which model a conversation has had so far.
+func (a *Application) SetPinnedModelFn(fn func(ctx context.Context) string) {
+	a.pinnedModelFn = fn
 }
 
 // SetFleetFn wires in the balancer's view of the endpoints after construction.

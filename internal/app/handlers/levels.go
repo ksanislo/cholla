@@ -1,0 +1,250 @@
+package handlers
+
+import (
+	"bytes"
+	"context"
+	"hash"
+	"maps"
+	"net/http"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/tidwall/gjson"
+
+	"github.com/thushan/olla/internal/adapter/balancer"
+	"github.com/thushan/olla/internal/adapter/registry"
+	"github.com/thushan/olla/internal/config"
+	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/core/ports"
+	"github.com/thushan/olla/internal/logger"
+)
+
+// ModelsOnFn reports what an endpoint has loaded.
+type ModelsOnFn func(endpoint *domain.Endpoint) []balancer.ModelStatus
+
+// modelNaming is what the names that requests use stand for. The parts belong together, so
+// a request reads all of them from one.
+type modelNaming struct {
+	resolver *registry.AliasResolver
+	quality  *qualityRanking // nil without a ranking
+	aliases  map[string][]string
+}
+
+func (a *Application) naming() *modelNaming {
+	if live := a.liveNaming.Load(); live != nil {
+		return live
+	}
+	named := &modelNaming{resolver: a.aliasResolver, quality: a.quality}
+	if a.Config != nil {
+		named.aliases = a.Config.ModelAliases
+	}
+	return named
+}
+
+// newModelNaming adds the tasks of ranking to the configured aliases, so that they resolve,
+// are listed and are offered to other Ollas in the same way.
+func newModelNaming(cfg *config.Config, ranking *config.ModelRanking, log logger.StyledLogger) *modelNaming {
+	named := &modelNaming{aliases: cfg.ModelAliases, quality: newQualityRanking(ranking, cfg.Quality)}
+	if ranking != nil && len(ranking.Tasks) > 0 {
+		named.aliases = make(map[string][]string, len(cfg.ModelAliases)+len(ranking.Tasks))
+		maps.Copy(named.aliases, cfg.ModelAliases)
+		for name, rule := range named.quality.rules {
+			named.aliases[name] = rule.Models
+		}
+	}
+	named.resolver = registry.NewAliasResolverWithUnification(named.aliases, log, cfg.ModelRegistry.EnableUnifier)
+	return named
+}
+
+// levelRuleFor returns what may answer for a name that stands for "this model or a better
+// one", or nil when it means exactly what it says.
+func (n *modelNaming) levelRuleFor(ctx context.Context, name string) *config.LevelRule {
+	if n.quality == nil {
+		return nil
+	}
+	if n.resolver != nil {
+		if alias, ok := n.resolver.CanonicalAliasName(name); ok {
+			return n.quality.rules[alias]
+		}
+	}
+	client := domain.ClientFrom(ctx)
+	if client == nil || !client.OrBetter {
+		return nil
+	}
+	named := n.quality.ranked([]string{name})
+	if len(named) == 0 {
+		return nil
+	}
+	return n.quality.ranking.Rule(config.ModelTask{AtLeast: named[0]})
+}
+
+// needsOf reads what a request needs of a model beyond text, of the things that some models
+// are listed as lacking.
+func (a *Application) needsOf(r *http.Request, lacks map[string][]string) []string {
+	if len(lacks[config.NeedTools]) == 0 && len(lacks[config.NeedVision]) == 0 {
+		return nil
+	}
+	body := a.bufferBody(r)
+	var needs []string
+	if len(lacks[config.NeedTools]) > 0 && gjson.GetBytes(body, "tools.#").Int() > 0 {
+		needs = append(needs, config.NeedTools)
+	}
+	if len(lacks[config.NeedVision]) > 0 && hasImage(body) {
+		needs = append(needs, config.NeedVision)
+	}
+	return needs
+}
+
+// hasImage looks through the messages of any API, tool results included.
+func hasImage(body []byte) bool {
+	if !bytes.Contains(body, []byte("image")) {
+		return false
+	}
+	found := false
+	var look func(value gjson.Result) bool
+	look = func(value gjson.Result) bool {
+		if value.IsObject() {
+			switch value.Get("type").String() {
+			case "image", "image_url", "input_image":
+				found = true
+			}
+			// Ollama's own API lists them beside the text.
+			found = found || value.Get("images.#").Int() > 0
+		}
+		if !found && (value.IsObject() || value.IsArray()) {
+			value.ForEach(func(_, item gjson.Result) bool { return look(item) })
+		}
+		return !found
+	}
+	for _, messages := range gjson.GetManyBytes(body, "messages", "input", "images") {
+		if messages.IsArray() {
+			look(messages)
+		}
+	}
+	return found || gjson.GetBytes(body, "images.#").Int() > 0
+}
+
+// resolveLevelEndpoints narrows candidates to those with a model that is good enough. Which
+// of them answers, and where, is left to the balancer.
+func (a *Application) resolveLevelEndpoints(ctx context.Context, profile *domain.RequestProfile, floor *qualityFloor, candidates []*domain.Endpoint, log logger.StyledLogger) []*domain.Endpoint {
+	quality, rule, needs := floor.ranking, floor.rule, append(slices.Clone(floor.rule.Requires), floor.needs...)
+	fit := func(models []string) []string {
+		return slices.DeleteFunc(slices.Clone(models), func(m string) bool { return quality.ranking.Lacking(m, needs) })
+	}
+	route := func(models []string, levels *domain.ModelLevels, action, reason string) []*domain.Endpoint {
+		if len(models) == 0 {
+			return nil
+		}
+		endpointModels := registry.ModelCandidates(ctx, models, a.modelRegistry, log)
+		endpoints := endpointsWithModels(candidates, endpointModels)
+		if len(endpoints) == 0 {
+			return nil
+		}
+		var degraded map[string]string
+		if action == ports.RoutingActionFallback {
+			degraded = make(map[string]string, len(models))
+			for _, model := range models {
+				degraded[model] = "min=" + quality.tiers[floor.rank].Name + " got=" + quality.tierOf(model)
+			}
+		}
+		storeModelChoice(profile, domain.NewModelChoice(endpointModels, degraded).WithLevels(levels))
+		profile.RoutingDecision = ports.NewRoutingDecision(qualityStrategy, action, reason)
+		log.Debug("Model level resolved", "name", profile.ModelName, "models", models, "action", action, "matched_endpoints", len(endpoints))
+		return endpoints
+	}
+
+	good := slices.DeleteFunc(fit(rule.Models), func(m string) bool { return quality.modelRank[config.QualityModelKey(m)] > floor.rank })
+	levels := &domain.ModelLevels{Level: rule.Level, Floor: floor.rank, PreferBest: rule.PreferBest, SwapProtect: rule.SwapProtect}
+	if len(good) > 0 {
+		// Where nothing on the named level can do what the request needs, the nearest level
+		// that can takes its place.
+		levels.Loadable = rule.Level[good[0]]
+	}
+	if rule.LoadBetter {
+		levels.Loadable = len(rule.Models)
+	}
+	if a.mayKeep(floor, needs) && !slices.Contains(good, floor.kept) {
+		// The ranking has changed under a conversation, which goes on as it was.
+		levels.Level = maps.Clone(levels.Level)
+		levels.Level[floor.kept] = 0
+		good = append(good, floor.kept)
+	}
+	if endpoints := route(good, levels, ports.RoutingActionRouted, "quality_floor_met"); endpoints != nil {
+		return endpoints
+	}
+	for _, below := range rule.Below {
+		below = fit(below)
+		levels := &domain.ModelLevels{Level: map[string]int{}, Floor: floor.rank, SwapProtect: rule.SwapProtect}
+		if endpoints := route(below, levels, ports.RoutingActionFallback, "quality_degraded"); endpoints != nil {
+			return endpoints
+		}
+	}
+	profile.RoutingDecision = ports.NewRoutingDecision(qualityStrategy, ports.RoutingActionRejected, qualityCodeUnavailable)
+	return []*domain.Endpoint{}
+}
+
+// mayKeep reports whether the model that a conversation has had may go on answering it. It
+// may not when this turn asks for more than the model can do or is.
+func (a *Application) mayKeep(floor *qualityFloor, needs []string) bool {
+	if floor.kept == "" || floor.ranking.ranking.Lacking(floor.kept, needs) {
+		return false
+	}
+	rank, ranked := floor.ranking.modelRank[config.QualityModelKey(floor.kept)]
+	if !ranked {
+		rank = len(floor.ranking.tiers)
+	}
+	return rank <= floor.asked
+}
+
+// worstRank is the tier that a rule asks for at least.
+func (q *qualityRanking) worstRank(models []string) int {
+	worst := 0
+	for _, model := range models {
+		worst = max(worst, q.modelRank[config.QualityModelKey(model)])
+	}
+	return worst
+}
+
+// LoadedModelStatus is a model that an endpoint has in memory.
+type LoadedModelStatus struct {
+	LoadedSince *time.Time `json:"loaded_since,omitempty"`
+	// LastNeeded is when a request last needed this tier. One that a lower tier would have
+	// served as well does not count.
+	LastNeeded   *time.Time `json:"last_needed,omitempty"`
+	Model        string     `json:"model"`
+	Tier         string     `json:"tier,omitempty"`
+	InUse        bool       `json:"in_use"`
+	Downgradable bool       `json:"downgradable"`
+}
+
+// loadedModelStatus returns nothing for a client: when others last used a model is not its
+// business.
+func (a *Application) loadedModelStatus(ctx context.Context, endpoint *domain.Endpoint) []LoadedModelStatus {
+	if a.modelsOnFn == nil || domain.ClientFrom(ctx) != nil {
+		return nil
+	}
+	quality := a.naming().quality
+	var loaded []LoadedModelStatus
+	for _, model := range a.modelsOnFn(endpoint) {
+		status := LoadedModelStatus{
+			Model: model.Model, LoadedSince: model.LoadedSince, LastNeeded: model.LastNeeded,
+			InUse: model.InUse, Downgradable: model.Downgradable,
+		}
+		if model.Ranked && quality != nil {
+			status.Tier = quality.tierOf(model.Model)
+		}
+		loaded = append(loaded, status)
+	}
+	return loaded
+}
+
+// hashLoadedModels skips the time of the last need, which changes with every request.
+func hashLoadedModels(h hash.Hash, loaded []LoadedModelStatus) {
+	for i := range loaded {
+		model := &loaded[i]
+		hashEtagString(h, model.Model)
+		hashEtagString(h, model.Tier)
+		hashEtagString(h, strconv.FormatBool(model.InUse)+strconv.FormatBool(model.Downgradable))
+	}
+}

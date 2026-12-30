@@ -275,7 +275,7 @@ func (a *Application) canonicalModelName(name string) string {
 	if !ok {
 		return name
 	}
-	if a.aliasResolver != nil && a.aliasResolver.IsAlias(name) {
+	if resolver := a.naming().resolver; resolver != nil && resolver.IsAlias(name) {
 		return name
 	}
 	return canon.CanonicalModelName(name)
@@ -284,8 +284,8 @@ func (a *Application) canonicalModelName(name string) string {
 // stickyModelName keeps case variants of one alias on the same endpoint without
 // changing the native model names used for backend requests or statistics.
 func (a *Application) stickyModelName(name string) string {
-	if a.aliasResolver != nil {
-		if alias, ok := a.aliasResolver.CanonicalAliasName(name); ok {
+	if resolver := a.naming().resolver; resolver != nil {
+		if alias, ok := resolver.CanonicalAliasName(name); ok {
 			return alias
 		}
 	}
@@ -508,6 +508,9 @@ func (a *Application) getCompatibleEndpoints(ctx context.Context, pr *proxyReque
 // the model first and must not. If that leaves none, it notes whether the reason is a pause,
 // so that the client is told to come back rather than that there is no such model.
 func (a *Application) acceptingEndpoints(ctx context.Context, pr *proxyRequest, choose func(context.Context) ([]*domain.Endpoint, error)) ([]*domain.Endpoint, error) {
+	if floor := qualityFloorOf(pr.profile); floor != nil && floor.rule != nil && a.pinnedModelFn != nil {
+		floor.kept = a.pinnedModelFn(ctx)
+	}
 	if endpoints := a.endpointsToWaitFor(ctx, pr, choose); len(endpoints) > 0 {
 		return endpoints, nil
 	}
@@ -1066,7 +1069,7 @@ func (a *Application) filterEndpointsByProfile(endpoints []*domain.Endpoint, pro
 
 		// aliases map one name to multiple backend-specific models, so they
 		// need dedicated resolution rather than the standard single-model path
-		if a.aliasResolver != nil && a.aliasResolver.IsAlias(profile.ModelName) {
+		if resolver := a.naming().resolver; resolver != nil && resolver.IsAlias(profile.ModelName) {
 			return a.resolveAliasEndpoints(ctx, profile, profileFiltered, logger)
 		}
 
@@ -1114,7 +1117,10 @@ func (a *Application) resolveAliasEndpoints(ctx context.Context, profile *domain
 	aliasName := profile.ModelName
 
 	// resolve the alias to find the actual models each endpoint has
-	endpointModels := a.aliasResolver.ResolveCandidates(ctx, aliasName, a.modelRegistry)
+	var endpointModels map[string][]string
+	if resolver := a.naming().resolver; resolver != nil {
+		endpointModels = resolver.ResolveCandidates(ctx, aliasName, a.modelRegistry)
+	}
 	if len(endpointModels) == 0 {
 		// Debug: a strict-routing miss is rejected right after this, and the sampled
 		// "Request rejected" line reports it. Warning here would write one line per request.

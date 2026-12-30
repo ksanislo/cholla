@@ -19,6 +19,7 @@ clients  -->  Olla :40114  -->  big-server    (up to 8 at once)
 | File | Purpose |
 |---|---|
 | `olla.yaml` | Gateway configuration |
+| `ranking.yaml` | Optional [model ranking and task names](../../docs/content/concepts/model-ranking.md), if `olla.yaml` names it |
 | `olla.service` | systemd unit for Olla |
 | `llama-swap-graceful-stop.conf` | systemd drop-in so stopping llama-swap lets active replies finish |
 

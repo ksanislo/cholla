@@ -203,6 +203,8 @@ A request for `"model": "llama3"` will:
 3. Rewrite the model name to `llama3.1:8b` if routed to Ollama, `llama-3.1-8b-instruct` if routed to LM Studio, etc.
 4. Fall back to the next endpoint if the primary is unhealthy
 
+For a name that means "this model or a better one", see [Model Ranking and Tasks](model-ranking.md).
+
 ## Troubleshooting
 
 ### Alias Not Resolving

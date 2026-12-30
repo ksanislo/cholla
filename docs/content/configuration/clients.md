@@ -41,6 +41,8 @@ Clients send their key as `Authorization: Bearer <key>` or `X-Api-Key: <key>`, s
 | `max_concurrent` | How many requests the client may [run at once](../concepts/queueing.md#limits-per-client). Default: no limit |
 | `keychain.<endpoint>.max_concurrent` | The same on one endpoint |
 | `requests_per_minute` | Limit on inference requests. Default: no limit |
+| `or_better` | `true` lets a better model answer when the client names one from the [ranking](../concepts/model-ranking.md). Default: `false` |
+| `swap_protect` | Replaces [`proxy.model_affinity.swap_protect`](../concepts/load-balancing.md#avoid-swapping-models-that-are-in-use) for this client's chats, for example longer for agents that pause between turns |
 | `allow_all_paths` | `true` lifts the [restriction on paths](#what-a-client-can-call). Default: `false` |
 
 `${VAR}` and `_file` work as in [endpoint auth](endpoint-auth.md#environment-variable-interpolation). Keys are read at startup, so restart Olla after changing one.

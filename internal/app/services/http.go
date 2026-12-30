@@ -154,6 +154,8 @@ func (s *HTTPService) Start(ctx context.Context) error {
 		s.application.SetStickyStatsFn(s.proxySvc.StickyStats)
 		s.application.SetFleetFn(s.proxySvc.Fleet)
 		s.application.SetAdmissionStatsFn(s.proxySvc.AdmissionStats)
+		s.application.SetModelsOnFn(s.proxySvc.ModelsOn)
+		s.application.SetPinnedModelFn(s.proxySvc.PinnedModel)
 	}
 
 	// Wire real security adapters so non-proxy routes get size validation.
@@ -164,6 +166,8 @@ func (s *HTTPService) Start(ctx context.Context) error {
 			s.application.SetSecurityAdapters(adapters)
 		}
 	}
+
+	s.watchRanking(ctx)
 
 	s.application.RegisterRoutes()
 
@@ -217,6 +221,18 @@ func (s *HTTPService) Start(ctx context.Context) error {
 	s.printWarnings()
 	s.printDashboardURL(addr)
 	return nil
+}
+
+// watchRanking follows the model ranking file, if there is one, until ctx ends.
+func (s *HTTPService) watchRanking(ctx context.Context) {
+	if s.fullConfig.ModelRankingFile == "" {
+		return
+	}
+	go s.application.WatchRanking(ctx, func(ranking *config.ModelRanking) {
+		if s.proxySvc != nil {
+			s.proxySvc.SetModelRanking(ranking.Ranks(), s.fullConfig.Quality.DowngradeAfter)
+		}
+	})
 }
 
 // printDashboardURL logs a standout line pointing at the admin dashboard once

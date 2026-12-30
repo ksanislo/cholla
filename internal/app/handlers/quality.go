@@ -34,35 +34,54 @@ const (
 // qualityRanking answers requests for "at least this tier" from the configured ranking.
 // Ranks count down from the best tier at 0.
 type qualityRanking struct {
-	tierRank  map[string]int // by lowercased tier name
-	modelRank map[string]int // by config.QualityModelKey
+	tierRank  map[string]int               // by lowercased tier name
+	modelRank map[string]int               // by config.QualityModelKey
+	rules     map[string]*config.LevelRule // by task name
+	ranking   *config.ModelRanking
 	policy    config.QualityConfig
 	tiers     []config.QualityTier
 }
 
 // qualityFloor is what one request asked for.
 type qualityFloor struct {
+	// ranking is the one the rest was read from. Another may come into force meanwhile.
+	ranking *qualityRanking
+	// rule is set for a name that means "this model or a better one".
+	rule *config.LevelRule
+	// kept is the model that the conversation has had so far.
+	kept string
 	// preferred are ranked models the client named, in its order of preference.
 	preferred []string
-	rank      int
+	// needs is what the request needs of the model, read only for a rule.
+	needs []string
+	rank  int
+	// asked is the tier that the client itself asked for, or the worst one.
+	asked int
 }
 
-// newQualityRanking returns nil when no tiers are configured.
-func newQualityRanking(tiers []config.QualityTier, policy config.QualityConfig) *qualityRanking {
-	if len(tiers) == 0 {
+// newQualityRanking returns nil when there is no ranking.
+func newQualityRanking(ranking *config.ModelRanking, policy config.QualityConfig) *qualityRanking {
+	if ranking == nil {
 		return nil
 	}
 	q := &qualityRanking{
-		tierRank:  make(map[string]int, len(tiers)),
-		modelRank: make(map[string]int),
-		tiers:     tiers,
+		tierRank:  make(map[string]int, len(ranking.Tiers)),
+		modelRank: ranking.Ranks(),
+		rules:     make(map[string]*config.LevelRule, len(ranking.Tasks)),
+		ranking:   ranking,
+		tiers:     ranking.Tiers,
 		policy:    policy,
 	}
-	for rank, tier := range tiers {
+	for rank, tier := range ranking.Tiers {
 		q.tierRank[strings.ToLower(tier.Name)] = rank
-		for _, model := range tier.Models {
-			q.modelRank[config.QualityModelKey(model)] = rank
+		if ranking.Source != "" {
+			for _, model := range tier.Models {
+				q.tierRank[strings.ToLower(model)] = rank
+			}
 		}
+	}
+	for name, task := range ranking.Tasks {
+		q.rules[name] = ranking.Rule(task)
 	}
 	return q
 }
@@ -120,25 +139,31 @@ func (a *Application) readQualityFloor(r *http.Request, pr *proxyRequest) error 
 	if pr.profile == nil || pr.model == "" {
 		return nil
 	}
+	named := a.naming()
+	quality := named.quality
 	var wanted []string
 	if tier := strings.TrimSpace(r.Header.Get(constants.HeaderXOllaMinQuality)); tier != "" {
 		wanted = append(wanted, tier)
 	}
 	classTier, isClass := config.CutQualityClass(pr.model)
 	// Without a ranking "min:" is not special, so a model that has such a name still works.
-	isClass = isClass && a.quality != nil
+	isClass = isClass && quality != nil
 	if isClass {
 		wanted = append(wanted, classTier)
 	}
-	if len(wanted) == 0 {
+	var rule *config.LevelRule
+	if !isClass {
+		rule = named.levelRuleFor(r.Context(), pr.model)
+	}
+	if len(wanted) == 0 && rule == nil {
 		return nil
 	}
 
-	floor := &qualityFloor{}
+	floor := &qualityFloor{ranking: quality}
 	for i, tier := range wanted {
-		rank, ok := a.qualityRank(tier)
+		rank, ok := quality.rankOf(tier)
 		if !ok {
-			return a.unknownTierError(tier)
+			return quality.unknownTierError(tier)
 		}
 		// Asked for in both places, the stricter one wins.
 		if i == 0 || rank < floor.rank {
@@ -146,13 +171,24 @@ func (a *Application) readQualityFloor(r *http.Request, pr *proxyRequest) error 
 		}
 	}
 
-	if isClass {
+	switch {
+	case rule != nil:
+		// The header can only ask for more.
+		floor.asked = len(quality.tiers)
+		if len(wanted) > 0 {
+			floor.asked = floor.rank
+		}
+		if own := quality.worstRank(rule.Models); len(wanted) == 0 || own < floor.rank {
+			floor.rank = own
+		}
+		floor.rule, floor.needs = rule, a.needsOf(r, quality.ranking.Lacks)
+	case isClass:
 		// One spelling, so every turn of a conversation gets the same sticky key.
-		pr.model = config.QualityClassPrefix + a.quality.tiers[floor.rank].Name
+		pr.model = config.QualityClassPrefix + quality.tiers[floor.rank].Name
 		pr.stats.Model = pr.model
 		pr.profile.ModelName = pr.model
-	} else {
-		floor.preferred = a.quality.ranked(a.modelsNamed(pr.model))
+	default:
+		floor.preferred = quality.ranked(named.modelsNamed(pr.model))
 		if len(floor.preferred) == 0 {
 			return nil
 		}
@@ -161,29 +197,29 @@ func (a *Application) readQualityFloor(r *http.Request, pr *proxyRequest) error 
 	return nil
 }
 
-func (a *Application) qualityRank(tier string) (int, bool) {
-	if a.quality == nil {
+func (q *qualityRanking) rankOf(tier string) (int, bool) {
+	if q == nil {
 		return 0, false
 	}
-	rank, ok := a.quality.tierRank[strings.ToLower(tier)]
+	rank, ok := q.tierRank[strings.ToLower(tier)]
 	return rank, ok
 }
 
-func (a *Application) unknownTierError(tier string) error {
-	if a.quality == nil {
+func (q *qualityRanking) unknownTierError(tier string) error {
+	if q == nil {
 		return fmt.Errorf("unknown quality tier %q: no quality tiers are configured", tier)
 	}
-	names := make([]string, 0, len(a.quality.tiers))
-	for _, t := range a.quality.tiers {
+	names := make([]string, 0, len(q.tiers))
+	for _, t := range q.tiers {
 		names = append(names, t.Name)
 	}
 	return fmt.Errorf("unknown quality tier %q: expected one of %s", tier, strings.Join(names, ", "))
 }
 
 // modelsNamed expands an alias to its members; any other name stands for itself.
-func (a *Application) modelsNamed(name string) []string {
-	if a.aliasResolver != nil {
-		if members := a.aliasResolver.GetActualModels(name); len(members) > 0 {
+func (n *modelNaming) modelsNamed(name string) []string {
+	if n.resolver != nil {
+		if members := n.resolver.GetActualModels(name); len(members) > 0 {
 			return members
 		}
 	}
@@ -203,7 +239,10 @@ func qualityFloorOf(profile *domain.RequestProfile) *qualityFloor {
 // at or above the floor, or applies the degrade policy when there are none. Which of an
 // endpoint's models answers is left to the balancer, which knows what is loaded.
 func (a *Application) resolveQualityEndpoints(ctx context.Context, profile *domain.RequestProfile, floor *qualityFloor, candidates []*domain.Endpoint, log logger.StyledLogger) []*domain.Endpoint {
-	q := a.quality
+	if floor.rule != nil {
+		return a.resolveLevelEndpoints(ctx, profile, floor, candidates, log)
+	}
+	q := floor.ranking
 	minimum := q.tiers[floor.rank].Name
 
 	route := func(models []string, action, reason string) []*domain.Endpoint {
@@ -236,7 +275,7 @@ func (a *Application) resolveQualityEndpoints(ctx context.Context, profile *doma
 	switch q.policy.Degrade {
 	case config.QualityDegradeReject:
 	case config.QualityDegradeFallback:
-		if endpoints := route(a.modelsNamed(q.policy.FallbackModel), ports.RoutingActionFallback, "quality_fallback_model"); endpoints != nil {
+		if endpoints := route(a.naming().modelsNamed(q.policy.FallbackModel), ports.RoutingActionFallback, "quality_fallback_model"); endpoints != nil {
 			return endpoints
 		}
 	default:

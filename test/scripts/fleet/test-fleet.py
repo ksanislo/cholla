@@ -1425,6 +1425,100 @@ def scenario_bypass_load(f):
     f.check("the slots could be read", "Cannot read the slots" not in log)
 
 
+def ranking_file(f, content):
+    """Replaces the file in one step, as an editor would."""
+    path = f.dir / "ranking.yaml"
+    new = f.dir / "ranking.new"
+    new.write_text(content)
+    new.rename(path)
+    return str(path)
+
+
+def ranking_status(f):
+    return get_json(f.port, "/internal/status/endpoints")[1]["model_ranking"]
+
+
+def scenario_ranking(f):
+    models = ["Big", "Mid", "Mid-Text", "Small"]
+    a, b, c = Mock(f, "a", models, "Small"), Mock(f, "b", models, "Big"), Mock(f, "c", models)
+    good = "ranking: [Big, [Mid-Text, Mid], Small]\ntasks: {coding: Mid-Text, chat: Small}\nlacks: {vision: [Mid-Text]}\n"
+    f.start_olla([endpoint(a, 100, 2, models), endpoint(b, 90, 2, models), endpoint(c, 80, 2, models)],
+                 model_ranking_file=ranking_file(f, good))
+    image = {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]}
+
+    def ask(model, *messages, **kw):
+        r = f.send(messages or [user(f"ask {model} {time.monotonic()}")], model, **kw)
+        return r.endpoint, r.model
+
+    listed = {m["id"] for m in get_json(f.port, "/olla/proxy/v1/models")[1]["data"]}
+    f.check("tasks are listed", {"coding", "chat"} <= listed, listed)
+    got = ask("chat"), ask("coding")
+    f.check("the nearest loaded model answers", got == (("a", "Small"), ("b", "Big")), got)
+    got = ask("coding", path=ANTHROPIC)
+    f.check("on the Anthropic route too", got == ("b", "Big"), got)
+    chat = Chat(f, "a coding chat", "coding")
+    chat.say()
+    for i in range(1 if b.stats()["in_flight"] else 2):
+        f.send([user(f"fill {i}")], "Big", stream=True)
+    got = ask("coding", image)
+    f.check("a new load is of the named level, and can see", got == ("c", "Mid"), got)
+    f.close_streams()
+    time.sleep(2.5)
+    got = ask("coding")
+    f.check("then the nearer one answers", got == ("c", "Mid"), got)
+    r = chat.say()
+    f.check("while a chat keeps its model", (r.endpoint, r.model) == ("b", "Big"), (r.endpoint, r.model))
+    f.check("nothing was swapped", total_swaps(a, b, c) == 0, [m.stats() for m in (a, b, c)])
+
+    ranking_file(f, good.replace("coding: Mid-Text", "coding: Small, agentic: Big"))
+    wait_for(lambda: "agentic" in ranking_status(f)["tasks"], 10, "the new ranking")
+    got = ask("agentic"), ask("coding")
+    f.check("a changed file takes effect", got == (("b", "Big"), ("a", "Small")), got)
+    r = chat.say()
+    f.check("and spares running chats", (r.endpoint, r.model) == ("b", "Big"), (r.endpoint, r.model))
+    ranking_file(f, "ranking: [Big]\ntasks: {coding: Nothing}\n")
+    wait_for(lambda: ranking_status(f).get("error"), 10, "the bad ranking to be noticed")
+    got = ranking_status(f)["error"], ask("coding")
+    f.check("a bad file is reported and not used", "Nothing" in got[0] and got[1] == ("a", "Small"), got)
+    f.check("and logged once", (f.dir / "olla.log").read_text().count("keeping the last good one") == 1)
+
+
+def scenario_downgrade(f):
+    models = ["Big", "Mid"]
+    a = Mock(f, "a", models, "Big")
+    f.start_olla([endpoint(a, 100, 4, models)], quality={"downgrade_after": "5s"},
+                 proxy={"model_affinity": {"hot_overflow": 2, "swap_protect": "1s"}},
+                 model_ranking_file=ranking_file(f, "ranking: [Big, Mid]\ntasks: {best: Big, any: Mid}\n"))
+
+    def ask(model):
+        return f.send([user(f"{model} {time.monotonic()}")], model).model
+
+    def loaded():
+        return get_json(f.port, "/internal/status/endpoints")[1]["endpoints"][0]["loaded_models"][0]
+
+    got = ask("best")
+    needed = time.monotonic()
+    f.check("the better model is needed", got == "Big", got)
+    got = set()
+    while time.monotonic() - needed < 4:
+        got.add(ask("any"))
+        time.sleep(0.5)
+    f.check("so lesser work uses it for now", got == {"Big"}, got)
+    stream = f.send([user("long")], "any", stream=True)
+    time.sleep(needed + 6 - time.monotonic())
+    got = ask("any"), loaded()
+    f.check("a running request keeps it", got[0] == "Big" and not got[1]["downgradable"], got)
+    stream.close()
+    wait_for(lambda: loaded()["downgradable"], 5, "the status to allow it")
+    time.sleep(1)
+    got = ask("any")
+    f.check("lesser work does not count as a need", got == "Mid", got)
+    log = (f.dir / "olla.log").read_text()
+    f.check("the log says why", "nothing has needed the better model" in log)
+    got = ask("best"), ask("any")
+    f.check("the better one comes back and stays", got == ("Big", "Big"), got)
+
+
 SCENARIOS = {n.removeprefix("scenario_"): fn for n, fn in list(globals().items()) if n.startswith("scenario_")}
 
 

@@ -52,7 +52,7 @@ func TestFleetHandler(t *testing.T) {
 		logger:         log,
 		statsCollector: &mockStatsCollector{},
 		aliasResolver:  registry.NewAliasResolverWithUnification(cfg.ModelAliases, log, false),
-		quality:        newQualityRanking([]config.QualityTier{{Name: "top", Models: []string{"Big"}}, {Name: "any", Models: []string{"Small"}}}, config.QualityConfig{}),
+		quality:        newQualityRanking(&config.ModelRanking{Tiers: []config.QualityTier{{Name: "top", Models: []string{"Big"}}, {Name: "any", Models: []string{"Small"}}}}, config.QualityConfig{}),
 		modelRegistry: &fleetRegistry{models: map[string][]string{
 			"http://a": {"Big", "Small"}, "http://b": {"Small"}, "http://peer": {"Small", "Theirs"},
 		}},

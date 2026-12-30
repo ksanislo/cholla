@@ -39,9 +39,11 @@ type EndpointSummary struct {
 	// See buildEndpointIDs and stableEndpointID.
 	ID string `json:"id"`
 	PausedStatus
-	Priority     int   `json:"priority"`
-	ModelCount   int   `json:"model_count"`
-	RequestCount int64 `json:"request_count"`
+	// LoadedModels is absent for an endpoint that does not report them.
+	LoadedModels []LoadedModelStatus `json:"loaded_models,omitempty"`
+	Priority     int                 `json:"priority"`
+	ModelCount   int                 `json:"model_count"`
+	RequestCount int64               `json:"request_count"`
 	// Additive dashboard fields, existing fields above are unchanged.
 	// min/max latency follow the same plain-zero convention as RequestCount
 	// for no-traffic endpoints; avg_latency_ms is a pointer so a no-traffic
@@ -52,6 +54,8 @@ type EndpointSummary struct {
 }
 
 type EndpointStatusResponse struct {
+	// ModelRanking is absent without a ranking file.
+	ModelRanking  *RankingStatus    `json:"model_ranking,omitempty"`
 	Timestamp     time.Time         `json:"timestamp"`
 	Endpoints     []EndpointSummary `json:"endpoints"`
 	TotalCount    int               `json:"total_count"`
@@ -89,6 +93,7 @@ func (a *Application) endpointsStatusHandler(w http.ResponseWriter, r *http.Requ
 	for _, endpoint := range allEndpoints {
 		summary := a.buildEndpointSummaryOptimised(endpoint, endpointStats, connectionStats, modelMap, endpointIDs[endpoint.URLString])
 		summary.PausedStatus = pausedStatus(ctx, endpoint)
+		summary.LoadedModels = a.loadedModelStatus(ctx, endpoint)
 		summaries = append(summaries, summary)
 	}
 
@@ -125,6 +130,9 @@ func (a *Application) endpointsStatusHandler(w http.ResponseWriter, r *http.Requ
 		HealthyCount:  len(healthyEndpoints),
 		RoutableCount: len(routableEndpoints),
 		Endpoints:     summaries,
+	}
+	if domain.ClientFrom(ctx) == nil {
+		response.ModelRanking = a.rankingStatus.Load()
 	}
 
 	body, err := json.Marshal(response)
@@ -326,6 +334,7 @@ func hashEndpointStatusResponse(resp *EndpointStatusResponse) string {
 	for i := range resp.Endpoints {
 		hashEndpointSummary(h, &resp.Endpoints[i])
 	}
+	hashRankingStatus(h, resp.ModelRanking)
 	hashEtagInt64(h, int64(resp.TotalCount))
 	hashEtagInt64(h, int64(resp.HealthyCount))
 	hashEtagInt64(h, int64(resp.RoutableCount))
@@ -358,6 +367,7 @@ func hashEndpointSummary(h hash.Hash, s *EndpointSummary) {
 	hashEtagString(h, s.ResponseTime)
 	hashEtagString(h, s.Issues)
 	hashPausedStatus(h, &s.PausedStatus)
+	hashLoadedModels(h, s.LoadedModels)
 	hashEtagInt64(h, int64(s.Priority))
 	hashEtagInt64(h, int64(s.ModelCount))
 	hashEtagInt64(h, s.RequestCount)

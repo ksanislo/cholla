@@ -187,7 +187,7 @@ func (a *Admission) Admit(ctx context.Context, ticket *domain.Ticket, endpoints 
 		w.rank = rank.Rank
 	}
 	if a.sticky != nil {
-		w.pinned, w.pinSource = a.sticky.pinFor(constants.GetStickyAffinity(ctx))
+		w.pinned, w.pinSource = a.sticky.pinFor(ctx)
 	}
 
 	live := a.live()
@@ -408,7 +408,7 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 			continue
 		}
 		candidates = append(candidates, endpoint)
-		if endpoint.URLString == w.pinned && !w.ticket.Declined(endpoint.URLString, now) {
+		if endpoint.URLString == w.pinned && !w.ticket.Declined(endpoint.URLString, now) && a.priority.mayStay(w.ctx, endpoint) {
 			pinned = endpoint
 		}
 	}
@@ -425,6 +425,7 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 			return w.load.fullOn(e) || w.ticket.Declined(e.URLString, now)
 		},
 		// Another Olla has done its own waiting before it sent this.
+		last:      w.anywhere,
 		evictBusy: w.anywhere || domain.IsViaOlla(w.ctx) || now.Sub(w.ticket.Arrived) >= busyModelPatience,
 	})
 }

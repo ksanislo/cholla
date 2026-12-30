@@ -1,0 +1,217 @@
+package balancer
+
+import (
+	"context"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/thushan/olla/internal/config"
+	"github.com/thushan/olla/internal/core/constants"
+	"github.com/thushan/olla/internal/core/domain"
+)
+
+// ranking is the tier of each ranked model, and when a model may make room for a worse one.
+type ranking struct {
+	tiers          map[string]int // by config.QualityModelKey, 0 for the best
+	rankedAt       time.Time      // needs from before then went by other tiers
+	downgradeAfter time.Duration
+}
+
+// SetRanking tells the tracker how models compare. With downgradeAfter, a request may
+// replace a better model than it needs once nothing has needed that one for so long. A new
+// ranking starts that time again, because the needs noted before went by the old one.
+func (l *LoadedModels) SetRanking(tiers map[string]int, downgradeAfter time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.ranking = ranking{tiers: tiers, downgradeAfter: downgradeAfter, rankedAt: time.Now()}
+	for _, host := range l.hosts {
+		clear(host.needs)
+	}
+}
+
+func (r *ranking) tierOf(model string) (tier int, ok bool) {
+	tier, ok = r.tiers[config.QualityModelKey(model)]
+	return tier, ok
+}
+
+// floorOf is the worst tier that would do for the request: a request that a worse model
+// could answer as well does not need a better one, whichever it gets.
+func (r *ranking) floorOf(ctx context.Context, served string) (floor int, ok bool) {
+	choice := constants.GetModelChoice(ctx)
+	if levels := choice.Levels(); levels != nil {
+		return levels.Floor, true
+	}
+	if choice == nil {
+		return r.tierOf(served)
+	}
+	for _, model := range choice.Models() {
+		if tier, ranked := r.tierOf(model); ranked {
+			floor, ok = max(floor, tier), true
+		}
+	}
+	return floor, ok
+}
+
+// noteNeed records which tier a request needed the model for.
+func (h *hostModels) noteNeed(model string, floor int, now time.Time) {
+	needs := h.needs[model]
+	if needs == nil {
+		needs = make(map[int]time.Time, 1)
+		h.needs[model] = needs
+	}
+	needs[floor] = now
+}
+
+// noteLoaded starts the clock for models that have just been loaded and forgets the others.
+func (h *hostModels) noteLoaded(now time.Time) {
+	for model := range h.loaded {
+		if _, ok := h.since[model]; !ok {
+			h.since[model] = now
+		}
+	}
+	gone := func(model string) bool {
+		_, loaded := h.loaded[model]
+		_, pending := h.pending[model]
+		return !loaded && !pending
+	}
+	maps.DeleteFunc(h.since, func(model string, _ time.Time) bool { return gone(model) })
+	maps.DeleteFunc(h.needs, func(model string, _ map[int]time.Time) bool { return gone(model) })
+}
+
+// lastNeeded is when a request last needed model rather than one of tier, or when it was
+// loaded if none has since. ok is false when that is not known.
+func (h *hostModels) lastNeeded(model string, tier int) (last time.Time, ok bool) {
+	last, ok = h.since[model]
+	for floor, at := range h.needs[model] {
+		if floor < tier && at.After(last) {
+			last = at
+		}
+	}
+	return last, ok
+}
+
+func later(x, y time.Time) time.Time {
+	if x.After(y) {
+		return x
+	}
+	return y
+}
+
+// considerDowngrade turns an endpoint with a better model than the request needs into one
+// that is free to load the model it asks for, if nothing has needed the better one for long
+// enough and nobody is using it. The caller holds the lock.
+func (l *LoadedModels) considerDowngrade(ctx context.Context, c *swapCandidate, now time.Time) {
+	choice := constants.GetModelChoice(ctx)
+	levels := choice.Levels()
+	if l.downgradeAfter <= 0 || levels == nil || !c.hot || c.inUse || c.endpoint.Peer ||
+		l.loadsAlongside(c.model) || c.endpoint.Availability.OnlyWhenLoaded() {
+		return
+	}
+	if choice.IsKept(c.model) {
+		return // a conversation keeps its model
+	}
+	host := l.host(c.endpoint.URLString)
+	wanted, _, _ := choice.PickAmong(c.endpoint.URLString, func(string) bool { return false })
+	if wanted == "" || len(host.pending) > 0 || levels.Level[wanted] >= levels.Level[c.model] {
+		return
+	}
+	tier, ok := l.tierOf(wanted)
+	if current, ranked := l.tierOf(c.model); !ok || !ranked || current >= tier {
+		return
+	}
+	for model := range host.loaded {
+		if last, known := host.lastNeeded(model, tier); !known || now.Sub(later(last, l.rankedAt)) < l.downgradeAfter {
+			return
+		}
+	}
+	c.model, c.hot, c.cost, c.occupied, c.downgrade = wanted, false, 0, true, true
+}
+
+// mayStay reports whether a conversation should go on where it is. There is no reason to once
+// the model is gone from there, and with it what it remembered of the conversation: another
+// endpoint may have the model, or a place that nobody else uses.
+func (p *PrioritySelector) mayStay(ctx context.Context, endpoint *domain.Endpoint) bool {
+	if constants.GetModelChoice(ctx).Levels() == nil || p.loadedModels == nil {
+		return true
+	}
+	l := p.loadedModels
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	c := p.swapCandidate(ctx, l, endpoint, now)
+	if c.unfit || endpoint.Peer || !l.host(endpoint.URLString).known(now) {
+		return !c.unfit
+	}
+	return c.hot
+}
+
+// ModelStatus describes one loaded model.
+type ModelStatus struct {
+	LoadedSince *time.Time
+	// LastNeeded is when a request last needed the model's own tier, not one below it.
+	LastNeeded *time.Time
+	Model      string
+	Tier       int // only if Ranked
+	Ranked     bool
+	InUse      bool
+	// Downgradable is whether a request that needs less may replace it now.
+	Downgradable bool
+}
+
+// ModelsOn returns what an endpoint has loaded, or nil if it does not report that.
+func (p *PrioritySelector) ModelsOn(endpoint *domain.Endpoint) []ModelStatus {
+	l := p.loadedModels
+	if l == nil || endpoint.Peer {
+		return nil
+	}
+	active := p.activeRequests(endpoint)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	host, ok := l.hosts[endpoint.URLString]
+	now := time.Now()
+	if !ok || !host.known(now) {
+		return nil
+	}
+	host.expire(now, active)
+	models := make([]ModelStatus, 0, len(host.loaded))
+	for _, model := range slices.Sorted(maps.Keys(host.loaded)) {
+		status := ModelStatus{Model: model}
+		if since, known := host.since[model]; known {
+			status.LoadedSince = &since
+		}
+		_, turn := host.turns[model]
+		status.InUse = active > 0 || turn
+		if status.Tier, status.Ranked = l.tierOf(model); status.Ranked {
+			var needed time.Time
+			for floor, at := range host.needs[model] {
+				if floor <= status.Tier && at.After(needed) {
+					needed = at
+				}
+			}
+			if !needed.IsZero() {
+				status.LastNeeded = &needed
+			}
+			last, known := host.lastNeeded(model, status.Tier+1)
+			status.Downgradable = known && l.downgradeAfter > 0 && !status.InUse && now.Sub(later(last, l.rankedAt)) >= l.downgradeAfter
+		}
+		models = append(models, status)
+	}
+	return models
+}
+
+// logLoad says why an endpoint is about to replace what it has loaded.
+func (p *PrioritySelector) logLoad(c *swapCandidate) {
+	if p.logger == nil || !c.occupied || len(c.replaces) == 0 {
+		return
+	}
+	reason := "every other choice was full and nothing else has the model loaded"
+	switch {
+	case c.downgrade:
+		reason = "nothing has needed the better model for long enough"
+	case !c.inUse:
+		reason = "nobody has used the loaded model recently"
+	}
+	p.logger.Info("Endpoint will replace its loaded model",
+		"endpoint", c.endpoint.Name, "model", c.model, "replaces", c.replaces, "reason", reason)
+}

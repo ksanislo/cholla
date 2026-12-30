@@ -75,15 +75,14 @@ func (a *Application) fleetOffers(ctx context.Context, endpoints []*domain.Endpo
 	}
 
 	// In the order requests are resolved: an alias hides a model of the same name.
-	if a.quality != nil {
-		for rank, tier := range a.quality.tiers {
-			add(config.QualityClassPrefix+tier.Name, fleetKindQuality, a.quality.models(0, rank, nil))
+	named := a.naming()
+	if named.quality != nil {
+		for rank, tier := range named.quality.tiers {
+			add(config.QualityClassPrefix+tier.Name, fleetKindQuality, named.quality.models(0, rank, nil))
 		}
 	}
-	if a.aliasResolver != nil {
-		for alias, models := range a.Config.ModelAliases {
-			add(alias, fleetKindAlias, models)
-		}
+	for alias, models := range named.aliases {
+		add(alias, fleetKindAlias, models)
 	}
 	for _, endpoint := range endpoints {
 		models, err := a.modelRegistry.GetModelsForEndpoint(ctx, endpoint.URLString)

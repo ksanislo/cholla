@@ -1,0 +1,17 @@
+# Named by model_ranking_file in olla.yaml. Changes take effect within seconds.
+# Use the names your hosts report.
+
+ranking:                  # best first; equals on one line
+  - large-chat
+  - [medium-chat, medium-coder]
+  - small-chat
+
+tasks:                    # any names; each accepts this model or a better one
+  default: medium-chat
+  coding: medium-coder
+  # agentic:              # the longer form
+  #   at_least: medium-chat
+  #   swap_protect: 45m   # keep a model this long after a chat used it
+
+# lacks:                  # an image request skips these
+#   vision: [medium-coder]

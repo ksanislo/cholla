@@ -148,6 +148,7 @@ nav:
       - Model Routing: concepts/model-routing.md
       - Model Aliases: concepts/model-aliases.md
       - Quality Tiers: concepts/quality-tiers.md
+      - Model Ranking and Tasks: concepts/model-ranking.md
       - Model Unification: concepts/model-unification.md
       - Health Checking: concepts/health-checking.md
       - API Translation: concepts/api-translation.md

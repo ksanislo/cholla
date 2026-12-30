@@ -23,6 +23,8 @@ to rejoin. The exit code is non-zero if any check fails, and logs are kept in th
 | `burst` | A burst for an unloaded model loads it on one host |
 | `default_model` | A model group is answered by whichever member is loaded, on both API styles; its chats stay; an empty host loads the first member |
 | `quality` | A minimum-quality request is answered by a loaded model of that tier or better, by name or header; below-floor answers carry `X-Olla-Degraded`; unknown tiers get a 400 |
+| `ranking` | A task is answered by the nearest loaded model that is good enough, else the named level is loaded; an image skips a model that cannot see; chats keep their model; a changed ranking file takes effect, a bad one is reported and not used |
+| `downgrade` | A better model makes room for lesser work once nothing has needed it for long enough, not while it runs a request; it comes back on demand and stays |
 | `drain` | A stopping host finishes its active stream while new requests go elsewhere |
 | `peers` | Two Ollas listing each other: a model loaded on the peer is used rather than swapped in at home, own hosts win ties, a full peer is left alone, forwarded requests never go back, and reports cover only own hosts |
 | `peers_down` | A request the peer had no host for is retried at home; a peer without hosts goes down, and two such Ollas do not keep each other up |

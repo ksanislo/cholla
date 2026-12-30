@@ -750,6 +750,30 @@ quality:
 
 Duplicate or empty tier names, a model listed twice, and an unknown `degrade` value are rejected at startup and by `--validate-config`.
 
+### Model Ranking File
+
+`model_ranking_file` names a YAML file with the ranking and the tasks. It replaces `quality_tiers`, needs `proxy.load_balancer: priority`, and is read again when it changes. See [Model Ranking and Tasks](../concepts/model-ranking.md).
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `model_ranking_file` | string | `""` | Path of the file. A relative one is relative to the main configuration |
+| `quality.downgrade_after` | duration | `0s` | Replace a better model with a lesser task's own once nothing has needed the better one for this long. `0s`: never |
+
+In that file:
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `ranking[]` | string or []string | | A model, or several equal ones. Best first |
+| `tasks.<name>` | string or object | | The least model that will do, alone or as `at_least` |
+| `tasks.<name>.load_better` | bool | `false` | Also load a better model where the host lacks this one |
+| `tasks.<name>.prefer` | string | `nearest` | Which loaded model to prefer: the `nearest` level or the `best` |
+| `tasks.<name>.exclude` | []string | | Models that never answer |
+| `tasks.<name>.order` | []string | | Own order for this task, best first. Must contain `at_least` |
+| `tasks.<name>.requires` | []string | | `vision`, `tools`: leave out models listed under `lacks` |
+| `tasks.<name>.degrade` | bool | `false` | Use the best worse model, with `X-Olla-Degraded`, when no host has a suitable one |
+| `tasks.<name>.swap_protect` | duration | client's | How long a chat of this task protects its model |
+| `lacks.vision`, `lacks.tools` | []string | | Models that cannot read images or use tools |
+
 ## Clients Configuration
 
 Require a key to use Olla, and decide which endpoints each user may reach. Empty (the default) means no key is needed. See [Clients and Keychains](clients.md).
@@ -764,6 +788,8 @@ Require a key to use Olla, and decide which endpoints each user may reach. Empty
 | `clients[].max_concurrent` | int | `0` | Requests the client may [run at once](../concepts/queueing.md#limits-per-client). `0`: no limit |
 | `clients[].keychain.<endpoint>.max_concurrent` | int | `0` | The same on one endpoint |
 | `clients[].requests_per_minute` | int | `0` | Limit on the client's inference requests. `0` means no limit |
+| `clients[].or_better` | bool | `false` | Let a better model answer for a [ranked](../concepts/model-ranking.md) one that the client names |
+| `clients[].swap_protect` | duration | general | Replaces `proxy.model_affinity.swap_protect` for the client's chats |
 | `clients[].allow_all_paths` | bool | `false` | Allow paths beyond inference and model information, such as unloading models |
 
 `server.require_clients: true` makes Olla refuse to start when no clients are configured. Unknown keys under `clients` are errors, not warnings.

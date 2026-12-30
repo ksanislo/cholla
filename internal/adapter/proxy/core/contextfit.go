@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"strings"
 
@@ -55,15 +56,46 @@ func (h *RetryHandler) fitting(ctx context.Context, endpoints []*domain.Endpoint
 		return endpoints
 	}
 
+	mayLoad := nearestLevel(ctx, endpoints, model)
 	kept := keepContexts(ctx, endpoints, model, func(size int64) bool { return size == 0 || size >= need })
 	if len(kept) == 0 {
 		h.logger.Debug("Request looks too long for every endpoint, trying the largest", "estimated_tokens", need, "context", largest)
-		return keepContexts(ctx, endpoints, model, func(size int64) bool { return size == largest })
+		kept = keepContexts(ctx, endpoints, model, func(size int64) bool { return size == largest })
+		allowNearest(ctx, kept, model, mayLoad)
+		return kept
 	}
+	allowNearest(ctx, kept, model, mayLoad)
 	if len(kept) < len(endpoints) {
 		h.logger.Debug("Leaving out endpoints with too small a context", "estimated_tokens", need, "left", len(kept))
 	}
 	return kept
+}
+
+// allowNearest lets the nearest level that is left be loaded, when the length of the
+// request rules out one that may be.
+func allowNearest(ctx context.Context, endpoints []*domain.Endpoint, model string, before int) {
+	choice := constants.GetModelChoice(ctx)
+	if levels := choice.Levels(); levels == nil || before > levels.Loadable {
+		return
+	}
+	if nearest := nearestLevel(ctx, endpoints, model); nearest < math.MaxInt {
+		choice.AllowLoading(nearest)
+	}
+}
+
+// nearestLevel is the lowest level that any of endpoints has a model of.
+func nearestLevel(ctx context.Context, endpoints []*domain.Endpoint, model string) int {
+	nearest := math.MaxInt
+	levels := constants.GetModelChoice(ctx).Levels()
+	if levels == nil {
+		return nearest
+	}
+	for _, endpoint := range endpoints {
+		for _, name := range wantedModels(ctx, endpoint, model) {
+			nearest = min(nearest, levels.Level[name])
+		}
+	}
+	return nearest
 }
 
 func keepContexts(ctx context.Context, endpoints []*domain.Endpoint, model string, fits func(size int64) bool) []*domain.Endpoint {

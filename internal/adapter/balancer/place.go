@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
 )
 
@@ -14,6 +15,9 @@ type placeOptions struct {
 	blocked func(*domain.Endpoint) bool
 	// evictBusy allows taking the place of a model that is running requests.
 	evictBusy bool
+	// last is the request's last chance. Before it, a choice among levels waits rather than
+	// replace a model that somebody has used recently, and it never stops running requests.
+	last bool
 }
 
 // selectPlace is Select for requests that can wait: it returns nil rather than an endpoint
@@ -40,45 +44,52 @@ func (p *PrioritySelector) selectPlace(ctx context.Context, endpoints []*domain.
 	candidates := make([]swapCandidate, 0, len(endpoints))
 	for _, endpoint := range endpoints {
 		candidate := p.swapCandidate(ctx, l, endpoint, now)
+		if candidate.unfit {
+			continue
+		}
 		candidate.blocked = opts.blocked(endpoint)
+		l.considerDowngrade(ctx, &candidate, now)
 		candidates = append(candidates, candidate)
 	}
-	picked := rankPlaces(candidates, opts.evictBusy)
+	spare := opts.spares(constants.GetModelChoice(ctx).Levels() != nil)
+	picked := rankPlaces(candidates, spare)
 	if len(picked) == 0 {
 		return nil
 	}
 	chosen := p.selectByPriority(picked)
-	l.record(ctx, chosen, now)
+	p.commit(ctx, candidates, chosen, now)
 	return chosen
+}
+
+// spares returns which models in use a request must not replace.
+func (o *placeOptions) spares(levels bool) func(*swapCandidate) bool {
+	switch {
+	case levels && !o.last:
+		return func(*swapCandidate) bool { return true }
+	case levels, !o.evictBusy:
+		return func(c *swapCandidate) bool { return c.busy }
+	}
+	return func(*swapCandidate) bool { return false }
 }
 
 // rankPlaces is rankSwapCandidates without the steps that go over a limit. In their stead
 // it returns nothing, which means wait: for the model where it is loaded, and otherwise
 // for models in use to fall idle.
-func rankPlaces(candidates []swapCandidate, evictBusy bool) []*domain.Endpoint {
+func rankPlaces(candidates []swapCandidate, spare func(*swapCandidate) bool) []*domain.Endpoint {
 	steps := []func(*swapCandidate) bool{
 		func(c *swapCandidate) bool { return c.hot },
 		func(c *swapCandidate) bool { return !c.occupied },
 		func(c *swapCandidate) bool { return !c.inUse },
 	}
 	for _, matches := range steps {
-		var picked []*domain.Endpoint
-		for i := range candidates {
-			if c := &candidates[i]; c.under(0) && matches(c) {
-				picked = append(picked, c.endpoint)
-			}
-		}
-		if len(picked) > 0 {
+		if picked := cheapest(candidates, func(c *swapCandidate) bool { return c.under(0) && matches(c) }); len(picked) > 0 {
 			return picked
 		}
 	}
 	if slices.ContainsFunc(candidates, func(c swapCandidate) bool { return c.hot }) {
 		return nil
 	}
-	if !evictBusy {
-		candidates = slices.DeleteFunc(slices.Clone(candidates), func(c swapCandidate) bool { return c.busy })
-	}
-	return leastRecentWithSlot(candidates)
+	return leastRecentWithSlot(slices.DeleteFunc(slices.Clone(candidates), func(c swapCandidate) bool { return spare(&c) }))
 }
 
 // takePinned is selectPlace for a conversation's own endpoint. It returns false when there
@@ -99,6 +110,6 @@ func (p *PrioritySelector) takePinned(ctx context.Context, endpoint *domain.Endp
 	if !candidate.under(0) {
 		return false
 	}
-	l.record(ctx, endpoint, now)
+	p.commit(ctx, []swapCandidate{candidate}, endpoint, now)
 	return true
 }

@@ -155,6 +155,12 @@ model_registry:
 # quality:
 #   degrade: marker              # below the floor: answer, but set X-Olla-Degraded
 
+# Or keep the ranking in a file of its own, with names such as "coding" for "this model or
+# a better one". Changes to it need no restart. It replaces quality_tiers: see ranking.yaml.
+# model_ranking_file: "ranking.yaml"
+# quality:
+#   downgrade_after: 20m         # give lesser work its own model again after this long
+
 # Users of this gateway. Once any is listed, every request needs a key, and a user only
 # ever reaches the hosts in their keychain. Make a key with: openssl rand -hex 32
 # clients:
@@ -170,6 +176,7 @@ model_registry:
 #     max_rank: 3                                  # cannot claim normal or high priority
 #     max_concurrent: 12                           # requests running at once, everywhere
 #     requests_per_minute: 60
+#     swap_protect: 45m                            # its chats pause for long tool runs
 
 logging:
   level: "info"

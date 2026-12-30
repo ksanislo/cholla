@@ -1,0 +1,368 @@
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Which loaded model a task prefers when several are good enough.
+const (
+	TaskPreferNearest = "nearest"
+	TaskPreferBest    = "best"
+)
+
+// What a task or a request may need of a model.
+const (
+	NeedVision = "vision"
+	NeedTools  = "tools"
+)
+
+// ModelRanking is what model_ranking_file holds, or what quality_tiers says.
+type ModelRanking struct {
+	Tasks map[string]ModelTask
+	// Lacks lists the models that cannot do something, by need.
+	Lacks map[string][]string
+	// Source is the file's content. It is empty for quality_tiers, whose tiers have names
+	// of their own; otherwise the name of any model stands for its tier.
+	Source string
+	// Tiers are the levels, best first. In a file they have no names of their own, so each
+	// is called after its first model.
+	Tiers []QualityTier
+}
+
+// ModelTask is a name for "this model or a better one".
+type ModelTask struct {
+	// SwapProtect is how long a model is kept after a chat of this task used it.
+	SwapProtect *time.Duration `yaml:"swap_protect"`
+	// AtLeast is the model to load, and the worst that may answer unless Degrade is set.
+	AtLeast string `yaml:"at_least"`
+	// Prefer is nearest (the default) or best.
+	Prefer string `yaml:"prefer"`
+	// Order replaces the ranking for this task. It lists models, best first.
+	Order []string `yaml:"order"`
+	// Exclude lists models that never answer.
+	Exclude []string `yaml:"exclude"`
+	// Requires lists what every model that answers must be able to do.
+	Requires []string `yaml:"requires"`
+	// LoadBetter allows loading a better model where the host lacks this one. Otherwise a
+	// better one only answers while it is loaded.
+	LoadBetter bool `yaml:"load_better"`
+	// Degrade lets worse models answer, marked as such, when no host has a good enough one.
+	Degrade bool `yaml:"degrade"`
+}
+
+var modelTaskKeys = []string{"swap_protect", "at_least", "prefer", "order", "exclude", "requires", "load_better", "degrade"}
+
+// UnmarshalYAML also takes the model alone.
+func (t *ModelTask) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		return node.Decode(&t.AtLeast)
+	}
+	if node.Kind == yaml.MappingNode {
+		// The decoder's own check for unknown keys does not reach in here.
+		for i := 0; i < len(node.Content); i += 2 {
+			if key := node.Content[i]; !slices.Contains(modelTaskKeys, key.Value) {
+				return fmt.Errorf("line %d: unknown setting %q, expected one of %s", key.Line, key.Value, strings.Join(modelTaskKeys, ", "))
+			}
+		}
+	}
+	type plain ModelTask
+	return node.Decode((*plain)(t))
+}
+
+// rankingLevel is one model, or a list of equals.
+type rankingLevel []string
+
+func (l *rankingLevel) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		*l = rankingLevel{node.Value}
+		return nil
+	}
+	return node.Decode((*[]string)(l))
+}
+
+type rankingDocument struct {
+	Tasks   map[string]ModelTask `yaml:"tasks"`
+	Lacks   map[string][]string  `yaml:"lacks"`
+	Ranking []rankingLevel       `yaml:"ranking"`
+}
+
+// ParseModelRanking reads the content of a model_ranking_file. It is strict, because a
+// mistake here silently sends work to the wrong model.
+func ParseModelRanking(data []byte) (*ModelRanking, error) {
+	var doc rankingDocument
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	r := &ModelRanking{Tasks: doc.Tasks, Lacks: doc.Lacks, Source: string(data)}
+	for i, models := range doc.Ranking {
+		if len(models) == 0 {
+			return nil, fmt.Errorf("ranking: entry %d is empty", i+1)
+		}
+		r.Tiers = append(r.Tiers, QualityTier{Name: models[0], Models: models})
+	}
+	if len(r.Tiers) == 0 {
+		return nil, errors.New("ranking: list at least one model")
+	}
+	if err := r.validate(); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func (r *ModelRanking) validate() error {
+	seen := make(map[string]struct{})
+	for _, tier := range r.Tiers {
+		for _, model := range tier.Models {
+			if strings.TrimSpace(model) != model || model == "" {
+				return fmt.Errorf("ranking: model name %q must not be empty or have surrounding whitespace", model)
+			}
+			if _, dup := seen[QualityModelKey(model)]; dup {
+				return fmt.Errorf("ranking: model %q is listed twice", model)
+			}
+			seen[QualityModelKey(model)] = struct{}{}
+		}
+	}
+	for need, models := range r.Lacks {
+		if err := errors.Join(knownNeeds("lacks", []string{need}), r.allRanked("lacks."+need, models)); err != nil {
+			return err
+		}
+	}
+	names := make(map[string]string, len(r.Tasks))
+	for _, name := range slices.Sorted(maps.Keys(r.Tasks)) {
+		if other, dup := names[strings.ToLower(name)]; dup {
+			return fmt.Errorf("tasks: %q and %q differ only in case", other, name)
+		}
+		names[strings.ToLower(name)] = name
+		if err := r.validateTask(name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *ModelRanking) validateTask(name string) error {
+	if strings.TrimSpace(name) != name || name == "" {
+		return fmt.Errorf("tasks: name %q must not be empty or have surrounding whitespace", name)
+	}
+	if _, isClass := CutQualityClass(name); isClass {
+		return fmt.Errorf("tasks: %q must not start with %q, which asks for a level of the ranking", name, QualityClassPrefix)
+	}
+	task, setting := r.Tasks[name], "tasks."+name
+	if r.isRanked(name) {
+		return fmt.Errorf("tasks: %q is the name of a model", name)
+	}
+	if task.AtLeast == "" {
+		return fmt.Errorf("%s: name a model (at_least)", setting)
+	}
+	if err := errors.Join(
+		r.allRanked(setting, []string{task.AtLeast}), r.allRanked(setting+".order", task.Order),
+		r.allRanked(setting+".exclude", task.Exclude), knownNeeds(setting+".requires", task.Requires),
+	); err != nil {
+		return err
+	}
+	switch {
+	case len(task.Order) > 0 && !containsModel(task.Order, task.AtLeast):
+		return fmt.Errorf("%s: order must contain at_least (%q)", setting, task.AtLeast)
+	case containsModel(task.Exclude, task.AtLeast):
+		return fmt.Errorf("%s: at_least (%q) is excluded", setting, task.AtLeast)
+	case !slices.Contains([]string{"", TaskPreferNearest, TaskPreferBest}, task.Prefer):
+		return fmt.Errorf("%s: prefer must be %q or %q, got %q", setting, TaskPreferNearest, TaskPreferBest, task.Prefer)
+	case task.SwapProtect != nil && *task.SwapProtect < 0:
+		return fmt.Errorf("%s: swap_protect must be >= 0, got %v", setting, *task.SwapProtect)
+	}
+	if !slices.ContainsFunc(r.Rule(task).Models, func(m string) bool { return !r.Lacking(m, task.Requires) }) {
+		return fmt.Errorf("%s: no model is good enough and has what it requires", setting)
+	}
+	return nil
+}
+
+func (r *ModelRanking) allRanked(setting string, models []string) error {
+	for i, model := range models {
+		if !r.isRanked(model) {
+			return fmt.Errorf("%s: model %q is not in the ranking", setting, model)
+		}
+		if containsModel(models[:i], model) {
+			return fmt.Errorf("%s: model %q is listed twice", setting, model)
+		}
+	}
+	return nil
+}
+
+func knownNeeds(setting string, needs []string) error {
+	for _, need := range needs {
+		if need != NeedVision && need != NeedTools {
+			return fmt.Errorf("%s: %q must be %q or %q", setting, need, NeedVision, NeedTools)
+		}
+	}
+	return nil
+}
+
+func (r *ModelRanking) isRanked(model string) bool {
+	return slices.ContainsFunc(r.Tiers, func(tier QualityTier) bool { return containsModel(tier.Models, model) })
+}
+
+// Ranks returns the level of each model by QualityModelKey, 0 for the best.
+func (r *ModelRanking) Ranks() map[string]int {
+	if r == nil {
+		return nil
+	}
+	ranks := make(map[string]int)
+	for rank, tier := range r.Tiers {
+		for _, model := range tier.Models {
+			ranks[QualityModelKey(model)] = rank
+		}
+	}
+	return ranks
+}
+
+// Lacking reports whether model is listed as unable to do any of needs.
+func (r *ModelRanking) Lacking(model string, needs []string) bool {
+	return slices.ContainsFunc(needs, func(need string) bool { return containsModel(r.Lacks[need], model) })
+}
+
+// LevelRule is a ModelTask worked out against the ranking.
+type LevelRule struct {
+	SwapProtect *time.Duration
+	// Level says how many levels a model is above the named one.
+	Level map[string]int
+	// Models are good enough: the named one, its equals, then better ones, nearest first.
+	Models []string
+	// Below holds the worse levels, best first. It is empty unless they may answer.
+	Below      [][]string
+	Requires   []string
+	LoadBetter bool
+	PreferBest bool
+}
+
+// Rule works out a task whose models are all ranked.
+func (r *ModelRanking) Rule(task ModelTask) *LevelRule {
+	levels := make([][]string, 0, len(r.Tiers))
+	for _, model := range task.Order {
+		levels = append(levels, []string{model})
+	}
+	if len(levels) == 0 {
+		for _, tier := range r.Tiers {
+			levels = append(levels, tier.Models)
+		}
+	}
+	named := slices.IndexFunc(levels, func(models []string) bool { return containsModel(models, task.AtLeast) })
+	allowed := func(models []string) []string {
+		return slices.DeleteFunc(slices.Clone(models), func(m string) bool { return containsModel(task.Exclude, m) })
+	}
+
+	rule := &LevelRule{
+		Level: make(map[string]int), Requires: task.Requires, SwapProtect: task.SwapProtect,
+		LoadBetter: task.LoadBetter, PreferBest: task.Prefer == TaskPreferBest,
+	}
+	for i := named; i >= 0; i-- {
+		for _, model := range namedFirst(allowed(levels[i]), task.AtLeast) {
+			rule.Models = append(rule.Models, model)
+			rule.Level[model] = named - i
+		}
+	}
+	if task.Degrade {
+		for _, models := range levels[named+1:] {
+			if models = allowed(models); len(models) > 0 {
+				rule.Below = append(rule.Below, models)
+			}
+		}
+	}
+	return rule
+}
+
+func containsModel(models []string, name string) bool {
+	return slices.ContainsFunc(models, func(m string) bool { return QualityModelKey(m) == QualityModelKey(name) })
+}
+
+func namedFirst(models []string, name string) []string {
+	at := slices.IndexFunc(models, func(m string) bool { return QualityModelKey(m) == QualityModelKey(name) })
+	if at <= 0 {
+		return models
+	}
+	first := models[at]
+	return slices.Insert(slices.Delete(models, at, at+1), 0, first)
+}
+
+// Ranking returns the ranking in force at startup, or nil when there is none.
+func (c *Config) Ranking() *ModelRanking {
+	if c.ranking == nil && len(c.QualityTiers) > 0 {
+		return &ModelRanking{Tiers: c.QualityTiers}
+	}
+	return c.ranking
+}
+
+// RankingPath is where model_ranking_file is: a relative one is next to the configuration.
+func (c *Config) RankingPath() string {
+	if c.ModelRankingFile == "" || filepath.IsAbs(c.ModelRankingFile) || c.Filename == "" {
+		return c.ModelRankingFile
+	}
+	return filepath.Join(filepath.Dir(c.Filename), c.ModelRankingFile)
+}
+
+// CheckRanking parses a new version of model_ranking_file and checks it against the rest of
+// the configuration.
+func (c *Config) CheckRanking(data []byte) (*ModelRanking, error) {
+	ranking, err := ParseModelRanking(data)
+	if err != nil {
+		return nil, err
+	}
+	for name := range ranking.Tasks {
+		for alias := range c.ModelAliases {
+			if strings.EqualFold(alias, name) {
+				return nil, fmt.Errorf("tasks: %q is also in model_aliases", name)
+			}
+		}
+	}
+	return ranking, nil
+}
+
+func (c *Config) loadRanking() error {
+	needsPriority := c.ModelRankingFile != "" || c.Quality.DowngradeAfter > 0
+	needsRanking := c.Quality.DowngradeAfter > 0
+	for i := range c.Clients {
+		needsPriority = needsPriority || c.Clients[i].OrBetter
+		needsRanking = needsRanking || c.Clients[i].OrBetter
+	}
+	switch {
+	case c.Quality.DowngradeAfter < 0:
+		return fmt.Errorf("quality.downgrade_after must be >= 0, got %v", c.Quality.DowngradeAfter)
+	case c.ModelRankingFile != "" && len(c.QualityTiers) > 0:
+		return errors.New("model_ranking_file and quality_tiers are both set; use exactly one")
+	case needsRanking && c.ModelRankingFile == "" && len(c.QualityTiers) == 0:
+		return errors.New("quality.downgrade_after and clients[].or_better need a model_ranking_file")
+	case needsPriority && c.Proxy.LoadBalancer != queueLoadBalancer:
+		return fmt.Errorf("model_ranking_file, quality.downgrade_after and clients[].or_better need proxy.load_balancer %q, got %q",
+			queueLoadBalancer, c.Proxy.LoadBalancer)
+	case c.ModelRankingFile == "":
+		return nil
+	}
+	data, err := os.ReadFile(c.RankingPath())
+	if err != nil {
+		return fmt.Errorf("model_ranking_file: %w", err)
+	}
+	if c.ranking, err = c.CheckRanking(data); err != nil {
+		return fmt.Errorf("model_ranking_file %s: %w", c.RankingPath(), err)
+	}
+	for _, tier := range c.ranking.Tiers {
+		for _, model := range tier.Models {
+			if _, isAlias := c.ModelAliases[model]; isAlias {
+				slog.Warn("Model ranking lists a model alias; list the model names the backends report instead", "alias", model)
+			}
+		}
+	}
+	return nil
+}

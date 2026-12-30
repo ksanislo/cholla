@@ -25,6 +25,8 @@ keywords: quality tiers, minimum quality, model class, model fallback, degraded 
 
 A client often needs a model that is good enough rather than one in particular. Tiers let it say so, which keeps it working when a host is down and avoids loading a model when another suitable one is already in memory.
 
+To give names such as `coding` to "this model or a better one", and to change the order without a restart, use a [ranking file](model-ranking.md) instead.
+
 ## Asking for a Tier
 
 **By model name**, which works with any client:

@@ -1,6 +1,9 @@
 package domain
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // Client is an authenticated user of Olla. A nil Client means client keys are not
 // configured, and may use everything.
@@ -9,9 +12,14 @@ type Client struct {
 	Keychain map[string]ClientCredential `json:"-"`
 	// MaxRank caps the rank the client's requests may claim; nil means no cap.
 	MaxRank *int
-	Name    string
+	// SwapProtect is how long a model is kept after one of the client's chats used it; nil
+	// means the general setting.
+	SwapProtect *time.Duration
+	Name        string
 	// MaxConcurrent limits the completions the client has running at once; 0 is no limit.
 	MaxConcurrent int
+	// OrBetter lets better ranked models answer for the one that a request names.
+	OrBetter bool
 	// AllowAllPaths lifts the restriction to inference and model information.
 	AllowAllPaths bool
 }

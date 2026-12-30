@@ -42,17 +42,28 @@ type StickySessionWrapper struct {
 	inner domain.EndpointSelector
 	// observer is inner when it wants to know about requests a pin decided.
 	observer pinObserver
-	store    *ttlcache.Cache[string, string]
+	store    *ttlcache.Cache[string, pin]
 	cfg      config.StickySessionConfig
 	// lookupMisses counts multi-key lookups that found nothing; the store's own
 	// metrics never see them.
 	lookupMisses atomic.Uint64
 }
 
+// pin is where a conversation was last answered.
+type pin struct {
+	url string
+	// model is only known when the request left a choice.
+	model string
+	// degraded is set when model was not good enough for the request.
+	degraded bool
+}
+
 // pinObserver is implemented by selectors whose later choices depend on where pinned
 // requests went.
 type pinObserver interface {
 	ObservePinned(ctx context.Context, endpoint *domain.Endpoint)
+	// mayStay is false when the conversation had better move, although endpoint is up.
+	mayStay(ctx context.Context, endpoint *domain.Endpoint) bool
 }
 
 // NewStickySessionWrapper wraps inner with sticky session affinity using cfg.
@@ -66,9 +77,9 @@ func NewStickySessionWrapper(inner domain.EndpointSelector, cfg config.StickySes
 		slog.Warn("sticky sessions TTL is zero — sessions will never expire by TTL")
 	}
 
-	store := ttlcache.New[string, string](
-		ttlcache.WithTTL[string, string](idleTTL),
-		ttlcache.WithCapacity[string, string](cfg.MaxSessions),
+	store := ttlcache.New[string, pin](
+		ttlcache.WithTTL[string, pin](idleTTL),
+		ttlcache.WithCapacity[string, pin](cfg.MaxSessions),
 	)
 
 	observer, _ := inner.(pinObserver)
@@ -129,17 +140,18 @@ func (s *StickySessionWrapper) Select(ctx context.Context, endpoints []*domain.E
 		source = affinity.AlsoSource
 	}
 	if item != nil {
-		pinnedURL := item.Value()
+		pinnedURL := item.Value().url
+		keepModel(ctx, item.Value().model)
 		for _, ep := range endpoints {
-			if ep.Status.IsRoutable() && ep.URLString == pinnedURL {
+			if ep.Status.IsRoutable() && ep.URLString == pinnedURL && (s.observer == nil || s.observer.mayStay(ctx, ep)) {
 				// Sticky hit — backend is still alive and serving this model.
-				if affinity.Lookup != nil {
-					// The key grows with the history, so the next turn looks for
-					// this turn's key rather than the one just matched.
-					s.pin(affinity, pinnedURL)
-				}
 				if s.observer != nil {
 					s.observer.ObservePinned(ctx, ep)
+				}
+				if affinity.Lookup != nil || item.Value().model != modelPicked(ctx, pinnedURL) {
+					// The key grows with the history, so the next turn looks for
+					// this turn's key rather than the one just matched.
+					s.pin(ctx, affinity, pinnedURL)
 				}
 				if outcome != nil {
 					outcome.Result = "hit"
@@ -157,7 +169,7 @@ func (s *StickySessionWrapper) Select(ctx context.Context, endpoints []*domain.E
 	}
 
 	// Record the affinity mapping for future turns.
-	s.pin(affinity, chosen.URLString)
+	s.pin(ctx, affinity, chosen.URLString)
 
 	result := "miss"
 	if item != nil {
@@ -174,15 +186,35 @@ func (s *StickySessionWrapper) Select(ctx context.Context, endpoints []*domain.E
 }
 
 // pin records url under every key the conversation may be looked for next time.
-func (s *StickySessionWrapper) pin(affinity domain.StickyAffinity, url string) {
-	s.store.Set(affinity.Key, url, ttlcache.DefaultTTL)
+func (s *StickySessionWrapper) pin(ctx context.Context, affinity domain.StickyAffinity, url string) {
+	to := pin{url: url, model: modelPicked(ctx, url)}
+	if choice := constants.GetModelChoice(ctx); choice != nil {
+		to.degraded = choice.Degraded(to.model) != ""
+	}
+	s.store.Set(affinity.Key, to, ttlcache.DefaultTTL)
 	if affinity.Also != "" {
-		s.store.Set(affinity.Also, url, ttlcache.DefaultTTL)
+		s.store.Set(affinity.Also, to, ttlcache.DefaultTTL)
+	}
+}
+
+func modelPicked(ctx context.Context, url string) string {
+	if choice := constants.GetModelChoice(ctx); choice != nil {
+		model, _ := choice.Model(url)
+		return model
+	}
+	return ""
+}
+
+// keepModel prefers the model that a conversation has had so far, when its request leaves a
+// choice and it cannot stay where it was.
+func keepModel(ctx context.Context, model string) {
+	if choice := constants.GetModelChoice(ctx); choice != nil && model != "" {
+		choice.Keep(model)
 	}
 }
 
 // findPin returns the most specific recorded pin for a request, or nil.
-func (s *StickySessionWrapper) findPin(affinity domain.StickyAffinity) *ttlcache.Item[string, string] {
+func (s *StickySessionWrapper) findPin(affinity domain.StickyAffinity) *ttlcache.Item[string, pin] {
 	if affinity.Lookup == nil {
 		// ttlcache.Get refreshes the sliding TTL automatically.
 		return s.store.Get(affinity.Key)
@@ -201,9 +233,23 @@ func (s *StickySessionWrapper) findPin(affinity domain.StickyAffinity) *ttlcache
 	return nil
 }
 
+// PinnedModel returns the model that a request's conversation has had so far, or nothing if
+// that is not known or was not good enough.
+func (s *StickySessionWrapper) PinnedModel(ctx context.Context) string {
+	affinity := constants.GetStickyAffinity(ctx)
+	if affinity.Key == "" {
+		return ""
+	}
+	if item := s.findPin(affinity); item != nil && !item.Value().degraded {
+		return item.Value().model
+	}
+	return ""
+}
+
 // pinFor returns where a request's conversation was last sent, and which source found it.
 // url is empty when it is not pinned.
-func (s *StickySessionWrapper) pinFor(affinity domain.StickyAffinity) (url, source string) {
+func (s *StickySessionWrapper) pinFor(ctx context.Context) (url, source string) {
+	affinity := constants.GetStickyAffinity(ctx)
 	if affinity.Key == "" {
 		return "", ""
 	}
@@ -211,10 +257,11 @@ func (s *StickySessionWrapper) pinFor(affinity domain.StickyAffinity) (url, sour
 	if item == nil {
 		return "", affinity.Source
 	}
+	keepModel(ctx, item.Value().model)
 	if item.Key() == affinity.Also {
-		return item.Value(), affinity.AlsoSource
+		return item.Value().url, affinity.AlsoSource
 	}
-	return item.Value(), affinity.Source
+	return item.Value().url, affinity.Source
 }
 
 // settle records that a request whose pin was pinned went to chosen, for requests that did
@@ -232,8 +279,8 @@ func (s *StickySessionWrapper) settle(ctx context.Context, pinned, source, chose
 	default:
 		result = "repin"
 	}
-	if affinity.Key != "" && (result != "hit" || affinity.Lookup != nil) {
-		s.pin(affinity, chosen)
+	if affinity.Key != "" {
+		s.pin(ctx, affinity, chosen)
 	}
 	if outcome, _ := constants.GetStickyOutcome(ctx); outcome != nil {
 		outcome.Result, outcome.Source = result, source
@@ -260,8 +307,8 @@ func (s *StickySessionWrapper) PurgeDeadEndpoints(routable []*domain.Endpoint) {
 		alive[ep.URLString] = struct{}{}
 	}
 
-	s.store.Range(func(item *ttlcache.Item[string, string]) bool {
-		if _, ok := alive[item.Value()]; !ok && !strings.HasPrefix(item.Key(), conversationKeyPrefix) {
+	s.store.Range(func(item *ttlcache.Item[string, pin]) bool {
+		if _, ok := alive[item.Value().url]; !ok && !strings.HasPrefix(item.Key(), conversationKeyPrefix) {
 			s.store.Delete(item.Key())
 		}
 		return true

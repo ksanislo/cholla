@@ -49,6 +49,9 @@ type ProxyServiceWrapper struct {
 	statsService       *StatsService
 	discoverySvc       *DiscoveryService
 	securityService    *SecurityService
+	modelRanks         map[string]int
+	loadedModels       *balancer.LoadedModels // nil when loaded models play no part
+	downgradeAfter     time.Duration
 	// limitsClients and reservesSlots say what the configuration outside config asks for.
 	limitsClients bool
 	reservesSlots bool
@@ -97,7 +100,7 @@ func (s *ProxyServiceWrapper) Start(ctx context.Context) error {
 	}
 
 	// Create load balancer
-	priorityOptions := []balancer.PriorityOption{balancer.WithPriorityBusyThreshold(s.config.PriorityBusyThreshold)}
+	priorityOptions := []balancer.PriorityOption{balancer.WithPriorityBusyThreshold(s.config.PriorityBusyThreshold), balancer.WithLogger(s.logger)}
 	loadedModels, err := s.newLoadedModels(ctx)
 	if err != nil {
 		return err
@@ -179,20 +182,54 @@ func (s *ProxyServiceWrapper) newLoadedModels(ctx context.Context) (*balancer.Lo
 			reporting++
 		}
 	}
-	if reporting == 0 {
+	if reporting == 0 && len(s.modelRanks) == 0 {
 		return nil, nil //nolint:nilnil // nil means the feature is off
 	}
 	if s.config.LoadBalancer != balancer.DefaultBalancerPriority {
+		if reporting == 0 {
+			return nil, nil //nolint:nilnil // nil means the feature is off
+		}
 		s.logger.Warn("Only the priority load balancer avoids model swaps, loaded_models_url will not affect its choice",
 			"load_balancer", s.config.LoadBalancer)
 		return nil, nil //nolint:nilnil // nil means the feature is off
 	}
-	s.logger.Info("Avoiding model swaps on endpoints that report loaded models",
-		"endpoints", reporting,
-		"hot_overflow", s.config.ModelAffinity.HotOverflow,
-		"swap_protect", s.config.ModelAffinity.SwapProtect)
-	return balancer.NewLoadedModels(s.config.ModelAffinity.HotOverflow, s.config.ModelAffinity.SwapProtect,
-		s.config.ModelAffinity.AlongsideModels...), nil
+	if reporting > 0 {
+		s.logger.Info("Avoiding model swaps on endpoints that report loaded models",
+			"endpoints", reporting,
+			"hot_overflow", s.config.ModelAffinity.HotOverflow,
+			"swap_protect", s.config.ModelAffinity.SwapProtect)
+	}
+	models := balancer.NewLoadedModels(s.config.ModelAffinity.HotOverflow, s.config.ModelAffinity.SwapProtect,
+		s.config.ModelAffinity.AlongsideModels...)
+	models.SetRanking(s.modelRanks, s.downgradeAfter)
+	s.loadedModels = models
+	return models, nil
+}
+
+// SetModelRanking says which tier each model is in, and when a better one may make room
+// for a worse one. The first call has to come before Start.
+func (s *ProxyServiceWrapper) SetModelRanking(ranks map[string]int, downgradeAfter time.Duration) {
+	if s.loadedModels != nil {
+		s.loadedModels.SetRanking(ranks, downgradeAfter)
+		return
+	}
+	s.modelRanks, s.downgradeAfter = ranks, downgradeAfter
+}
+
+// PinnedModel returns the model that a request's conversation has had so far, if known.
+func (s *ProxyServiceWrapper) PinnedModel(ctx context.Context) string {
+	if s.stickyWrapper == nil {
+		return ""
+	}
+	return s.stickyWrapper.PinnedModel(ctx)
+}
+
+// ModelsOn returns what an endpoint has loaded, or nil if that is not known.
+func (s *ProxyServiceWrapper) ModelsOn(endpoint *domain.Endpoint) []balancer.ModelStatus {
+	if priority, ok := s.innerBalancer.(*balancer.PrioritySelector); ok {
+		return priority.ModelsOn(endpoint)
+	}
+	return nil
 }
 
 // newMetricsExtractor builds the metrics extractor, returning nil when the profile

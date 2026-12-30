@@ -1,0 +1,137 @@
+---
+title: Model Ranking and Tasks - This Model or Better
+description: Rank your models in one short file and give names such as "coding" to the least model that will do. Olla uses a better one that is loaded and saves a swap.
+keywords: model ranking, tasks, model levels, downgrade, model swapping, ranking file, or better
+---
+
+# Model Ranking and Tasks
+
+> :memo: **Configuration**
+> ```yaml
+> model_ranking_file: "ranking.yaml"   # next to this file, or an absolute path
+>
+> quality:
+>   downgrade_after: 0s                # off
+> ```
+> ```yaml
+> # ranking.yaml
+> ranking:                  # best first; equals on one line
+>   - large-chat
+>   - [medium-chat, medium-coder]
+>   - small-chat
+>
+> tasks:                    # each accepts this model or a better one
+>   default: medium-chat
+>   coding: medium-coder
+> ```
+> **Key Points**:
+>
+> - Clients ask for a task by using its name as the model
+> - Changes to the file take effect within seconds, without a restart
+> - Off until `model_ranking_file` is set. Needs the `priority` balancer
+
+A host that can hold one large model at a time spends minutes swapping when each client insists on its own. Most of them only need a model that is good enough. The ranking says which models are better than others, and a task names the least one that will do.
+
+Nothing about the order is built in. Task names are free text, and none has a special meaning.
+
+## The File
+
+`ranking` lists levels, best first. A level is a model, or a list of equals in order of preference. Use the names the backends report. `tasks` maps a name to a model of the ranking, or to a longer form:
+
+```yaml
+tasks:
+  default: medium-chat
+  agentic:
+    at_least: medium-chat     # the only setting that is required
+    load_better: true         # may also load a better model, if a host lacks this one
+    prefer: best              # of the loaded ones; "nearest" is the default
+    exclude: [medium-coder]   # never these
+    order: [large-chat, medium-coder, medium-chat]   # own order instead of the ranking, best first
+    requires: [vision]        # only models that can do this: vision, tools
+    degrade: true             # rather a worse model than none, marked X-Olla-Degraded
+    swap_protect: 45m         # keep a model this long after a chat used it
+
+lacks:                        # models that cannot do something
+  vision: [medium-coder]
+  tools: [small-chat]
+```
+
+`lacks` applies to every task. A request with an image skips the models listed under `vision`, and one that offers tools those under `tools`. If that leaves nothing on the task's own level, the nearest better level takes its place.
+
+**Models that are not in the ranking** are never chosen for a task. They still answer when asked for by name, so leave embedding and reranking models out.
+
+## Which Model Answers
+
+A request for a real model gets that model. A request for a task gets, in order:
+
+1. A suitable model that is loaded and has a free place: the nearest level first, so that a stronger model stays free for work that needs it. Among equals the host's priority decides.
+2. On a host with nothing loaded: the named model, or an equal if the host lacks it. A better one is only loaded with `load_better`.
+3. With a [queue](queueing.md), a free place on a host where a suitable model is loaded, however long that takes within `max_wait`.
+4. In place of another model that nobody is using.
+
+A model with running requests, or with a chat that was active within `swap_protect`, is not replaced while there is another way, which includes waiting. When `max_wait` is over a recent chat no longer protects a model, but running requests always do, and the client gets a `503` with `Retry-After`. Without a queue there is no waiting, so a request shares a suitable model beyond its limit, and replaces one in use only if there is none.
+
+If only better models would do and none of them is loaded, the request waits in the queue for one in case another request loads it, and otherwise gets a `503`. Set `load_better` for a task whose own level no host has.
+
+**Chats keep their model** while it is loaded, even if a nearer one appears. Afterwards they get another that is good enough, never a worse one. The exception is `degrade`.
+
+### Clients That Name Real Models
+
+[`clients[].or_better: true`](../configuration/clients.md) treats every ranked model that a client names as a task of that model. This helps with programs whose model name cannot be changed.
+
+### Asking for a Level
+
+`min:medium-chat`, or the header `X-Olla-Min-Quality: medium-chat`, asks for that model's level as with [quality tiers](quality-tiers.md). With a task the header can only raise the level. `quality.degrade` applies to these requests, and not to tasks.
+
+## Making Room Again
+
+Hosts usually unload a model that is idle. A better model that gets lesser work never is, so it stays loaded although the lesser one would be faster. `quality.downgrade_after` ends that:
+
+```yaml
+quality:
+  downgrade_after: 20m
+```
+
+The next request for a lesser task then loads that task's model in place of the better one, if
+
+- the better model has been loaded for this long, and nothing has **needed** it since. Being used by a request that would have accepted the lesser model is not a need
+- the host is running nothing, including requests that bypass Olla if it [can see them](queueing.md)
+- no chat used the model within `swap_protect`
+
+Olla never unloads a model by itself. A chat that already has the better model keeps it.
+
+`swap_protect` is the task's if set, else the [client's](../configuration/clients.md), else `proxy.model_affinity.swap_protect`. A steady stream of new chats keeps a model protected, so choose a short one for clients whose chats are brief.
+
+## Changing the File
+
+Olla reads the file every 2 seconds and applies a change once it has seen the same content twice. Running requests finish as they began, and chats keep the model they have.
+
+A file that is missing or has an error is **not used**: the last good version stays in force, the log has a warning, and `/internal/status/endpoints` shows the error under `model_ranking`. At startup it is an error, which `--validate-config` finds as well. These are errors:
+
+- a task whose model is not in the ranking
+- a model listed twice, or two tasks whose names differ only in case
+- a task with the name of a model or of a [model alias](model-aliases.md)
+- an unknown setting
+
+A ranked model that no host has is only a warning, because its host may be off. The status lists it under `missing_models`. Whether a task has the name of an unranked model can only be known once the hosts have been asked. A changed file is then refused; one read at startup stays in use, with a warning and the name under `shadowed_models`.
+
+Olla only needs permission to read the file. In a container, mount its directory rather than the file itself, or an editor that replaces the file goes unnoticed.
+
+`model_ranking_file` replaces `quality_tiers`. Setting both is an error.
+
+## Seeing What Happens
+
+`/internal/status/endpoints` shows for each host that [reports its models](load-balancing.md#avoid-swapping-models-that-are-in-use):
+
+```json
+"loaded_models": [{
+  "model": "large-chat", "tier": "large-chat",
+  "loaded_since": "2026-01-10T09:00:00Z",
+  "last_needed": "2026-01-10T09:42:10Z",
+  "in_use": false, "downgradable": false
+}]
+```
+
+`tier` is the level, named after its first model. `last_needed` is when a request last needed that level. Clients with a key do not see this. The log has a line with the reason whenever a request replaces a loaded model.
+
+Tasks are listed by `/olla/proxy/v1/models` like [aliases](model-aliases.md), and `X-Olla-Model` names the model that answered.

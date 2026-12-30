@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +35,9 @@ type choiceFleet struct {
 	aliases map[string][]string
 	policy  config.QualityConfig
 	noTiers bool
+	ranking string // content of a ranking file, which replaces the tiers
+	client  *domain.Client
+	content string // of the message as JSON, "hi" if empty
 }
 
 type choiceResult struct {
@@ -68,6 +73,9 @@ func (f choiceFleet) start(t *testing.T) sendFunc {
 		})
 		for _, m := range f.hosts[name] {
 			registry.endpointsForModel[m] = append(registry.endpointsForModel[m], u.String())
+			if f.ranking != "" { // a single model is looked up in lower case, which the real registry allows
+				registry.endpointsForModel[strings.ToLower(m)] = registry.endpointsForModel[m]
+			}
 		}
 	}
 
@@ -103,7 +111,11 @@ func (f choiceFleet) start(t *testing.T) sendFunc {
 
 	cfg := config.DefaultConfig()
 	cfg.ModelAliases = f.aliases
-	if !f.noTiers {
+	if f.ranking != "" {
+		cfg.ModelRankingFile = filepath.Join(t.TempDir(), "ranking.yaml")
+		require.NoError(t, os.WriteFile(cfg.ModelRankingFile, []byte(f.ranking), 0o600))
+		cfg.Proxy.LoadBalancer = "priority"
+	} else if !f.noTiers {
 		cfg.QualityTiers = []config.QualityTier{
 			{Name: "Frontier", Models: []string{"Huge"}},
 			{Name: "agent", Models: []string{"Big", "Big-B"}},
@@ -129,10 +141,13 @@ func (f choiceFleet) start(t *testing.T) sendFunc {
 			"proxy": "/olla/proxy/v1/chat/completions", "provider": "/olla/vllm/v1/chat/completions",
 			"anthropic": "/olla/anthropic/v1/messages", "passthrough": "/olla/anthropic/v1/messages",
 		}[route]
-		body := fmt.Sprintf(`{"model":%q,"max_tokens":5,"messages":[{"role":"user","content":"hi"}]}`, model)
+		body := fmt.Sprintf(`{"model":%q,"max_tokens":5,"messages":[{"role":"user","content":%s}]}`, model, cmp.Or(f.content, `"hi"`))
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 		req.Header.Set(constants.HeaderContentType, constants.ContentTypeJSON)
 		req.Header.Set(constants.HeaderXOllaSessionID, "s")
+		if f.client != nil {
+			req = req.WithContext(domain.WithClient(req.Context(), f.client))
+		}
 		for name, value := range headers {
 			req.Header.Set(name, value)
 		}

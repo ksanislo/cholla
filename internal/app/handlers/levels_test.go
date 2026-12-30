@@ -1,0 +1,203 @@
+package handlers
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/thushan/olla/internal/adapter/balancer"
+	"github.com/thushan/olla/internal/config"
+	"github.com/thushan/olla/internal/core/constants"
+	"github.com/thushan/olla/internal/core/domain"
+)
+
+const taskRanking = `
+ranking: [Huge, [Big, Big-B], [Small, Small-B], Nano]
+tasks:
+  coding: Big-B
+  chat: {at_least: Small, prefer: best}
+  strong: {at_least: Big, load_better: true, exclude: [Big-B]}
+  lax: {at_least: Huge, degrade: true}
+  seeing: {at_least: Big, requires: [vision]}
+lacks:
+  vision: [Big]
+`
+
+func TestTasksOnEveryRoute(t *testing.T) {
+	both := func(models ...string) map[string][]string { return map[string][]string{"a": models, "b": models} }
+	everything := both("Huge", "Big", "Big-B", "Small", "Nano", "Embed")
+	loaded := func(a, b string) map[string][]string { return map[string][]string{"a": {a}, "b": {b}} }
+	const image = `[{"type":"text","text":"look"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}}]`
+	anyHost := map[string]domain.ClientCredential{"a": {}, "b": {}}
+	orBetter := &domain.Client{Name: "c", OrBetter: true, Keychain: anyHost}
+
+	for _, tt := range []struct {
+		name, model, header, want, degraded string
+		fleet                               choiceFleet
+		status                              int
+	}{
+		{name: "nothing loaded loads the named model", model: "coding", fleet: choiceFleet{hosts: everything}, want: "a:Big-B"},
+		{name: "a loaded equal", model: "coding", fleet: choiceFleet{hosts: everything, loaded: loaded("Small", "Big")}, want: "b:Big"},
+		{name: "an equal where the host lacks it", model: "coding", fleet: choiceFleet{hosts: both("Huge", "Big")}, want: "a:Big"},
+		{name: "a loaded better one", model: "coding", fleet: choiceFleet{hosts: everything, loaded: loaded("Small", "Huge")}, want: "b:Huge"},
+		{name: "the nearest of two", model: "coding", fleet: choiceFleet{hosts: everything, loaded: loaded("Huge", "Big")}, want: "b:Big"},
+		{name: "the best of two", model: "chat", fleet: choiceFleet{hosts: everything, loaded: loaded("Small", "Huge")}, want: "b:Huge"},
+		{name: "a better one is not loaded", model: "coding", fleet: choiceFleet{hosts: both("Huge")}, status: 503},
+		{name: "unless the task says so", model: "strong", fleet: choiceFleet{hosts: both("Huge", "Big-B")}, want: "a:Huge"},
+		{name: "never a worse one", model: "coding", fleet: choiceFleet{hosts: both("Small", "Nano"), loaded: loaded("Small", "Nano")}, status: 503},
+		{name: "unless the task says so, marked", model: "lax", fleet: choiceFleet{hosts: both("Small", "Big")}, want: "a:Big", degraded: "min=Huge got=Big"},
+		{name: "a header asks for more", model: "chat", header: "Big", fleet: choiceFleet{hosts: everything, loaded: loaded("Small", "Big")}, want: "b:Big"},
+		{name: "a header cannot ask for less", model: "coding", header: "nano", fleet: choiceFleet{hosts: everything, loaded: loaded("Small", "Big")}, want: "b:Big"},
+		{name: "min and a model", model: "min:Big-B", fleet: choiceFleet{hosts: everything, loaded: loaded("Small", "Big")}, want: "b:Big"},
+		{name: "an image skips what cannot see", model: "coding", fleet: choiceFleet{hosts: everything, loaded: loaded("Big", "Huge"), content: image}, want: "b:Huge"},
+		{name: "text does not", model: "coding", fleet: choiceFleet{hosts: everything, loaded: loaded("Big", "Huge")}, want: "a:Big"},
+		{name: "a required ability", model: "seeing", fleet: choiceFleet{hosts: everything, loaded: loaded("Big", "Small")}, want: "a:Big-B"},
+		{name: "a real name means itself", model: "Big", fleet: choiceFleet{hosts: everything, loaded: loaded("Small", "Huge")}, want: "a:Big"},
+		{name: "unless the client takes better ones", model: "Big", fleet: choiceFleet{hosts: everything, loaded: loaded("Small", "Huge"), client: orBetter}, want: "b:Huge"},
+		{name: "unranked models still answer", model: "Embed", fleet: choiceFleet{hosts: everything, loaded: loaded("Small", "Huge"), client: orBetter}, want: "a:Embed"},
+	} {
+		tt.fleet.ranking = taskRanking
+		send := tt.fleet.start(t)
+		for _, route := range choiceRoutes {
+			t.Run(tt.name+"/"+route, func(t *testing.T) {
+				headers := map[string]string{}
+				if tt.header != "" {
+					headers = minQuality(tt.header)
+				}
+				got := send(t, route, tt.model, headers)
+				if tt.status != 0 {
+					assert.GreaterOrEqual(t, got.status, 500, got.body)
+					assert.Empty(t, got.endpoint)
+					return
+				}
+				assert.Equal(t, tt.want, got.endpoint+":"+got.model, got.body)
+				assert.Equal(t, tt.degraded, got.headers.Get(constants.HeaderXOllaDegraded))
+			})
+		}
+	}
+}
+
+func TestWatchRanking(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "ranking.yaml")
+		write := func(content string) {
+			require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		}
+		write("ranking: [Big, Small]\ntasks: {coding: Big}\n")
+		cfg := config.DefaultConfig()
+		cfg.ModelRankingFile, cfg.Proxy.LoadBalancer = path, "priority"
+		require.NoError(t, cfg.Validate())
+
+		log := &mockStyledLogger{}
+		app := &Application{Config: cfg, logger: log, StartTime: time.Now(), modelRegistry: &fleetRegistry{
+			models: map[string][]string{"http://a": {"Big", "Small", "Other"}},
+		}}
+		app.liveNaming.Store(newModelNaming(cfg, cfg.Ranking(), log))
+		var changes []*config.ModelRanking
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			app.WatchRanking(ctx, func(r *config.ModelRanking) { changes = append(changes, r) })
+		}()
+		settle := func() RankingStatus {
+			time.Sleep(3 * rankingPollInterval)
+			synctest.Wait()
+			return *app.rankingStatus.Load()
+		}
+		task := func(name string) string {
+			if rule := app.naming().levelRuleFor(t.Context(), name); rule != nil {
+				return rule.Models[0]
+			}
+			return ""
+		}
+
+		status := settle()
+		assert.Empty(t, changes, "nothing has changed yet")
+		assert.Empty(t, status.Error)
+		started := app.naming()
+
+		write("ranking: [Big, Small, Gone]\ntasks: {coding: Small, talk: Big}\n")
+		status = settle()
+		assert.Equal(t, "Small", task("coding"))
+		assert.Equal(t, "Big", task("talk"))
+		assert.Equal(t, []string{"Gone"}, status.MissingModels)
+		assert.Equal(t, map[string]string{"coding": "Small", "talk": "Big"}, status.Tasks)
+		assert.Len(t, changes, 1)
+		assert.Equal(t, []string{"Big"}, started.quality.rules["coding"].Models, "a request keeps what it started with")
+
+		for name, broken := range map[string]string{
+			"unranked":     "ranking: [Big]\ntasks: {coding: Small}\n",
+			"unreadable":   "ranking: [Big",
+			"empty":        "",
+			"a real model": "ranking: [Big]\ntasks: {Other: Big}\n",
+		} {
+			write(broken)
+			status = settle()
+			assert.NotEmpty(t, status.Error, name)
+			assert.Equal(t, "Small", task("coding"), name)
+		}
+		require.NoError(t, os.Remove(path))
+		status = settle()
+		assert.Contains(t, status.Error, "no such file")
+		assert.Equal(t, "Small", task("coding"))
+		assert.Len(t, changes, 1)
+
+		write("ranking: [Big, Small, Gone]\ntasks: {coding: Small, talk: Big}\n")
+		status = settle()
+		assert.Empty(t, status.Error, "the good file is back")
+		assert.Len(t, changes, 1)
+		cancel()
+		<-done
+	})
+}
+
+// A new ranking does not take a model away from a conversation that is using it.
+func TestRankingChangeSparesConversations(t *testing.T) {
+	ranking := func(content string) *qualityRanking {
+		r, err := config.ParseModelRanking([]byte(content))
+		require.NoError(t, err)
+		return newQualityRanking(r, config.QualityConfig{})
+	}
+	host := &domain.Endpoint{Name: "a", URLString: "http://a", Status: domain.StatusHealthy, LoadedModelsURLString: "http://a/running"}
+	app := &Application{modelRegistry: &fleetRegistry{models: map[string][]string{"http://a": {"Big", "Small"}}}}
+	now := ranking("ranking: [Big, Small]\ntasks: {coding: Big}\nlacks: {vision: [Small]}\n")
+	for name, tt := range map[string]struct {
+		floor qualityFloor
+		want  []string
+	}{
+		"new chat":          {floor: qualityFloor{asked: 2}, want: []string{"Big"}},
+		"running chat":      {floor: qualityFloor{asked: 2, kept: "Small"}, want: []string{"Big", "Small"}},
+		"asks for more":     {floor: qualityFloor{asked: 0, kept: "Small"}, want: []string{"Big"}},
+		"sends an image":    {floor: qualityFloor{asked: 2, kept: "Small", needs: []string{config.NeedVision}}, want: []string{"Big"}},
+		"model is unlisted": {floor: qualityFloor{asked: 2, kept: "Gone"}, want: []string{"Big"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tt.floor.ranking, tt.floor.rule = now, now.rules["coding"]
+			profile := domain.NewRequestProfile("/v1/chat/completions")
+			endpoints := app.resolveLevelEndpoints(t.Context(), profile, &tt.floor, []*domain.Endpoint{host}, &mockStyledLogger{})
+			require.Len(t, endpoints, 1)
+			raw, _ := profile.InspectionMeta.Load(constants.InspectionMetaModelChoiceKey)
+			assert.Equal(t, tt.want, raw.(*domain.ModelChoice).Candidates("http://a"))
+			assert.Equal(t, 1, len(now.rules["coding"].Level), "the shared rule must not change")
+		})
+	}
+}
+
+func TestLoadedModelStatus(t *testing.T) {
+	ranking, err := config.ParseModelRanking([]byte("ranking: [Big, Small]"))
+	require.NoError(t, err)
+	app := &Application{quality: newQualityRanking(ranking, config.QualityConfig{})}
+	app.SetModelsOnFn(func(*domain.Endpoint) []balancer.ModelStatus {
+		return []balancer.ModelStatus{{Model: "small", Tier: 1, Ranked: true, Downgradable: true}, {Model: "embed"}}
+	})
+	got := app.loadedModelStatus(t.Context(), &domain.Endpoint{})
+	assert.Equal(t, []LoadedModelStatus{{Model: "small", Tier: "Small", Downgradable: true}, {Model: "embed"}}, got)
+	assert.Empty(t, app.loadedModelStatus(domain.WithClient(t.Context(), &domain.Client{}), &domain.Endpoint{}))
+}

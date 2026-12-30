@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 )
 
 // What to do when no healthy endpoint serves a model at or above the requested tier.
@@ -32,6 +33,9 @@ type QualityConfig struct {
 	Degrade string `yaml:"degrade"`
 	// FallbackModel is the alias or model that answers when Degrade is fallback.
 	FallbackModel string `yaml:"fallback_model"`
+	// DowngradeAfter lets a request replace a better model than it needs with the one it
+	// names, once nothing has needed the better one for this long. 0 never does.
+	DowngradeAfter time.Duration `yaml:"downgrade_after,omitempty"`
 }
 
 // ValidateQuality checks the model ranking. Tier names match without regard to case,
@@ -66,6 +70,9 @@ func (c *Config) ValidateQuality() error {
 			}
 			models[modelKey] = tier.Name
 		}
+	}
+	if err := c.loadRanking(); err != nil {
+		return err
 	}
 	c.warnQualityClashes(models)
 	return nil

@@ -223,29 +223,51 @@ var fleetSteps = []string{
 	domain.FleetStepShared, domain.FleetStepBusySwap, domain.FleetStepFull,
 }
 
+// peerOffer is what a peer can do for a request.
+type peerOffer struct {
+	model string
+	step  string
+	slots int
+	cost  int
+}
+
 // pick returns the candidate the peer can serve at the cheapest step, with that step. A
 // peer is many hosts, so unlike on one host the first loaded candidate is not always the
-// best: another may be loaded where there is still a free slot.
-func (s *peerState) pick(candidates []string, lowRank bool) (model, step string, slots int) {
-	model, step = candidates[0], domain.FleetStepFull
+// best: another may be loaded where there is still a free slot. The model is empty when the
+// peer would have to load one that the request must not load.
+func (s *peerState) pick(choice *domain.ModelChoice, candidates []string, lowRank bool) peerOffer {
+	picked := peerOffer{step: domain.FleetStepFull}
+	if choice.Levels() == nil {
+		picked.model = candidates[0]
+	}
 	best := len(fleetSteps)
 	for _, name := range candidates {
 		offered := s.model(name)
 		if offered == nil {
 			continue
 		}
-		candidateStep, candidateSlots := walkFleet(offered, len(s.sent), lowRank)
-		if cost := slices.Index(fleetSteps, candidateStep); cost < best {
-			best, model, step, slots = cost, name, candidateStep, candidateSlots
+		step, slots := walkFleet(offered, len(s.sent), lowRank)
+		var own int
+		if choice.Levels() != nil {
+			loaded := step == domain.FleetStepLoaded || step == domain.FleetStepOverflow || step == domain.FleetStepShared
+			if !loaded && !choice.Loadable(name) {
+				continue
+			}
+			own = choice.Cost(name)
+		}
+		if at := slices.Index(fleetSteps, step); at < best || (at == best && own < picked.cost) {
+			best, picked = at, peerOffer{model: name, step: step, slots: slots, cost: own}
 		}
 	}
-	return model, step, slots
+	return picked
 }
 
 // peerCandidate describes a peer to the ranking as the one host the request would get
 // there. Its own limit here still applies on top of what it reports.
-func (s *peerState) candidate(c swapCandidate, candidates []string, hotOverflow int64, lowRank bool) swapCandidate {
-	_, step, slots := s.pick(candidates, lowRank)
+func (s *peerState) candidate(c swapCandidate, choice *domain.ModelChoice, candidates []string, hotOverflow int64, lowRank bool) swapCandidate {
+	offer := s.pick(choice, candidates, lowRank)
+	step, slots := offer.step, offer.slots
+	c.model, c.cost, c.unfit = offer.model, offer.cost, choice.Levels() != nil && offer.model == ""
 	spare := int64(noLimit)
 	if c.limit > 0 {
 		spare = c.limit - c.active - c.kept

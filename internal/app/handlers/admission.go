@@ -27,8 +27,11 @@ func (a *Application) mayWait(ctx context.Context, pr *proxyRequest) bool {
 // that are held, loading or down at the moment, because one of them may be the first to
 // have a free place. It returns none when there is nothing worth waiting for.
 func (a *Application) endpointsToWaitFor(ctx context.Context, pr *proxyRequest, choose func(context.Context) ([]*domain.Endpoint, error)) []*domain.Endpoint {
-	if !a.mayWait(ctx, pr) || (pr.profile != nil && qualityFloorOf(pr.profile) != nil) {
-		// What a request with a quality floor may use depends on which endpoints are up.
+	if !a.mayWait(ctx, pr) {
+		return nil
+	}
+	if floor := qualityFloorOf(pr.profile); floor != nil && (floor.rule == nil || len(floor.rule.Below) > 0) {
+		// Which models may answer depends on which endpoints are up.
 		return nil
 	}
 	endpoints, err := choose(domain.WithUnavailableEndpoints(ctx))

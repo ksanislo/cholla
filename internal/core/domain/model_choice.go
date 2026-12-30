@@ -1,8 +1,10 @@
 package domain
 
 import (
+	"math"
 	"slices"
 	"sync"
+	"time"
 )
 
 // ModelChoice holds the models that may answer one request on each endpoint, and the
@@ -16,7 +18,12 @@ type ModelChoice struct {
 	degraded map[string]string
 	// limited overrides candidates.
 	limited map[string][]string
-	// mu guards picked and limited: selection may run on another goroutine than the handler.
+	// levels is set when the models differ in how well they suit the request.
+	levels *ModelLevels
+	// kept is the model that answered the conversation before.
+	kept string
+	// mu guards everything but candidates and degraded: selection may run on another
+	// goroutine than the handler.
 	mu sync.Mutex
 }
 
@@ -28,6 +35,120 @@ func NewModelChoice(candidates map[string][]string, degraded map[string]string) 
 		degraded:   degraded,
 		picked:     make(map[string]string, 1),
 	}
+}
+
+// ModelLevels says how the models of a choice compare. Without it, any loaded one is as
+// good as another.
+type ModelLevels struct {
+	// SwapProtect replaces how long a model is kept after a chat's turn, if set.
+	SwapProtect *time.Duration
+	// Level is how far a model is above what the request needs, 0 for good enough.
+	Level map[string]int
+	// Floor is the worst tier that is good enough, counted from 0 for the best.
+	Floor int
+	// Loadable is the highest level that may be loaded; a higher one has to be loaded already.
+	Loadable int
+	// PreferBest prefers a better model over a nearer one among those loaded.
+	PreferBest bool
+}
+
+// WithLevels adds levels to a new choice. The caller must not change them afterwards.
+func (c *ModelChoice) WithLevels(levels *ModelLevels) *ModelChoice {
+	c.levels = levels
+	return c
+}
+
+// Levels returns nil when the choice has none.
+func (c *ModelChoice) Levels() *ModelLevels {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.levels
+}
+
+// AllowLoading lets models up to level be loaded, for when nothing below it will do.
+func (c *ModelChoice) AllowLoading(level int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.levels != nil && level > c.levels.Loadable {
+		raised := *c.levels
+		raised.Loadable = level
+		c.levels = &raised
+	}
+}
+
+// Keep prefers the model that answered the conversation so far.
+func (c *ModelChoice) Keep(model string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.kept = model
+}
+
+// IsKept reports whether model answered the conversation before.
+func (c *ModelChoice) IsKept(model string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return model != "" && c.kept == model
+}
+
+// PickAmong returns the model to ask endpointURL for, given which ones it has loaded. The
+// name is empty when none is loaded and none may be loaded. cost compares the loaded models
+// of several endpoints, lower being better.
+func (c *ModelChoice) PickAmong(endpointURL string, loaded func(model string) bool) (model string, hot bool, cost int) {
+	candidates := c.Candidates(endpointURL)
+	if len(candidates) == 0 {
+		return "", false, 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, name := range candidates {
+		if !loaded(name) {
+			continue
+		}
+		if own := c.cost(name); !hot || own < cost {
+			model, hot, cost = name, true, own
+		}
+	}
+	if hot {
+		return model, true, cost
+	}
+	if c.levels == nil {
+		return candidates[0], false, 0
+	}
+	for _, name := range candidates {
+		if c.levels.Level[name] <= c.levels.Loadable && (model == "" || name == c.kept) {
+			model = name
+		}
+	}
+	return model, false, 0
+}
+
+// cost is the same for all models without levels, so that the first one wins.
+func (c *ModelChoice) cost(model string) int {
+	switch {
+	case c.levels == nil:
+		return 0
+	case model == c.kept:
+		return math.MinInt
+	case c.levels.PreferBest:
+		return -c.levels.Level[model]
+	}
+	return c.levels.Level[model]
+}
+
+// Loadable reports whether model may be asked for where it is not loaded.
+func (c *ModelChoice) Loadable(model string) bool {
+	levels := c.Levels()
+	return levels == nil || levels.Level[model] <= levels.Loadable
+}
+
+// Cost is what PickAmong compares.
+func (c *ModelChoice) Cost(model string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cost(model)
 }
 
 // Candidates returns the models endpointURL may be asked for, most preferred first.
