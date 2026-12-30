@@ -1,0 +1,483 @@
+#!/usr/bin/env python3
+"""End-to-end checks for running Olla as a gateway over a small fleet.
+
+Boots mock llama-swap backends and a given Olla binary on free ports, then checks
+capacity spill, conversation stickiness, failover, swap avoidance and draining.
+Scenarios are independent and run in parallel. Python 3 standard library only.
+
+Usage: test-fleet.py /path/to/olla [--mock /path/to/ollamock] [--only NAME] [--keep-logs]
+"""
+
+import argparse
+import contextlib
+import http.client
+import json
+import os
+import pathlib
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+REPO = pathlib.Path(__file__).resolve().parents[3]
+OPENAI = "/olla/proxy/v1/chat/completions"
+ANTHROPIC = "/olla/anthropic/v1/messages"
+# TEST-NET-1 is never routed, so a connection attempt normally gets no answer.
+BLACK_HOLES = ("192.0.2.1", "10.255.255.1")
+LONG_SYSTEM = "You are a careful assistant for a shared deployment. " * 100
+
+_port_lock = threading.Lock()
+_ports_used = set()
+
+
+def free_port():
+    with _port_lock:
+        while True:
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                port = s.getsockname()[1]
+            if port not in _ports_used:
+                _ports_used.add(port)
+                return port
+
+
+def get_json(port, path, timeout=5):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        conn.request("GET", path)
+        resp = conn.getresponse()
+        return resp.status, json.loads(resp.read())
+    finally:
+        conn.close()
+
+
+def wait_for(cond, timeout, what):
+    """Polls until cond() is true and returns how long that took."""
+    start = time.monotonic()
+    while time.monotonic() - start < timeout:
+        with contextlib.suppress(OSError, ValueError, KeyError, http.client.HTTPException):
+            if cond():
+                return time.monotonic() - start
+        time.sleep(0.05)
+    raise TimeoutError(f"timed out after {timeout}s waiting for {what}")
+
+
+class Reply:
+    def __init__(self, conn, resp, stream):
+        self.conn, self.resp, self.status = conn, resp, resp.status
+        self.endpoint = resp.getheader("X-Olla-Endpoint")
+        self.sticky = resp.getheader("X-Olla-Sticky-Session")
+        self.body = b"" if stream else resp.read()
+        if not stream:
+            conn.close()
+
+    def drain(self):
+        self.body = self.resp.read()
+        self.conn.close()
+        return self.body
+
+    def close(self):
+        # The response holds its own reference to the socket, so close both.
+        self.resp.close()
+        self.conn.close()
+
+
+class Mock:
+    def __init__(self, fleet, name, models, loaded="", load_ms=0, tps=1, chunks=60, port=None):
+        self.fleet, self.name, self.port = fleet, name, port or free_port()
+        self.args = [
+            fleet.mock_bin, "--addr", f"127.0.0.1:{self.port}", "--name", name, "--llama-swap",
+            "--models", ",".join(models), "--loaded", loaded, "--load-delay-ms", str(load_ms),
+            "--tps", str(tps), "--stream-chunks", str(chunks),
+        ]
+        self.start()
+
+    def start(self):
+        self.proc = self.fleet.spawn(self.args, self.name)
+        wait_for(lambda: get_json(self.port, "/health")[0] == 200, 10, self.name)
+
+    def stop(self, wait=True):
+        self.proc.send_signal(signal.SIGTERM)
+        if wait:
+            self.proc.wait(40)
+
+    def stats(self):
+        return get_json(self.port, "/_mock/stats")[1]["llama_swap"]
+
+    def last_request(self):
+        return get_json(self.port, "/_mock/last-request")[1]
+
+
+class Fleet:
+    """One Olla and its backends, owned by one scenario."""
+
+    def __init__(self, opts, name, report):
+        self.olla_bin, self.mock_bin = opts.olla, opts.mock
+        self.dir = pathlib.Path(opts.workdir) / name
+        self.dir.mkdir()
+        self.procs, self.logs, self.open = [], [], []
+        self.check = lambda label, ok, detail="": report(name, label, ok, detail)
+
+    def spawn(self, args, name):
+        log = open(self.dir / f"{name}.log", "ab")
+        self.logs.append(log)
+        proc = subprocess.Popen(args, cwd=REPO, stdout=log, stderr=subprocess.STDOUT)
+        self.procs.append(proc)
+        return proc
+
+    def start_olla(self, endpoints):
+        self.port = free_port()
+        config = {
+            "server": {
+                "host": "127.0.0.1", "port": self.port,
+                "rate_limits": {"global_requests_per_minute": 0, "per_ip_requests_per_minute": 0},
+            },
+            "proxy": {
+                "engine": "olla", "load_balancer": "priority", "priority_busy_threshold": 0,
+                "connection_timeout": "2s", "response_header_timeout": "60s",
+                "sticky_sessions": {
+                    "enabled": True, "idle_ttl_seconds": 14400, "max_sessions": 100000,
+                    "key_sources": ["session_header", "conversation"],
+                },
+                "model_affinity": {"hot_overflow": 2, "swap_protect": "10m"},
+            },
+            "translators": {"anthropic": {"enabled": True, "passthrough_enabled": False}},
+            "discovery": {
+                "type": "static", "health_tick_interval": "1s",
+                "model_discovery": {"enabled": True, "interval": "1m"},
+                "static": {"endpoints": endpoints},
+            },
+            "logging": {"level": "debug", "format": "json"},
+        }
+        path = self.dir / "olla.yaml"
+        path.write_text(json.dumps(config, indent=2))  # JSON is valid YAML
+        self.proc = self.spawn([self.olla_bin, "-c", str(path)], "olla")
+        names = {e["name"] for e in endpoints}
+        wait_for(lambda: self.healthy() >= names, 20, "all endpoints healthy in olla")
+        models = {m for e in endpoints for m in e.pop("_models", [])}
+
+        def listed():
+            data = get_json(self.port, "/olla/proxy/v1/models")[1]["data"]
+            return {m["id"] for m in data} >= models
+
+        wait_for(listed, 20, "model discovery")
+        time.sleep(1.5)  # let the first loaded-model poll land
+
+    def healthy(self):
+        data = get_json(self.port, "/internal/status/endpoints")[1]
+        return {e["name"] for e in data["endpoints"] if e["status"] == "healthy"}
+
+    def send(self, messages, model="m", stream=False, path=OPENAI, headers=None, timeout=30, **extra):
+        body = {"model": model, "messages": messages, "stream": stream, **extra}
+        if path == ANTHROPIC:
+            body.setdefault("max_tokens", 64)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
+        conn.request("POST", path, json.dumps(body), {"Content-Type": "application/json", **(headers or {})})
+        reply = Reply(conn, conn.getresponse(), stream)
+        if stream:
+            self.open.append(reply)
+        return reply
+
+    def close_streams(self):
+        for r in self.open:
+            r.close()
+        self.open.clear()
+
+    def shutdown(self):
+        self.close_streams()
+        for p in self.procs:
+            if p.poll() is None:
+                p.kill()
+        for p in self.procs:
+            p.wait(10)
+        for log in self.logs:
+            log.close()
+
+
+def endpoint(mock, priority, max_active, models, **extra):
+    return {
+        "name": mock.name, "url": f"http://127.0.0.1:{mock.port}", "type": "openai-compatible",
+        "priority": priority, "max_active": max_active, "model_url": "/v1/models",
+        "health_check_url": "/health", "loaded_models_url": "/running",
+        "check_interval": "2s", "check_timeout": "1s", "_models": models, **extra,
+    }
+
+
+def trio(fleet, models=("m",), loaded="m", load_ms=0, caps=(8, 2, 2), priorities=(100, 90, 80), **kw):
+    mocks = [Mock(fleet, n, models, loaded, load_ms, **kw) for n in "abc"]
+    fleet.start_olla([endpoint(m, p, c, list(models)) for m, p, c in zip(mocks, priorities, caps)])
+    return mocks
+
+
+def user(text):
+    return {"role": "user", "content": text}
+
+
+class Chat:
+    """A client that resends its whole history, as real chat clients do."""
+
+    def __init__(self, fleet, opening, model="m", style="openai"):
+        self.fleet, self.model, self.style = fleet, model, style
+        self.opening, self.turn, self.history = opening, 0, []
+
+    def _next_messages(self):
+        n = self.turn
+        if self.style == "openai-tools" and n > 1:
+            return [{"role": "tool", "tool_call_id": f"call_{n - 1}", "content": f"result {n}"}]
+        if self.style == "anthropic-tools" and n > 1:
+            return [{"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": f"call_{n - 1}", "content": f"result {n}"}]}]
+        if self.style.startswith("anthropic"):
+            return [{"role": "user", "content": [{"type": "text", "text": f"{self.opening} {n}"}]}]
+        return [user(f"{self.opening} {n}")]
+
+    def _assistant(self):
+        n = self.turn
+        if self.style == "openai-tools":
+            return {"role": "assistant", "content": None, "tool_calls": [{
+                "id": f"call_{n}", "type": "function",
+                "function": {"name": "lookup", "arguments": json.dumps({"n": n})}}]}
+        if self.style == "anthropic-tools":
+            return {"role": "assistant", "content": [
+                {"type": "tool_use", "id": f"call_{n}", "name": "lookup", "input": {"n": n}}]}
+        if self.style == "anthropic":
+            return {"role": "assistant", "content": [
+                {"type": "thinking", "thinking": f"hmm {n}", "signature": "x"},
+                {"type": "text", "text": f"answer {n}"}]}
+        return {"role": "assistant", "content": f"answer {n}"}
+
+    def say(self, **kw):
+        self.turn += 1
+        self.history += self._next_messages()
+        # The system prompt changes every turn, as prompts carrying a clock do.
+        system = f"{LONG_SYSTEM} Turn time: {self.turn}"
+        if self.style.startswith("anthropic"):
+            # Clients move the cache breakpoint to the newest message each turn.
+            messages = json.loads(json.dumps(self.history))
+            messages[-1]["content"][-1]["cache_control"] = {"type": "ephemeral"}
+            reply = self.fleet.send(messages, self.model, path=ANTHROPIC, system=system, **kw)
+        else:
+            messages = [{"role": "system", "content": system}, *self.history]
+            reply = self.fleet.send(messages, self.model, **kw)
+        self.history.append(self._assistant())
+        return reply
+
+
+def run_turns(chat, count):
+    """Returns (endpoints, sticky outcomes, statuses) for the next count turns."""
+    replies = [chat.say() for _ in range(count)]
+    return [r.endpoint for r in replies], [r.sticky for r in replies], [r.status for r in replies]
+
+
+# ── Scenarios ────────────────────────────────────────────────────────────────
+
+
+def scenario_capacity(f):
+    trio(f)
+    got = [f.send([user(f"chat {i}")], stream=True) for i in range(12)]
+    order = "".join(str(r.endpoint) for r in got)
+    f.check("fills a to 8, then b to 2, then c to 2", order == "aaaaaaaabbcc", order)
+    more = [f.send([user(f"extra {i}")], stream=True) for i in range(4)]
+    f.check("overflow returns to the top host", all(r.endpoint == "a" for r in more), [r.endpoint for r in more])
+    bad = [r.status for r in got + more if r.status != 200]
+    f.check("nothing is rejected when full", not bad, bad)
+
+
+def scenario_shared_prompt(f):
+    trio(f)
+    system = {"role": "system", "content": LONG_SYSTEM}
+    got = [f.send([system, user(f"question {i}")], stream=True).endpoint for i in range(12)]
+    counts = {n: got.count(n) for n in "abc"}
+    f.check("new chats sharing a long system prompt spread", counts == {"a": 8, "b": 2, "c": 2}, counts)
+
+
+def scenario_sticky(f):
+    trio(f)
+    fill = [f.send([user(f"fill {i}")], stream=True) for i in range(8)]
+    chats = {s: Chat(f, f"{s} chat", style=s) for s in ("openai", "openai-tools", "anthropic", "anthropic-tools")}
+    first = {s: c.say().endpoint for s, c in chats.items()}
+    f.check("chats start on b while a is full", set(first.values()) == {"b"}, first)
+    fill += [f.send([user(f"fill b {i}")], stream=True) for i in range(2)]
+    f.check("b is now full too", [r.endpoint for r in fill[8:]] == ["b", "b"], [r.endpoint for r in fill[8:]])
+    for style, chat in chats.items():
+        hosts, sticky, status = run_turns(chat, 9)
+        f.check(f"{style}: 9 more turns stay on b above its cap",
+                set(hosts) == {"b"} and set(sticky) == {"hit"} and set(status) == {200},
+                f"hosts={hosts} sticky={sticky} status={set(status)}")
+    f.close_streams()
+    hosts, sticky, _ = run_turns(chats["openai"], 2)
+    f.check("stays on b once a is free again", set(hosts) == {"b"}, f"{hosts} {sticky}")
+
+
+def scenario_failover(f):
+    a, _, c = trio(f)
+    c.stop()
+    took = wait_for(lambda: "c" not in f.healthy(), 45, "idle host to be marked offline")
+    f.check("idle host leaves rotation within 5s", took <= 5, f"{took:.1f}s")
+
+    chat = Chat(f, "failover chat")
+    hosts, _, _ = run_turns(chat, 2)
+    f.check("chat starts on a", set(hosts) == {"a"}, hosts)
+    a.stop()
+    r = chat.say()
+    f.check("next turn moves without an error", (r.status, r.endpoint) == (200, "b"), f"{r.status} {r.endpoint}")
+    hosts, sticky, _ = run_turns(chat, 2)
+    f.check("chat stays on its new host", set(hosts) == {"b"} and set(sticky) == {"hit"}, f"{hosts} {sticky}")
+    a.start()
+    took = wait_for(lambda: "a" in f.healthy(), 90, "restarted host to rejoin")
+    f.check("restarted host rejoins within 60s", took <= 60, f"{took:.1f}s")
+    hosts, sticky, _ = run_turns(chat, 2)
+    f.check("chat does not jump back", set(hosts) == {"b"} and set(sticky) == {"hit"}, f"{hosts} {sticky}")
+    r = f.send([user("a new chat")])
+    f.check("new chats use the returned host", r.endpoint == "a", r.endpoint)
+
+
+def black_hole():
+    for host in BLACK_HOLES:
+        with socket.socket() as s:
+            s.settimeout(1.5)
+            try:
+                s.connect((host, 9))
+            except TimeoutError:
+                return host
+            except OSError:
+                continue
+    return None
+
+
+def scenario_dial_timeout(f):
+    host = black_hole()
+    if host is None:
+        f.check("dial timeout fails over", None, "this network answers for unroutable addresses")
+        return
+    # Probes go to a live mock, so the host looks healthy but its traffic port is silent.
+    front, b = Mock(f, "silent", ["m"], "m"), Mock(f, "b", ["m"], "m")
+    base = f"http://127.0.0.1:{front.port}"
+    silent = endpoint(front, 100, 8, ["m"])
+    silent.update(url=f"http://{host}:9", health_check_url=f"{base}/health",
+                  model_url=f"{base}/v1/models", loaded_models_url=f"{base}/running")
+    f.start_olla([silent, endpoint(b, 90, 8, ["m"])])
+    start = time.monotonic()
+    r = f.send([user("hello")])
+    took = time.monotonic() - start
+    f.check("dial timeout fails over", (r.status, r.endpoint) == (200, "b"), f"{r.status} {r.endpoint} {took:.1f}s")
+    f.check("failover takes about connection_timeout", 1.5 <= took <= 5, f"{took:.1f}s")
+
+
+def scenario_swaps(f):
+    mocks = trio(f, models=("m1", "m2"), loaded="", load_ms=300)
+    one, two = Chat(f, "first", "m1"), Chat(f, "second", "m2")
+    seen = {"m1": set(), "m2": set()}
+    for _ in range(10):
+        for chat in (one, two):
+            seen[chat.model].add(chat.say().endpoint)
+    stats = {m.name: m.stats() for m in mocks}
+    f.check("interleaved chats settle on separate hosts",
+            all(len(s) == 1 for s in seen.values()) and seen["m1"] != seen["m2"], seen)
+    f.check("no swaps after the first loads",
+            sum(s["swaps"] for s in stats.values()) == 0 and sum(s["loads"] for s in stats.values()) == 2, stats)
+    r = f.send([user("another m2 chat")], "m2")
+    f.check("a new chat goes where its model is loaded", {r.endpoint} == seen["m2"], r.endpoint)
+
+
+def scenario_burst(f):
+    # Equal priorities, so only knowledge of the pending load keeps the burst together.
+    mocks = trio(f, models=("m1", "m2"), loaded="", load_ms=1000, caps=(8, 8, 8), priorities=(100, 100, 100))
+    with ThreadPoolExecutor(6) as pool:
+        got = list(pool.map(lambda i: f.send([user(f"burst {i}")], "m1"), range(6)))
+    loads = {m.name: m.stats()["loads"] for m in mocks}
+    f.check("a burst for an unloaded model loads it once", sum(loads.values()) == 1, loads)
+    f.check("the whole burst succeeds", all(r.status == 200 for r in got), [r.status for r in got])
+
+
+def scenario_drain(f):
+    a, _, _ = trio(f, tps=4, chunks=16)  # a 4s stream
+    stream = f.send([user("long answer")], stream=True)
+    f.check("stream starts on a", stream.endpoint == "a", stream.endpoint)
+    a.stop(wait=False)
+    time.sleep(0.3)
+    got = [f.send([user(f"during drain {i}")]) for i in range(5)]
+    f.check("new requests go elsewhere during the drain",
+            all((r.status, r.endpoint) == (200, "b") for r in got), [(r.status, r.endpoint) for r in got])
+    f.check("the host is still draining", a.proc.poll() is None)
+    body = stream.drain()
+    f.check("the active stream finishes", b"[DONE]" in body, f"{len(body)} bytes")
+    a.proc.wait(10)
+
+
+def scenario_headers(f):
+    a, b = Mock(f, "a", ["m"], "m"), Mock(f, "b", ["only-b"], "only-b")
+    f.start_olla([endpoint(a, 100, 8, ["m"]),
+                  endpoint(b, 90, 8, ["only-b"], headers={"X-Saguaro-Priority": "low"})])
+    high = {"X-Saguaro-Priority": "high"}
+
+    def seen(mock):
+        req = mock.last_request()
+        return req["headers"].get("X-Saguaro-Priority"), req["body"].get("priority")
+
+    f.send([user("hi")], headers=high, priority="high")
+    f.check("header and body priority reach the backend", seen(a) == (["high"], "high"), seen(a))
+    f.send([user("hi")], headers=high, path=ANTHROPIC)
+    f.check("header survives Anthropic translation", seen(a)[0] == ["high"], seen(a))
+    f.send([user("hi")], "only-b", headers=high)
+    f.check("endpoint headers override the client's", seen(b)[0] == ["low"], seen(b))
+
+
+SCENARIOS = {n.removeprefix("scenario_"): fn for n, fn in list(globals().items()) if n.startswith("scenario_")}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("olla", help="path to the olla binary to test")
+    ap.add_argument("--mock", help="path to a built ollamock (built with go when omitted)")
+    ap.add_argument("--only", action="append", choices=SCENARIOS, help="run only this scenario (repeatable)")
+    ap.add_argument("--keep-logs", action="store_true", help="keep process logs even when everything passes")
+    opts = ap.parse_args()
+    opts.olla = str(pathlib.Path(opts.olla).resolve(strict=True))
+    opts.workdir = tempfile.mkdtemp(prefix="olla-fleet-")
+    if opts.mock:
+        opts.mock = str(pathlib.Path(opts.mock).resolve(strict=True))
+    else:
+        opts.mock = os.path.join(opts.workdir, "ollamock")
+        subprocess.run(["go", "build", "-o", opts.mock, "./test/cmd/ollamock"], cwd=REPO, check=True)
+
+    results, lock = [], threading.Lock()
+
+    def report(scenario, label, ok, detail=""):
+        status = "SKIP" if ok is None else "PASS" if ok else "FAIL"
+        with lock:
+            results.append(status)
+            note = f"  [{detail}]" if detail != "" and status != "PASS" else ""
+            print(f"{status}  {scenario}: {label}{note}", flush=True)
+
+    def run(name):
+        fleet = Fleet(opts, name, report)
+        try:
+            SCENARIOS[name](fleet)
+        except Exception as e:  # a broken scenario must not hide the others
+            report(name, "scenario completed", False, f"{type(e).__name__}: {e}")
+        finally:
+            fleet.shutdown()
+
+    start = time.monotonic()
+    names = opts.only or list(SCENARIOS)
+    with ThreadPoolExecutor(len(names)) as pool:
+        list(pool.map(run, names))
+
+    failed = results.count("FAIL")
+    print(f"\n{results.count('PASS')} passed, {failed} failed, {results.count('SKIP')} skipped"
+          f" in {time.monotonic() - start:.0f}s")
+    if failed or opts.keep_logs:
+        print(f"Logs: {opts.workdir}")
+    else:
+        shutil.rmtree(opts.workdir)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

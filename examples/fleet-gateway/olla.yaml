@@ -1,0 +1,98 @@
+# Olla as a gateway over a small fleet of llama-swap hosts.
+# Replace the host names, ports and model names with your own.
+
+server:
+  # Olla has no client authentication: bind to one LAN or VPN address and
+  # firewall the port. Do not use 0.0.0.0 on a machine with a public interface.
+  host: "127.0.0.1"
+  port: 40114
+  write_timeout: 0s              # never cut a stream
+  rate_limits:                   # the defaults (100/min per IP) reject busy pipelines
+    global_requests_per_minute: 0
+    per_ip_requests_per_minute: 0
+
+proxy:
+  engine: "olla"
+  load_balancer: "priority"
+  priority_busy_threshold: 0     # no global cap; each endpoint sets max_active
+  connection_timeout: 3s         # give up on an unreachable host quickly
+  response_header_timeout: 10m   # allow for model loads and long non-streaming replies
+  sticky_sessions:
+    enabled: true
+    idle_ttl_seconds: 14400      # a chat keeps its host through a 4 hour pause
+    max_sessions: 100000         # one small entry is stored per turn
+    # conversation recognises a chat by its history, so clients need no changes.
+    key_sources: ["session_header", "conversation"]
+  model_affinity:
+    hot_overflow: 2              # requests over max_active before swapping a model elsewhere
+    swap_protect: 10m            # a model used by a chat this recently is not swapped out
+
+translators:
+  anthropic:
+    enabled: true
+    # With passthrough on, Anthropic requests go only to endpoint types with native
+    # support, whatever their priority. Off keeps a mixed fleet in priority order.
+    passthrough_enabled: false
+
+discovery:
+  type: "static"
+  health_tick_interval: 1s       # notice a stopped host within seconds
+  model_discovery:
+    enabled: true
+    interval: 1m
+  static:
+    endpoints:
+      - name: big-server
+        url: "http://big-server.example:8080"
+        type: "openai-compatible"
+        priority: 100
+        max_active: 8            # soft cap; keep llama-swap's concurrencyLimit above it
+        model_url: "/v1/models"
+        health_check_url: "/health"
+        loaded_models_url: "/running"
+        check_interval: 2s
+        check_timeout: 1s
+
+      - name: workstation
+        url: "http://workstation.example:8080"
+        type: "openai-compatible"
+        priority: 90
+        max_active: 2
+        model_url: "/v1/models"
+        health_check_url: "/health"
+        loaded_models_url: "/running"
+        check_interval: 2s
+        check_timeout: 1s
+
+      - name: remote-site
+        url: "http://remote-site.example:8080"
+        type: "openai-compatible"
+        priority: 80
+        max_active: 2
+        model_url: "/v1/models"
+        health_check_url: "/health"
+        loaded_models_url: "/running"
+        check_interval: 3s       # looser over a VPN
+        check_timeout: 2s
+        # Endpoint headers override the client's. This example asks a backend that
+        # understands the header to treat this gateway's traffic as low priority.
+        # headers:
+        #   X-Saguaro-Priority: "low"
+        # auth:
+        #   type: bearer
+        #   token_file: "/etc/olla/remote-site.token"
+
+model_registry:
+  type: "memory"
+  enable_unifier: true
+
+# One name for the same model under different names on different hosts.
+# model_aliases:
+#   main-chat:
+#     - name-on-big-server
+#     - name-on-workstation
+
+logging:
+  level: "info"
+  format: "json"
+  output: "stdout"

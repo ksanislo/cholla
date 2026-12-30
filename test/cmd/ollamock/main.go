@@ -39,6 +39,8 @@ func main() {
 	tagsCapabilities := flag.Bool("tags-capabilities", false, "emit per-model capabilities in /api/tags, as Ollama 0.30+ does; off by default so the main fleet's listing is unchanged")
 	loaded := flag.String("loaded", "", "comma-separated models /api/ps reports as resident (empty = none)")
 	teiKind := flag.String("tei-kind", teiKindEmbedding, "kind of model a TEI instance reports in /info and serves: embedding, reranker or classifier")
+	llamaSwapMode := flag.Bool("llama-swap", false, "behave like llama-swap: one resident model at a time, GET /running, swaps wait for active requests")
+	loadDelayMS := flag.Int("load-delay-ms", 0, "how long a model load takes, in milliseconds (with --llama-swap)")
 	flag.Parse()
 
 	if !slices.Contains([]string{teiKindEmbedding, teiKindReranker, teiKindClassifier}, *teiKind) {
@@ -57,6 +59,8 @@ func main() {
 		tagsCapabilities: *tagsCapabilities,
 		loaded:           parseLoaded(*loaded),
 		teiKind:          *teiKind,
+		llamaSwap:        *llamaSwapMode,
+		loadDelay:        time.Duration(*loadDelayMS) * time.Millisecond,
 	}
 
 	srv := newServer(cfg)
@@ -86,7 +90,11 @@ func main() {
 	<-quit
 	slog.Info("ollamock shutting down")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	drain := defaultDrainTimeout
+	if *llamaSwapMode {
+		drain = llamaSwapDrainTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), drain)
 	defer cancel()
 
 	if err := httpSrv.Shutdown(ctx); err != nil {
