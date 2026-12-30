@@ -128,8 +128,16 @@ func newStatusHarness(t *testing.T, engine string, route statusRoute, backendURL
 
 func (h *statusHarness) post(model string, stream bool) *httptest.ResponseRecorder {
 	body := fmt.Sprintf(`{"model":%q,"stream":%t,"max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`, model, stream)
+	return h.send(body, "")
+}
+
+// send posts body, with a request priority header unless priority is empty.
+func (h *statusHarness) send(body, priority string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, h.route.path, strings.NewReader(body))
 	req.Header.Set(constants.HeaderContentType, constants.ContentTypeJSON)
+	if priority != "" {
+		req.Header.Set("X-Saguaro-Priority", priority)
+	}
 	w := httptest.NewRecorder()
 
 	switch h.route.handler {

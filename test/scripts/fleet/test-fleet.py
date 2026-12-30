@@ -72,6 +72,7 @@ class Reply:
         self.conn, self.resp, self.status = conn, resp, resp.status
         self.endpoint = resp.getheader("X-Olla-Endpoint")
         self.sticky = resp.getheader("X-Olla-Sticky-Session")
+        self.rank = resp.getheader("X-Olla-Rank")
         self.body = b"" if stream else resp.read()
         if not stream:
             conn.close()
@@ -130,7 +131,7 @@ class Fleet:
         self.procs.append(proc)
         return proc
 
-    def start_olla(self, endpoints):
+    def start_olla(self, endpoints, **proxy):
         self.port = free_port()
         config = {
             "server": {
@@ -145,6 +146,7 @@ class Fleet:
                     "key_sources": ["session_header", "conversation"],
                 },
                 "model_affinity": {"hot_overflow": 2, "swap_protect": "10m"},
+                **proxy,
             },
             "translators": {"anthropic": {"enabled": True, "passthrough_enabled": False}},
             "discovery": {
@@ -426,12 +428,53 @@ def scenario_headers(f):
         req = mock.last_request()
         return req["headers"].get("X-Saguaro-Priority"), req["body"].get("priority")
 
-    f.send([user("hi")], headers=high, priority="high")
+    r = f.send([user("hi")], headers=high, priority="high")
+    f.check("no rank is reported unless enabled", r.rank is None, r.rank)
     f.check("header and body priority reach the backend", seen(a) == (["high"], "high"), seen(a))
     f.send([user("hi")], headers=high, path=ANTHROPIC)
     f.check("header survives Anthropic translation", seen(a)[0] == ["high"], seen(a))
     f.send([user("hi")], "only-b", headers=high)
     f.check("endpoint headers override the client's", seen(b)[0] == ["low"], seen(b))
+
+
+def scenario_rank(f):
+    # Only a holds the model; what b and c hold is idle.
+    a, b, c = [Mock(f, n, ["m", "x"], loaded) for n, loaded in zip("abc", "mxx")]
+    f.start_olla([endpoint(m, p, 1, ["m", "x"]) for m, p in ((a, 100), (b, 90), (c, 80))],
+                 rank_routing={"enabled": True})
+    low = {"X-Saguaro-Priority": "low"}
+    f.send([user("hold a")], stream=True)
+    got = f.send([user("free slots, normal")]).endpoint
+    f.check("normal overflows onto the host with the model", got == "a", got)
+    got = f.send([user("free slots, low")], headers=low).endpoint
+    f.check("low takes a free slot instead", got == "b", got)
+    f.send([user("hold b")], stream=True, headers=low)
+    f.send([user("hold c")], stream=True, headers=low)
+
+    for label, want, kw in [
+        ("low header", ("c", "2"), {"headers": low}),
+        ("rank header", ("c", "1"), {"headers": {"X-Priority-Rank": "1", "X-Saguaro-Priority": "high"}}),
+        ("body field over header", ("c", "0"), {"headers": {"X-Saguaro-Priority": "high"}, "priority": 0}),
+        ("Anthropic header", ("c", "2"), {"headers": low, "path": ANTHROPIC}),
+        ("Anthropic body field", ("c", "3"), {"priority": 3, "path": ANTHROPIC}),
+        ("no rank", ("a", "5"), {}),
+        ("high header", ("a", "8"), {"headers": {"X-Saguaro-Priority": "high"}}),
+        ("unusable body field", ("a", "5"), {"priority": 100}),
+    ]:
+        r = f.send([user(f"full, {label}")], **kw)
+        f.check(f"all full, {label}: goes to {want[0]} as rank {want[1]}", (r.endpoint, r.rank) == want,
+                (r.status, r.endpoint, r.rank))
+
+    f.send([user("forwarding")], headers={"X-Priority-Rank": "1", **low}, priority="LOW")
+    req = c.last_request()
+    seen = req["headers"].get("X-Priority-Rank"), req["headers"].get("X-Saguaro-Priority"), req["body"].get("priority")
+    f.check("rank headers and body field are forwarded unchanged", seen == (["1"], ["low"], "LOW"), seen)
+
+    chat = Chat(f, "pinned while full")
+    first = chat.say().endpoint
+    r = chat.say(headers=low)
+    f.check("a pin wins over a low rank", (first, r.endpoint, r.sticky, r.rank) == ("a", "a", "hit", "2"),
+            (first, r.endpoint, r.sticky, r.rank))
 
 
 SCENARIOS = {n.removeprefix("scenario_"): fn for n, fn in list(globals().items()) if n.startswith("scenario_")}

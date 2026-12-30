@@ -572,6 +572,9 @@ func (a *Application) translationHandler(trans translator.RequestTranslator) htt
 			ctx, r, _ = a.injectStickyKeyWithBody(ctx, r, a.stickyModelName(pr.model), bodyBytes)
 		}
 
+		// Read from the original body, because translation drops the field.
+		ctx, r = a.injectRank(ctx, w, r, pr, bodyBytes)
+
 		// Get compatible endpoints for this request
 		endpoints, err := a.getCompatibleEndpoints(ctx, pr)
 		if err != nil {

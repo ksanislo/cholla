@@ -103,6 +103,8 @@ func (a *Application) providerProxyHandler(w http.ResponseWriter, r *http.Reques
 		ctx, r, _ = a.injectStickyKey(ctx, r, a.stickyModelName(pr.model))
 	}
 
+	ctx, r = a.injectRankFromBody(ctx, w, r, pr)
+
 	endpoints, err := a.getProviderEndpoints(ctx, providerType, pr)
 	if err != nil {
 		a.handleEndpointError(w, pr, err)

@@ -11,6 +11,7 @@ clients  -->  Olla :40114  -->  big-server    (up to 8 at once)
 - **Fill in order:** requests go to the highest-priority host until it reaches `max_active`, then spill to the next. When every host is full, traffic returns to the top host. Nothing is rejected or queued by Olla.
 - **Chats stay put:** each conversation keeps its host, recognised by its history. Clients need no changes. It moves only if the host goes away.
 - **Few model swaps:** Olla reads each host's `/running` and prefers hosts that already have the model loaded.
+- **Background work stays out of the way:** when every host is full, requests marked low priority go to the last host instead of the top one. Mark them with `X-Saguaro-Priority: low` or `"priority": "low"` in the body.
 - **Hosts can leave:** stop llama-swap on a machine and Olla routes around it within seconds; start it again and it rejoins within about a minute.
 
 ## Files

@@ -46,6 +46,10 @@ const (
 	ContextStickyLookupKey    = contextKey("sticky-lookup")     // []string of keys an existing pin may be under
 	ContextStickyOutcomeKey   = contextKey("sticky-outcome")    // *StickyOutcome written by the wrapper
 
+	// ContextRequestRankKey carries the domain.RequestRank the balancer routes by. It is
+	// absent when rank routing is off.
+	ContextRequestRankKey = contextKey("request-rank")
+
 	// ContextModelAliasMapKey stores a map[string]string of endpoint URL → actual model name
 	// when a model alias is resolved, allowing the proxy to rewrite the model name in the
 	// request body to match what the selected backend expects. The profile InspectionMeta
@@ -129,6 +133,17 @@ func GetStickyKey(ctx context.Context) string {
 func GetStickyKeySource(ctx context.Context) string {
 	source, _ := ctx.Value(ContextStickyKeySourceKey).(string)
 	return source
+}
+
+// WithRequestRank installs the rank the balancer routes this request by.
+func WithRequestRank(ctx context.Context, rank domain.RequestRank) context.Context {
+	return context.WithValue(ctx, ContextRequestRankKey, rank)
+}
+
+// GetRequestRank reads the request's rank; ok is false when rank routing is off.
+func GetRequestRank(ctx context.Context) (domain.RequestRank, bool) {
+	rank, ok := ctx.Value(ContextRequestRankKey).(domain.RequestRank)
+	return rank, ok
 }
 
 // WithModelAliasMap installs the endpoint→model rewrite map for the selected

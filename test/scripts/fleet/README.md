@@ -22,6 +22,7 @@ to rejoin. The exit code is non-zero if any check fails, and logs are kept in th
 | `swaps` | Interleaved chats on two models cause no swaps after the first loads |
 | `burst` | A burst for an unloaded model loads it on one host |
 | `drain` | A stopping host finishes its active stream while new requests go elsewhere |
+| `rank` | With rank routing on, low-rank requests skip overflow and, when all hosts are full, go to the lowest-priority one; others go to the top. Body and header, OpenAI and Anthropic; forwarded unchanged; pins win |
 | `headers` | Priority headers and body fields reach the backend; endpoint headers override the client's |
 
 Use `--only NAME` (repeatable) to run a subset and `--keep-logs` to keep logs on success.
