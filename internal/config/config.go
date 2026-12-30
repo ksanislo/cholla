@@ -197,6 +197,17 @@ func DefaultConfig() *Config {
 // validate checks the bands only when they are used, so a config built without the
 // defaults stays valid.
 func (c *RankRoutingConfig) validate() error {
+	if c.RankField != "" && c.RankHeader == "" {
+		return errors.New("proxy.rank_routing.rank_field needs rank_header as well")
+	}
+	if c.RankField != "" && strings.EqualFold(c.RankField, c.BodyField) {
+		return errors.New("proxy.rank_routing.rank_field and body_field must differ")
+	}
+	for _, name := range c.Headers {
+		if c.RankHeader != "" && strings.EqualFold(name, c.RankHeader) {
+			return fmt.Errorf("proxy.rank_routing.headers must not repeat rank_header %q", c.RankHeader)
+		}
+	}
 	if !c.Enabled {
 		return nil
 	}

@@ -237,3 +237,74 @@ func TestInjectRankFromBody_LeavesBodyAloneWithoutBodyField(t *testing.T) {
 	rank, _ := constants.GetRequestRank(ctx)
 	assert.Equal(t, 5, rank.Rank)
 }
+
+func TestCapRank_RankHeader(t *testing.T) {
+	cfg := config.RankRoutingConfig{
+		Headers: []string{"X-Priority-Level"}, BodyField: "priority",
+		RankHeader: "X-Rank", RankField: "rank", DefaultRank: 5, LowMax: 3, NormalMax: 6,
+	}
+	limit := 2
+	ctx := domain.WithClient(t.Context(), &domain.Client{Name: "u", MaxRank: &limit})
+	a := &Application{Config: &config.Config{Proxy: config.ProxyConfig{RankRouting: cfg}}}
+
+	tests := []struct {
+		name, body        string
+		rank, level       string // headers sent
+		wantBody          string
+		wantRank, wantLvl string
+	}{
+		{"claims nothing", `{"m":1}`, "", "", `{"m":1}`, "2", ""},
+		{"rank header", `{"m":1}`, "9", "", `{"m":1}`, "2", ""},
+		{"lower rank kept", `{"m":1}`, "1", "", `{"m":1}`, "1", ""},
+		{"unusable rank", `{"m":1}`, "09", "", `{"m":1}`, "2", ""},
+		{"rank field", `{"rank":9,"m":1}`, "", "", `{"rank":2,"m":1}`, "2", ""},
+		{"lower field kept", `{"rank":0}`, "9", "", `{"rank":0}`, "0", ""},
+		{"high level becomes normal", `{"priority":"high"}`, "", "high", `{"priority":"normal"}`, "2", "normal"},
+		{"low level is the client's choice", `{"m":1}`, "", "low", `{"m":1}`, "2", "low"},
+		{"both kinds", `{"rank":8,"priority":"high","Rank":7}`, "7", "high", `{"rank":2,"priority":"normal","Rank":2}`, "2", "normal"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/", http.NoBody)
+			r.Header["X_rank"] = []string{"9"}
+			if tt.rank != "" {
+				r.Header.Set("X-Rank", tt.rank)
+			}
+			if tt.level != "" {
+				r.Header.Set("X-Priority-Level", tt.level)
+			}
+			got, err := a.capRank(ctx, r, []byte(tt.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tt.wantBody || r.Header.Get("X-Rank") != tt.wantRank || r.Header.Get("X-Priority-Level") != tt.wantLvl {
+				t.Errorf("body %s, rank %q, level %q", got, r.Header.Get("X-Rank"), r.Header.Get("X-Priority-Level"))
+			}
+			if _, ok := r.Header["X_rank"]; ok {
+				t.Error("underscore variant kept")
+			}
+		})
+	}
+}
+
+func TestResolveRank_RankHeader(t *testing.T) {
+	cfg := &config.RankRoutingConfig{Headers: []string{"X-Level"}, BodyField: "priority", RankHeader: "X-Rank", RankField: "rank", DefaultRank: 5}
+	h := func(rank, level string) http.Header {
+		return http.Header{"X-Rank": {rank}, "X-Level": {level}}
+	}
+	for _, tt := range []struct {
+		body   string
+		header http.Header
+		want   int
+	}{
+		{`{"rank":3,"priority":"high"}`, h("7", "low"), 3},
+		{`{"priority":"high"}`, h("7", "low"), 7},
+		{`{"priority":"high"}`, h("high", "low"), 8},
+		{`{}`, h("", "low"), 2},
+		{`{"rank":10}`, h("", ""), 5},
+	} {
+		if got := resolveRank(tt.header, []byte(tt.body), cfg); got != tt.want {
+			t.Errorf("%s %v: got %d, want %d", tt.body, tt.header, got, tt.want)
+		}
+	}
+}

@@ -281,6 +281,11 @@ type ProxyConfig struct {
 type RankRoutingConfig struct {
 	// BodyField is the top-level JSON field read before Headers. Empty disables it.
 	BodyField string `yaml:"body_field"`
+	// RankHeader and RankField are for backends that take a whole number from 0 to 9
+	// separately from a priority level. They are read first, and a client's max_rank is
+	// then stated here, leaving the level at normal. Empty, the default, disables them.
+	RankHeader string `yaml:"rank_header"`
+	RankField  string `yaml:"rank_field"`
 	// Headers are tried in order until one holds a usable rank.
 	Headers []string `yaml:"headers"`
 	// DefaultRank applies when the request carries no usable rank.

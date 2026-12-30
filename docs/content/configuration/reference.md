@@ -237,6 +237,8 @@ proxy:
 | `rank_routing.enabled` | boolean | `false` | Priority balancer only: choose endpoints by each request's rank, 0 (least important) to 9. See [Load Balancing](../concepts/load-balancing.md#route-by-request-rank) |
 | `rank_routing.body_field` | string | `"priority"` | Top-level JSON field holding the rank, read before the headers. Empty disables it |
 | `rank_routing.headers` | list | `["X-Priority-Rank", "X-Saguaro-Priority"]` | Request headers holding the rank, tried in order |
+| `rank_routing.rank_header` | string | `""` | Header for a rank that is only ever a whole number from 0 to 9, for backends that keep it apart from a priority level, such as Saguaro's `X-Saguaro-Rank`. Read before the others |
+| `rank_routing.rank_field` | string | `""` | The same as a top-level JSON field. Needs `rank_header` |
 | `rank_routing.default_rank` | integer | `5` | Rank of a request without a usable one |
 | `rank_routing.low_max` | integer | `3` | Highest rank in the low band |
 | `rank_routing.normal_max` | integer | `6` | Highest rank in the normal band. Must be above `low_max` and at most `9` |

@@ -35,6 +35,9 @@ proxy:
     enabled: true
     headers: ["X-Priority-Rank", "X-Saguaro-Priority"]
     body_field: "priority"       # "" if your clients use this field for something else
+    # For backends that also take a rank as a plain number. These names are Saguaro's.
+    rank_header: "X-Saguaro-Rank"
+    rank_field: "rank"
     default_rank: 5
 
 translators:

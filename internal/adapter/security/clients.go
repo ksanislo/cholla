@@ -88,7 +88,7 @@ func (r *ClientRegistry) add(c *config.ClientConfig, endpoints map[string]*confi
 	if c.MaxRank != nil && (*c.MaxRank < 0 || *c.MaxRank > domain.MaxRank) {
 		return fmt.Errorf("max_rank must be between 0 and %d, got %d", domain.MaxRank, *c.MaxRank)
 	}
-	if rank := &cfg.Proxy.RankRouting; c.MaxRank != nil && rank.BodyField == "" && !slices.ContainsFunc(rank.Headers, func(h string) bool { return h != "" }) {
+	if rank := &cfg.Proxy.RankRouting; c.MaxRank != nil && rank.RankHeader == "" && rank.BodyField == "" && !slices.ContainsFunc(rank.Headers, func(h string) bool { return h != "" }) {
 		return errors.New("max_rank has no effect: proxy.rank_routing sets neither headers nor body_field")
 	}
 	if c.RequestsPerMinute < 0 {

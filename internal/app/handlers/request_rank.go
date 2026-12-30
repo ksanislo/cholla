@@ -18,6 +18,9 @@ import (
 	"github.com/thushan/olla/internal/core/domain"
 )
 
+// normalRank is what the level word "normal" stands for.
+const normalRank = 5
+
 // parseRank reads a rank written as a digit or as one of the older level words. Other
 // values are ignored rather than rejected: some backends use a "priority" field with a
 // meaning of their own, and those requests must keep working.
@@ -27,7 +30,7 @@ func parseRank(value string) (int, bool) {
 	case "low":
 		return 2, true
 	case "normal":
-		return 5, true
+		return normalRank, true
 	case "high":
 		return 8, true
 	}
@@ -37,16 +40,38 @@ func parseRank(value string) (int, bool) {
 	return 0, false
 }
 
-// resolveRank takes the first usable rank from the body, then the headers in order,
-// then the default. body is nil when it was not read.
+// parseRankNumber reads a rank from where only whole numbers are meant.
+func parseRankNumber(value string) (int, bool) {
+	if value = strings.TrimSpace(value); len(value) == 1 {
+		return parseRank(value)
+	}
+	return 0, false
+}
+
+// bodyValue returns a top-level field's text, or "" when there is no usable one.
+func bodyValue(body []byte, name string) string {
+	if name == "" || !bytes.HasPrefix(bytes.TrimLeft(body, " \t\r\n"), []byte("{")) {
+		return ""
+	}
+	if field := gjson.GetBytes(body, gjson.Escape(name)); field.Type == gjson.String || field.Type == gjson.Number {
+		return field.String()
+	}
+	return ""
+}
+
+// resolveRank takes the first usable rank: the rank field and header, then the body
+// field, then the headers in order, then the default. body is nil when it was not read.
 func resolveRank(header http.Header, body []byte, cfg *config.RankRoutingConfig) int {
-	if cfg.BodyField != "" && bytes.HasPrefix(bytes.TrimLeft(body, " \t\r\n"), []byte("{")) {
-		field := gjson.GetBytes(body, gjson.Escape(cfg.BodyField))
-		if field.Type == gjson.String || field.Type == gjson.Number {
-			if rank, ok := parseRank(field.String()); ok {
-				return rank
-			}
+	if rank, ok := parseRankNumber(bodyValue(body, cfg.RankField)); ok {
+		return rank
+	}
+	if cfg.RankHeader != "" {
+		if rank, ok := parseRankNumber(header.Get(cfg.RankHeader)); ok {
+			return rank
 		}
+	}
+	if rank, ok := parseRank(bodyValue(body, cfg.BodyField)); ok {
+		return rank
 	}
 	for _, name := range cfg.Headers {
 		if rank, ok := parseRank(header.Get(name)); ok {
@@ -76,7 +101,7 @@ func rankBand(rank int, cfg *config.RankRoutingConfig) domain.RankBand {
 func (a *Application) injectRankFromBody(ctx context.Context, w http.ResponseWriter, r *http.Request, pr *proxyRequest) (_ context.Context, _ *http.Request, ok bool) {
 	var body []byte
 	cfg := &a.Config.Proxy.RankRouting
-	if (cfg.Enabled || rankCap(ctx) != nil) && cfg.BodyField != "" {
+	if (cfg.Enabled || rankCap(ctx) != nil) && (cfg.BodyField != "" || cfg.RankField != "") {
 		body = a.bufferBody(r)
 	}
 	capped, err := a.capRank(ctx, r, body)
@@ -147,10 +172,18 @@ func (a *Application) capRank(ctx context.Context, r *http.Request, body []byte)
 		return body, nil
 	}
 	cfg := &a.Config.Proxy.RankRouting
-	for _, name := range cfg.Headers {
-		capHeaderRank(r.Header, name, cfg.DefaultRank, *limit)
+	levelLimit := *limit
+	if cfg.RankHeader != "" {
+		// The number carries the cap. A low level on top would do more than order the
+		// queue: backends may run it only while idle, so it could wait forever.
+		levelLimit = max(levelLimit, normalRank)
+		dropHeaderVariants(r.Header, cfg.RankHeader)
+		r.Header.Set(cfg.RankHeader, strconv.Itoa(min(resolveRank(r.Header, body, cfg), *limit)))
 	}
-	if cfg.BodyField == "" || len(body) == 0 {
+	for _, name := range cfg.Headers {
+		capHeaderRank(r.Header, name, cfg.DefaultRank, levelLimit)
+	}
+	if (cfg.BodyField == "" && cfg.RankField == "") || len(body) == 0 {
 		return body, nil
 	}
 	for _, encoding := range r.Header.Values("Content-Encoding") {
@@ -162,20 +195,30 @@ func (a *Application) capRank(ctx context.Context, r *http.Request, body []byte)
 	if !bytes.HasPrefix(bytes.TrimLeft(body, " \t\r\n"), []byte("{")) || !utf8.Valid(body) || !gjson.ValidBytes(body) {
 		return nil, errRankBodyNotJSON
 	}
-	capped, claimed := capBodyRank(body, cfg.BodyField, *limit)
-	if !claimed && cfg.DefaultRank > *limit && len(cfg.Headers) == 0 {
+	if cfg.RankField != "" {
+		body, _ = capBodyRank(body, cfg.RankField, *limit)
+	}
+	if cfg.BodyField == "" {
+		return body, nil
+	}
+	capped, claimed := capBodyRank(body, cfg.BodyField, levelLimit)
+	if !claimed && cfg.DefaultRank > levelLimit && len(cfg.Headers) == 0 {
 		capped = addBodyRank(body, cfg.BodyField, *limit)
 	}
 	return capped, nil
 }
 
-func capHeaderRank(header http.Header, name string, defaultRank, limit int) {
-	// CGI-style servers read X_Name as X-Name.
+// dropHeaderVariants removes X_Name, which CGI-style servers read as X-Name.
+func dropHeaderVariants(header http.Header, name string) {
 	for other := range header {
 		if strings.Contains(other, "_") && strings.EqualFold(strings.ReplaceAll(other, "_", "-"), name) {
 			delete(header, other)
 		}
 	}
+}
+
+func capHeaderRank(header http.Header, name string, defaultRank, limit int) {
+	dropHeaderVariants(header, name)
 	values := header.Values(name)
 	for i, value := range values {
 		if strings.TrimSpace(value) != "" && aboveCap(value, limit) {
