@@ -326,6 +326,7 @@ Endpoint discovery and health checking.
 |-------|------|---------|-------------|
 | `type` | string | `"static"` | Discovery type (only `static` supported) |
 | `refresh_interval` | duration | `30s` | Discovery refresh interval |
+| `health_tick_interval` | duration | `30s` | How often the health scheduler looks for endpoints due a check. `check_interval` only takes effect at the next tick. Minimum `100ms`. See [Check Intervals](../concepts/health-checking.md#check-intervals) |
 
 Example:
 

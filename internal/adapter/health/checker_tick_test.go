@@ -1,0 +1,182 @@
+package health
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/thushan/olla/internal/core/domain"
+)
+
+// fakeFleet answers probes per host. A black-holed host never answers, like a
+// sleeping laptop, so its probe ends only when the check's own context does.
+type fakeFleet struct {
+	delay      map[string]time.Duration
+	blackHoled map[string]bool
+	running    map[string]int
+	maxRunning map[string]int
+	mu         sync.Mutex
+}
+
+func newFakeFleet() *fakeFleet {
+	return &fakeFleet{
+		delay:      map[string]time.Duration{},
+		blackHoled: map[string]bool{},
+		running:    map[string]int{},
+		maxRunning: map[string]int{},
+	}
+}
+
+func (f *fakeFleet) blackHole(host string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.blackHoled[host] = true
+}
+
+func (f *fakeFleet) Do(req *http.Request) (*http.Response, error) {
+	host := req.URL.Host
+	f.mu.Lock()
+	f.running[host]++
+	f.maxRunning[host] = max(f.maxRunning[host], f.running[host])
+	dead, delay := f.blackHoled[host], f.delay[host]
+	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		f.running[host]--
+		f.mu.Unlock()
+	}()
+
+	if dead {
+		<-req.Context().Done()
+		return nil, req.Context().Err()
+	}
+	select {
+	case <-time.After(delay):
+	case <-req.Context().Done():
+		return nil, req.Context().Err()
+	}
+	return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: http.Header{}}, nil
+}
+
+// copyingRepository hands out copies like the real repository, so checks that
+// overlap a read do not share an Endpoint.
+type copyingRepository struct{ *mockRepository }
+
+func (r copyingRepository) GetAll(context.Context) ([]*domain.Endpoint, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]*domain.Endpoint, 0, len(r.endpoints))
+	for _, ep := range r.endpoints {
+		cp := *ep
+		out = append(out, &cp)
+	}
+	return out, nil
+}
+
+func (r copyingRepository) status(host string) domain.EndpointStatus {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.endpoints["http://"+host].Status
+}
+
+func (r copyingRepository) add(t *testing.T, host string, interval, timeout time.Duration) {
+	t.Helper()
+	u, err := url.Parse("http://" + host)
+	require.NoError(t, err)
+	r.endpoints[u.String()] = &domain.Endpoint{
+		Name: host, URL: u, URLString: u.String(), HealthCheckURLString: u.String() + "/health",
+		CheckInterval: interval, CheckTimeout: timeout,
+		Status: domain.StatusHealthy, BackoffMultiplier: 1,
+	}
+}
+
+func TestHealthTick_DetectionLatency(t *testing.T) {
+	log := newHealthTestLogger(t)
+
+	for _, tt := range []struct {
+		name          string
+		tick          time.Duration
+		offlineBefore time.Duration
+		healthyAt     time.Duration
+	}{
+		{name: "one second tick", tick: time.Second, offlineBefore: 5 * time.Second},
+		// Unset keeps the original 30s cadence.
+		{name: "default", healthyAt: 25 * time.Second, offlineBefore: 32 * time.Second},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fleet, repo := newFakeFleet(), copyingRepository{newMockRepository()}
+				// Several hosts already dead must not delay noticing the next one.
+				for _, h := range []string{"dead-a", "dead-b"} {
+					repo.add(t, h, 2*time.Second, time.Second)
+					fleet.blackHole(h)
+				}
+				repo.add(t, "standby", 2*time.Second, time.Second)
+
+				checker := NewHTTPHealthChecker(repo, log, fleet)
+				checker.SetTickInterval(tt.tick)
+				require.NoError(t, checker.StartChecking(t.Context()))
+				defer func() { _ = checker.StopChecking(context.Background()) }()
+
+				if tt.healthyAt == 0 {
+					time.Sleep(20 * time.Second)
+				}
+				fleet.blackHole("standby")
+				if tt.healthyAt > 0 {
+					time.Sleep(tt.healthyAt)
+					synctest.Wait()
+					assert.Equal(t, domain.StatusHealthy, repo.status("standby"))
+				}
+				time.Sleep(tt.offlineBefore - tt.healthyAt)
+				synctest.Wait()
+				assert.Equal(t, domain.StatusOffline, repo.status("standby"))
+			})
+		})
+	}
+}
+
+// A probe slower than the tick must still get its whole check_timeout, and must
+// not be joined by a second probe of the same endpoint.
+func TestHealthTick_SlowProbeKeepsItsTimeout(t *testing.T) {
+	log := newHealthTestLogger(t)
+	synctest.Test(t, func(t *testing.T) {
+		fleet, repo := newFakeFleet(), copyingRepository{newMockRepository()}
+		repo.add(t, "slow", 5*time.Second, 4*time.Second)
+		fleet.delay["slow"] = 3500 * time.Millisecond
+
+		checker := NewHTTPHealthChecker(repo, log, fleet)
+		checker.SetTickInterval(time.Second)
+		require.NoError(t, checker.StartChecking(t.Context()))
+		defer func() { _ = checker.StopChecking(context.Background()) }()
+
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		assert.Equal(t, domain.StatusHealthy, repo.status("slow"))
+		assert.Equal(t, 1, fleet.maxRunning["slow"])
+		assert.Equal(t, time.Second.String(), checker.GetSchedulerStats()["check_interval"])
+	})
+}
+
+func TestHealthTick_StopDoesNotMarkOffline(t *testing.T) {
+	log := newHealthTestLogger(t)
+	synctest.Test(t, func(t *testing.T) {
+		fleet, repo := newFakeFleet(), copyingRepository{newMockRepository()}
+		repo.add(t, "busy", 5*time.Second, 4*time.Second)
+		fleet.delay["busy"] = 3 * time.Second
+
+		checker := NewHTTPHealthChecker(repo, log, fleet)
+		checker.SetTickInterval(time.Second)
+		require.NoError(t, checker.StartChecking(t.Context()))
+		time.Sleep(1500 * time.Millisecond)
+		require.NoError(t, checker.StopChecking(t.Context()))
+		synctest.Wait()
+		assert.Equal(t, domain.StatusHealthy, repo.status("busy"))
+	})
+}

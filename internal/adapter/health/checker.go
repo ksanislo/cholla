@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/pterm/pterm"
+	"github.com/puzpuzpuz/xsync/v4"
 	"github.com/thushan/olla/internal/adapter/factory"
 	"github.com/thushan/olla/internal/core/domain"
 	"github.com/thushan/olla/internal/logger"
@@ -31,7 +32,12 @@ type HTTPHealthChecker struct {
 	healthClient      *HealthClient
 	ticker            *time.Ticker
 	stopCh            chan struct{}
-	isRunning         atomic.Bool
+	// inFlight and checkSlots outlive a single tick: ticks do not wait for the
+	// checks they start, so both limits have to hold across overlapping ticks.
+	inFlight     *xsync.Map[string, struct{}]
+	checkSlots   chan struct{}
+	tickInterval time.Duration
+	isRunning    atomic.Bool
 }
 
 func NewHTTPHealthChecker(repository domain.EndpointRepository, logger logger.StyledLogger, client HTTPClient) *HTTPHealthChecker {
@@ -44,6 +50,18 @@ func NewHTTPHealthChecker(repository domain.EndpointRepository, logger logger.St
 		logger:           logger,
 		stopCh:           make(chan struct{}),
 		recoveryCallback: NoOpRecoveryCallback{},
+		inFlight:         xsync.NewMap[string, struct{}](),
+		checkSlots:       make(chan struct{}, DefaultConcurrentChecks),
+		tickInterval:     DefaultHealthCheckInterval,
+	}
+}
+
+// SetTickInterval changes how often the scheduler looks for endpoints that are
+// due a check. It bounds detection latency, since an endpoint's own
+// check_interval only takes effect at the next tick. Call before StartChecking.
+func (c *HTTPHealthChecker) SetTickInterval(interval time.Duration) {
+	if interval > 0 {
+		c.tickInterval = interval
 	}
 }
 
@@ -97,11 +115,11 @@ func (c *HTTPHealthChecker) StartChecking(ctx context.Context) error {
 			fmt.Errorf("failed to get endpoints for health checking: %w", err))
 	}
 
-	c.logger.Info("Starting Health Checker Service", "check_interval", DefaultHealthCheckInterval, "endpoints", len(endpoints))
+	c.logger.Info("Starting Health Checker Service", "tick_interval", c.tickInterval, "endpoints", len(endpoints))
 
 	c.isRunning.Store(true)
 
-	c.ticker = time.NewTicker(DefaultHealthCheckInterval)
+	c.ticker = time.NewTicker(c.tickInterval)
 	go c.healthCheckLoop(ctx)
 
 	return nil
@@ -136,6 +154,10 @@ func (c *HTTPHealthChecker) healthCheckLoop(ctx context.Context) {
 		}
 	}()
 
+	// Cancels in-flight checks however the loop ends, including via stopCh.
+	loopCtx, cancelLoop := context.WithCancel(ctx)
+	defer cancelLoop()
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -145,25 +167,23 @@ func (c *HTTPHealthChecker) healthCheckLoop(ctx context.Context) {
 			c.logger.Debug("Health check loop stopping due to stop signal")
 			return
 		case <-c.ticker.C:
-			// Wrap per-tick work in its own recover so a panic in
-			// performHealthChecks does not kill the goroutine - the loop
-			// continues and the next tick fires normally.
-			func() {
-				defer func() {
-					if r := recover(); r != nil {
-						c.logger.Error("Health check tick panic recovered, loop continues",
-							"panic", r)
-					}
-				}()
-				// Derive from the loop's own context so in-flight checks are
-				// cancelled when the checker shuts down, rather than running
-				// to their full timeout against an already-stopped service.
-				checkCtx, cancel := context.WithTimeout(ctx, DefaultHealthCheckInterval/2)
-				defer cancel()
-				c.performHealthChecks(checkCtx)
-			}()
+			// Not awaited: a dead host takes its full check_timeout to fail, and
+			// waiting for it would delay noticing that another host has gone.
+			go c.runTick(loopCtx)
 		}
 	}
+}
+
+// runTick runs one scheduling pass with its own recover, so a panic costs that
+// pass only and the loop keeps ticking.
+func (c *HTTPHealthChecker) runTick(ctx context.Context) {
+	defer func() {
+		if r := recover(); r != nil {
+			c.logger.Error("Health check tick panic recovered, loop continues",
+				"panic", r)
+		}
+	}()
+	c.performHealthChecks(ctx)
 }
 
 func (c *HTTPHealthChecker) performHealthChecks(ctx context.Context) {
@@ -198,26 +218,32 @@ func (c *HTTPHealthChecker) performHealthChecks(ctx context.Context) {
 
 	c.logger.Debug("Performing health checks", "endpoints_to_check", len(endpointsToCheck))
 
-	// Limit concurrency to avoid overwhelming the health client
-	semaphore := make(chan struct{}, DefaultConcurrentChecks)
-
 	for _, endpoint := range endpointsToCheck {
-		wg.Add(1)
-		go func(ep *domain.Endpoint) {
-			defer wg.Done()
-
-			select {
-			case semaphore <- struct{}{}:
-				defer func() { <-semaphore }()
-			case <-ctx.Done():
-				return
-			}
-
-			c.checkEndpointSafely(ctx, ep)
-		}(endpoint)
+		wg.Go(func() { c.checkWithSlot(ctx, endpoint, c.checkSlots) })
 	}
 
 	wg.Wait()
+}
+
+// checkWithSlot checks an endpoint once a slot is free. It does nothing if that
+// endpoint already has a check queued or running: a second one would race the
+// first to write its status. The claim comes before the slot so that a backlog
+// cannot queue the same endpoint again on every tick.
+func (c *HTTPHealthChecker) checkWithSlot(ctx context.Context, endpoint *domain.Endpoint, slots chan struct{}) {
+	key := endpoint.GetURLString()
+	if _, busy := c.inFlight.LoadOrStore(key, struct{}{}); busy {
+		return
+	}
+	defer c.inFlight.Delete(key)
+
+	select {
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
+	case <-ctx.Done():
+		return
+	}
+
+	c.checkEndpointSafely(ctx, endpoint)
 }
 
 func (c *HTTPHealthChecker) checkEndpointSafely(ctx context.Context, endpoint *domain.Endpoint) {
@@ -237,6 +263,11 @@ func (c *HTTPHealthChecker) checkEndpointSafely(ctx context.Context, endpoint *d
 func (c *HTTPHealthChecker) checkEndpoint(ctx context.Context, endpoint *domain.Endpoint) {
 	now := time.Now()
 	result, err := c.healthClient.Check(ctx, endpoint)
+
+	// A check cut short by shutdown says nothing about the endpoint.
+	if err != nil && ctx.Err() != nil {
+		return
+	}
 
 	oldStatus := endpoint.Status
 	newStatus := result.Status
@@ -445,7 +476,7 @@ func (c *HTTPHealthChecker) GetSchedulerStats() map[string]any {
 
 	return map[string]any{
 		"isRunning":      running,
-		"check_interval": DefaultHealthCheckInterval.String(),
+		"check_interval": c.tickInterval.String(),
 	}
 }
 
@@ -474,20 +505,7 @@ func (c *HTTPHealthChecker) RunHealthCheck(ctx context.Context, initial bool) er
 	semaphore := make(chan struct{}, 10) // Allow more concurrency for manual checks
 
 	for _, endpoint := range endpoints {
-		wg.Add(1)
-		go func(ep *domain.Endpoint) {
-			defer wg.Done()
-
-			// Acquire semaphore
-			select {
-			case semaphore <- struct{}{}:
-				defer func() { <-semaphore }()
-			case <-ctx.Done():
-				return
-			}
-
-			c.checkEndpointSafely(ctx, ep)
-		}(endpoint)
+		wg.Go(func() { c.checkWithSlot(ctx, endpoint, semaphore) })
 	}
 
 	wg.Wait()

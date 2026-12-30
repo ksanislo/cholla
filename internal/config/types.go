@@ -279,7 +279,10 @@ type DiscoveryConfig struct {
 	Type            string                `yaml:"type"` // Only "static" is implemented
 	Static          StaticDiscoveryConfig `yaml:"static"`
 	RefreshInterval time.Duration         `yaml:"refresh_interval"`
-	ModelDiscovery  ModelDiscoveryConfig  `yaml:"model_discovery"`
+	// HealthTickInterval is how often the health scheduler looks for endpoints due
+	// a check. It is the floor on detection latency whatever check_interval says.
+	HealthTickInterval time.Duration        `yaml:"health_tick_interval"`
+	ModelDiscovery     ModelDiscoveryConfig `yaml:"model_discovery"`
 }
 
 // ModelDiscoveryConfig holds model discvery specific settings

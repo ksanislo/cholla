@@ -1637,3 +1637,27 @@ func TestProxyPriorityBusyThreshold_EnvOverride(t *testing.T) {
 	_, err = loadRetryYAML(t, "proxy:\n  priority_busy_threshold: 1\n")
 	require.ErrorContains(t, err, "proxy.priority_busy_threshold")
 }
+
+func TestHealthTickInterval(t *testing.T) {
+	for _, tt := range []struct {
+		name, yaml string
+		want       time.Duration
+		invalid    bool
+	}{
+		{name: "default", yaml: "server:\n  port: 40114\n", want: DefaultHealthTickInterval},
+		{name: "configured", yaml: "discovery:\n  health_tick_interval: 1s\n", want: time.Second},
+		{name: "too short", yaml: "discovery:\n  health_tick_interval: 1ms\n", invalid: true},
+		{name: "negative", yaml: "discovery:\n  health_tick_interval: -1s\n", invalid: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := loadRetryYAML(t, tt.yaml)
+			if tt.invalid {
+				require.ErrorContains(t, err, "discovery.health_tick_interval")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, cfg.Discovery.HealthTickInterval)
+			assert.Empty(t, cfg.UnknownKeys)
+		})
+	}
+}

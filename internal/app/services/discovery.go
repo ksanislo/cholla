@@ -107,6 +107,7 @@ func (s *DiscoveryService) Start(ctx context.Context) error {
 	}
 
 	s.healthChecker = health.NewHTTPHealthCheckerWithDefaults(s.endpointRepo, s.logger)
+	s.healthChecker.SetTickInterval(s.config.HealthTickInterval)
 
 	// Purge sticky session entries for any backend that goes offline. The purgeFn is
 	// nil when sticky sessions are disabled, making this callback a cheap no-op then.
