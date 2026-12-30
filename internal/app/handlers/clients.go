@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -17,6 +18,9 @@ import (
 const (
 	clientKeyRequired  = "a valid Olla API key is required"
 	clientLimitReached = "this API key has reached its request limit"
+
+	// maxDrainedBody bounds what is read of a refused request without a body limit.
+	maxDrainedBody = 32 << 20
 )
 
 // RequireClientKey puts every route in mux behind a client's key, and passes the client
@@ -105,27 +109,62 @@ func (a *Application) rejectClient(w http.ResponseWriter, r *http.Request, patte
 		a.logger.Warn("Client rejected", fields...)
 	}
 
+	// Refused before any host saw it, so a calling Olla may try elsewhere. It has to be
+	// able to read that: answering a large body that is still arriving can end in a reset.
+	markUnserved(w, r)
+	if client != "" && r.Body != nil && domain.IsViaOlla(r.Context()) {
+		limit := a.Config.Server.RequestLimits.MaxBodySize
+		if limit <= 0 {
+			limit = maxDrainedBody
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, limit))
+	}
+
 	if reject := a.routeRegistry.GetRoutes()[pattern].Reject; reject != nil {
 		reject(w, status, message)
 		return
 	}
 	w.Header().Set(constants.HeaderXOllaRequestID, util.GenerateRequestID())
-	path := r.URL.Path
-	if rest, ok := strings.CutPrefix(path, constants.DefaultOllaProxyPathPrefix); ok {
-		if _, native, found := strings.Cut(rest, "/"); found {
-			path = "/" + native
-		}
-	}
-	writeAPIError(w, path, status, "", message)
+	writeAPIError(w, nativePath(r.URL.Path), status, "", message)
 }
 
-// profileContext carries a request's client to lookups made after its own context is out
-// of reach, without tying them to the request being cancelled.
+// profileContext carries who a request came from to lookups made after its own context is
+// out of reach, without tying them to the request being cancelled.
 func profileContext(profile *domain.RequestProfile) context.Context {
-	if profile == nil || profile.Client == nil {
-		return context.Background()
+	ctx := context.Background()
+	if profile == nil {
+		return ctx
 	}
-	return domain.WithClient(context.Background(), profile.Client)
+	if profile.ViaOlla {
+		ctx = domain.WithViaOlla(ctx)
+	}
+	if profile.Client != nil {
+		ctx = domain.WithClient(ctx, profile.Client)
+	}
+	return ctx
+}
+
+// usableEndpoints leaves out the endpoints that this request must not reach: hosts its
+// client has no key for, and peers when it came from one.
+func usableEndpoints(ctx context.Context, endpoints []*domain.Endpoint) []*domain.Endpoint {
+	if domain.IsViaOlla(ctx) {
+		endpoints = domain.WithoutPeers(endpoints)
+	}
+	return domain.AllowedEndpoints(ctx, endpoints)
+}
+
+// routeModel asks the routing strategy for the endpoints to use. For a client, a model it
+// may not use is one that does not exist: "exists but unavailable" would reveal it.
+func (a *Application) routeModel(ctx context.Context, model string, candidates []*domain.Endpoint) ([]*domain.Endpoint, *domain.ModelRoutingDecision, error) {
+	if domain.ClientFrom(ctx) != nil {
+		visible, err := a.visibleEndpointURLs(ctx)
+		if err != nil {
+			a.logger.Error("Failed to read the endpoints a client may use", "error", err)
+			visible = map[string]struct{}{}
+		}
+		ctx = domain.WithVisibleEndpoints(ctx, visible)
+	}
+	return a.modelRegistry.GetRoutableEndpointsForModel(ctx, model, candidates)
 }
 
 // visibleEndpointURLs is the set of endpoints the client may use, or nil when client

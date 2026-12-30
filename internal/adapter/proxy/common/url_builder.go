@@ -33,8 +33,8 @@ func BuildTargetURL(r *http.Request, endpoint *domain.Endpoint, proxyPrefix stri
 
 	// preserve_path mode: ensure we don't let an absolute request path discard the endpoint prefix.
 	if endpoint.PreservePath && endpoint.URL.Path != "" && endpoint.URL.Path != "/" {
-		rel := strings.TrimPrefix(targetPath, "/") // avoid path.Join swallowing the base
-		joined := path.Join(endpoint.URL.Path, rel)
+		// Resolved on its own first, so that ".." cannot climb out of the base.
+		joined := path.Join(endpoint.URL.Path, path.Clean("/"+decodeDotSegments(targetPath)))
 
 		u := *endpoint.URL
 		u.Path = joined
@@ -47,11 +47,7 @@ func BuildTargetURL(r *http.Request, endpoint *domain.Endpoint, proxyPrefix stri
 	// We accept that this also normalises repeated slashes.
 	if containsDotDot(targetPath) || containsEncodedDotDot(targetPath) {
 		// Clean relative to root to avoid escaping above it.
-		clean := path.Clean("/" + targetPath)
-		if clean == "" {
-			clean = "/"
-		}
-		targetPath = clean
+		targetPath = path.Clean("/" + decodeDotSegments(targetPath))
 	}
 
 	// Fast path: endpoint has no base path.
@@ -68,6 +64,25 @@ func BuildTargetURL(r *http.Request, endpoint *domain.Endpoint, proxyPrefix stri
 	u.RawQuery = r.URL.RawQuery // always copy; empty is fine
 	u.Fragment = ""
 	return u
+}
+
+var pathDecoder = strings.NewReplacer("%2e", ".", "%2E", ".", "%2f", "/", "%2F", "/", "%25", "%")
+
+// decodeDotSegments decodes a path that has "." or ".." segments under one or more layers
+// of percent-encoding, which a server behind the backend may undo. Any other path is
+// returned as it is, because an encoded slash can be part of a name.
+func decodeDotSegments(p string) string {
+	// Ends because each round that changes anything shortens the path.
+	for decoded := p; ; {
+		if containsDotDot(decoded) {
+			return decoded
+		}
+		next := pathDecoder.Replace(decoded)
+		if next == decoded {
+			return p
+		}
+		decoded = next
+	}
 }
 
 // containsDotDot returns true if any decoded path segment is ".." or "."

@@ -84,6 +84,58 @@ func TestExecuteWithRetry_PeerUnserved(t *testing.T) {
 	}
 }
 
+func TestExecuteWithRetry_PeerRefusalIsPassedOn(t *testing.T) {
+	refusal := func(name string, status int) error { return &PeerRefusalError{Endpoint: name, Status: status} }
+	refused := &net.OpError{Op: "dial", Err: errors.New("connection refused")}
+	reset := &net.OpError{Op: "read", Err: errors.New("connection reset")}
+	for _, tt := range []struct {
+		name          string
+		idempotent    string
+		errs          []error
+		want          int // the refusal's status, 0 for none
+		wantAttempted bool
+	}{
+		{"over a host that is down", "", []error{refusal("p", 429), refused}, 429, false},
+		{"a limit over an unknown model", "", []error{refusal("p", 429), refusal("q", 404)}, 429, false},
+		{"the last one otherwise", "", []error{refusal("p", 404), refusal("q", 503)}, 503, false},
+		{"not over one that may have run", "", []error{refusal("p", 429), reset}, 0, true},
+		{"the transport may have resent it", "Idempotency-Key", []error{refused, refused}, 0, true},
+		{"with either header", "X-Idempotency-Key", []error{refusal("p", 429), refused}, 0, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			endpoints := []*domain.Endpoint{{Name: "p", Peer: true, URLString: "http://p"}, {Name: "h", URLString: "http://h"}}
+			h := NewRetryHandler(&testDiscoveryService{}, logger.NewPlainStyledLogger(slog.New(slog.DiscardHandler)))
+			stats, calls := &ports.RequestStats{}, 0
+			r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("body"))
+			if tt.idempotent != "" {
+				r.Header.Set(tt.idempotent, "k")
+			}
+			err := h.ExecuteWithRetry(t.Context(), httptest.NewRecorder(), r, endpoints, &firstSelector{}, stats,
+				func(context.Context, http.ResponseWriter, *http.Request, *domain.Endpoint, *ports.RequestStats) error {
+					calls++
+					return tt.errs[calls-1]
+				})
+			got := 0
+			if refusal, ok := errors.AsType[*PeerRefusalError](err); ok {
+				got = refusal.Status
+			}
+			if calls != 2 || got != tt.want || stats.Attempted != tt.wantAttempted {
+				t.Errorf("calls %d, status %d, attempted %t: %v", calls, got, stats.Attempted, err)
+			}
+		})
+	}
+}
+
+func TestNewPeerRefusal(t *testing.T) {
+	for size, want := range map[int]int{5: 5, maxRefusalBody: maxRefusalBody, maxRefusalBody + 1: 0} {
+		resp := &http.Response{StatusCode: 429, Body: io.NopCloser(strings.NewReader(strings.Repeat("x", size)))}
+		got := NewPeerRefusal(resp, &domain.Endpoint{Name: "p"})
+		if len(got.Body) != want || !errors.Is(got, ErrPeerUnserved) || got.Error() != "peer has no host for the request: p answered 429" {
+			t.Errorf("size %d: got %d bytes, %v", size, len(got.Body), got)
+		}
+	}
+}
+
 type firstSelector struct{}
 
 func (*firstSelector) Select(_ context.Context, endpoints []*domain.Endpoint) (*domain.Endpoint, error) {

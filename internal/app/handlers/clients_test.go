@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,11 +12,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/thushan/olla/internal/adapter/proxy/core"
 	"github.com/thushan/olla/internal/adapter/security"
 	"github.com/thushan/olla/internal/adapter/translator/anthropic"
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/core/ports"
 )
 
 const (
@@ -293,16 +297,20 @@ func TestCapBodyRank(t *testing.T) {
 		{"repeats", `{"priority":1,"priority":9,"priority":"high"}`, `{"priority":1,"priority":3,"priority":"low"}`, 3},
 		{"escaped name", `{"pr\u0069ority":9}`, `{"pr\u0069ority":3}`, 3},
 		{"nested is not a claim", `{"x":{"priority":9}}`, "", 3},
-		{"other meaning", `{"priority":100,"y":"urgent"}`, "", 3},
+		{"unknown number", `{"priority":100,"y":"urgent"}`, `{"priority":3,"y":"urgent"}`, 3},
+		{"fraction", `{"priority":9.5}`, `{"priority":3}`, 3},
+		{"exponent", `{"priority":0.9e1}`, `{"priority":3}`, 3},
+		{"number in a string", `{"priority":"9.0"}`, `{"priority":"3"}`, 3},
+		{"signed string", `{"priority":"+9"}`, `{"priority":"3"}`, 3},
+		{"unknown word", `{"priority":"urgent"}`, `{"priority":"low"}`, 3},
+		{"other types", `{"priority":[9],"priority":{"a":9},"priority":true}`, `{"priority":3,"priority":3,"priority":3}`, 3},
+		{"null is no claim", `{"priority":null}`, "", 3},
+		{"other case", `{"Priority":9,"PRIORITY":"high"}`, `{"Priority":3,"PRIORITY":"low"}`, 3},
 		{"zero", `{"priority":1}`, `{"priority":0}`, 0},
-		{"lenient JSON", `{"x":NaN,"priority":9}`, `{"x":NaN,"priority":3}`, 3},
-		{"cut short", `{"priority":9`, `{"priority":3`, 3},
-		{"not an object", `[{"priority":9}]`, "", 3},
-		{"empty", "", "", 3},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			in := []byte(tt.body)
-			got := capBodyRank(in, "priority", tt.limit)
+			got, _ := capBodyRank(in, "priority", tt.limit)
 			want := tt.want
 			if want == "" {
 				want = tt.body
@@ -321,13 +329,16 @@ func FuzzCapBodyRank(f *testing.F) {
 		f.Add([]byte(seed))
 	}
 	f.Fuzz(func(t *testing.T, body []byte) {
-		got := capBodyRank(body, "priority", 3)
 		if !json.Valid(body) || body[0] != '{' {
 			return
 		}
+		got, _ := capBodyRank(body, "priority", 3)
 		var fields map[string]any
 		if err := json.Unmarshal(got, &fields); err != nil {
 			t.Fatalf("%q became %q: %v", body, got, err)
+		}
+		if rank, ok := fields["priority"].(float64); ok && rank > 3 {
+			t.Fatalf("%q still claims %v in %q", body, rank, got)
 		}
 	})
 }
@@ -382,4 +393,217 @@ func TestClients_MaxRank(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestCapRank_WhatCannotBeChecked(t *testing.T) {
+	t.Parallel()
+	limit := 3
+	capped := domain.WithClient(t.Context(), &domain.Client{Name: "bob", MaxRank: &limit})
+	for _, tt := range []struct {
+		name, body, encoding string
+		want                 int
+	}{
+		{"object", " \n{}", "", 0},
+		{"no body", "", "gzip", 0},
+		{"identity", "{}", "Identity", 0},
+		{"compressed", "{}", "gzip", 415},
+		{"byte order mark", "\ufeff{}", "", 400},
+		{"junk first", "x{}", "", 400},
+		{"array", `[{"priority":9}]`, "", 400},
+		{"lenient JSON", `{"x":NaN,"priority":9}`, "", 400},
+		{"cut short", `{"priority":9`, "", 400},
+		{"second value", `{} {"priority":9}`, "", 400},
+		{"comment", `{/*"*/"priority":9/*"*/}`, "", 400},
+		{"form", "priority=9", "", 400},
+		{"not UTF-8", "{\"priority\xff\":9}", "", 400},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			app := rankApp()
+			r := httptest.NewRequest(http.MethodPost, "/", http.NoBody)
+			r.Header.Set(constants.HeaderContentType, "text/plain")
+			if tt.encoding != "" {
+				r.Header.Set("Content-Encoding", tt.encoding)
+			}
+			_, err := app.capRank(capped, r, []byte(tt.body))
+			if tt.want == 0 {
+				assert.NoError(t, err)
+			} else {
+				require.Error(t, err)
+				assert.Equal(t, tt.want, unreadableRankStatus(err))
+			}
+			got, err := app.capRank(t.Context(), r, []byte(tt.body))
+			require.NoError(t, err)
+			assert.Equal(t, tt.body, string(got), "without a cap nothing changes")
+		})
+	}
+}
+
+func TestCapRank_Headers(t *testing.T) {
+	t.Parallel()
+	limit := 3
+	ctx := domain.WithClient(t.Context(), &domain.Client{Name: "bob", MaxRank: &limit})
+	app := rankApp()
+	for value, want := range map[string]string{"9.0": "3", "+9": "3", "10": "3", "urgent": "low", "2, 9": "3", "1": "1"} {
+		r := httptest.NewRequest(http.MethodPost, "/", http.NoBody)
+		r.Header.Set("X-Priority-Rank", value)
+		r.Header["X_priority_rank"] = []string{"9"}
+		_, err := app.capRank(ctx, r, nil)
+		require.NoError(t, err)
+		assert.Equal(t, want, r.Header.Get("X-Priority-Rank"), value)
+		assert.NotContains(t, r.Header, "X_priority_rank")
+	}
+
+	// With only a body field configured, a silent request would get the backend's default.
+	app.Config.Proxy.RankRouting.Headers = nil
+	for body, want := range map[string]string{`{}`: `{"priority":3}`, ` {"a":1}`: ` {"priority":3,"a":1}`, `{"priority":1}`: `{"priority":1}`} {
+		got, err := app.capRank(ctx, httptest.NewRequest(http.MethodPost, "/", http.NoBody), []byte(body))
+		require.NoError(t, err)
+		assert.Equal(t, want, string(got))
+	}
+}
+
+func TestClientMayUse(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{
+		"POST /v1/chat/completions", "POST /v1/completions", "POST /v1/responses", "GET /v1/responses/resp_1", "POST /v1/messages",
+		"POST /v1/messages/count_tokens", "POST /v1/embeddings", "POST /v1/rerank", "POST /v2/rerank", "POST /rerank", "POST /classify",
+		"POST /tokenize", "POST /embed", "POST /predict", "POST /infill", "GET /v1/models", "HEAD /v1/models", "GET /v1/models/org/name:q4",
+		"POST /api/chat", "POST /api/generate", "POST /api/embed", "POST /api/embeddings", "POST /api/show", "GET /api/tags", "GET /api/ps",
+		"GET /api/version", "GET /api/v0/models", "GET /api/v0/models/m", "POST /api/v1/chat/completions", "GET /api/v1/models", "GET /info",
+		"POST /engines/v1/chat/completions", "POST /engines/llama.cpp/v1/completions", "GET /engines/vllm/v1/models", "POST /anthropic/v1/messages",
+	} {
+		method, p, _ := strings.Cut(path, " ")
+		assert.True(t, clientMayUse(method, p), path)
+	}
+	for _, path := range []string{
+		"GET /", "POST /", "GET /unload", "POST /unload", "GET /logs", "GET /logs/stream", "GET /upstream/m/v1/models", "GET /running", "GET /metrics",
+		"GET /slots", "POST /slots/0", "POST /props", "GET /props", "GET /health", "GET /model/info", "POST /key/generate",
+		"POST /models/load", "POST /models/unload", "GET /models/sse", "POST /api/pull", "POST /api/push", "POST /api/create", "POST /api/copy", "DELETE /api/delete",
+		"HEAD /api/blobs/sha256:1", "POST /api/v1/load", "POST /api/v1/unload", "POST /api/v1/pull", "POST /api/v1/delete", "GET /api/v1/stats",
+		"POST /api/v1/models/load", "GET /api/v1/models/download/status/1", "DELETE /v1/models/m", "DELETE /v1/responses/r", "GET /v1/responses/a/b",
+		"GET /v1/chat/completions", "PUT /v1/chat/completions", "POST /v1/models", "OPTIONS /v1/models",
+		"GET /v1/models/../../unload", "GET /v1/models/%2e%2e/%2e%2e/unload", "GET /v1/models/..%2funload", "GET /v1/models/x;/unload", "GET /v1/models/a//b",
+		`GET /v1/models/..\unload`, "GET //v1/models", "GET /v1/models/", "POST /V1/chat/completions", "POST /v1/chat/completions/",
+		"GET /engines/_configure", "GET /engines/ps", "POST /engines/unload", "POST /engines/../v1/completions", "GET /engines/a/b/v1/models", "GET /engines/v1/api/tags",
+	} {
+		method, p, _ := strings.Cut(path, " ")
+		assert.False(t, clientMayUse(method, p), path)
+	}
+}
+
+func TestClients_Paths(t *testing.T) {
+	t.Parallel()
+	for _, all := range []bool{false, true} {
+		f, h := newClientFleet(t, true, func(c *config.Config) { c.Clients[0].AllowAllPaths = all })
+		for _, path := range []string{"/olla/proxy/api/v1/unload", "/olla/ollama/logs/stream", "/olla/ollama/%2e%2e/x", "/olla/ollama/v1/models/%252e%252e/unload"} {
+			before := len(f.ollama.recorded()) + len(f.providers[domain.ProfileVLLM].recorded())
+			w := sendAs(h, "POST", path, aliceKey, chatBody("mistral-small3.2"), func(r *http.Request) {
+				*r = *r.WithContext(domain.WithViaOlla(r.Context()))
+			})
+			hits := len(f.ollama.recorded()) + len(f.providers[domain.ProfileVLLM].recorded()) - before
+			if all {
+				assert.NotEqual(t, 403, w.Code, path)
+				continue
+			}
+			assert.Equal(t, 403, w.Code, path)
+			assert.Zero(t, hits, path)
+			assert.Contains(t, w.Body.String(), `"permission_error"`)
+			assert.Equal(t, "true", w.Header().Get(constants.HeaderXOllaUnserved))
+		}
+	}
+}
+
+func TestClients_HiddenModelLooksLikeNone(t *testing.T) {
+	t.Parallel()
+	for _, passthrough := range []bool{true, false} {
+		_, h := newClientFleet(t, passthrough, nil)
+		for _, path := range []string{"/olla/proxy/v1/chat/completions", "/olla/lmstudio/v1/chat/completions", "/olla/anthropic/v1/messages"} {
+			answer := func(model string) (int, string, http.Header) {
+				w := sendAs(h, "POST", path, bobKey, chatBody(model))
+				head := w.Header().Clone()
+				head.Del(constants.HeaderXOllaRequestID)
+				head.Del("Request-Id")
+				return w.Code, strings.ReplaceAll(w.Body.String(), model, "MODEL"), head
+			}
+			hidden, hiddenBody, hiddenHead := answer("mistral-small3.2")
+			none, noneBody, noneHead := answer("no-such-model")
+			assert.Equal(t, 404, hidden, path+hiddenBody)
+			assert.Equal(t, none, hidden, path)
+			assert.Equal(t, noneBody, hiddenBody, path)
+			assert.Equal(t, noneHead, hiddenHead, path)
+		}
+	}
+}
+
+func TestClients_ErrorsHideAddresses(t *testing.T) {
+	t.Parallel()
+	const address = "10.1.2.3:8080"
+	failure := errors.New("dial tcp " + address + ": connection refused")
+	refusal := func(status int) error {
+		return fmt.Errorf("all endpoints unavailable: %w", &core.PeerRefusalError{Endpoint: "peer", Status: status,
+			Header: http.Header{"Retry-After": {"7"}, "Content-Type": {"application/json"}}, Body: []byte(`{"error":{"message":"slow down ` + address + `"}}`)})
+	}
+	f := newCtxKeysFleet(t, true, false)
+	trans, err := anthropic.NewTranslator(f.styledLogger, config.AnthropicTranslatorConfig{})
+	require.NoError(t, err)
+	for _, tt := range []struct {
+		err           error
+		name          string
+		status        int
+		shown, passed bool
+	}{
+		{failure, "connection", 502, false, false},
+		{refusal(503), "peer failure", 503, false, true},
+		{refusal(429), "peer limit", 429, true, true},
+	} {
+		for _, client := range []string{"", "bob"} {
+			for _, translated := range []bool{false, true} {
+				t.Run(fmt.Sprint(tt.name, client, translated), func(t *testing.T) {
+					pr := &proxyRequest{client: client, targetPath: "/v1/chat/completions", requestLogger: f.styledLogger, stats: &ports.RequestStats{RequestID: "req-1"}}
+					w := httptest.NewRecorder()
+					if translated {
+						f.app.writeTranslatedProxyError(w, trans, pr, tt.err)
+					} else {
+						f.app.answerProxyError(core.NewResponseStartedWriter(w), pr, tt.err)
+					}
+					assert.Equal(t, tt.status, w.Code)
+					if tt.passed {
+						assert.Equal(t, "7", w.Header().Get("Retry-After"))
+					}
+					if client == "" || tt.shown {
+						assert.Contains(t, w.Body.String(), address)
+					} else {
+						assert.NotContains(t, w.Body.String(), address)
+						assert.Contains(t, w.Body.String(), "req-1")
+					}
+				})
+			}
+		}
+	}
+
+	r := httptest.NewRequest(http.MethodGet, "/olla/ollama/api/tags", http.NoBody)
+	w := httptest.NewRecorder()
+	f.app.writeServerError(w, r, failure.Error())
+	assert.Equal(t, failure.Error()+"\n", w.Body.String())
+	w = httptest.NewRecorder()
+	f.app.writeServerError(w, r.WithContext(domain.WithClient(r.Context(), &domain.Client{Name: "bob"})), failure.Error())
+	assert.Equal(t, 500, w.Code)
+	assert.NotContains(t, w.Body.String(), address)
+	assert.Contains(t, w.Body.String(), w.Header().Get(constants.HeaderXOllaRequestID))
+}
+
+func TestUsableEndpoints(t *testing.T) {
+	t.Parallel()
+	all := []*domain.Endpoint{{Name: "a"}, {Name: "b"}, {Name: "peer", Peer: true}}
+	names := func(profile *domain.RequestProfile) (got []string) {
+		for _, e := range usableEndpoints(profileContext(profile), all) {
+			got = append(got, e.Name)
+		}
+		return got
+	}
+	user := &domain.Client{Keychain: map[string]domain.ClientCredential{"a": {}, "peer": {}}}
+	assert.Equal(t, []string{"a", "b", "peer"}, names(nil))
+	assert.Equal(t, []string{"a", "b"}, names(&domain.RequestProfile{ViaOlla: true}))
+	assert.Equal(t, []string{"a", "peer"}, names(&domain.RequestProfile{Client: user}))
+	assert.Equal(t, []string{"a"}, names(&domain.RequestProfile{Client: user, ViaOlla: true}))
 }

@@ -1,5 +1,11 @@
 package config
 
+import (
+	"errors"
+	"fmt"
+	"strings"
+)
+
 // ClientConfig is one user of Olla. Once any client is configured, every request needs
 // a client's key.
 type ClientConfig struct {
@@ -14,6 +20,54 @@ type ClientConfig struct {
 	KeyFile string `yaml:"key_file,omitempty"`
 	// RequestsPerMinute limits the client's inference requests. 0 means no limit.
 	RequestsPerMinute int `yaml:"requests_per_minute,omitempty"`
+	// AllowAllPaths lets the client use every path of the endpoints in its keychain, such
+	// as unloading models. Otherwise only inference and model information.
+	AllowAllPaths bool `yaml:"allow_all_paths,omitempty"`
+}
+
+const clientsKey = "clients"
+
+// validateClients fails on what would silently leave Olla more open than its config says.
+// Elsewhere an unknown key only loses a setting, and is reported as a warning.
+func (c *Config) validateClients() error {
+	for _, key := range c.UnknownKeys {
+		if strings.HasPrefix(key.Path, clientsKey+"[") || strings.HasPrefix(key.Path, clientsKey+".") {
+			return fmt.Errorf("unknown key %s; nothing under clients may be misspelt", key)
+		}
+		if looksLikeClients(key.Path) {
+			return fmt.Errorf("unknown key %s: did you mean a top-level %q? Without it Olla needs no key", key, clientsKey)
+		}
+	}
+	if c.Server.RequireClients && len(c.Clients) == 0 {
+		return errors.New("server.require_clients is set but no clients are configured")
+	}
+	return nil
+}
+
+// looksLikeClients recognises the section one slip away from its name, or put under
+// another one.
+func looksLikeClients(path string) bool {
+	if name := path[strings.LastIndexByte(path, '.')+1:]; name == clientsKey {
+		return true
+	}
+	name := strings.ToLower(path)
+	if name == clientsKey {
+		return true
+	}
+	for i := range len(clientsKey) + 1 {
+		head, tail := clientsKey[:i], clientsKey[i:]
+		if tail != "" && (name == head+tail[1:] || // one letter missing
+			len(name) == len(clientsKey) && name[:i] == head && name[i+1:] == tail[1:]) { // or wrong
+			return true
+		}
+		if len(tail) > 1 && name == head+tail[1:2]+tail[:1]+tail[2:] { // two swapped
+			return true
+		}
+		if len(name) == len(clientsKey)+1 && name[:i]+name[i+1:] == clientsKey { // one too many
+			return true
+		}
+	}
+	return false
 }
 
 // KeychainEntry is what a client's requests carry to one endpoint: a key of its own, or

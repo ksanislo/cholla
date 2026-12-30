@@ -27,9 +27,9 @@ to rejoin. The exit code is non-zero if any check fails, and logs are kept in th
 | `peers` | Two Ollas listing each other: a model loaded on the peer is used rather than swapped in at home, own hosts win ties, a full peer is left alone, forwarded requests never go back, and reports cover only own hosts |
 | `peers_down` | A request the peer had no host for is retried at home; a peer without hosts goes down, and two such Ollas do not keep each other up |
 | `peers_sticky` | OpenAI and Anthropic chats stay on one host behind the peer |
-| `peers_clients` | The same with client keys: every host sees the right user's key, caps hold across both, and visitors are never sent back |
+| `peers_clients` | The same with client keys: every host sees the right user's key, caps hold across both, visitors are never sent back, and a limit or refused key at the peer sends work elsewhere |
 | `client_keys` | With `forward_client_key`, a host gets each client's own key (OpenAI and Anthropic) and none when the client sent none; other hosts get Olla's |
-| `clients` | Each user needs a key and reaches only the hosts in their keychain, with the right credential at each, even on overflow and failover; lists and status show only their own; `max_rank`, request limits and pins are per user; no key is logged |
+| `clients` | Each user needs a key and reaches only the hosts in their keychain, with the right credential at each, even on overflow and failover; lists and status show only their own; `max_rank` holds however a claim is written; only inference paths are open; a hidden model looks like none; errors name no addresses; request limits and pins are per user; no key is logged |
 | `rank` | With rank routing on, low-rank requests skip overflow and, when all hosts are full, go to the lowest-priority one with the model loaded; others go to the top. Body and header, OpenAI and Anthropic; forwarded unchanged; pins win |
 | `headers` | Priority headers and body fields reach the backend; endpoint headers override the client's |
 

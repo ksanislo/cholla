@@ -18,14 +18,14 @@ func (a *Application) genericProviderModelsHandler(providerType, format string) 
 		// Get models from provider
 		models, err := a.getProviderModels(ctx, normalizedProvider)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			a.writeServerError(w, r, err.Error())
 			return
 		}
 
 		// Convert to requested format using the existing converter factory
 		response, err := a.convertModelsToProviderFormat(models, format)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			a.writeServerError(w, r, err.Error())
 			return
 		}
 

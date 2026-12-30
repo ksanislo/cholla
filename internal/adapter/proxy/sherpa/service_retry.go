@@ -139,7 +139,7 @@ func (s *Service) proxyToSingleEndpoint(ctx context.Context, w http.ResponseWrit
 
 	if core.IsPeerUnserved(resp, endpoint) {
 		s.RecordUpstreamError(ctx, endpoint, resolvedModel, resp.StatusCode, time.Since(stats.StartTime), 0)
-		return fmt.Errorf("%w: %s answered %d", core.ErrPeerUnserved, endpoint.Name, resp.StatusCode)
+		return core.NewPeerRefusal(resp, endpoint)
 	}
 
 	core.SetResponseHeaders(w, stats, endpoint)

@@ -2,6 +2,7 @@
 # The north site runs the mirror image, olla-north.yaml.
 
 server:
+  require_clients: true   # never start open
   # Put HTTPS in front of Olla before the other site connects. Expose only /olla/.
   host: "127.0.0.1"
   port: 40114

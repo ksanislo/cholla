@@ -11,6 +11,7 @@ Usage: test-fleet.py /path/to/olla [--mock /path/to/ollamock] [--only NAME] [--k
 
 import argparse
 import contextlib
+import gzip
 import http.client
 import json
 import os
@@ -80,6 +81,7 @@ class Reply:
         self.model = resp.getheader("X-Olla-Model")
         self.degraded = resp.getheader("X-Olla-Degraded")
         self.rank = resp.getheader("X-Olla-Rank")
+        self.headers = resp.headers
         self.body = b"" if stream else resp.read()
         if not stream:
             conn.close()
@@ -664,7 +666,8 @@ def scenario_peers_clients(f):
     # Each side has two users of its own and lets in the other side's two, capped and
     # without a key back to where they came from. This is the setup in examples/olla-peers.
     a, c = Mock(f, "a", ["m", "x-only"], "m"), Mock(f, "c", ["m", "y-only"], "m")
-    key = {f"{u}@{s}": f"{u}-at-{s}-0123456789" for u in ("x-main", "x-batch", "y-main", "y-batch") for s in "xy"}
+    # x-few is limited at the other side, and x-lost has a key the other side does not know.
+    key = {f"{u}@{s}": f"{u}-at-{s}-0123456789" for u in ("x-main", "x-batch", "x-few", "x-lost", "y-main", "y-batch") for s in "xy"}
 
     def side(me, other, host):
         def user_entry(name, peer=None, **extra):
@@ -677,7 +680,12 @@ def scenario_peers_clients(f):
                         user_entry(f"{other}-main", max_rank=5), user_entry(f"{other}-batch", max_rank=2)],
         }
 
-    y = pair(f, [endpoint(a, 100, 1, ["m"])], [endpoint(c, 100, 4, ["m"])], x_side=side("x", "y", "a"), y_side=side("y", "x", "c"))
+    x_side, y_side = side("x", "y", "a"), side("y", "x", "c")
+    for name in ("x-few", "x-lost"):
+        x_side["clients"].append({"name": name, "key": key[f"{name}@x"],
+                                  "keychain": {"a": {"key": f"{name}-on-a"}, "peer": {"key": key[f"{name}@y"]}}})
+    y_side["clients"].append({"name": "x-few", "key": key["x-few@y"], "keychain": {"c": {"key": "x-few-on-c"}}, "requests_per_minute": 1})
+    y = pair(f, [endpoint(a, 100, 1, ["m"])], [endpoint(c, 100, 4, ["m"])], x_side=x_side, y_side=y_side)
     main, batch = bearer(key["x-main@x"]), bearer(key["x-batch@x"])
     wait_for(lambda: "y-only" in listed(f, key["x-main@x"]) and "x-only" in listed(y, key["y-main@y"]), 20, "models listed")
     time.sleep(2.2)
@@ -705,7 +713,22 @@ def scenario_peers_clients(f):
     r = y.send([user("wrong side")], headers=main)
     f.check("a key works only at its own Olla", r.status == 401, r.status)
 
+    few, lost = bearer(key["x-few@x"]), bearer(key["x-lost@x"])
+    got = [f.send([user("few")], model="y-only", headers=few) for _ in range(2)]
+    f.check("a limit at the peer is passed on when only the peer has the model",
+            [r.status for r in got] == [200, 429] and "Retry-After" in got[1].headers and b"rate_limit_error" in got[1].body,
+            [(r.status, dict(r.headers), r.body) for r in got])
+    r = f.send([user("few")], model="y-only", path=ANTHROPIC, headers=few)
+    f.check("in the format of the API in use", r.status == 429 and "Retry-After" in r.headers and json.loads(r.body)["type"] == "error", (r.status, r.body))
+    r = f.send([user("lost")], model="y-only", headers=lost)
+    f.check("so is a refused key", r.status == 401, (r.status, r.body))
+
     f.send([user("hold a")], stream=True, headers=main)
+    for name, headers in (("a limit", few), ("a refused key", lost)):
+        big = f"{name} " + "x" * 3_000_000
+        r = f.send([user(big)], headers=headers)
+        f.check(f"{name} at the peer sends the work elsewhere", (r.status, r.endpoint) == (200, "a"), (r.status, r.endpoint, r.body[:200]))
+    f.check("and the peer stays in use", "peer" in f.healthy(), f.healthy())
     chat_main, chat_batch = Chat(f, "overflow main"), Chat(f, "overflow batch")
     got = [(chat.say(headers=h).endpoint, chat.say(headers=h).endpoint) for chat, h in ((chat_main, main), (chat_batch, batch))]
     f.check("both users overflow to the peer and stay there", got == [("peer", "peer")] * 2, got)
@@ -857,6 +880,61 @@ def scenario_clients(f):
     got = r.rank, *forwarded(a)
     f.check("other users are not capped", got == ("9", ["high"], 9), got)
 
+    def raw(path, headers, method="POST", body=b""):
+        """Sends exactly these bytes. Returns (status, body, headers) and whether a, bob's only host for m, saw it."""
+        before = a.last_request()
+        conn = http.client.HTTPConnection("127.0.0.1", f.port, timeout=10)
+        try:
+            conn.request(method, path, body, {"Content-Type": "application/json", **headers})
+            resp = conn.getresponse()
+            return resp.status, resp.read(), dict(resp.headers), a.last_request() != before
+        finally:
+            conn.close()
+
+    swaps = a.stats()
+    for method, path in [
+        ("GET", "/unload"), ("POST", "/api/models/unload"), ("GET", "/logs/stream"), ("GET", "/running"), ("GET", "/upstream/m/v1/models"),
+        ("POST", "/api/pull"), ("DELETE", "/v1/models/m"), ("GET", "/v1/chat/completions"), ("GET", "/v1/models/%2e%2e/%2e%2e/unload"),
+        ("GET", "/v1/models/%252e%252e/%252e%252e/unload"),
+    ]:
+        got = {prefix: raw(prefix + path, alice, method) for prefix in ("/olla/proxy", "/olla/openai")}
+        ok = all((r[0] == 403 and b"error" in r[1]) or r[0] == 307 or r[0] == 301 for r in got.values())
+        f.check(f"{method} {path} is not for clients", ok and not any(r[3] for r in got.values()), got)
+    f.check("and nothing was unloaded", a.stats() == swaps, a.stats())
+    got = raw("/olla/openai/v1/models/m", alice, "GET")[0]
+    f.check("looking up a model is", got != 403, got)
+
+    chat = json.dumps({"model": "m", "messages": [user("cap")]})[:-1]
+    for value in ("10", "9.0", '"9.0"', '"+9"', "0.9e1", '"urgent"', "true", "[9]"):
+        for name in ("priority", "Priority"):
+            status, *_ = raw(OPENAI, bob, body=f'{chat}, "{name}": {value}}}'.encode())
+            got = status, a.last_request()["body"].get(name)
+            f.check(f"max_rank caps {name}: {value}", got in ((200, 3), (200, "3"), (200, "low")), got)
+    full = (chat + ', "priority": 9}').encode()
+    for label, body, extra, want in [
+        ("a byte order mark", b"\xef\xbb\xbf" + full, {}, 400), ("junk before the JSON", b"x" + full, {}, 400),
+        ("another content type", b"x" + full, {"Content-Type": "text/plain"}, 400),
+        ("compression", gzip.compress(full), {"Content-Encoding": "gzip"}, 415),
+    ]:
+        got = raw(OPENAI, {**bob, **extra}, body=body)
+        f.check(f"max_rank cannot be hidden by {label}", got[0] == want and not got[3], got)
+    got = raw(OPENAI, alice, body=b" " + full)[0]
+    f.check("a user without a cap may send any body", got == 200, got)
+
+    def answer(path, model):
+        r = f.send([user("x")], model=model, path=path, headers=bob)
+        varies = {"date", "content-length", "x-olla-request-id", "request-id", "x-olla-response-time"}
+        body = json.loads(r.body) if r.body[:1] == b"{" else r.body.decode()
+        if isinstance(body, dict):
+            body.pop("request_id", None)
+        return r.status, str(body).replace(model, "MODEL"), {k: v for k, v in r.headers.items() if k.lower() not in varies}
+
+    for path in (OPENAI, "/olla/openai/v1/chat/completions", ANTHROPIC):
+        got = answer(path, "only-b"), answer(path, "no-such")
+        f.check(f"{path}: a hidden model looks like none", got[0] == got[1] and got[0][0] == 404, got)
+    got = [get(f"/olla/models/{m}", bob)[1].replace(m, "MODEL") for m in ("only-b", "no-such")]
+    f.check("also when looked up", got[0] == got[1], got)
+
     # Same words and the same session ID.
     session = {"X-Olla-Session-ID": "same"}
     got = [f.send([user("pin")], headers={**h, **session}).sticky for h in (alice, bob, alice)]
@@ -871,7 +949,10 @@ def scenario_clients(f):
 
     b_before = b.last_request()
     a.stop()
-    got = [(r.status, r.endpoint) for r in (f.send([user(f"down {i}")], headers=bob) for i in range(3))]
+    down = [f.send([user(f"down {i}")], headers=bob) for i in range(3)]
+    got = [r.body for r in down if b"127.0.0.1" in r.body or b"dial" in r.body]
+    f.check("errors do not name addresses", not got, got)
+    got = [(r.status, r.endpoint) for r in down]
     f.check("nor does failover", all(s in (404, 502, 503) and e != "b" for s, e in got), got)
     f.check("and that host saw nothing", b.last_request() == b_before)
     r = f.send([user("down")], headers=alice)

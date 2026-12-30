@@ -78,11 +78,13 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 }
 ```
+
+`$remote_addr` rather than `$proxy_add_x_forwarded_for`: the latter keeps what the visitor sent in front, so anyone could choose the address Olla logs and rate limits. Olla only reads the header with `rate_limits.trust_proxy_headers: true`, and only from an address in `trusted_proxy_cidrs`. List just the proxy there; the default is every private network.
 
 **Caddy example**:
 ```caddyfile

@@ -10,6 +10,8 @@ type Client struct {
 	// MaxRank caps the rank the client's requests may claim; nil means no cap.
 	MaxRank *int
 	Name    string
+	// AllowAllPaths lifts the restriction to inference and model information.
+	AllowAllPaths bool
 }
 
 // ClientCredential is what a client's requests carry to one endpoint.
@@ -43,6 +45,28 @@ func AllowedEndpoints(ctx context.Context, endpoints []*Endpoint) []*Endpoint {
 		}
 	}
 	return allowed
+}
+
+type visibleEndpointsContextKey struct{}
+
+// WithVisibleEndpoints limits which endpoints, by URL, may count as having a model.
+func WithVisibleEndpoints(ctx context.Context, urls map[string]struct{}) context.Context {
+	return context.WithValue(ctx, visibleEndpointsContextKey{}, urls)
+}
+
+// VisibleEndpointURLs drops the URLs that WithVisibleEndpoints does not list.
+func VisibleEndpointURLs(ctx context.Context, urls []string) []string {
+	visible, ok := ctx.Value(visibleEndpointsContextKey{}).(map[string]struct{})
+	if !ok {
+		return urls
+	}
+	kept := make([]string, 0, len(urls))
+	for _, url := range urls {
+		if _, ok := visible[url]; ok {
+			kept = append(kept, url)
+		}
+	}
+	return kept
 }
 
 type clientContextKey struct{}

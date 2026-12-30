@@ -307,6 +307,8 @@ func writeAPIError(w http.ResponseWriter, path string, status int, code, message
 	switch status {
 	case http.StatusUnauthorized:
 		detail.Type = "authentication_error"
+	case http.StatusForbidden:
+		detail.Type = "permission_error"
 	case http.StatusTooManyRequests:
 		detail.Type = "rate_limit_error"
 	}

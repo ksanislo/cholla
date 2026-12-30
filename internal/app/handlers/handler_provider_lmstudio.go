@@ -15,13 +15,13 @@ func (a *Application) lmstudioOpenAIModelsHandler(w http.ResponseWriter, r *http
 
 	models, err := a.getProviderModels(ctx, "lmstudio")
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		a.writeServerError(w, r, err.Error())
 		return
 	}
 
 	response, err := a.convertModelsToProviderFormat(models, "openai")
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		a.writeServerError(w, r, err.Error())
 		return
 	}
 
@@ -39,14 +39,14 @@ func (a *Application) lmstudioEnhancedModelsHandler(w http.ResponseWriter, r *ht
 
 	models, err := a.getProviderModels(ctx, "lmstudio")
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		a.writeServerError(w, r, err.Error())
 		return
 	}
 
 	// use lmstudio format converter for enhanced metadata
 	response, err := a.convertModelsToProviderFormat(models, "lmstudio")
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		a.writeServerError(w, r, err.Error())
 		return
 	}
 

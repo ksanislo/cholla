@@ -255,8 +255,8 @@ func TestService_buildTargetURL_EdgeCases(t *testing.T) {
 			},
 			requestPath:  "/olla/proxy/../../../etc/passwd",
 			proxyPrefix:  "/olla/proxy",
-			expectedPath: "/etc/passwd",
-			description:  "path.Join resolves .. when preserve_path=true",
+			expectedPath: "/api/v1/etc/passwd",
+			description:  ".. cannot climb out of the base path",
 		},
 		{
 			name: "path_traversal_preserve_false",

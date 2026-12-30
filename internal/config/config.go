@@ -3,12 +3,14 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"log/slog"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/thushan/olla/internal/core/constants"
@@ -292,6 +294,10 @@ func (c *Config) Validate() error {
 		return err
 	}
 
+	if err := c.validateClients(); err != nil {
+		return err
+	}
+
 	return nil
 }
 
@@ -312,7 +318,12 @@ func Load(flagConfigFile ...string) (*Config, error) {
 	var configFilename string
 
 	for _, path := range configPaths {
-		if data, err := os.ReadFile(path); err == nil {
+		data, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			// Falling back to another file would drop what this one sets, such as clients.
+			return nil, fmt.Errorf("cannot read config file: %w", err)
+		}
+		if err == nil {
 			if err := yaml.Unmarshal(data, config); err != nil {
 				return nil, fmt.Errorf("failed to parse %s: %w", path, err)
 			}

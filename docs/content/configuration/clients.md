@@ -39,13 +39,14 @@ Clients send their key as `Authorization: Bearer <key>` or `X-Api-Key: <key>`, s
 | `keychain.<endpoint>.shared` | `true` sends the endpoint's own `auth` credential |
 | `max_rank` | Highest [request priority](../concepts/load-balancing.md#route-by-request-rank) the client can claim, 0 to 9. Default: no cap |
 | `requests_per_minute` | Limit on inference requests. Default: no limit |
+| `allow_all_paths` | `true` lifts the [restriction on paths](#what-a-client-can-call). Default: `false` |
 
 `${VAR}` and `_file` work as in [endpoint auth](endpoint-auth.md#environment-variable-interpolation). Keys are read at startup, so restart Olla after changing one.
 
-Olla refuses to start, and `--validate-config` fails, when a key is missing, short or used twice, or a keychain entry is unclear or names an unknown endpoint. With clients configured, every endpoint needs a unique `name`. The message names the client and endpoint, never the key.
+Olla refuses to start, and `--validate-config` fails, when a key is missing, short or used twice, a keychain entry is unclear or names an unknown endpoint, or `max_rank` is set with no header or body field to apply it to. It also refuses a client key for an endpoint whose `headers` already send another credential, such as `X-Api-Key`, because both would arrive. With clients configured, every endpoint needs a unique `name`. The message names the client and endpoint, never the key.
 
-!!! warning "Check for unknown keys"
-    A misspelt top-level `clients:` is only reported as an unknown key, and leaves Olla open. Run `--validate-config` and confirm that a request without a key gets a `401`.
+!!! warning "Make sure Olla never starts open"
+    Without `clients` Olla needs no key. Set `server.require_clients: true` and it will not start without them. An unknown key anywhere under `clients`, or a top-level one that is nearly `clients`, is also an error rather than the usual warning.
 
 ## What Each Client Gets
 
@@ -57,14 +58,32 @@ Olla refuses to start, and `--validate-config` fails, when a key is missing, sho
 
 A key cannot be used on an endpoint with `basic` auth, because it has nowhere to go; use `shared: true`. `forward_client_key` has no effect once clients are configured, because the key a client sends is then an Olla key. An endpoint that sets it cannot be `shared`.
 
+## What a Client Can Call
+
+Backends serve more than inference with the same key: unloading models, reading logs, downloading or deleting models. A client may only use paths that run a model or say which models there are. Anything else gets a `403` and reaches no backend.
+
+| API | Paths, after Olla's prefix |
+|-----|-------|
+| OpenAI | `POST /v1/` `chat/completions`, `completions`, `responses`, `embeddings`; `GET /v1/models`, `/v1/models/{id}`, `/v1/responses/{id}` |
+| Anthropic | `POST /v1/messages`, `/v1/messages/count_tokens`, and both under `/anthropic` |
+| Reranking, classification, tokenising | `POST` `rerank`, `score`, `classify`, `pooling`, `tokenize`, `detokenize` and similar, with or without `/v1` |
+| Ollama | `POST /api/` `chat`, `generate`, `embed`, `embeddings`, `show`; `GET /api/` `tags`, `ps`, `version` |
+| LM Studio, Lemonade | `POST /api/v0/` and `/api/v1/` inference; `GET` `models` there |
+| Docker Model Runner | The OpenAI paths under `/engines/v1/` and `/engines/{engine}/v1/` |
+| Others | `POST` `/completion`, `/infill`, `/generate`, `/embed`, `/predict` and similar; `GET /info`, `/version` |
+
+Audio and image paths are not included. For a client that needs them, or an administrator, set `allow_all_paths: true`. It opens **every** path of the endpoints in that client's keychain.
+
+An allowed request can still make a backend load a model or evict another, and with Ollama's `keep_alive: 0` unload the one it used.
+
 ## Capping Priority
 
 `max_rank` lowers higher claims, both for Olla's own [rank routing](../concepts/load-balancing.md#route-by-request-rank) and in what it forwards, so a backend that reads the same header or field is capped too. It uses the `headers` and `body_field` set under `proxy.rank_routing`, even when rank routing is off.
 
-- Only a claim above the cap is rewritten, in the form it was sent: a digit stays a digit, a word stays a word. The rest of the body is untouched.
-- A request that claims nothing would get the backend's default priority. If `default_rank` is above the cap, Olla adds the configured headers with the matching word (`low`, `normal` or `high`).
+- A claim above the cap is rewritten, in the form it was sent: a digit stays a digit, a word stays a word. So is any value Olla does not know, such as `10`, `"9.0"` or `urgent`, because a backend might. The field counts in any capitalisation. The rest of the body is untouched.
+- A request that claims nothing would get the backend's default priority. If `default_rank` is above the cap, Olla adds the configured headers with the matching word (`low`, `normal` or `high`), or the body field when no headers are configured.
 - `low` counts as rank 2, so a cap of 0 or 1 still forwards a claim of `low` in word form.
-- Olla does not look inside a compressed or non-JSON body. A priority field there reaches the backend unchanged, though Olla still routes within the cap.
+- While `body_field` is set, a capped client's body must be a plain JSON object, whatever its `Content-Type`. Anything else gets a `400`, and a compressed body a `415`. Uploads are therefore not possible with `max_rank`, even with `allow_all_paths`.
 
 ## Which Routes Need a Key
 
@@ -84,7 +103,7 @@ Reading status without a key requires all of these: the dashboard is enabled, th
     location /olla/ {
         proxy_pass http://127.0.0.1:40114;
         proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_buffering off;
     }
     location / { return 404; }
@@ -92,12 +111,17 @@ Reading status without a key requires all of these: the dashboard is enabled, th
 
     Use TLS there: keys are sent in clear text otherwise.
 
+    `$remote_addr` replaces what the visitor sent. The common `$proxy_add_x_forwarded_for` appends to it, and Olla would take the address a visitor made up. To see visitors' addresses in Olla's log and rate limits, instead of nginx's, set `server.rate_limits.trust_proxy_headers: true` and list only the proxy's own address in `trusted_proxy_cidrs`.
+
 ## Errors
 
 | Status | Cause |
 |--------|-------|
 | `401` | No key, or an unknown one. The body follows the API that was called |
-| `404`, `503` | No endpoint in the keychain can serve the request |
+| `400`, `415` | The body cannot be checked against the client's `max_rank` |
+| `403` | A path that clients may not use |
+| `404` | No endpoint in the keychain has the model. The answer is the same whether others have it or nobody does |
+| `500`, `502`, `503` | The request failed, or the hosts with the model are down. The text has a request ID to look up in the log; host names and addresses are only there |
 | `429` | Over `requests_per_minute`; `Retry-After` says how many seconds to wait. Model lists and other `GET` requests are not counted |
 | `401` from a backend | The backend rejected the keychain key. Olla passes it on |
 

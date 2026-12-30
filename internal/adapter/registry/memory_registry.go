@@ -570,6 +570,7 @@ func (r *MemoryModelRegistry) GetRoutableEndpointsForModel(ctx context.Context, 
 	if err != nil {
 		return nil, nil, err
 	}
+	modelEndpoints = domain.VisibleEndpointURLs(ctx, modelEndpoints)
 
 	// basic decision tracking
 	decision := &domain.ModelRoutingDecision{

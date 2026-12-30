@@ -63,6 +63,9 @@ func (a *Application) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	pr := a.initializeProxyRequest(r)
 
 	ctx, r := a.setupRequestContext(r, pr.stats)
+	if !a.admitClientPath(w, r) {
+		return
+	}
 
 	a.analyzeRequest(ctx, r, pr)
 	if !a.admitQualityFloor(w, r, pr) {
@@ -76,7 +79,10 @@ func (a *Application) proxyHandler(w http.ResponseWriter, r *http.Request) {
 		ctx, r, _ = a.injectStickyKey(ctx, r, a.stickyModelName(pr.model))
 	}
 
-	ctx, r = a.injectRankFromBody(ctx, w, r, pr)
+	ctx, r, ok := a.injectRankFromBody(ctx, w, r, pr)
+	if !ok {
+		return
+	}
 
 	endpoints, err := a.getCompatibleEndpoints(ctx, pr)
 	if err != nil {
@@ -123,7 +129,7 @@ func (a *Application) dispatchToEndpoints(ctx context.Context, w http.ResponseWr
 			if !pr.stats.Attempted {
 				markUnserved(w, r)
 			}
-			a.handleProxyError(tracker, err)
+			a.answerProxyError(tracker, pr, err)
 		}
 	}
 	pr.upstreamStatus = tracker.Status()
@@ -317,6 +323,7 @@ func (a *Application) analyzeRequest(ctx context.Context, r *http.Request, pr *p
 	}
 	if profile != nil {
 		profile.Client = domain.ClientFrom(ctx)
+		profile.ViaOlla = domain.IsViaOlla(ctx)
 	}
 	pr.profile = profile
 
@@ -489,12 +496,12 @@ func (a *Application) getCompatibleEndpoints(ctx context.Context, pr *proxyReque
 		pr.requestLogger.Error("Failed to get healthy endpoints", "error", err)
 		return nil, fmt.Errorf("no healthy endpoints available: %w", err)
 	}
-	endpoints = domain.AllowedEndpoints(ctx, endpoints)
+	endpoints = usableEndpoints(ctx, endpoints)
 
 	compatibleEndpoints := a.filterEndpointsByProfile(endpoints, pr.profile, pr.requestLogger)
 
 	// Again: a routing strategy may refresh discovery and return endpoints of its own.
-	return domain.AllowedEndpoints(ctx, compatibleEndpoints), nil
+	return usableEndpoints(ctx, compatibleEndpoints), nil
 }
 
 func (a *Application) executeProxyRequest(ctx context.Context, w http.ResponseWriter, r *http.Request, endpoints []*domain.Endpoint, pr *proxyRequest) error {
@@ -805,7 +812,30 @@ func (a *Application) buildLogFields(pr *proxyRequest, duration time.Duration) [
 
 func (a *Application) handleEndpointError(w http.ResponseWriter, pr *proxyRequest, err error) {
 	pr.requestLogger.Error("Failed to get endpoints", "error", err)
-	http.Error(w, fmt.Sprintf("Service unavailable: %v", err), http.StatusBadGateway)
+	a.writeProxyFailure(w, pr, http.StatusBadGateway, fmt.Sprintf("Service unavailable: %v", err))
+}
+
+// answerProxyError is handleProxyError, but keeps the details from a configured client.
+// Those of a 4xx stay: they are about the request, and a peer marks its own as its own.
+func (a *Application) answerProxyError(w *core.ResponseStartedWriter, pr *proxyRequest, err error) {
+	if pr.client == "" || w.Started() {
+		a.handleProxyError(w, err)
+		return
+	}
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		a.handleProxyError(w, err)
+		return
+	}
+	status := http.StatusBadGateway
+	if refusal, ok := errors.AsType[*core.PeerRefusalError](err); ok {
+		if refusal.Status < http.StatusInternalServerError {
+			a.handleProxyError(w, err)
+			return
+		}
+		copyRetryAfter(w, refusal)
+		status = refusal.Status
+	}
+	a.writeProxyFailure(w, pr, status, "")
 }
 
 // only send error response if we haven't started streaming yet.
@@ -833,6 +863,10 @@ func (a *Application) handleProxyError(w *core.ResponseStartedWriter, err error)
 		return
 	}
 
+	if refusal, ok := errors.AsType[*core.PeerRefusalError](err); ok {
+		writePeerRefusal(w, refusal)
+		return
+	}
 	if errors.Is(err, core.ErrPeerUnserved) {
 		http.Error(w, fmt.Sprintf("Proxy error: %v", err), http.StatusServiceUnavailable)
 		return
@@ -944,7 +978,7 @@ func (a *Application) filterEndpointsByProfile(endpoints []*domain.Endpoint, pro
 		}
 
 		// use new routing strategy method
-		routableEndpoints, decision, err := a.modelRegistry.GetRoutableEndpointsForModel(ctx, profile.ModelName, profileFiltered)
+		routableEndpoints, decision, err := a.routeModel(ctx, profile.ModelName, profileFiltered)
 
 		// store routing decision for headers and metrics
 		if decision != nil {
@@ -1063,7 +1097,7 @@ func endpointsWithModels(endpoints []*domain.Endpoint, models map[string][]strin
 // any endpoints returned here were not confirmed to serve one of the alias's actual
 // target models, so the proxy must forward the original request body unchanged.
 func (a *Application) routeByAliasName(ctx context.Context, aliasName string, profile *domain.RequestProfile, candidates []*domain.Endpoint) []*domain.Endpoint {
-	routableEndpoints, decision, routeErr := a.modelRegistry.GetRoutableEndpointsForModel(ctx, aliasName, candidates)
+	routableEndpoints, decision, routeErr := a.routeModel(ctx, aliasName, candidates)
 	if decision != nil {
 		profile.RoutingDecision = decision
 	}

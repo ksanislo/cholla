@@ -80,6 +80,8 @@ type ServerConfig struct {
 	IdleTimeout       time.Duration       `yaml:"idle_timeout"`
 	ShutdownTimeout   time.Duration       `yaml:"shutdown_timeout"`
 	RequestLogging    bool                `yaml:"request_logging"`
+	// RequireClients refuses to start without clients, which would leave Olla open.
+	RequireClients bool `yaml:"require_clients"`
 }
 
 // Validate checks CORS configuration for spec-violating combinations that would

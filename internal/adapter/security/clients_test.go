@@ -17,10 +17,14 @@ const testClientKey = "client-secret-0123456789"
 func clientsConfig(clients ...config.ClientConfig) *config.Config {
 	cfg := &config.Config{Clients: clients}
 	cfg.Server.RateLimits.BurstSize = 50
+	cfg.Proxy.RankRouting.BodyField = "priority"
 	cfg.Discovery.Static.Endpoints = []config.EndpointConfig{
 		{Name: "open"},
 		{Name: "bearer", Auth: &config.AuthConfig{Type: "bearer", Token: "own"}},
 		{Name: "basic", Auth: &config.AuthConfig{Type: "basic", Username: "u", Password: "p"}},
+		{Name: "own-header", Headers: map[string]string{"x-api-key": "own"}},
+		{Name: "replaced", Headers: map[string]string{"authorization": "own", "X-Team": "a"}},
+		{Name: "replaced-key", Auth: &config.AuthConfig{Type: "api_key", Key: "own"}, Headers: map[string]string{"X-API-Key": "own"}},
 		{Name: "forwards", Auth: &config.AuthConfig{Type: "bearer", Token: "own", ForwardClientKey: true}},
 	}
 	return cfg
@@ -56,6 +60,7 @@ func TestNewClientRegistry_Errors(t *testing.T) {
 		"key and shared":    {[]string{`"alice"`, `"open"`, "either"}, []config.ClientConfig{with(config.KeychainEntry{Key: "host-secret", Shared: true}, "open")}},
 		"entry key twice":   {[]string{`"alice"`, `"open"`, "both"}, []config.ClientConfig{with(config.KeychainEntry{Key: "host-secret", KeyFile: empty}, "open")}},
 		"key on basic auth": {[]string{`"alice"`, `"basic"`}, []config.ClientConfig{with(config.KeychainEntry{Key: "host-secret"}, "basic")}},
+		"second credential": {[]string{`"alice"`, `"own-header"`, "x-api-key"}, []config.ClientConfig{with(config.KeychainEntry{Key: "host-secret"}, "own-header")}},
 		"shared forwards":   {[]string{`"alice"`, `"forwards"`}, []config.ClientConfig{with(config.KeychainEntry{Shared: true}, "forwards")}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -151,4 +156,23 @@ func TestAuthenticatedClient_Allow(t *testing.T) {
 		_, ok := free.Allow()
 		require.True(t, ok)
 	}
+}
+
+func TestNewClientRegistry_CredentialHeaders(t *testing.T) {
+	own := config.KeychainEntry{Key: "host-secret"}
+	_, err := NewClientRegistry(clientsConfig(config.ClientConfig{Name: "alice", Key: testClientKey, Keychain: map[string]config.KeychainEntry{
+		"own-header": {Shared: true}, "replaced": own, "replaced-key": own,
+	}}))
+	require.NoError(t, err)
+}
+
+func TestNewClientRegistry_MaxRankNeedsACarrier(t *testing.T) {
+	rank := 3
+	cfg := clientsConfig(config.ClientConfig{Name: "alice", Key: testClientKey, MaxRank: &rank})
+	cfg.Proxy.RankRouting = config.RankRoutingConfig{Headers: []string{""}}
+	_, err := NewClientRegistry(cfg)
+	require.ErrorContains(t, err, "max_rank")
+	cfg.Proxy.RankRouting.Headers = []string{"X-Rank"}
+	_, err = NewClientRegistry(cfg)
+	require.NoError(t, err)
 }

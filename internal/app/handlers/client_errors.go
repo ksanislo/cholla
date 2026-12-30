@@ -1,0 +1,95 @@
+package handlers
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/tidwall/gjson"
+
+	"github.com/thushan/olla/internal/adapter/proxy/core"
+	"github.com/thushan/olla/internal/app/middleware"
+	"github.com/thushan/olla/internal/core/constants"
+	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/util"
+)
+
+// failureMessage is all a client learns about a failure inside Olla. Errors name hosts and
+// addresses, which are for the operator; the request ID finds them in the log.
+func failureMessage(requestID string) string {
+	return fmt.Sprintf("the request could not be completed (request ID %s)", requestID)
+}
+
+// writeServerError answers 500 with detail, or without it when clients are configured.
+func (a *Application) writeServerError(w http.ResponseWriter, r *http.Request, detail string) {
+	client := domain.ClientFrom(r.Context())
+	if client == nil {
+		http.Error(w, detail, http.StatusInternalServerError)
+		return
+	}
+	id := middleware.GetRequestID(r.Context())
+	if id == "" {
+		id = util.GenerateRequestID()
+	}
+	a.logger.Error("Request failed", "request_id", id, "client", client.Name, "path", r.URL.Path, "error", detail)
+	w.Header().Set(constants.HeaderXOllaRequestID, id)
+	writeAPIError(w, nativePath(r.URL.Path), http.StatusInternalServerError, "", failureMessage(id))
+}
+
+// writeProxyFailure is the answer to a proxy request that failed inside Olla.
+func (a *Application) writeProxyFailure(w http.ResponseWriter, pr *proxyRequest, status int, detail string) {
+	if pr.client == "" {
+		http.Error(w, detail, status)
+		return
+	}
+	w.Header().Set(constants.HeaderXOllaRequestID, pr.stats.RequestID)
+	writeAPIError(w, pr.targetPath, status, "", failureMessage(pr.stats.RequestID))
+}
+
+// writePeerRefusal passes on what a peer answered when nothing else could serve the
+// request: it says more than a general failure, such as when to try again after a 429.
+func writePeerRefusal(w http.ResponseWriter, refusal *core.PeerRefusalError) {
+	copyRetryAfter(w, refusal)
+	if contentType := refusal.Header.Get(constants.HeaderContentType); contentType != "" {
+		w.Header().Set(constants.HeaderContentType, contentType)
+	}
+	w.WriteHeader(refusal.Status)
+	// The status is already sent; a failed write means the client has gone.
+	_, _ = w.Write(refusal.Body) //nolint:gosec // relayed with its own Content-Type, like every backend response
+}
+
+func copyRetryAfter(w http.ResponseWriter, refusal *core.PeerRefusalError) {
+	if after := refusal.Header.Get("Retry-After"); after != "" {
+		w.Header().Set("Retry-After", after)
+	}
+}
+
+// refusalMessage takes the text out of a peer's answer, for a client that needs it in
+// another API's format.
+func refusalMessage(refusal *core.PeerRefusalError) string {
+	if field := gjson.GetBytes(refusal.Body, "error.message"); field.Type == gjson.String && field.Str != "" {
+		return field.Str
+	}
+	var ollama struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(refusal.Body, &ollama) == nil && ollama.Error != "" {
+		return ollama.Error
+	}
+	text := strings.TrimSpace(string(refusal.Body))
+	if text == "" || len(text) > 200 || strings.ContainsAny(text, "{<") {
+		return strings.ToLower(http.StatusText(refusal.Status))
+	}
+	return text
+}
+
+// nativePath drops Olla's own prefix, which leaves the path that shows the API in use.
+func nativePath(path string) string {
+	if rest, ok := strings.CutPrefix(path, constants.DefaultOllaProxyPathPrefix); ok {
+		if _, native, found := strings.Cut(rest, "/"); found {
+			return "/" + native
+		}
+	}
+	return path
+}

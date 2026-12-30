@@ -184,7 +184,7 @@ func (a *Application) buildStatusResponse(snapshot *statusSnapshot) StatusRespon
 func (a *Application) statusHandler(w http.ResponseWriter, r *http.Request) {
 	snapshot, err := a.gatherStatusSnapshot(r.Context())
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to get endpoint data: %v", err), http.StatusInternalServerError)
+		a.writeServerError(w, r, fmt.Sprintf("Failed to get endpoint data: %v", err))
 		return
 	}
 

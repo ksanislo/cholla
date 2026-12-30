@@ -112,7 +112,7 @@ func (a *Application) unifiedModelsHandler(w http.ResponseWriter, r *http.Reques
 			http.Error(w, qpErr.Error(), http.StatusBadRequest)
 			return
 		}
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		a.writeServerError(w, r, err.Error())
 		return
 	}
 
@@ -132,7 +132,7 @@ func (a *Application) unifiedModelsHandler(w http.ResponseWriter, r *http.Reques
 	// Convert models to the requested format
 	response, err := modelConverter.ConvertToFormat(unifiedModels, filters)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		a.writeServerError(w, r, err.Error())
 		return
 	}
 

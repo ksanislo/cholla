@@ -36,6 +36,13 @@ func (s *DiscoveryStrategy) Name() string {
 	return StrategyDiscovery
 }
 
+func (s *DiscoveryStrategy) refresh(ctx context.Context) error {
+	if s.discovery == nil {
+		return errors.New("no discovery service")
+	}
+	return s.discovery.RefreshEndpoints(ctx)
+}
+
 // GetRoutableEndpoints refreshes discovery then routes based on updated model information
 func (s *DiscoveryStrategy) GetRoutableEndpoints(
 	ctx context.Context,
@@ -105,7 +112,7 @@ func (s *DiscoveryStrategy) GetRoutableEndpoints(
 
 	// trigger discovery refresh
 	startTime := time.Now()
-	if err := s.discovery.RefreshEndpoints(discoveryCtx); err != nil {
+	if err := s.refresh(discoveryCtx); err != nil {
 		s.logger.Warn("Discovery refresh failed",
 			"model", modelName,
 			"error", err,

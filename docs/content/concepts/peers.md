@@ -57,7 +57,9 @@ Hosts behind the peer then see which of your users a request is for, and limits 
 
 ## When the peer cannot serve
 
-A peer with nothing usable answers its report with `503` and is taken out of rotation at the next health check. If its hosts fail between checks, it answers with an error marked `X-Olla-Unserved`, meaning no host was given the request, and Olla tries your other endpoints. Errors without the mark are passed on: a host may already have run the request.
+A peer with nothing usable answers its report with `503` and is taken out of rotation at the next health check. If its hosts fail between checks, it answers with an error marked `X-Olla-Unserved`, meaning no host was given the request, and Olla tries your other endpoints. The same goes for a request the peer turns down itself, such as over the user's request limit there or with a key it does not know. If nothing else can serve the request, the client gets the peer's answer, including `Retry-After`. Errors without the mark are passed on: a host may already have run the request.
+
+A peer that turned a request down is asked again for the next one. The refusal costs one round trip, and its limit is per user, so avoiding the peer could waste capacity.
 
 ## Conversations
 

@@ -1,10 +1,12 @@
 package security
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"golang.org/x/time/rate"
@@ -64,14 +66,14 @@ func NewClientRegistry(cfg *config.Config) (*ClientRegistry, error) {
 		}
 		names[strings.ToLower(c.Name)] = struct{}{}
 
-		if err := r.add(c, endpoints, cfg.Server.RateLimits.BurstSize); err != nil {
+		if err := r.add(c, endpoints, cfg); err != nil {
 			return nil, fmt.Errorf("client %q: %w", c.Name, err)
 		}
 	}
 	return r, nil
 }
 
-func (r *ClientRegistry) add(c *config.ClientConfig, endpoints map[string]*config.EndpointConfig, burst int) error {
+func (r *ClientRegistry) add(c *config.ClientConfig, endpoints map[string]*config.EndpointConfig, cfg *config.Config) error {
 	key, err := resolveClientSecret(c.Key, c.KeyFile)
 	if err != nil {
 		return err
@@ -86,6 +88,9 @@ func (r *ClientRegistry) add(c *config.ClientConfig, endpoints map[string]*confi
 	if c.MaxRank != nil && (*c.MaxRank < 0 || *c.MaxRank > domain.MaxRank) {
 		return fmt.Errorf("max_rank must be between 0 and %d, got %d", domain.MaxRank, *c.MaxRank)
 	}
+	if rank := &cfg.Proxy.RankRouting; c.MaxRank != nil && rank.BodyField == "" && !slices.ContainsFunc(rank.Headers, func(h string) bool { return h != "" }) {
+		return errors.New("max_rank has no effect: proxy.rank_routing sets neither headers nor body_field")
+	}
 	if c.RequestsPerMinute < 0 {
 		return fmt.Errorf("requests_per_minute must be >= 0, got %d", c.RequestsPerMinute)
 	}
@@ -94,6 +99,8 @@ func (r *ClientRegistry) add(c *config.ClientConfig, endpoints map[string]*confi
 		Name:     c.Name,
 		MaxRank:  c.MaxRank,
 		Keychain: make(map[string]domain.ClientCredential, len(c.Keychain)),
+
+		AllowAllPaths: c.AllowAllPaths,
 	}
 	for name, entry := range c.Keychain {
 		credential, err := resolveKeychainEntry(entry, endpoints[name])
@@ -106,7 +113,7 @@ func (r *ClientRegistry) add(c *config.ClientConfig, endpoints map[string]*confi
 	authenticated := &AuthenticatedClient{Client: client}
 	if c.RequestsPerMinute > 0 {
 		// A burst above the allowance would let a client exceed it in its first minute.
-		authenticated.limiter = rate.NewLimiter(rate.Limit(float64(c.RequestsPerMinute)/60), max(1, min(burst, c.RequestsPerMinute)))
+		authenticated.limiter = rate.NewLimiter(rate.Limit(float64(c.RequestsPerMinute)/60), max(1, min(cfg.Server.RateLimits.BurstSize, c.RequestsPerMinute)))
 	}
 	r.clients[hash] = authenticated
 	return nil
@@ -127,11 +134,32 @@ func resolveKeychainEntry(entry config.KeychainEntry, endpoint *config.EndpointC
 	case endpoint.Auth != nil && endpoint.Auth.Type == constants.AuthTypeBasic:
 		return none, errors.New("a key cannot be used with basic auth; use shared: true")
 	}
+	if name := extraCredential(endpoint); name != "" {
+		return none, fmt.Errorf("the endpoint's headers send %s to it as well, so requests would carry Olla's credential next to the client's key; remove it or use shared: true", name)
+	}
 	key, err := resolveClientSecret(entry.Key, entry.KeyFile)
 	if err != nil {
 		return none, err
 	}
 	return domain.ClientCredential{Key: key}, nil
+}
+
+// extraCredential names a header under the endpoint's headers that usually holds a
+// credential and that the client's key does not replace.
+func extraCredential(endpoint *config.EndpointConfig) string {
+	replaced := constants.HeaderAuthorization
+	if endpoint.Auth != nil && endpoint.Auth.Type == constants.AuthTypeAPIKey {
+		replaced = cmp.Or(endpoint.Auth.Header, constants.HeaderXAPIKey)
+	}
+	for name := range endpoint.Headers {
+		switch http.CanonicalHeaderKey(name) {
+		case http.CanonicalHeaderKey(replaced):
+		case constants.HeaderAuthorization, constants.HeaderProxyAuthorization, constants.HeaderXAuthToken,
+			constants.HeaderCookie, constants.HeaderXAPIKey, "Api-Key", "X-Goog-Api-Key", "X-Access-Token":
+			return name
+		}
+	}
+	return ""
 }
 
 func resolveClientSecret(value, file string) (string, error) {

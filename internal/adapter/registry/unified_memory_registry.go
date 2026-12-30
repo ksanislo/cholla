@@ -652,6 +652,7 @@ func (r *UnifiedMemoryModelRegistry) GetRoutableEndpointsForModel(ctx context.Co
 		r.logger.Error("Failed to get endpoints for model", "model", modelName, "error", err)
 		modelEndpoints = []string{} // treat error as model not found
 	}
+	modelEndpoints = domain.VisibleEndpointURLs(ctx, modelEndpoints)
 
 	// delegate to routing strategy
 	return r.routingStrategy.GetRoutableEndpoints(ctx, modelName, healthyEndpoints, modelEndpoints)

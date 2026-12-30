@@ -16,13 +16,13 @@ func (a *Application) openaiModelsHandler(w http.ResponseWriter, r *http.Request
 
 	models, err := a.getProviderModels(ctx, "openai")
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		a.writeServerError(w, r, err.Error())
 		return
 	}
 
 	response, err := a.convertModelsToProviderFormat(models, "openai")
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		a.writeServerError(w, r, err.Error())
 		return
 	}
 

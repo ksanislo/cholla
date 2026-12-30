@@ -3,9 +3,12 @@ package handlers
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/tidwall/gjson"
 
@@ -67,18 +70,30 @@ func rankBand(rank int, cfg *config.RankRoutingConfig) domain.RankBand {
 // injectRankFromBody is injectRank for routes that have not read the body yet. It must
 // run after the sticky key is injected: that step may wrap the body again, which would
 // hide this buffer from the retry handler and cost a second copy.
-func (a *Application) injectRankFromBody(ctx context.Context, w http.ResponseWriter, r *http.Request, pr *proxyRequest) (context.Context, *http.Request) {
+//
+// ok is false when the request was refused, and answered, because its client's cap cannot
+// be applied to it.
+func (a *Application) injectRankFromBody(ctx context.Context, w http.ResponseWriter, r *http.Request, pr *proxyRequest) (_ context.Context, _ *http.Request, ok bool) {
 	var body []byte
 	cfg := &a.Config.Proxy.RankRouting
 	if (cfg.Enabled || rankCap(ctx) != nil) && cfg.BodyField != "" {
 		body = a.bufferBody(r)
 	}
-	if capped := a.capRank(ctx, r, body); len(capped) > 0 && &capped[0] != &body[0] {
+	capped, err := a.capRank(ctx, r, body)
+	if err != nil {
+		status := unreadableRankStatus(err)
+		a.logRequestRejected(pr, status, err.Error())
+		markUnserved(w, r)
+		writeAPIError(w, pr.targetPath, status, "", err.Error())
+		return ctx, r, false
+	}
+	if len(capped) > 0 && &capped[0] != &body[0] {
 		r.Body = core.NewBufferedBody(capped, r.Body)
 		r.ContentLength = int64(len(capped))
 		body = capped
 	}
-	return a.injectRank(ctx, w, r, pr, body)
+	ctx, r = a.injectRank(ctx, w, r, pr, body)
+	return ctx, r, true
 }
 
 // injectRank puts the request's rank into the context for the balancer. The response
@@ -105,29 +120,65 @@ func rankCap(ctx context.Context) *int {
 	return nil
 }
 
+var (
+	errRankBodyEncoded = errors.New("this API key's request body must not be compressed")
+	errRankBodyNotJSON = errors.New("this API key's request body must be a JSON object")
+)
+
+func unreadableRankStatus(err error) int {
+	if errors.Is(err, errRankBodyEncoded) {
+		return http.StatusUnsupportedMediaType
+	}
+	return http.StatusBadRequest
+}
+
 // capRank lowers every rank the request claims to the client's max_rank, because
 // backends read the same headers and field. Each claim is lowered on its own: a backend
 // may read a different one from Olla. It returns body itself when nothing in it changed.
 //
 // A request that claims nothing would run at the backend's default. When that is above
-// the cap, the configured headers are added. This works whether or not rank routing is on.
-func (a *Application) capRank(ctx context.Context, r *http.Request, body []byte) []byte {
+// the cap, the cap is added to it. This works whether or not rank routing is on.
+//
+// A body that cannot be checked is an error, whatever its Content-Type says, because
+// backends commonly parse JSON without looking at that.
+func (a *Application) capRank(ctx context.Context, r *http.Request, body []byte) ([]byte, error) {
 	limit := rankCap(ctx)
 	if limit == nil {
-		return body
+		return body, nil
 	}
 	cfg := &a.Config.Proxy.RankRouting
 	for _, name := range cfg.Headers {
 		capHeaderRank(r.Header, name, cfg.DefaultRank, *limit)
 	}
-	return capBodyRank(body, cfg.BodyField, *limit)
+	if cfg.BodyField == "" || len(body) == 0 {
+		return body, nil
+	}
+	for _, encoding := range r.Header.Values("Content-Encoding") {
+		if encoding = strings.TrimSpace(encoding); encoding != "" && !strings.EqualFold(encoding, "identity") {
+			return nil, errRankBodyEncoded
+		}
+	}
+	// Strictly JSON, so that every parser finds the same fields in it.
+	if !bytes.HasPrefix(bytes.TrimLeft(body, " \t\r\n"), []byte("{")) || !utf8.Valid(body) || !gjson.ValidBytes(body) {
+		return nil, errRankBodyNotJSON
+	}
+	capped, claimed := capBodyRank(body, cfg.BodyField, *limit)
+	if !claimed && cfg.DefaultRank > *limit && len(cfg.Headers) == 0 {
+		capped = addBodyRank(body, cfg.BodyField, *limit)
+	}
+	return capped, nil
 }
 
 func capHeaderRank(header http.Header, name string, defaultRank, limit int) {
+	// CGI-style servers read X_Name as X-Name.
+	for other := range header {
+		if strings.Contains(other, "_") && strings.EqualFold(strings.ReplaceAll(other, "_", "-"), name) {
+			delete(header, other)
+		}
+	}
 	values := header.Values(name)
 	for i, value := range values {
-		rank, ok := parseRank(value)
-		if ok && rank > limit {
+		if strings.TrimSpace(value) != "" && aboveCap(value, limit) {
 			values[i] = cappedRank(value, limit)
 		}
 	}
@@ -137,9 +188,16 @@ func capHeaderRank(header http.Header, name string, defaultRank, limit int) {
 	}
 }
 
+// aboveCap reports whether a claim could be read as more than limit. That includes any
+// value Olla does not know: a backend may read "9.0" or "+9" as 9.
+func aboveCap(claim string, limit int) bool {
+	rank, ok := parseRank(claim)
+	return !ok || rank > limit
+}
+
 // cappedRank keeps the claim's own form, because a backend may know only one.
 func cappedRank(claim string, limit int) string {
-	if len(strings.TrimSpace(claim)) == 1 {
+	if strings.ContainsAny(claim, "0123456789") {
 		return strconv.Itoa(limit)
 	}
 	return rankWord(limit)
@@ -158,39 +216,60 @@ func rankWord(limit int) string {
 }
 
 // capBodyRank rewrites the rank field in place and leaves every other byte alone. It
-// covers repeats of the field, since parsers disagree on which one counts. Invalid JSON
-// is not skipped, because some backends accept what Go does not, such as NaN.
-func capBodyRank(body []byte, field string, limit int) []byte {
-	if field == "" {
-		return body
-	}
-	root := gjson.ParseBytes(body)
-	if !root.IsObject() {
-		return body
-	}
+// covers repeats of the field and other capitalisations, since parsers disagree on which
+// one counts. claimed is false when there is no such field with a value. body must be a
+// valid JSON object.
+func capBodyRank(body []byte, field string, limit int) (capped []byte, claimed bool) {
 	var out []byte
 	done := 0
-	root.ForEach(func(key, value gjson.Result) bool {
-		if key.String() != field || (value.Type != gjson.String && value.Type != gjson.Number) {
+	gjson.ParseBytes(body).ForEach(func(key, value gjson.Result) bool {
+		if !strings.EqualFold(key.String(), field) || value.Type == gjson.Null {
 			return true
 		}
-		end := value.Index + len(value.Raw)
-		rank, ok := parseRank(value.String())
-		if !ok || rank <= limit || value.Index <= done || end > len(body) {
-			return true
-		}
-		replacement := cappedRank(value.String(), limit)
-		if value.Type == gjson.String {
-			replacement = strconv.Quote(replacement)
+		// Only the exact name is one every backend reads.
+		claimed = claimed || key.String() == field
+
+		var replacement string
+		switch value.Type {
+		case gjson.String:
+			if !aboveCap(value.Str, limit) {
+				return true
+			}
+			replacement = strconv.Quote(cappedRank(value.Str, limit))
+		case gjson.Number:
+			if !aboveCap(value.String(), limit) {
+				return true
+			}
+			replacement = strconv.Itoa(limit)
+		default:
+			replacement = strconv.Itoa(limit)
 		}
 		out = append(append(out, body[done:value.Index]...), replacement...)
-		done = end
+		done = value.Index + len(value.Raw)
 		return true
 	})
 	if done == 0 {
+		return body, claimed
+	}
+	return append(out, body[done:]...), claimed
+}
+
+// addBodyRank puts the field first in a JSON object.
+func addBodyRank(body []byte, field string, limit int) []byte {
+	start := bytes.IndexByte(body, '{') + 1
+	rest := body[start:]
+	name, err := json.Marshal(field)
+	if err != nil {
 		return body
 	}
-	return append(out, body[done:]...)
+	out := make([]byte, 0, len(body)+len(name)+3)
+	out = append(append(out, body[:start]...), name...)
+	out = append(out, ':')
+	out = strconv.AppendInt(out, int64(limit), 10)
+	if !bytes.HasPrefix(bytes.TrimLeft(rest, " \t\r\n"), []byte("}")) {
+		out = append(out, ',')
+	}
+	return append(out, rest...)
 }
 
 func appendRankFields(fields []any, pr *proxyRequest) []any {

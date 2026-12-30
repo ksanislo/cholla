@@ -55,6 +55,7 @@ HTTP server and security settings.
 | `host` | string | `"localhost"` | Network interface to bind. IPv6 literals may be written bare (`::`, `::1`) or bracketed (`[::]`) |
 | `port` | int | `40114` | TCP port to listen on |
 | `request_logging` | bool | `true` | Enable request logging |
+| `require_clients` | bool | `false` | Refuse to start without [`clients`](clients.md), which would leave Olla open |
 
 Example:
 
@@ -729,6 +730,9 @@ Require a key to use Olla, and decide which endpoints each user may reach. Empty
 | `clients[].keychain.<endpoint>.shared` | bool | `false` | Present the endpoint's own `auth` credential instead |
 | `clients[].max_rank` | int | none | Highest priority (0 to 9) the client may claim |
 | `clients[].requests_per_minute` | int | `0` | Limit on the client's inference requests. `0` means no limit |
+| `clients[].allow_all_paths` | bool | `false` | Allow paths beyond inference and model information, such as unloading models |
+
+`server.require_clients: true` makes Olla refuse to start when no clients are configured. Unknown keys under `clients` are errors, not warnings.
 
 Example:
 

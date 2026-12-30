@@ -40,6 +40,9 @@ type RequestProfile struct {
 	RequestType     RequestType // Chat, completion, embedding, etc.
 	EstimatedTokens int         // For capacity planning
 
+	// ViaOlla marks a request another Olla forwarded, which must not go to a peer.
+	ViaOlla bool
+
 	RequiresFunctionCall bool
 	RequiresVision       bool
 

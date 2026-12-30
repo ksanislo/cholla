@@ -196,7 +196,7 @@ func TestInjectRankFromBody_ReusesStickyBuffer(t *testing.T) {
 	ctx, r, _ := app.injectStickyKey(r.Context(), r, "m")
 	buffered := r.Body
 	require.IsType(t, &core.BufferedBody{}, buffered)
-	ctx, r = app.injectRankFromBody(ctx, httptest.NewRecorder(), r, &proxyRequest{})
+	ctx, r, _ = app.injectRankFromBody(ctx, httptest.NewRecorder(), r, &proxyRequest{})
 	assert.Same(t, buffered, r.Body, "a second copy of the body was made")
 	rank, _ := constants.GetRequestRank(ctx)
 	assert.Equal(t, 2, rank.Rank)
@@ -215,7 +215,7 @@ func TestInjectRankFromBody_KeepsReadError(t *testing.T) {
 			app.Config.Proxy.StickySessions = conversationApp().Config.Proxy.StickySessions
 			ctx, r, _ = app.injectStickyKey(ctx, r, "m")
 		}
-		ctx, r = app.injectRankFromBody(ctx, httptest.NewRecorder(), r, &proxyRequest{})
+		ctx, r, _ = app.injectRankFromBody(ctx, httptest.NewRecorder(), r, &proxyRequest{})
 		rank, _ := constants.GetRequestRank(ctx)
 		assert.Equal(t, 1, rank.Rank)
 
@@ -232,7 +232,7 @@ func TestInjectRankFromBody_LeavesBodyAloneWithoutBodyField(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"priority":1}`))
 	before := &failedBody{Reader: bytes.NewReader(nil), Closer: r.Body}
 	r.Body = before
-	ctx, r := app.injectRankFromBody(r.Context(), httptest.NewRecorder(), r, &proxyRequest{})
+	ctx, r, _ := app.injectRankFromBody(r.Context(), httptest.NewRecorder(), r, &proxyRequest{})
 	assert.Same(t, before, r.Body)
 	rank, _ := constants.GetRequestRank(ctx)
 	assert.Equal(t, 5, rank.Rank)

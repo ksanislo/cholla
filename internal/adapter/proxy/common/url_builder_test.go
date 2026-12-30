@@ -251,8 +251,8 @@ func TestBuildTargetURL_EdgeCases(t *testing.T) {
 			},
 			requestPath:  "/olla/proxy/../../../etc/passwd",
 			proxyPrefix:  "/olla/proxy",
-			expectedPath: "/etc/passwd",
-			description:  "path.Join resolves .. when preserve_path=true",
+			expectedPath: "/api/v1/etc/passwd",
+			description:  ".. cannot climb out of the base path",
 		},
 		{
 			name: "path_traversal_preserve_false",
@@ -794,4 +794,29 @@ func TestBuildTargetURL_PerEndpointPath(t *testing.T) {
 	prefixed := map[string]string{dmr.URLString: "/olla/proxy/odd"}
 	req = req.WithContext(context.WithValue(t.Context(), constants.ContextEndpointPathMapKey, prefixed))
 	assert.Equal(t, "http://dmr:12434/olla/proxy/odd?stream=true", BuildTargetURL(req, dmr, "/olla/proxy").String())
+}
+
+func TestBuildTargetURL_StaysInsideTheBase(t *testing.T) {
+	base, err := url.Parse("http://host/upstream/m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{
+		"/v1/models":              "/upstream/m/v1/models",
+		"/../../unload":           "/upstream/m/unload",
+		"/v1/../../../unload":     "/upstream/m/unload",
+		"/%2e%2e/%2E%2E/unload":   "/upstream/m/unload",
+		"/..%2f..%2funload":       "/upstream/m/unload",
+		"/%252e%252e%252funload":  "/upstream/m/unload",
+		"/%2e%2e/%zz/../../x":     "/upstream/m/x",
+		"/v1/models/org%2fname":   "/upstream/m/v1/models/org%2fname",
+		"/v1/models/100%25.gguf":  "/upstream/m/v1/models/100%25.gguf",
+		"/v1/models/name..q4.bin": "/upstream/m/v1/models/name..q4.bin",
+	} {
+		r := &http.Request{URL: &url.URL{Path: path}}
+		got := BuildTargetURL(r, &domain.Endpoint{URL: base, URLString: base.String(), PreservePath: true}, "")
+		if got.Path != want {
+			t.Errorf("%s: got %s, want %s", path, got.Path, want)
+		}
+	}
 }

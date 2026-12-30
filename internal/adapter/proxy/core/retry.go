@@ -216,6 +216,7 @@ func (h *RetryHandler) ExecuteWithRetry(
 	// and the final one was CB-open, lastErr alone would mislabel the whole
 	// exhaustion as "circuit breaker open" and hide the network failures.
 	var cbOpenCount, connErrCount int
+	var refusal error // from a peer
 
 	for attemptCount < maxRetries && len(availableEndpoints) > 0 {
 		if err := h.checkContextCancellation(ctx); err != nil {
@@ -233,7 +234,7 @@ func (h *RetryHandler) ExecuteWithRetry(
 		attemptCount++
 		lastErr = h.executeProxyAttempt(ctx, tracker, r, endpoint, selector, stats, proxyFunc)
 
-		noteAttempt(stats, lastErr)
+		noteAttempt(stats, r, lastErr)
 		if lastErr == nil {
 			return nil
 		}
@@ -280,6 +281,7 @@ func (h *RetryHandler) ExecuteWithRetry(
 
 		// The peer itself is fine, so it keeps its health.
 		if errors.Is(lastErr, ErrPeerUnserved) {
+			refusal = moreUseful(refusal, lastErr)
 			h.logger.Debug("peer had no host for the request, failing over",
 				"endpoint", endpoint.Name,
 				"remaining_endpoints", len(availableEndpoints)-1)
@@ -332,6 +334,7 @@ func (h *RetryHandler) ExecuteWithRetry(
 		availableEndpoints = h.handleConnectionFailure(ctx, endpoint, lastErr, attemptCount, availableEndpoints, maxRetries)
 	}
 
+	lastErr = finalCause(lastErr, refusal, stats)
 	return h.buildFinalError(availableEndpoints, maxRetries, lastErr, cbOpenCount, connErrCount)
 }
 

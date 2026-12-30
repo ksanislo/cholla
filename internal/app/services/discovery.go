@@ -86,6 +86,7 @@ func (s *DiscoveryService) Start(ctx context.Context) error {
 			// optimistic, discovery) takes effect. Without this, registries fall
 			// back to strict regardless of what the operator configured.
 			RoutingStrategy: &s.registryConfig.RoutingStrategy,
+			Discovery:       s,
 		}
 		var err error
 		s.registry, err = registry.NewModelRegistry(registryConfig, s.logger)

@@ -96,7 +96,7 @@ func (a *Application) executePassthroughRequest(
 	// Error response first, through the tracker, so the logged status is what the client got.
 	if err != nil {
 		if !tracker.Started() {
-			a.writeTranslatorError(tracker, trans, pr, fmt.Errorf("proxy error: %w", err), http.StatusBadGateway)
+			a.writeTranslatedProxyError(tracker, trans, pr, err)
 		} else {
 			pr.abortStream = a.failMidStream(tracker, r, pr, err, true, false)
 		}
@@ -282,7 +282,7 @@ func (a *Application) executeTranslationRequest(
 	if proxyErr != nil {
 		switch {
 		case !tracker.Started():
-			a.writeTranslatorError(w, trans, pr, fmt.Errorf("proxy error: %w", proxyErr), http.StatusBadGateway)
+			a.writeTranslatedProxyError(w, trans, pr, proxyErr)
 		case transformedReq.IsStreaming:
 			// Bytes are already with the client; the abort is raised by translationHandler
 			// after metrics are recorded.
@@ -580,7 +580,14 @@ func (a *Application) translationHandler(trans translator.RequestTranslator) htt
 		}
 
 		// Before anything keeps a copy: passthrough forwards these bytes.
-		bodyBytes = a.capRank(ctx, r, bodyBytes)
+		bodyBytes, err = a.capRank(ctx, r, bodyBytes)
+		if err != nil {
+			status := unreadableRankStatus(err)
+			a.logRequestRejected(pr, status, err.Error())
+			a.respondTranslatorError(w, trans, pr, err, status, true)
+			a.recordTranslatorMetrics(trans, pr, constants.TranslatorModeTranslation, constants.FallbackReasonNone)
+			return
+		}
 
 		// Lightweight model extraction via gjson -- avoids a full TransformRequest
 		// parse on the passthrough path where the body would be parsed twice
@@ -1163,7 +1170,21 @@ func (a *Application) writeTranslatorError(
 		"error", err.Error(),
 		"status", statusCode)
 
+	if pr.client != "" && statusCode >= http.StatusInternalServerError {
+		err = errors.New(failureMessage(pr.stats.RequestID))
+	}
 	a.respondTranslatorError(w, trans, pr, err, statusCode, false)
+}
+
+// writeTranslatedProxyError answers a request that failed before any response. A peer's
+// refusal keeps its status and text, like on the routes that do not translate.
+func (a *Application) writeTranslatedProxyError(w http.ResponseWriter, trans translator.RequestTranslator, pr *proxyRequest, err error) {
+	if refusal, ok := errors.AsType[*core.PeerRefusalError](err); ok {
+		copyRetryAfter(w, refusal)
+		a.writeTranslatorError(w, trans, pr, errors.New(refusalMessage(refusal)), refusal.Status)
+		return
+	}
+	a.writeTranslatorError(w, trans, pr, fmt.Errorf("proxy error: %w", err), http.StatusBadGateway)
 }
 
 // respondTranslatorError writes the error response. Routing rejections call it directly with

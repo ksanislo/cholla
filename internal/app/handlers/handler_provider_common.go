@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/thushan/olla/internal/adapter/registry"
 	"github.com/thushan/olla/internal/core/constants"
@@ -94,6 +95,9 @@ func (a *Application) providerProxyHandler(w http.ResponseWriter, r *http.Reques
 	r = r.WithContext(ctx)
 
 	ctx, r = a.setupRequestContext(r, pr.stats)
+	if !a.admitClientPath(w, r) {
+		return
+	}
 	a.analyzeRequest(ctx, r, pr)
 	if !a.admitQualityFloor(w, r, pr) {
 		return
@@ -106,7 +110,10 @@ func (a *Application) providerProxyHandler(w http.ResponseWriter, r *http.Reques
 		ctx, r, _ = a.injectStickyKey(ctx, r, a.stickyModelName(pr.model))
 	}
 
-	ctx, r = a.injectRankFromBody(ctx, w, r, pr)
+	ctx, r, ok = a.injectRankFromBody(ctx, w, r, pr)
+	if !ok {
+		return
+	}
 
 	endpoints, err := a.getProviderEndpoints(ctx, providerType, pr)
 	if err != nil {
@@ -125,7 +132,7 @@ func (a *Application) getProviderEndpoints(ctx context.Context, providerType str
 		pr.requestLogger.Error("Failed to get healthy endpoints", "error", err)
 		return nil, fmt.Errorf("no healthy endpoints available: %w", err)
 	}
-	endpoints = domain.AllowedEndpoints(ctx, endpoints)
+	endpoints = usableEndpoints(ctx, endpoints)
 
 	// We reuse the existing RequestProfile filtering logic by creating a profile
 	// that only accepts the requested provider type
@@ -166,7 +173,14 @@ func (a *Application) getProviderEndpoints(ctx context.Context, providerType str
 		providerEndpoints = a.filterEndpointsByProfile(providerEndpoints, pr.profile, pr.requestLogger)
 	}
 
-	return domain.AllowedEndpoints(ctx, providerEndpoints), nil
+	// Again: a routing strategy may refresh discovery and return endpoints of its own.
+	providerEndpoints = usableEndpoints(ctx, providerEndpoints)
+	if providerProfile.FailClosedOnNoMatch {
+		providerEndpoints = slices.DeleteFunc(slices.Clone(providerEndpoints), func(e *domain.Endpoint) bool {
+			return !providerProfile.IsCompatibleWith(NormaliseProviderType(e.Type))
+		})
+	}
+	return providerEndpoints, nil
 }
 
 // filterModelsByProvider ensures model listings only show what's actually available
