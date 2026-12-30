@@ -264,6 +264,18 @@ type ProxyConfig struct {
 	PriorityBusyThreshold int                  `yaml:"priority_busy_threshold"` // 0 = strict priority; positive = spill over at this many active connections
 	MaxRetries            int                  `yaml:"max_retries"`             // Deprecated: unused, set proxy.retry instead. TODO: Removal: v0.1.0
 	Retry                 RetryConfig          `yaml:"retry"`
+	ModelAffinity         ModelAffinityConfig  `yaml:"model_affinity"`
+}
+
+// ModelAffinityConfig tunes how the priority balancer avoids evicting models that are
+// in use. It only applies to endpoints with a loaded_models_url.
+type ModelAffinityConfig struct {
+	// HotOverflow is how many requests above its limit an endpoint already holding the
+	// model takes before another endpoint is made to swap to it.
+	HotOverflow int `yaml:"hot_overflow"`
+	// SwapProtect is how long after a pinned conversation's last turn its model still
+	// counts as in use.
+	SwapProtect time.Duration `yaml:"swap_protect"`
 }
 
 // RetryConfig controls failover between endpoints for a single request. Only
@@ -322,14 +334,17 @@ type EndpointConfig struct {
 	// Priority uses a pointer so nil means "omitted in config" rather than explicitly zero.
 	// This lets applyEndpointDefaults distinguish "user set 0" from "user said nothing",
 	// since 0 is a valid, lower-than-default priority value.
-	Priority       *int          `yaml:"priority"`
-	URL            string        `yaml:"url"`
-	Name           string        `yaml:"name"`
-	Type           string        `yaml:"type"`
-	HealthCheckURL string        `yaml:"health_check_url"`
-	ModelURL       string        `yaml:"model_url"`
-	CheckInterval  time.Duration `yaml:"check_interval"`
-	CheckTimeout   time.Duration `yaml:"check_timeout"`
+	Priority       *int   `yaml:"priority"`
+	URL            string `yaml:"url"`
+	Name           string `yaml:"name"`
+	Type           string `yaml:"type"`
+	HealthCheckURL string `yaml:"health_check_url"`
+	ModelURL       string `yaml:"model_url"`
+	// LoadedModelsURL reports which models the backend holds in memory, in llama-swap's
+	// /running format. Optional; only the priority balancer uses it.
+	LoadedModelsURL string        `yaml:"loaded_models_url"`
+	CheckInterval   time.Duration `yaml:"check_interval"`
+	CheckTimeout    time.Duration `yaml:"check_timeout"`
 	// MaxActive overrides proxy.priority_busy_threshold for this endpoint, because
 	// backends in one fleet rarely have the same capacity. 0 inherits the global value.
 	MaxActive    int  `yaml:"max_active"`

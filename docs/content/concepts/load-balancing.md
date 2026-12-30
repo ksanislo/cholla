@@ -117,12 +117,47 @@ The default `0` disables this behaviour. The environment override is
 balancer strategies ignore this setting.
 
 Counts include only requests currently proxied by this Olla process, including
-open streams. They do not measure a backend's own queue, external clients, model
-residency or GPU utilisation. Selection and connection accounting are separate,
+open streams. They do not measure a backend's own queue, external clients or GPU
+utilisation. Selection and connection accounting are separate,
 so simultaneous requests may exceed the threshold: this is a routing preference,
 not a concurrency limit. Existing sticky-session pins keep their endpoint; the
 threshold applies when the priority selector chooses an endpoint for a new pin
 or an unpinned request.
+
+#### Avoid swapping models that are in use
+
+Backends that load models on demand, such as [llama-swap](https://github.com/mostlygeek/llama-swap), evict one model to serve another. Spreading requests without looking at what is loaded can make them swap constantly. Give the priority balancer each endpoint's list of loaded models and it steers around that:
+
+```yaml
+proxy:
+  load_balancer: "priority"
+  model_affinity:
+    hot_overflow: 2
+    swap_protect: 10m
+
+discovery:
+  static:
+    endpoints:
+      - url: "http://gpu-1:8080"
+        name: "gpu-1"
+        type: "openai-compatible"
+        priority: 100
+        max_active: 4
+        loaded_models_url: "/running"
+```
+
+Each new request takes the first of these that exists, by priority within a step:
+
+1. The model is loaded and the endpoint is below its limit.
+2. Nothing is loaded, or the endpoint does not report, and it is below its limit.
+3. The model is loaded and the endpoint is less than `hot_overflow` requests above its limit.
+4. Another model is loaded but not in use, and the endpoint is below its limit. That model is evicted.
+5. The model is loaded, however busy the endpoint is.
+6. The model is loaded nowhere and every endpoint is in use: the endpoint used least recently.
+
+A model is in use while its endpoint has active requests, and for `swap_protect` after the last turn of a conversation held there by [sticky sessions](sticky-sessions.md). Existing pins always win, so a pinned conversation can still cause a swap.
+
+`loaded_models_url` must answer in llama-swap's `/running` format. Olla reads it every 2 seconds with the endpoint's `auth` and `headers`. Endpoints without it count as step 2, and if no candidate has it these steps are skipped. The names must match the ones requests are routed with, so request models by their llama-swap ID (or an Olla [model alias](model-aliases.md) that maps to it) rather than by an alias defined inside llama-swap.
 
 ### Round Robin
 

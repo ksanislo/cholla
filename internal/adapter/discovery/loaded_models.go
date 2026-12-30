@@ -1,0 +1,200 @@
+package discovery
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/thushan/olla/internal/adapter/factory"
+	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/logger"
+)
+
+const (
+	// LoadedModelsPollInterval trades freshness against load on the backend. The
+	// answer is a small in-memory listing, so a short interval is cheap.
+	LoadedModelsPollInterval = 2 * time.Second
+
+	// loadedModelsTimeout stays under the interval so polls cannot pile up.
+	loadedModelsTimeout = 1500 * time.Millisecond
+
+	maxLoadedModelsBody = 1 << 20
+)
+
+// LoadedModelsSink receives what each endpoint reports.
+type LoadedModelsSink interface {
+	SetLoaded(endpointURL string, models []string, asOf time.Time)
+	Forget(endpointURL string)
+}
+
+// LoadedModelsPoller asks endpoints with a loaded_models_url which models they
+// currently hold in memory.
+type LoadedModelsPoller struct {
+	repo   domain.EndpointRepository
+	sink   LoadedModelsSink
+	logger logger.StyledLogger
+	client *http.Client
+	cancel context.CancelFunc
+	done   chan struct{}
+	// failing remembers which endpoints last failed, so an outage logs once rather
+	// than on every poll. Only the poll loop touches it.
+	failing map[string]bool
+	stop    sync.Once
+}
+
+// NewLoadedModelsPoller creates a poller; call Start to run it.
+func NewLoadedModelsPoller(repo domain.EndpointRepository, sink LoadedModelsSink, log logger.StyledLogger) *LoadedModelsPoller {
+	return &LoadedModelsPoller{
+		repo:   repo,
+		sink:   sink,
+		logger: log,
+		client: factory.NewBackendHTTPClient(factory.BackendClientOptions{
+			Timeout:             loadedModelsTimeout,
+			MaxIdleConns:        DefaultMaxIdleConnections,
+			MaxIdleConnsPerHost: 1,
+			IdleConnTimeout:     DefaultIdleConnTimeout,
+		}),
+		failing: make(map[string]bool),
+	}
+}
+
+// Start polls in the background until Stop. It must be called at most once.
+func (p *LoadedModelsPoller) Start() {
+	ctx, cancel := context.WithCancel(context.Background())
+	p.cancel = cancel
+	p.done = make(chan struct{})
+	go func() {
+		defer close(p.done)
+		ticker := time.NewTicker(LoadedModelsPollInterval)
+		defer ticker.Stop()
+		for {
+			p.pollAll(ctx)
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+}
+
+// Stop ends polling and waits for the current poll. Safe to call more than once, or
+// without Start.
+func (p *LoadedModelsPoller) Stop() {
+	p.stop.Do(func() {
+		if p.cancel != nil {
+			p.cancel()
+			<-p.done
+		}
+		p.client.CloseIdleConnections()
+	})
+}
+
+func (p *LoadedModelsPoller) pollAll(ctx context.Context) {
+	endpoints, err := p.repo.GetAll(ctx)
+	if err != nil {
+		p.logger.Debug("Failed to list endpoints for loaded model polling", "error", err)
+		return
+	}
+
+	errs := make([]error, len(endpoints))
+	polled := make([]bool, len(endpoints))
+	var wg sync.WaitGroup
+	for i, endpoint := range endpoints {
+		if endpoint.LoadedModelsURLString == "" {
+			continue
+		}
+		if !endpoint.Status.IsRoutable() {
+			p.sink.Forget(endpoint.URLString)
+			continue
+		}
+		polled[i] = true
+		wg.Go(func() {
+			asOf := time.Now()
+			models, pollErr := p.fetch(ctx, endpoint)
+			if pollErr != nil {
+				errs[i] = pollErr
+				return
+			}
+			p.sink.SetLoaded(endpoint.URLString, models, asOf)
+		})
+	}
+	wg.Wait()
+
+	if ctx.Err() != nil {
+		return
+	}
+	for i, endpoint := range endpoints {
+		if !polled[i] {
+			continue
+		}
+		failed := errs[i] != nil
+		if failed && !p.failing[endpoint.URLString] {
+			p.logger.Warn("Cannot read loaded models, routing without them for this endpoint",
+				"endpoint", endpoint.Name, "error", errs[i])
+		}
+		p.failing[endpoint.URLString] = failed
+	}
+}
+
+// loadedModelsResponse is llama-swap's GET /running format.
+type loadedModelsResponse struct {
+	Running *[]struct {
+		Model string `json:"model"`
+		State string `json:"state"`
+	} `json:"running"`
+}
+
+func (p *LoadedModelsPoller) fetch(ctx context.Context, endpoint *domain.Endpoint) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, loadedModelsTimeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.LoadedModelsURLString, http.NoBody)
+	if err != nil {
+		return nil, err
+	}
+	for name, value := range endpoint.Headers {
+		req.Header.Set(name, value)
+	}
+	if endpoint.AuthHeaderName != "" {
+		req.Header.Set(endpoint.AuthHeaderName, endpoint.AuthHeaderValue)
+	}
+
+	resp, err := p.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxLoadedModelsBody))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("unexpected status %d", resp.StatusCode)
+	}
+
+	var parsed loadedModelsResponse
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, fmt.Errorf("invalid response: %w", err)
+	}
+	if parsed.Running == nil {
+		// Some other JSON document; reading it as "nothing loaded" would be a guess.
+		return nil, errors.New("response has no running list")
+	}
+
+	models := make([]string, 0, len(*parsed.Running))
+	for _, m := range *parsed.Running {
+		switch m.State {
+		case "stopping", "stopped", "shutdown":
+			// Already on its way out, so it cannot serve or be evicted.
+		default:
+			models = append(models, m.Model)
+		}
+	}
+	return models, nil
+}

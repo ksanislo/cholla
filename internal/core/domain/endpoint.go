@@ -37,6 +37,9 @@ type Endpoint struct {
 	HealthCheckPathString string
 	HealthCheckURLString  string
 	ModelURLString        string
+	// LoadedModelsURLString reports which models are in memory; empty if the backend
+	// cannot say.
+	LoadedModelsURLString string
 	// AuthHeaderName is the resolved header name for outbound auth (e.g. "Authorization", "X-Api-Key").
 	// Precomputed at load time so the hot path pays no allocation cost.
 	// Never serialised: exposing the header name through status endpoints would reveal the

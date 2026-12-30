@@ -85,7 +85,8 @@ func DefaultConfig() *Config {
 			// Zero, not the old 3 and 500ms: both are deprecated and unused, and a
 			// non-zero default would make "operator set it" undetectable for the
 			// startup warning.
-			Retry: RetryConfig{Enabled: true, NonIdempotent: true},
+			Retry:         RetryConfig{Enabled: true, NonIdempotent: true},
+			ModelAffinity: ModelAffinityConfig{HotOverflow: 2, SwapProtect: 10 * time.Minute},
 			StickySessions: StickySessionConfig{
 				Enabled:         false,
 				IdleTTLSeconds:  600,
@@ -191,6 +192,12 @@ func (c *Config) Validate() error {
 	}
 	if c.Proxy.PriorityBusyThreshold < 0 {
 		return fmt.Errorf("proxy.priority_busy_threshold must be >= 0, got %d", c.Proxy.PriorityBusyThreshold)
+	}
+	if c.Proxy.ModelAffinity.HotOverflow < 0 {
+		return fmt.Errorf("proxy.model_affinity.hot_overflow must be >= 0, got %d", c.Proxy.ModelAffinity.HotOverflow)
+	}
+	if c.Proxy.ModelAffinity.SwapProtect < 0 {
+		return fmt.Errorf("proxy.model_affinity.swap_protect must be >= 0, got %v", c.Proxy.ModelAffinity.SwapProtect)
 	}
 	for i := range c.Discovery.Static.Endpoints {
 		if ep := &c.Discovery.Static.Endpoints[i]; ep.MaxActive < 0 {

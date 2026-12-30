@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/thushan/olla/internal/adapter/balancer"
+	"github.com/thushan/olla/internal/adapter/discovery"
 	"github.com/thushan/olla/internal/adapter/metrics"
 	"github.com/thushan/olla/internal/adapter/proxy"
 	proxyconfig "github.com/thushan/olla/internal/adapter/proxy/config"
@@ -33,15 +34,17 @@ type ProxyServiceWrapper struct {
 	loadBalancer domain.EndpointSelector
 	// stickyWrapper is non-nil when sticky sessions are enabled; held separately
 	// so Stop() can shut down its background goroutine.
-	stickyWrapper    *balancer.StickySessionWrapper
-	endpointRepo     domain.EndpointRepository
-	discoveryService ports.DiscoveryService
-	statsCollector   ports.StatsCollector
-	metricsExtractor ports.MetricsExtractor
-	statsService     *StatsService
-	discoverySvc     *DiscoveryService
-	securityService  *SecurityService
-	logger           logger.StyledLogger
+	stickyWrapper *balancer.StickySessionWrapper
+	// loadedModelsPoller is non-nil when an endpoint reports its loaded models.
+	loadedModelsPoller *discovery.LoadedModelsPoller
+	endpointRepo       domain.EndpointRepository
+	discoveryService   ports.DiscoveryService
+	statsCollector     ports.StatsCollector
+	metricsExtractor   ports.MetricsExtractor
+	statsService       *StatsService
+	discoverySvc       *DiscoveryService
+	securityService    *SecurityService
+	logger             logger.StyledLogger
 }
 
 // NewProxyServiceWrapper creates a new proxy service wrapper
@@ -87,8 +90,15 @@ func (s *ProxyServiceWrapper) Start(ctx context.Context) error {
 	}
 
 	// Create load balancer
-	balancerFactory := balancer.NewFactory(s.statsCollector, balancer.WithPriorityBusyThreshold(s.config.PriorityBusyThreshold))
-	var err error
+	priorityOptions := []balancer.PriorityOption{balancer.WithPriorityBusyThreshold(s.config.PriorityBusyThreshold)}
+	loadedModels, err := s.newLoadedModels(ctx)
+	if err != nil {
+		return err
+	}
+	if loadedModels != nil {
+		priorityOptions = append(priorityOptions, balancer.WithLoadedModels(loadedModels))
+	}
+	balancerFactory := balancer.NewFactory(s.statsCollector, priorityOptions...)
 	s.loadBalancer, err = balancerFactory.Create(s.config.LoadBalancer)
 	if err != nil {
 		return fmt.Errorf("failed to create load balancer: %w", err)
@@ -113,12 +123,49 @@ func (s *ProxyServiceWrapper) Start(ctx context.Context) error {
 		return fmt.Errorf("failed to create proxy service: %w", err)
 	}
 
+	// Last, so a failed start leaves no goroutine behind.
+	if loadedModels != nil {
+		s.loadedModelsPoller = discovery.NewLoadedModelsPoller(s.endpointRepo, loadedModels, s.logger)
+		s.loadedModelsPoller.Start()
+	}
+
 	s.logger.Info("Proxy service initialised",
 		"engine", s.config.Engine,
 		"profile", s.config.Profile,
 		"balancer", s.config.LoadBalancer)
 
 	return nil
+}
+
+// newLoadedModels returns the loaded-model tracker for the priority balancer, or nil
+// when no endpoint reports its models.
+func (s *ProxyServiceWrapper) newLoadedModels(ctx context.Context) (*balancer.LoadedModels, error) {
+	if s.endpointRepo == nil {
+		return nil, nil //nolint:nilnil // nil means the feature is off
+	}
+	endpoints, err := s.endpointRepo.GetAll(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list endpoints: %w", err)
+	}
+	reporting := 0
+	for _, endpoint := range endpoints {
+		if endpoint.LoadedModelsURLString != "" {
+			reporting++
+		}
+	}
+	if reporting == 0 {
+		return nil, nil //nolint:nilnil // nil means the feature is off
+	}
+	if s.config.LoadBalancer != balancer.DefaultBalancerPriority {
+		s.logger.Warn("loaded_models_url is only used by the priority load balancer, ignoring it",
+			"load_balancer", s.config.LoadBalancer)
+		return nil, nil //nolint:nilnil // nil means the feature is off
+	}
+	s.logger.Info("Avoiding model swaps on endpoints that report loaded models",
+		"endpoints", reporting,
+		"hot_overflow", s.config.ModelAffinity.HotOverflow,
+		"swap_protect", s.config.ModelAffinity.SwapProtect)
+	return balancer.NewLoadedModels(s.config.ModelAffinity.HotOverflow, s.config.ModelAffinity.SwapProtect), nil
 }
 
 // newMetricsExtractor builds the metrics extractor, returning nil when the profile
@@ -173,6 +220,9 @@ type cleanupable interface {
 func (s *ProxyServiceWrapper) Stop(ctx context.Context) error {
 	s.logger.Info(" Stopping proxy service")
 
+	if s.loadedModelsPoller != nil {
+		s.loadedModelsPoller.Stop()
+	}
 	if s.stickyWrapper != nil {
 		s.stickyWrapper.Stop()
 	}

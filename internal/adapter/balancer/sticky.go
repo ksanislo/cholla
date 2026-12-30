@@ -39,11 +39,19 @@ const (
 // converges quickly in practice.
 type StickySessionWrapper struct {
 	inner domain.EndpointSelector
-	store *ttlcache.Cache[string, string]
-	cfg   config.StickySessionConfig
+	// observer is inner when it wants to know about requests a pin decided.
+	observer pinObserver
+	store    *ttlcache.Cache[string, string]
+	cfg      config.StickySessionConfig
 	// lookupMisses counts multi-key lookups that found nothing; the store's own
 	// metrics never see them.
 	lookupMisses atomic.Uint64
+}
+
+// pinObserver is implemented by selectors whose later choices depend on where pinned
+// requests went.
+type pinObserver interface {
+	ObservePinned(ctx context.Context, endpoint *domain.Endpoint)
 }
 
 // NewStickySessionWrapper wraps inner with sticky session affinity using cfg.
@@ -62,10 +70,12 @@ func NewStickySessionWrapper(inner domain.EndpointSelector, cfg config.StickySes
 		ttlcache.WithCapacity[string, string](cfg.MaxSessions),
 	)
 
+	observer, _ := inner.(pinObserver)
 	return &StickySessionWrapper{
-		inner: inner,
-		store: store,
-		cfg:   cfg,
+		inner:    inner,
+		observer: observer,
+		store:    store,
+		cfg:      cfg,
 	}
 }
 
@@ -123,6 +133,9 @@ func (s *StickySessionWrapper) Select(ctx context.Context, endpoints []*domain.E
 					// The key grows with the history, so the next turn looks for
 					// this turn's key rather than the one just matched.
 					s.store.Set(key, pinnedURL, ttlcache.DefaultTTL)
+				}
+				if s.observer != nil {
+					s.observer.ObservePinned(ctx, ep)
 				}
 				if outcome != nil {
 					outcome.Result = "hit"

@@ -229,6 +229,8 @@ proxy:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
+| `model_affinity.hot_overflow` | integer | `2` | Priority balancer with `loaded_models_url` only: requests above its limit that an endpoint already holding the model takes before another endpoint swaps to it |
+| `model_affinity.swap_protect` | duration | `10m` | How long after a pinned conversation's last turn its model still counts as in use. See [Load Balancing](../concepts/load-balancing.md#avoid-swapping-models-that-are-in-use) |
 | `retry.enabled` | boolean | `true` | `false` makes every request a single attempt with no failover |
 | `priority_busy_threshold` | integer | `0` | Priority balancer only: prefer endpoints with fewer active requests than this threshold. `0` preserves strict priority; all-busy falls back to strict priority. Best-effort routing, not an admission limit; existing sticky pins remain on their endpoint. Negative values are rejected |
 | `retry.max_attempts` | integer | `0` | Attempts per request, counting the first. `0` tries every eligible endpoint once; `N` caps it at `N` (never more than the eligible endpoints). Negative values are rejected at startup and by `--validate-config` |
@@ -347,6 +349,7 @@ discovery:
 | `static.endpoints[].preserve_path` | bool | No | Preserve base path in URL when proxying (default: `false`) |
 | `static.endpoints[].health_check_url` | string | No | Health check path (optional, uses profile default if not specified); a path starting with exactly one leading `/` or an absolute `http(s)://` URL, no `@` or `%40` |
 | `static.endpoints[].model_url` | string | No | Model discovery path (optional, uses profile default if not specified); a path starting with exactly one leading `/` or an absolute `http(s)://` URL, no `@` or `%40` |
+| `static.endpoints[].loaded_models_url` | string | No | Where the backend lists the models it holds in memory, in llama-swap's `/running` format. Lets the priority balancer avoid evicting models in use; same URL rules as `model_url` |
 | `static.endpoints[].check_interval` | duration | No | Health check interval (default: `5s`) |
 | `static.endpoints[].check_timeout` | duration | No | Health check timeout (default: `2s`) |
 | `static.endpoints[].model_filter` | object | No | Model filtering for this endpoint |

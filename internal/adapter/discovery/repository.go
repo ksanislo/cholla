@@ -192,6 +192,11 @@ func (r *StaticEndpointRepository) LoadFromConfig(ctx context.Context, configs [
 			return fmt.Errorf("invalid model URL %q: %w", modelURLString, err)
 		}
 
+		var loadedModelsURLString string
+		if cfg.LoadedModelsURL != "" {
+			loadedModelsURLString = util.ResolveURLPath(urlString, cfg.LoadedModelsURL)
+		}
+
 		newEndpoint := &domain.Endpoint{
 			Name:                  cfg.Name,
 			URL:                   endpointURL,
@@ -207,6 +212,7 @@ func (r *StaticEndpointRepository) LoadFromConfig(ctx context.Context, configs [
 			HealthCheckPathString: healthCheckPath,
 			HealthCheckURLString:  healthCheckURLString,
 			ModelURLString:        userModelURL(cfg, modelURLString),
+			LoadedModelsURLString: loadedModelsURLString,
 			BackoffMultiplier:     1,
 			NextCheckTime:         now,
 			PreservePath:          cfg.PreservePath,

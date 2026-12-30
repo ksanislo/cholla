@@ -1648,3 +1648,20 @@ func TestEndpointMaxActive(t *testing.T) {
 	_, err = loadRetryYAML(t, base+"-1\n")
 	require.ErrorContains(t, err, "max_active")
 }
+
+func TestModelAffinityConfig(t *testing.T) {
+	cfg, err := loadRetryYAML(t, "server:\n  port: 40114\n")
+	require.NoError(t, err)
+	assert.Equal(t, ModelAffinityConfig{HotOverflow: 2, SwapProtect: 10 * time.Minute}, cfg.Proxy.ModelAffinity)
+
+	cfg, err = loadRetryYAML(t, "proxy:\n  model_affinity:\n    hot_overflow: 0\n    swap_protect: 5m\ndiscovery:\n  static:\n    endpoints:\n      - url: http://localhost:8080\n        loaded_models_url: /running\n")
+	require.NoError(t, err)
+	assert.Equal(t, ModelAffinityConfig{SwapProtect: 5 * time.Minute}, cfg.Proxy.ModelAffinity)
+	assert.Equal(t, "/running", cfg.Discovery.Static.Endpoints[0].LoadedModelsURL)
+	assert.Empty(t, cfg.UnknownKeys)
+
+	_, err = loadRetryYAML(t, "proxy:\n  model_affinity:\n    hot_overflow: -1\n")
+	require.ErrorContains(t, err, "hot_overflow")
+	_, err = loadRetryYAML(t, "proxy:\n  model_affinity:\n    swap_protect: -1s\n")
+	require.ErrorContains(t, err, "swap_protect")
+}

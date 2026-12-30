@@ -13,6 +13,7 @@ import (
 // PrioritySelector implements priority-based endpoint selection with connection tracking
 type PrioritySelector struct {
 	statsCollector ports.StatsCollector
+	loadedModels   *LoadedModels
 	busyThreshold  int64
 }
 
@@ -23,6 +24,11 @@ type PriorityOption func(*PrioritySelector)
 // Zero preserves strict priority selection.
 func WithPriorityBusyThreshold(threshold int) PriorityOption {
 	return func(p *PrioritySelector) { p.busyThreshold = int64(threshold) }
+}
+
+// WithLoadedModels makes selection avoid evicting models that are in use.
+func WithLoadedModels(models *LoadedModels) PriorityOption {
+	return func(p *PrioritySelector) { p.loadedModels = models }
 }
 
 // NewPrioritySelector creates a new priority-based endpoint selector
@@ -57,6 +63,9 @@ func (p *PrioritySelector) Select(ctx context.Context, endpoints []*domain.Endpo
 		return nil, errors.New("no routable endpoints available")
 	}
 
+	if endpoint := p.selectAvoidingSwaps(ctx, routable); endpoint != nil {
+		return endpoint, nil
+	}
 	return p.selectByPriority(p.belowCapacity(routable)), nil
 }
 
