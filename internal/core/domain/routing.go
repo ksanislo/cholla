@@ -119,3 +119,15 @@ type StickyOutcome struct {
 	// Source is which key source produced the affinity key.
 	Source string
 }
+
+// StickyAffinity identifies the conversation a request belongs to.
+type StickyAffinity struct {
+	// Key is where the chosen backend is recorded. Empty means no affinity.
+	Key string
+	// Source is which key source produced the affinity.
+	Source string
+	// Lookup lists the keys an existing pin may be recorded under, most specific
+	// first. Nil means Key itself. Only sources whose key changes every turn set it,
+	// and an empty non-nil list then means a new conversation.
+	Lookup []string
+}

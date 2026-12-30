@@ -43,6 +43,7 @@ const (
 	// and read back after to surface affinity decisions in response headers.
 	ContextStickyKeyKey       = contextKey("sticky-key")        // computed affinity key for this request
 	ContextStickyKeySourceKey = contextKey("sticky-key-source") // which source produced the key
+	ContextStickyLookupKey    = contextKey("sticky-lookup")     // []string of keys an existing pin may be under
 	ContextStickyOutcomeKey   = contextKey("sticky-outcome")    // *StickyOutcome written by the wrapper
 
 	// ContextModelAliasMapKey stores a map[string]string of endpoint URL → actual model name
@@ -94,6 +95,26 @@ func WithStickyOutcome(ctx context.Context, outcome *domain.StickyOutcome) conte
 func GetStickyOutcome(ctx context.Context) (*domain.StickyOutcome, bool) {
 	outcome, ok := ctx.Value(ContextStickyOutcomeKey).(*domain.StickyOutcome)
 	return outcome, ok
+}
+
+// WithStickyAffinity installs the affinity the balancer wrapper pins by.
+func WithStickyAffinity(ctx context.Context, affinity domain.StickyAffinity) context.Context {
+	ctx = context.WithValue(ctx, ContextStickyKeyKey, affinity.Key)
+	ctx = context.WithValue(ctx, ContextStickyKeySourceKey, affinity.Source)
+	if affinity.Lookup != nil {
+		ctx = context.WithValue(ctx, ContextStickyLookupKey, affinity.Lookup)
+	}
+	return ctx
+}
+
+// GetStickyAffinity reads the affinity for this request; absent slots read as zero.
+func GetStickyAffinity(ctx context.Context) domain.StickyAffinity {
+	lookup, _ := ctx.Value(ContextStickyLookupKey).([]string)
+	return domain.StickyAffinity{
+		Key:    GetStickyKey(ctx),
+		Source: GetStickyKeySource(ctx),
+		Lookup: lookup,
+	}
 }
 
 // GetStickyKey reads the computed affinity key for this request; an absent

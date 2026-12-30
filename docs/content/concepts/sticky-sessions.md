@@ -59,13 +59,38 @@ The `key_sources` list is evaluated in order; the first source that produces a n
 | Source | How the key is derived | When to prefer it | Caveats |
 |---|---|---|---|
 | `session_header` | 64-bit FNV-1a hash of the `X-Olla-Session-ID` request header | Explicit client opt-in; most reliable | Client must send the header consistently |
-| `prefix_hash` | 64-bit FNV-1a hash of the first `prefix_hash_bytes` bytes of the `messages` JSON field | No client changes needed; best cache locality | Two conversations with identical opening messages share a session |
+| `conversation` | Hash of the message history that chat clients resend every turn (see [below](#conversation-source)) | Multi-turn chat and agents with no client changes | Reads the whole request body; only APIs that resend a message list |
+| `prefix_hash` | 64-bit FNV-1a hash of the first `prefix_hash_bytes` bytes of the `messages` JSON field | No client changes needed; best cache locality | Conversations with the same opening bytes share a session, so a long shared system prompt can pin every chat to one backend |
 | `auth_header` | 64-bit FNV-1a hash of the `Authorization` header value | Per-user affinity without client changes | Breaks if the token rotates mid-conversation; unreliable with shared tokens |
 | `ip` | Client IP address (extracted via `net.SplitHostPort`) | Simple deployments with no NAT | Unreliable behind NAT, load balancers, or Docker networking |
 
 All header and token values are hashed before storage; plaintext secrets are never written to the session store.
 
 The default configuration enables `session_header`, `prefix_hash`, and `auth_header` (in that order) and comments out `ip` because it is unreliable behind typical container networking. Adjust the list to suit your deployment.
+
+### The `conversation` source {#conversation-source}
+
+Chat clients resend the whole history each turn, so turn N+1 contains turn N's request plus a reply. Olla records which backend served each history, and finds it again on the next turn by looking for the longest recorded prefix that ends just before an assistant message.
+
+- **New chats are not pinned together.** A request with no assistant message is never looked up, so chats that share a system prompt still spread by the underlying balancer.
+- **Pins survive health flaps.** They are not purged when a backend goes unhealthy. The backend is checked when the next turn arrives: if it is routable the chat stays, otherwise it moves once and stays on the new backend.
+- **What is compared:** roles, text, images, tool calls and tool results. System and developer messages, `cache_control`, thinking or reasoning content and the spelling of tool call identifiers are ignored, because clients change those between turns.
+- **What is covered:** OpenAI chat completions, Anthropic Messages, Ollama `/api/chat`, and `/v1/responses` with a full `input` list. Requests using `previous_response_id`, `/v1/completions` and Ollama `/api/generate` fall through to the next source.
+
+Limits: two live chats with an identical first message share a key until their second turn, so one of them may move once. A client that rewrites its early history (for example by compacting it) starts a new conversation as far as Olla can tell.
+
+Each turn stores one small entry, so raise `max_sessions`, and use a longer `idle_ttl_seconds` if chats should survive a pause:
+
+```yaml
+proxy:
+  sticky_sessions:
+    enabled: true
+    idle_ttl_seconds: 14400
+    max_sessions: 100000
+    key_sources:
+      - "session_header"
+      - "conversation"
+```
 
 ## Session lifecycle and eviction
 
@@ -75,7 +100,7 @@ Sessions do not live forever. Three mechanisms remove them:
 
 **LRU eviction**: when the store reaches `max_sessions`, the least-recently-used entry is evicted to make room. Under normal load this should never occur; it acts as a safety cap to bound memory usage.
 
-**Health-based purge**: when the health checker transitions a backend to an unhealthy state, Olla immediately calls `PurgeDeadEndpoints` with the current routable set. Any session entry pointing to the now-dead backend is deleted without waiting for TTL. The next request for that session falls through to the underlying balancer and receives a `repin`.
+**Health-based purge**: when the health checker transitions a backend to an unhealthy state, Olla immediately calls `PurgeDeadEndpoints` with the current routable set. Any session entry pointing to the now-dead backend is deleted without waiting for TTL. The next request for that session falls through to the underlying balancer. Pins from the `conversation` source are kept.
 
 !!! note "Busy endpoints are not purged"
     A backend in the **Busy** state is still considered routable (`IsRoutable() == true`). Sticky sessions are preserved through Busy transitions; the backend is overloaded but still serving. A purge fires only when an endpoint transitions **from** a routable state (Healthy, Busy, Warming) **to** any non-routable state (Unhealthy, Offline, Unknown, ConfigError, RateLimited). Unknown→Unhealthy does not trigger a purge because Unknown is already non-routable and nothing could have been pinned to it.
@@ -99,7 +124,7 @@ Olla writes three response headers so clients and operators can observe affinity
 | Header | Values | Meaning |
 |---|---|---|
 | `X-Olla-Sticky-Session` | `hit` / `miss` / `repin` / `disabled` | Outcome of the affinity lookup for this request |
-| `X-Olla-Sticky-Key-Source` | `session_header` / `prefix_hash` / `auth_header` / `ip` / `none` | Which key source was used (absent when outcome is `disabled`) |
+| `X-Olla-Sticky-Key-Source` | `session_header` / `conversation` / `prefix_hash` / `auth_header` / `ip` / `none` | Which key source was used (absent when outcome is `disabled`) |
 | `X-Olla-Session-ID` | _(echoed from request)_ | Present in the response only when the client sent `X-Olla-Session-ID`; lets stateless clients confirm the header was received |
 
 Example: first request (miss), client provides explicit session ID:
@@ -145,6 +170,7 @@ proxy:
 
     key_sources:                # ordered cascade, first match wins
       - "session_header"        # X-Olla-Session-ID header (explicit client opt-in)
+      # - "conversation"        # resent message history; use instead of prefix_hash
       - "prefix_hash"           # hash of first N bytes of messages JSON
       - "auth_header"           # hash of Authorization header (per-user affinity)
       # - "ip"                  # client IP, opt-in; unreliable behind NAT/Docker
@@ -202,7 +228,7 @@ Sticky sessions trade load distribution for cache locality. They are not always 
 
 **Decorator pattern**: `StickySessionWrapper` in `internal/adapter/balancer/sticky.go` wraps any `domain.EndpointSelector` implementation. No factory or registry changes are needed to add a new inner balancer; the wrapper is applied in `ProxyServiceWrapper.applyStickySessions()` inside `internal/app/services/proxy.go`.
 
-**Hashing**: 64-bit FNV-1a (`hash/fnv`) is used for all key derivation. It is non-cryptographic and intended only as a compact routing hint; collisions are acceptable (two different sessions occasionally land on the same backend). Do not use these keys as security tokens.
+**Hashing**: 64-bit FNV-1a (`hash/fnv`) is used for all key derivation except the `conversation` source, which uses a running SHA-256 so each message boundary yields a key in one pass. FNV-1a is non-cryptographic and intended only as a compact routing hint; collisions are acceptable (two different sessions occasionally land on the same backend). Do not use these keys as security tokens.
 
 **Import cycle avoidance**: `StickyOutcome` is defined in `internal/core/domain/routing.go` rather than in `internal/adapter/balancer/sticky.go`. This allows `internal/adapter/proxy/core` (the proxy engine shared layer) to read the outcome and write response headers without importing the balancer package, which would create a cycle.
 

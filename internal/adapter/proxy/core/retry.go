@@ -339,6 +339,13 @@ func (h *RetryHandler) preserveRequestBody(r *http.Request) ([]byte, error) {
 		return nil, nil
 	}
 
+	if buffered, ok := r.Body.(*BufferedBody); ok {
+		if b, unread := buffered.unread(); unread {
+			SetReplayableBody(r, b)
+			return b, nil
+		}
+	}
+
 	bodyBytes, err := io.ReadAll(r.Body)
 	if err != nil {
 		// An oversized chunked body is a client rejection the handler answers with 413 and
@@ -357,6 +364,25 @@ func (h *RetryHandler) preserveRequestBody(r *http.Request) ([]byte, error) {
 	r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 	SetReplayableBody(r, bodyBytes)
 	return bodyBytes, nil
+}
+
+// BufferedBody is a request body already held in memory. The retry handler reuses
+// its bytes instead of reading them into a second copy.
+type BufferedBody struct {
+	*bytes.Reader
+	io.Closer
+	b []byte
+}
+
+// NewBufferedBody wraps b, which must not be modified afterwards. Closing it closes
+// the body b was read from.
+func NewBufferedBody(b []byte, orig io.Closer) *BufferedBody {
+	return &BufferedBody{Reader: bytes.NewReader(b), Closer: orig, b: b}
+}
+
+// unread returns the bytes if nothing has consumed any of them yet.
+func (bb *BufferedBody) unread() ([]byte, bool) {
+	return bb.b, bb.Len() == len(bb.b)
 }
 
 // SetReplayableBody gives r a GetBody over b (a new reader on the same slice,

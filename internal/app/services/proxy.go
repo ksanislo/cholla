@@ -303,6 +303,9 @@ func (s *ProxyServiceWrapper) applyStickySessions() {
 	if !s.config.StickySessions.Enabled {
 		return
 	}
+	if unknown := balancer.UnknownKeySources(s.config.StickySessions); len(unknown) > 0 {
+		s.logger.Warn("Ignoring unknown sticky session key sources", "sources", unknown)
+	}
 	sw := balancer.NewStickySessionWrapper(s.loadBalancer, s.config.StickySessions)
 	sw.Start()
 	s.stickyWrapper = sw

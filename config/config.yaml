@@ -75,6 +75,7 @@ proxy:
     max_sessions: 10000         # LRU evicts oldest sessions when full
     key_sources:                # tried in order; first match wins
       - "session_header"        # X-Olla-Session-ID header (explicit client opt-in)
+      # - "conversation"        # resent message history: keeps multi-turn chats together with no client changes
       - "prefix_hash"           # 64-bit FNV-1a hash of first N bytes of messages JSON (best cache locality)
       - "auth_header"           # Authorization header hash (per-user affinity)
       # - "ip"                  # client IP (opt-in; unreliable behind NAT/Docker)

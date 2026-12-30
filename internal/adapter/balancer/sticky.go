@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jellydator/ttlcache/v3"
@@ -21,6 +22,13 @@ import (
 // core/domain so that adapter/proxy/core can read it without a cycle.
 type StickyOutcome = domain.StickyOutcome
 
+const (
+	stickySourceSessionHeader = "session_header"
+	stickySourcePrefixHash    = "prefix_hash"
+	stickySourceAuthHeader    = "auth_header"
+	stickySourceIP            = "ip"
+)
+
 // StickySessionWrapper is a decorator around any EndpointSelector that adds
 // KV-cache affinity routing. It remembers which backend last handled a
 // conversation (identified by a computed key) and steers subsequent turns
@@ -33,6 +41,9 @@ type StickySessionWrapper struct {
 	inner domain.EndpointSelector
 	store *ttlcache.Cache[string, string]
 	cfg   config.StickySessionConfig
+	// lookupMisses counts multi-key lookups that found nothing; the store's own
+	// metrics never see them.
+	lookupMisses atomic.Uint64
 }
 
 // NewStickySessionWrapper wraps inner with sticky session affinity using cfg.
@@ -90,8 +101,8 @@ func (s *StickySessionWrapper) DecrementConnections(endpoint *domain.Endpoint) {
 func (s *StickySessionWrapper) Select(ctx context.Context, endpoints []*domain.Endpoint) (*domain.Endpoint, error) {
 	outcome, _ := constants.GetStickyOutcome(ctx)
 
-	key := constants.GetStickyKey(ctx)
-	source := constants.GetStickyKeySource(ctx)
+	affinity := constants.GetStickyAffinity(ctx)
+	key, source := affinity.Key, affinity.Source
 
 	if key == "" {
 		// No affinity key — pass through transparently.
@@ -102,13 +113,17 @@ func (s *StickySessionWrapper) Select(ctx context.Context, endpoints []*domain.E
 		return s.inner.Select(ctx, endpoints)
 	}
 
-	// ttlcache.Get refreshes the sliding TTL automatically.
-	item := s.store.Get(key)
+	item := s.findPin(affinity)
 	if item != nil {
 		pinnedURL := item.Value()
 		for _, ep := range endpoints {
 			if ep.Status.IsRoutable() && ep.URLString == pinnedURL {
 				// Sticky hit — backend is still alive and serving this model.
+				if affinity.Lookup != nil {
+					// The key grows with the history, so the next turn looks for
+					// this turn's key rather than the one just matched.
+					s.store.Set(key, pinnedURL, ttlcache.DefaultTTL)
+				}
 				if outcome != nil {
 					outcome.Result = "hit"
 					outcome.Source = source
@@ -141,9 +156,33 @@ func (s *StickySessionWrapper) Select(ctx context.Context, endpoints []*domain.E
 	return chosen, nil
 }
 
+// findPin returns the most specific recorded pin for a request, or nil.
+func (s *StickySessionWrapper) findPin(affinity domain.StickyAffinity) *ttlcache.Item[string, string] {
+	if affinity.Lookup == nil {
+		// ttlcache.Get refreshes the sliding TTL automatically.
+		return s.store.Get(affinity.Key)
+	}
+	for _, key := range affinity.Lookup {
+		// Has first: Get counts a miss per probe, and a long history probes many
+		// keys, which would make the reported hit rate meaningless.
+		if !s.store.Has(key) {
+			continue
+		}
+		if item := s.store.Get(key); item != nil {
+			return item
+		}
+	}
+	s.lookupMisses.Add(1)
+	return nil
+}
+
 // PurgeDeadEndpoints removes session entries that point to backends no longer
 // present in the provided routable set. Callers can invoke this periodically
 // (e.g. on health-check updates) to reclaim store capacity proactively.
+//
+// Conversation pins are kept: one failed probe must not scatter every chat on a
+// backend that is healthy again before their next turn. Select ignores a pin whose
+// backend is not routable, so a stale one is harmless.
 func (s *StickySessionWrapper) PurgeDeadEndpoints(routable []*domain.Endpoint) {
 	alive := make(map[string]struct{}, len(routable))
 	for _, ep := range routable {
@@ -151,7 +190,7 @@ func (s *StickySessionWrapper) PurgeDeadEndpoints(routable []*domain.Endpoint) {
 	}
 
 	s.store.Range(func(item *ttlcache.Item[string, string]) bool {
-		if _, ok := alive[item.Value()]; !ok {
+		if _, ok := alive[item.Value()]; !ok && !strings.HasPrefix(item.Key(), conversationKeyPrefix) {
 			s.store.Delete(item.Key())
 		}
 		return true
@@ -165,24 +204,73 @@ func (s *StickySessionWrapper) PurgeDeadEndpoints(routable []*domain.Endpoint) {
 // Returns ("", "") when no source produces a usable key.
 // Exported so handlers can compute the key before invoking the balancer.
 func ComputeStickyKey(r *http.Request, modelName string, cfg config.StickySessionConfig, body []byte) (key, source string) {
+	affinity := ComputeStickyAffinity(r, modelName, cfg, body)
+	return affinity.Key, affinity.Source
+}
+
+// ComputeStickyAffinity is ComputeStickyKey plus the keys an existing pin may be
+// recorded under, for sources whose key changes as the conversation grows.
+func ComputeStickyAffinity(r *http.Request, modelName string, cfg config.StickySessionConfig, body []byte) domain.StickyAffinity {
 	for _, src := range cfg.KeySources {
 		var k, s string
 		switch src {
-		case "session_header":
+		case StickySourceConversation:
+			if affinity, ok := conversationAffinity(r, body, modelName); ok {
+				return affinity
+			}
+		case stickySourceSessionHeader:
 			k, s = stickyKeyFromSessionHeader(r, modelName)
-		case "prefix_hash":
+		case stickySourcePrefixHash:
 			k, s = stickyKeyFromPrefixHash(body, modelName, cfg.PrefixHashBytes)
-		case "auth_header":
+		case stickySourceAuthHeader:
 			k, s = stickyKeyFromAuthHeader(r, modelName)
-		case "ip":
+		case stickySourceIP:
 			k, s = stickyKeyFromIP(r, modelName)
 		}
 		if k != "" {
-			return k, s
+			return domain.StickyAffinity{Key: k, Source: s}
 		}
 	}
 
-	return "", ""
+	return domain.StickyAffinity{}
+}
+
+// NeedsFullBody reports whether deriving this request's affinity needs the whole
+// body. Reading it is skipped when an earlier source already answers.
+func NeedsFullBody(r *http.Request, cfg config.StickySessionConfig) bool {
+	for _, src := range cfg.KeySources {
+		switch src {
+		case StickySourceConversation:
+			return true
+		case stickySourceSessionHeader:
+			if r.Header.Get(constants.HeaderXOllaSessionID) != "" {
+				return false
+			}
+		case stickySourceAuthHeader:
+			if r.Header.Get(constants.HeaderAuthorization) != "" {
+				return false
+			}
+		case stickySourceIP:
+			if r.RemoteAddr != "" {
+				return false
+			}
+		}
+	}
+	return false
+}
+
+// UnknownKeySources returns configured sources that do not exist. They are skipped
+// at request time, so without a warning a typo silently disables affinity.
+func UnknownKeySources(cfg config.StickySessionConfig) []string {
+	var unknown []string
+	for _, src := range cfg.KeySources {
+		switch src {
+		case StickySourceConversation, stickySourceSessionHeader, stickySourcePrefixHash, stickySourceAuthHeader, stickySourceIP:
+		default:
+			unknown = append(unknown, src)
+		}
+	}
+	return unknown
 }
 
 // stickyKeyFromSessionHeader hashes the session ID header with FNV-64a so that
@@ -194,7 +282,7 @@ func stickyKeyFromSessionHeader(r *http.Request, modelName string) (string, stri
 	}
 	h := fnv.New64a()
 	h.Write([]byte(v))
-	return uint64ToHex(h.Sum64()) + ":" + modelName, "session_header"
+	return uint64ToHex(h.Sum64()) + ":" + modelName, stickySourceSessionHeader
 }
 
 // stickyKeyFromPrefixHash hashes the first prefixBytes bytes of the messages
@@ -218,7 +306,7 @@ func stickyKeyFromPrefixHash(body []byte, modelName string, prefixBytes int) (st
 	}
 	h := fnv.New64a()
 	h.Write([]byte(raw[:limit]))
-	return strings.ReplaceAll(modelName, ":", "_") + ":" + uint64ToHex(h.Sum64()), "prefix_hash"
+	return strings.ReplaceAll(modelName, ":", "_") + ":" + uint64ToHex(h.Sum64()), stickySourcePrefixHash
 }
 
 // stickyKeyFromAuthHeader hashes the Authorization header value so that tokens
@@ -230,7 +318,7 @@ func stickyKeyFromAuthHeader(r *http.Request, modelName string) (string, string)
 	}
 	h := fnv.New64a()
 	h.Write([]byte(v))
-	return "auth:" + uint64ToHex(h.Sum64()) + ":" + modelName, "auth_header"
+	return "auth:" + uint64ToHex(h.Sum64()) + ":" + modelName, stickySourceAuthHeader
 }
 
 // stickyKeyFromIP extracts the remote host using net.SplitHostPort, which
@@ -248,7 +336,7 @@ func stickyKeyFromIP(r *http.Request, modelName string) (string, string) {
 	if host == "" {
 		return "", ""
 	}
-	return "ip:" + host + ":" + modelName, "ip"
+	return "ip:" + host + ":" + modelName, stickySourceIP
 }
 
 // StickyStats holds a point-in-time snapshot of sticky session activity.
@@ -271,7 +359,7 @@ func (s *StickySessionWrapper) Stats() StickyStats {
 		ActiveSessions: s.store.Len(),
 		Insertions:     m.Insertions,
 		Hits:           m.Hits,
-		Misses:         m.Misses,
+		Misses:         m.Misses + s.lookupMisses.Load(),
 		Evictions:      m.Evictions,
 		MaxSessions:    s.cfg.MaxSessions,
 		IdleTTLSeconds: s.cfg.IdleTTLSeconds,

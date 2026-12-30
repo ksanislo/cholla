@@ -334,6 +334,11 @@ func (pr *proxyRequest) captureStickyOutcome(ctx context.Context, r *http.Reques
 func (a *Application) injectStickyKey(ctx context.Context, r *http.Request, modelName string) (context.Context, *http.Request, *balancer.StickyOutcome) {
 	cfg := a.Config.Proxy.StickySessions
 
+	if balancer.NeedsFullBody(r, cfg) {
+		body := a.bufferStickyBody(r)
+		return a.injectStickyKeyWithBody(ctx, r, modelName, body)
+	}
+
 	// Read a small prefix of the body for prefix_hash; restore it afterwards.
 	// We cap at cfg.PrefixHashBytes+1 to handle the case where the body is exactly
 	// that length without allocating an oversized buffer.
@@ -357,17 +362,58 @@ func (a *Application) injectStickyKey(ctx context.Context, r *http.Request, mode
 	return a.injectStickyKeyWithBody(ctx, r, modelName, bodySnap)
 }
 
+// bufferStickyBody reads the whole body for the conversation source and restores it,
+// or returns nil when the body cannot be used. The retry handler buffers every body
+// anyway, so handing it this buffer keeps the memory cost the same. The size limit
+// has already been applied to r.Body by the security middleware.
+func (a *Application) bufferStickyBody(r *http.Request) []byte {
+	if r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {
+		return nil
+	}
+	orig := r.Body
+	body, err := io.ReadAll(orig)
+	if err != nil {
+		// Replay what arrived and then the same error, so the proxy path reports
+		// it (e.g. 413) instead of forwarding a truncated body as if complete.
+		r.Body = &failedBody{Reader: bytes.NewReader(body), Closer: orig, err: err}
+		return nil
+	}
+	r.Body = core.NewBufferedBody(body, orig)
+	return body
+}
+
+// failedBody yields the bytes read before a failure, then the failure itself.
+type failedBody struct {
+	*bytes.Reader
+	io.Closer
+	err error
+}
+
+func (b *failedBody) Read(p []byte) (int, error) {
+	n, err := b.Reader.Read(p)
+	if errors.Is(err, io.EOF) {
+		return n, b.err
+	}
+	return n, err
+}
+
+// WriteTo hides bytes.Reader's own, which would let io.Copy finish without error.
+func (b *failedBody) WriteTo(w io.Writer) (int64, error) {
+	n, err := b.Reader.WriteTo(w)
+	if err != nil {
+		return n, err
+	}
+	return n, b.err
+}
+
 // injectStickyKeyWithBody is the core sticky key injection path when the body has
 // already been buffered by the caller (e.g. the translation handler reads the full
 // body to extract the model name before we reach this point). Passing the bytes in
 // avoids a second read/restore cycle on the same reader.
 func (a *Application) injectStickyKeyWithBody(ctx context.Context, r *http.Request, modelName string, body []byte) (context.Context, *http.Request, *balancer.StickyOutcome) {
 	cfg := a.Config.Proxy.StickySessions
-	stickyKey, stickySource := balancer.ComputeStickyKey(r, modelName, cfg, body)
-
 	outcome := &balancer.StickyOutcome{}
-	ctx = context.WithValue(ctx, constants.ContextStickyKeyKey, stickyKey)
-	ctx = context.WithValue(ctx, constants.ContextStickyKeySourceKey, stickySource)
+	ctx = constants.WithStickyAffinity(ctx, balancer.ComputeStickyAffinity(r, modelName, cfg, body))
 	ctx = constants.WithStickyOutcome(ctx, outcome)
 	r = r.WithContext(ctx)
 
