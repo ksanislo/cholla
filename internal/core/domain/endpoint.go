@@ -51,7 +51,10 @@ type Endpoint struct {
 	Priority            int
 	ConsecutiveFailures int
 	BackoffMultiplier   int
-	PreservePath        bool
+	// MaxActive is the in-flight request count at which the priority balancer
+	// prefers another endpoint. 0 inherits proxy.priority_busy_threshold.
+	MaxActive    int
+	PreservePath bool
 }
 
 func (e *Endpoint) GetURLString() string {

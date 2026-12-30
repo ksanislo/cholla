@@ -1637,3 +1637,14 @@ func TestProxyPriorityBusyThreshold_EnvOverride(t *testing.T) {
 	_, err = loadRetryYAML(t, "proxy:\n  priority_busy_threshold: 1\n")
 	require.ErrorContains(t, err, "proxy.priority_busy_threshold")
 }
+
+func TestEndpointMaxActive(t *testing.T) {
+	const base = "discovery:\n  static:\n    endpoints:\n      - url: http://localhost:8080\n        name: one\n        max_active: "
+	cfg, err := loadRetryYAML(t, base+"8\n")
+	require.NoError(t, err)
+	assert.Equal(t, 8, cfg.Discovery.Static.Endpoints[0].MaxActive)
+	assert.Empty(t, cfg.UnknownKeys)
+
+	_, err = loadRetryYAML(t, base+"-1\n")
+	require.ErrorContains(t, err, "max_active")
+}

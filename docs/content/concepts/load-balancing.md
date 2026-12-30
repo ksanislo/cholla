@@ -89,6 +89,29 @@ status-weighted selection. When a request finishes, that endpoint is eligible
 again. If every compatible routable endpoint meets the threshold, selection falls
 back to normal priority routing, so the setting does not reject requests.
 
+Backends rarely have the same capacity, so an endpoint can set its own limit with
+`max_active`. It overrides the global threshold for that endpoint and works with the
+global threshold left at `0`:
+
+```yaml
+discovery:
+  static:
+    endpoints:
+      - url: "http://big-gpu:8080"
+        name: "big-gpu"
+        type: "openai-compatible"
+        priority: 100
+        max_active: 8
+      - url: "http://small-gpu:8080"
+        name: "small-gpu"
+        type: "openai-compatible"
+        priority: 90
+        max_active: 2
+```
+
+An endpoint without `max_active` (or with `0`) uses `priority_busy_threshold`. When
+both are `0` the endpoint has no limit and never counts as busy.
+
 The default `0` disables this behaviour. The environment override is
 `OLLA_PROXY_PRIORITY_BUSY_THRESHOLD`. Negative values are rejected. Other load
 balancer strategies ignore this setting.

@@ -192,6 +192,11 @@ func (c *Config) Validate() error {
 	if c.Proxy.PriorityBusyThreshold < 0 {
 		return fmt.Errorf("proxy.priority_busy_threshold must be >= 0, got %d", c.Proxy.PriorityBusyThreshold)
 	}
+	for i := range c.Discovery.Static.Endpoints {
+		if ep := &c.Discovery.Static.Endpoints[i]; ep.MaxActive < 0 {
+			return fmt.Errorf("endpoint %q: max_active must be >= 0 (0 = use proxy.priority_busy_threshold), got %d", ep.Name, ep.MaxActive)
+		}
+	}
 	if c.Proxy.Retry.MaxAttempts < 0 {
 		return fmt.Errorf("proxy.retry.max_attempts must be >= 0 (0 = every eligible endpoint once), got %d", c.Proxy.Retry.MaxAttempts)
 	}

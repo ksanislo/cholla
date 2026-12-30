@@ -660,3 +660,66 @@ func TestPrioritySelector_BusyThreshold_StatsExpiry(t *testing.T) {
 		}
 	})
 }
+
+func TestPrioritySelector_MaxActive(t *testing.T) {
+	type ep struct {
+		name      string
+		priority  int
+		maxActive int
+		active    int
+	}
+	tests := []struct {
+		name   string
+		want   string
+		eps    []ep
+		global int
+	}{
+		{"works with the global threshold off", "b", []ep{{"a", 200, 1, 1}, {"b", 100, 8, 0}}, 0},
+		{"higher than global keeps the primary", "a", []ep{{"a", 200, 4, 3}, {"b", 100, 0, 0}}, 1},
+		{"lower than global spills early", "b", []ep{{"a", 200, 1, 1}, {"b", 100, 0, 1}}, 4},
+		{"zero inherits global", "b", []ep{{"a", 200, 0, 2}, {"b", 100, 0, 0}}, 2},
+		{"zero with global zero is unlimited", "a", []ep{{"a", 200, 0, 50}, {"b", 100, 1, 0}}, 0},
+		{"all at capacity loops back to strict priority", "a", []ep{{"a", 200, 8, 9}, {"b", 100, 2, 2}, {"c", 50, 1, 1}}, 0},
+		{"skips a full tied peer", "b", []ep{{"a", 200, 1, 1}, {"b", 200, 2, 1}, {"c", 50, 1, 0}}, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			selector := NewPrioritySelector(NewTestStatsCollector(), WithPriorityBusyThreshold(tt.global))
+			endpoints := make([]*domain.Endpoint, 0, len(tt.eps))
+			for i, e := range tt.eps {
+				endpoint := createPriorityEndpoint(e.name, 11434+i, domain.StatusHealthy, e.priority)
+				endpoint.MaxActive = e.maxActive
+				for range e.active {
+					selector.IncrementConnections(endpoint)
+				}
+				endpoints = append(endpoints, endpoint)
+			}
+			for range 10 {
+				got, err := selector.Select(t.Context(), endpoints)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got.Name != tt.want {
+					t.Fatalf("selected %s, want %s", got.Name, tt.want)
+				}
+			}
+		})
+	}
+}
+
+func TestPrioritySelector_MaxActive_Recovers(t *testing.T) {
+	selector := NewPrioritySelector(NewTestStatsCollector())
+	primary := createPriorityEndpoint("primary", 11434, domain.StatusHealthy, 200)
+	primary.MaxActive = 1
+	backup := createPriorityEndpoint("backup", 11435, domain.StatusHealthy, 100)
+	endpoints := []*domain.Endpoint{primary, backup}
+
+	selector.IncrementConnections(primary)
+	if got, err := selector.Select(t.Context(), endpoints); err != nil || got != backup {
+		t.Fatalf("while busy: got %v, %v, want backup", got, err)
+	}
+	selector.DecrementConnections(primary)
+	if got, err := selector.Select(t.Context(), endpoints); err != nil || got != primary {
+		t.Fatalf("after release: got %v, %v, want primary", got, err)
+	}
+}

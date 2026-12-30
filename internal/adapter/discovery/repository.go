@@ -210,6 +210,7 @@ func (r *StaticEndpointRepository) LoadFromConfig(ctx context.Context, configs [
 			BackoffMultiplier:     1,
 			NextCheckTime:         now,
 			PreservePath:          cfg.PreservePath,
+			MaxActive:             cfg.MaxActive,
 		}
 
 		if cfg.Auth != nil {
@@ -358,6 +359,10 @@ func (r *StaticEndpointRepository) validateEndpointSettings(cfg config.EndpointC
 	// Priority is guaranteed non-nil here: applyEndpointDefaults always runs before validation.
 	if cfg.Priority != nil && *cfg.Priority < 0 {
 		return fmt.Errorf("priority must be non-negative, got %d", *cfg.Priority)
+	}
+
+	if cfg.MaxActive < 0 {
+		return fmt.Errorf("max_active must be non-negative, got %d", cfg.MaxActive)
 	}
 
 	if cfg.Type != "" {

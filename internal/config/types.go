@@ -330,7 +330,10 @@ type EndpointConfig struct {
 	ModelURL       string        `yaml:"model_url"`
 	CheckInterval  time.Duration `yaml:"check_interval"`
 	CheckTimeout   time.Duration `yaml:"check_timeout"`
-	PreservePath   bool          `yaml:"preserve_path"`
+	// MaxActive overrides proxy.priority_busy_threshold for this endpoint, because
+	// backends in one fleet rarely have the same capacity. 0 inherits the global value.
+	MaxActive    int  `yaml:"max_active"`
+	PreservePath bool `yaml:"preserve_path"`
 }
 
 // LoggingConfig holds logging configuration

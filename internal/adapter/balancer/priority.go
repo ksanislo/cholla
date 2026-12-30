@@ -57,21 +57,38 @@ func (p *PrioritySelector) Select(ctx context.Context, endpoints []*domain.Endpo
 		return nil, errors.New("no routable endpoints available")
 	}
 
-	if p.busyThreshold > 0 {
-		// Keep strict priority among candidates below the busy threshold. If
-		// every endpoint is busy, preserve the usual priority fallback rather
-		// than turn a routing preference into an admission limit.
-		available := routable[:0]
-		for _, endpoint := range routable {
-			if p.statsCollector.GetConnectionCount(endpoint.URLString) < p.busyThreshold {
-				available = append(available, endpoint)
-			}
-		}
-		if len(available) > 0 {
-			routable = available
+	return p.selectByPriority(p.belowCapacity(routable)), nil
+}
+
+// activeLimit returns the in-flight count at which endpoint counts as busy.
+// Zero means it never does.
+func (p *PrioritySelector) activeLimit(endpoint *domain.Endpoint) int64 {
+	if endpoint.MaxActive > 0 {
+		return int64(endpoint.MaxActive)
+	}
+	return p.busyThreshold
+}
+
+// belowCapacity keeps strict priority among candidates below their busy
+// threshold. If every endpoint is busy it returns them all, preserving the usual
+// priority fallback rather than turning a routing preference into an admission limit.
+func (p *PrioritySelector) belowCapacity(routable []*domain.Endpoint) []*domain.Endpoint {
+	available := make([]*domain.Endpoint, 0, len(routable))
+	for _, endpoint := range routable {
+		limit := p.activeLimit(endpoint)
+		if limit <= 0 || p.statsCollector.GetConnectionCount(endpoint.URLString) < limit {
+			available = append(available, endpoint)
 		}
 	}
+	if len(available) == 0 {
+		return routable
+	}
+	return available
+}
 
+// selectByPriority picks from the highest-priority tier of a non-empty candidate
+// list. It reorders the slice it is given.
+func (p *PrioritySelector) selectByPriority(routable []*domain.Endpoint) *domain.Endpoint {
 	// Sort by priority (highest first). Unstable on purpose: an endpoint's
 	// position inside a tied tier does not change its share, because the
 	// weighted selection below gives every endpoint weight/total whatever
@@ -101,11 +118,11 @@ func (p *PrioritySelector) Select(ctx context.Context, endpoints []*domain.Endpo
 
 	// If only one endpoint at highest priority, return it
 	if len(highestPriorityEndpoints) == 1 {
-		return highestPriorityEndpoints[0], nil
+		return highestPriorityEndpoints[0]
 	}
 
 	// Multiple endpoints at same priority - use weighted selection
-	return p.weightedSelect(highestPriorityEndpoints), nil
+	return p.weightedSelect(highestPriorityEndpoints)
 }
 
 // weightedSelect performs weighted selection based on endpoint status
