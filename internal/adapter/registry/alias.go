@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/thushan/olla/internal/core/domain"
@@ -95,47 +96,67 @@ type EndpointModelMapping struct {
 	ModelName   string
 }
 
-// ResolveEndpoints queries the registry for all endpoints that serve any of the aliased
-// model names. It returns the combined endpoint list and a mapping from endpoint URL to
-// the actual model name that endpoint knows, so the proxy can rewrite the request body.
+// ResolveEndpoints maps each endpoint serving any of the alias's models to the first
+// listed one it has. ResolveCandidates keeps the rest of them.
 func (r *AliasResolver) ResolveEndpoints(
 	ctx context.Context,
 	aliasName string,
 	registry domain.ModelRegistry,
 ) (map[string]string, error) {
-	actualModels := r.GetActualModels(aliasName)
-	if len(actualModels) == 0 {
+	candidates := r.ResolveCandidates(ctx, aliasName, registry)
+	if candidates == nil {
 		return nil, nil
 	}
+	endpointToModel := make(map[string]string, len(candidates))
+	for endpointURL, models := range candidates {
+		endpointToModel[endpointURL] = models[0]
+	}
+	return endpointToModel, nil
+}
 
-	// endpointToModel maps endpoint URL → actual model name for that endpoint
-	endpointToModel := make(map[string]string)
+// ResolveCandidates maps each endpoint serving any of the alias's models to all of those
+// it has, in the order the alias lists them. Returns nil if aliasName is not an alias.
+func (r *AliasResolver) ResolveCandidates(
+	ctx context.Context,
+	aliasName string,
+	registry domain.ModelRegistry,
+) map[string][]string {
+	actualModels := r.GetActualModels(aliasName)
+	if len(actualModels) == 0 {
+		return nil
+	}
+	candidates := ModelCandidates(ctx, actualModels, registry, r.logger)
+	if len(candidates) > 0 {
+		r.logger.Debug("Resolved model alias to endpoints",
+			"alias", aliasName,
+			"actual_models", actualModels,
+			"endpoint_count", len(candidates))
+	}
+	return candidates
+}
 
-	for _, modelName := range actualModels {
+// ModelCandidates maps each endpoint serving any of models to those it has, keeping
+// their order. An endpoint with none of them is absent.
+func ModelCandidates(
+	ctx context.Context,
+	models []string,
+	registry domain.ModelRegistry,
+	logger logger.StyledLogger,
+) map[string][]string {
+	candidates := make(map[string][]string)
+	for _, modelName := range models {
 		endpoints, err := registry.GetEndpointsForModel(ctx, modelName)
 		if err != nil {
-			r.logger.Debug("Failed to get endpoints for aliased model",
-				"alias", aliasName,
+			logger.Debug("Failed to get endpoints for candidate model",
 				"model", modelName,
 				"error", err)
 			continue
 		}
-
 		for _, endpointURL := range endpoints {
-			// First model found for an endpoint wins - this ensures deterministic
-			// behaviour when multiple aliased names resolve to the same endpoint
-			if _, exists := endpointToModel[endpointURL]; !exists {
-				endpointToModel[endpointURL] = modelName
+			if !slices.Contains(candidates[endpointURL], modelName) {
+				candidates[endpointURL] = append(candidates[endpointURL], modelName)
 			}
 		}
 	}
-
-	if len(endpointToModel) > 0 {
-		r.logger.Debug("Resolved model alias to endpoints",
-			"alias", aliasName,
-			"actual_models", actualModels,
-			"endpoint_count", len(endpointToModel))
-	}
-
-	return endpointToModel, nil
+	return candidates
 }

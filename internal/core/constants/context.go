@@ -59,6 +59,15 @@ const (
 	// string-keyed, so this stays untyped and is never used for context storage.
 	InspectionMetaModelAliasMapKey = "model_alias_map"
 
+	// ContextModelChoiceKey stores the *domain.ModelChoice of a request that more than one
+	// model may answer. It takes precedence over the alias map, which names only the first
+	// candidate per endpoint.
+	ContextModelChoiceKey = contextKey("model_choice")
+
+	// InspectionMetaModelChoiceKey is where routing leaves the ModelChoice in the profile
+	// until the proxy context is built.
+	InspectionMetaModelChoiceKey = "model_choice"
+
 	// ContextEndpointPathMapKey stores a map[string]string of endpoint URL to the request path
 	// that endpoint serves, for requests a translator rewrote to a path that not every backend
 	// mounts at the same place (DMR serves /engines/v1/chat/completions, not /v1/...). The
@@ -141,6 +150,30 @@ func WithModelAliasMap(ctx context.Context, aliasMap map[string]string) context.
 func GetModelAliasMap(ctx context.Context) (map[string]string, bool) {
 	aliasMap, ok := ctx.Value(ContextModelAliasMapKey).(map[string]string)
 	return aliasMap, ok
+}
+
+// WithModelChoice installs the models each endpoint may answer this request with.
+func WithModelChoice(ctx context.Context, choice *domain.ModelChoice) context.Context {
+	return context.WithValue(ctx, ContextModelChoiceKey, choice)
+}
+
+// GetModelChoice reads the request's model choice, or nil when it names one model.
+func GetModelChoice(ctx context.Context) *domain.ModelChoice {
+	choice, _ := ctx.Value(ContextModelChoiceKey).(*domain.ModelChoice)
+	return choice
+}
+
+// GetEndpointModel returns the model name to send to an endpoint in place of the
+// requested one. ok is false when the request goes there with its own model name.
+func GetEndpointModel(ctx context.Context, endpointURL string) (model string, ok bool) {
+	if choice := GetModelChoice(ctx); choice != nil {
+		if model, ok = choice.Model(endpointURL); ok {
+			return model, true
+		}
+	}
+	aliasMap, _ := GetModelAliasMap(ctx)
+	model, ok = aliasMap[endpointURL]
+	return model, ok
 }
 
 // GetModel reads the resolved model name the proxy pipeline carries for

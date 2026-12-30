@@ -260,6 +260,21 @@ func SetStickySessionHeaders(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// SetModelChoiceHeaders names the model that answered when the request could have been
+// answered by several. It replaces the requested name SetResponseHeaders wrote, so it
+// must be called after it and before w.WriteHeader().
+func SetModelChoiceHeaders(w http.ResponseWriter, r *http.Request, endpoint *domain.Endpoint) {
+	choice := constants.GetModelChoice(r.Context())
+	if choice == nil || endpoint == nil {
+		return
+	}
+	model, ok := choice.Model(endpoint.GetURLString())
+	if !ok {
+		return
+	}
+	w.Header().Set(constants.HeaderXOllaModel, model)
+}
+
 // SetResponseHeaders sets common response headers
 func SetResponseHeaders(w http.ResponseWriter, stats *ports.RequestStats, endpoint *domain.Endpoint) {
 	h := w.Header()

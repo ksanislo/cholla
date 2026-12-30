@@ -258,10 +258,10 @@ func (a *Application) stickyModelName(name string) string {
 
 // withCanonicalAliasTargets records the native name of any alias target that is a bare
 // Ollama name, so stats key on "all-minilm:latest" however the model was requested.
-// The alias map itself is untouched: the backend still receives the target as configured.
-func (a *Application) withCanonicalAliasTargets(ctx context.Context, requested string, aliasMap map[string]string) context.Context {
+// The names themselves are untouched: the backend still receives the target as configured.
+func (a *Application) withCanonicalAliasTargets(ctx context.Context, requested string, aliasTargets []string) context.Context {
 	var targets map[string]string
-	for _, target := range aliasMap {
+	for _, target := range aliasTargets {
 		if native := a.canonicalModelName(target); native != target {
 			if targets == nil {
 				targets = make(map[string]string)
@@ -930,34 +930,24 @@ func (a *Application) filterEndpointsByProfile(endpoints []*domain.Endpoint, pro
 func (a *Application) resolveAliasEndpoints(ctx context.Context, profile *domain.RequestProfile, candidates []*domain.Endpoint, logger logger.StyledLogger) []*domain.Endpoint {
 	aliasName := profile.ModelName
 
-	// resolve the alias to find endpoint → actual model name mapping
-	endpointToModel, err := a.aliasResolver.ResolveEndpoints(ctx, aliasName, a.modelRegistry)
-	if err != nil || len(endpointToModel) == 0 {
-		logFields := []any{"alias", aliasName}
-		if err != nil {
-			logFields = append(logFields, "error", err)
-		}
+	// resolve the alias to find the actual models each endpoint has
+	endpointModels := a.aliasResolver.ResolveCandidates(ctx, aliasName, a.modelRegistry)
+	if len(endpointModels) == 0 {
 		// Debug: a strict-routing miss is rejected right after this, and the sampled
 		// "Request rejected" line reports it. Warning here would write one line per request.
 		logger.Debug("Model alias resolved to no endpoints, falling back to standard routing",
-			logFields...)
+			"alias", aliasName)
 
 		// fall through to standard routing in case the alias name itself is a known model
 		return a.routeByAliasName(ctx, aliasName, profile, candidates)
 	}
 
 	// filter candidates to only those that have one of the aliased models
-	var aliasEndpoints []*domain.Endpoint
-	for _, endpoint := range candidates {
-		if _, ok := endpointToModel[endpoint.GetURLString()]; ok {
-			aliasEndpoints = append(aliasEndpoints, endpoint)
-		}
-	}
-
+	aliasEndpoints := endpointsWithModels(candidates, endpointModels)
 	if len(aliasEndpoints) == 0 {
 		logger.Debug("No healthy endpoints found for model alias",
 			"alias", aliasName,
-			"resolved_endpoints", len(endpointToModel))
+			"resolved_endpoints", len(endpointModels))
 
 		// The alias resolved to real target models, but none of them are on a healthy/
 		// compatible candidate. Rather than synthesising a rejection here, consult the
@@ -972,31 +962,39 @@ func (a *Application) resolveAliasEndpoints(ctx context.Context, profile *domain
 		return a.routeByAliasName(ctx, aliasName, profile, candidates)
 	}
 
-	// store the rewrite map in the profile for use during request proxying
-	profile.SetInspectionMeta(constants.InspectionMetaModelAliasMapKey, endpointToModel)
+	// store the rewrite targets in the profile for use during request proxying
+	choice := domain.NewModelChoice(endpointModels, nil)
+	storeModelChoice(profile, choice)
 
 	// set routing decision so downstream headers/metrics stay consistent
 	profile.RoutingDecision = ports.NewRoutingDecision("alias", ports.RoutingActionRouted,
 		fmt.Sprintf("alias %q resolved to %d endpoint(s)", aliasName, len(aliasEndpoints)))
 
-	// collect unique actual model names so the log shows what the backends serve,
-	// not just the alias name the client requested
-	actualModels := make([]string, 0, len(endpointToModel))
-	seen := make(map[string]struct{}, len(endpointToModel))
-	for _, m := range endpointToModel {
-		if _, dup := seen[m]; !dup {
-			seen[m] = struct{}{}
-			actualModels = append(actualModels, m)
-		}
-	}
-
 	logger.Info("Model alias resolved",
 		"alias", aliasName,
 		"matched_endpoints", len(aliasEndpoints),
-		"actual_models", actualModels,
+		"actual_models", choice.Models(),
 		"total_candidates", len(candidates))
 
 	return aliasEndpoints
+}
+
+// storeModelChoice leaves the models each endpoint may answer with in the profile, for
+// prepareProxyContext to hand to the balancer and the proxy.
+func storeModelChoice(profile *domain.RequestProfile, choice *domain.ModelChoice) {
+	profile.SetInspectionMeta(constants.InspectionMetaModelChoiceKey, choice)
+	profile.SetInspectionMeta(constants.InspectionMetaModelAliasMapKey, choice.Primaries())
+}
+
+// endpointsWithModels keeps the endpoints that have an entry in models, by URL.
+func endpointsWithModels(endpoints []*domain.Endpoint, models map[string][]string) []*domain.Endpoint {
+	var kept []*domain.Endpoint
+	for _, endpoint := range endpoints {
+		if _, ok := models[endpoint.GetURLString()]; ok {
+			kept = append(kept, endpoint)
+		}
+	}
+	return kept
 }
 
 // routeByAliasName is the shared tail for both resolveAliasEndpoints fallback paths:

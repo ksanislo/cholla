@@ -86,11 +86,12 @@ model_registry:
   type: "memory"
   enable_unifier: true
 
-# One name for the same model under different names on different hosts.
+# One name for the same model under different names on different hosts, or for a group
+# of models any of which will do. A loaded one answers; an empty host loads the first.
 # model_aliases:
-#   main-chat:
-#     - name-on-big-server
-#     - name-on-workstation
+#   default:
+#     - large-chat
+#     - medium-chat
 
 logging:
   level: "info"

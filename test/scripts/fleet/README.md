@@ -21,6 +21,7 @@ to rejoin. The exit code is non-zero if any check fails, and logs are kept in th
 | `dial_timeout` | A host that silently drops connections is skipped. Reported as `SKIP` if the network answers for unroutable addresses |
 | `swaps` | Interleaved chats on two models cause no swaps after the first loads |
 | `burst` | A burst for an unloaded model loads it on one host |
+| `default_model` | A model group is answered by whichever member is loaded, on both API styles; its chats stay; an empty host loads the first member |
 | `drain` | A stopping host finishes its active stream while new requests go elsewhere |
 | `headers` | Priority headers and body fields reach the backend; endpoint headers override the client's |
 

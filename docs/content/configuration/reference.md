@@ -662,7 +662,7 @@ Define virtual model names that map to platform-specific model names across diff
 |-------|------|---------|-------------|
 | `model_aliases` | map[string][]string | `nil` | Map of alias name → list of actual model names |
 
-Each key is the virtual model name clients will use. Each value is a list of actual model names that backends may serve the model under. When a request matches an alias, Olla resolves endpoints for all listed model names and rewrites the request body to the correct name for the selected backend.
+Each key is the virtual model name clients will use. Each value is a list of actual model names that backends may serve the model under. When a request matches an alias, Olla resolves endpoints for all listed model names and rewrites the request body to the correct name for the selected backend. The order is a preference: see [Groups of Interchangeable Models](../concepts/model-aliases.md#groups-of-interchangeable-models).
 
 Example:
 

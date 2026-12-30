@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -711,13 +713,23 @@ func (a *Application) prepareProxyContext(ctx context.Context, r *http.Request, 
 		pr.stats.RoutingDecision = pr.profile.RoutingDecision
 	}
 
-	// if a model alias was resolved, pass the endpoint→model rewrite map through context
-	// so the proxy can rewrite the model name in the request body for the selected backend
+	// if a model alias was resolved, pass each endpoint's models through context so the
+	// balancer can pick one and the proxy can rewrite the model name in the request body
 	if pr.profile != nil {
+		var targets []string
+		if raw, ok := pr.profile.InspectionMeta.Load(constants.InspectionMetaModelChoiceKey); ok {
+			if choice, ok := raw.(*domain.ModelChoice); ok {
+				ctx = constants.WithModelChoice(ctx, choice)
+				targets = choice.Models()
+			}
+		}
 		if aliasMapRaw, ok := pr.profile.InspectionMeta.Load(constants.InspectionMetaModelAliasMapKey); ok {
 			if aliasMap, ok := aliasMapRaw.(map[string]string); ok {
 				ctx = constants.WithModelAliasMap(ctx, aliasMap)
-				ctx = a.withCanonicalAliasTargets(ctx, pr.model, aliasMap)
+				if targets == nil {
+					targets = slices.Collect(maps.Values(aliasMap))
+				}
+				ctx = a.withCanonicalAliasTargets(ctx, pr.model, targets)
 				r = r.WithContext(ctx)
 			}
 		}

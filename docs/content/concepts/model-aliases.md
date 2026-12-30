@@ -65,7 +65,7 @@ Client request: "model": "my-llama"
 ```
 
 1. **Alias resolution**: Olla checks whether the requested model name is a configured alias and looks up the list of actual model names.
-2. **Endpoint discovery**: For each actual model name, Olla queries the model registry to find endpoints that serve it. This builds an endpoint to actual model name mapping.
+2. **Endpoint discovery**: For each actual model name, Olla queries the model registry to find endpoints that serve it. This lists the usable model names for each endpoint.
 3. **Load balancing**: The matched endpoints are filtered through the normal load balancing pipeline (priority, health checks, etc.).
 4. **Model rewrite**: Before the request is sent to the selected backend, Olla rewrites the `"model"` field in the JSON request body to the actual model name that backend expects.
 
@@ -99,6 +99,26 @@ curl http://localhost:40114/v1/chat/completions \
 
 Olla will route to whichever backend has one of the listed models and rewrite `"my-llama"` to the correct name for that backend.
 
+## Groups of Interchangeable Models
+
+The names in an alias do not have to be the same model. List every model that may answer when the client does not mind which, most preferred first:
+
+```yaml
+model_aliases:
+  default:
+    - large-chat        # preferred, so this is what an idle host loads
+    - medium-chat
+```
+
+When an endpoint has more than one of the listed models, one of them is chosen:
+
+- With the `priority` balancer and `loaded_models_url` set on the endpoints, a listed model that is **already loaded** answers. A host holding any of them counts as having the model loaded, so a request goes there before another host is made to load something. If several are loaded on the chosen host, the first listed wins.
+- Otherwise the **first listed** model the endpoint has is used. This is also what a host with none of them loaded will load.
+
+`X-Olla-Model` names the model that answered. A sticky conversation keeps its endpoint, not its model: if that host has since loaded another member of the group, the next turn is answered by it rather than forcing a swap. A request for a concrete model name that is not itself an alias is never substituted.
+
+Olla does not check that the members can do the same work. Only group models that can.
+
 ## Self-Referencing Aliases
 
 An alias name can also appear in its own list of actual model names. This is useful when the alias name is itself a real model name on one of the backends:
@@ -114,6 +134,8 @@ In this case:
 
 - An Ollama endpoint serving `gpt-oss:120b` will be included, and the request body will be rewritten to `"gpt-oss:120b"`.
 - An LM Studio endpoint serving `gpt-oss-120b` will also be included, and the request body keeps `"gpt-oss-120b"` (no unnecessary rewrite since it already matches).
+
+Listing the alias name first makes it the preferred member. The other names can then answer for it, so leave out any model that should not.
 
 ## Alias Priority
 

@@ -2,7 +2,8 @@
 """End-to-end checks for running Olla as a gateway over a small fleet.
 
 Boots mock llama-swap backends and a given Olla binary on free ports, then checks
-capacity spill, conversation stickiness, failover, swap avoidance and draining.
+capacity spill, conversation stickiness, failover, swap avoidance, model choice and
+draining.
 Scenarios are independent and run in parallel. Python 3 standard library only.
 
 Usage: test-fleet.py /path/to/olla [--mock /path/to/ollamock] [--only NAME] [--keep-logs]
@@ -72,6 +73,7 @@ class Reply:
         self.conn, self.resp, self.status = conn, resp, resp.status
         self.endpoint = resp.getheader("X-Olla-Endpoint")
         self.sticky = resp.getheader("X-Olla-Sticky-Session")
+        self.model = resp.getheader("X-Olla-Model")
         self.body = b"" if stream else resp.read()
         if not stream:
             conn.close()
@@ -130,7 +132,7 @@ class Fleet:
         self.procs.append(proc)
         return proc
 
-    def start_olla(self, endpoints):
+    def start_olla(self, endpoints, **extra):
         self.port = free_port()
         config = {
             "server": {
@@ -153,6 +155,7 @@ class Fleet:
                 "static": {"endpoints": endpoints},
             },
             "logging": {"level": "debug", "format": "json"},
+            **extra,
         }
         path = self.dir / "olla.yaml"
         path.write_text(json.dumps(config, indent=2))  # JSON is valid YAML
@@ -212,6 +215,10 @@ def trio(fleet, models=("m",), loaded="m", load_ms=0, caps=(8, 2, 2), priorities
     mocks = [Mock(fleet, n, models, loaded, load_ms, **kw) for n in "abc"]
     fleet.start_olla([endpoint(m, p, c, list(models)) for m, p, c in zip(mocks, priorities, caps)])
     return mocks
+
+
+def total_swaps(*mocks):
+    return sum(m.stats()["swaps"] for m in mocks)
 
 
 def user(text):
@@ -331,6 +338,7 @@ def scenario_failover(f):
     f.check("next turn moves without an error", (r.status, r.endpoint) == (200, "b"), f"{r.status} {r.endpoint}")
     hosts, sticky, _ = run_turns(chat, 2)
     f.check("chat stays on its new host", set(hosts) == {"b"} and set(sticky) == {"hit"}, f"{hosts} {sticky}")
+    a.args[a.args.index("--loaded") + 1] = ""  # a real host comes back with nothing loaded
     a.start()
     took = wait_for(lambda: "a" in f.healthy(), 90, "restarted host to rejoin")
     f.check("restarted host rejoins within 60s", took <= 60, f"{took:.1f}s")
@@ -399,6 +407,35 @@ def scenario_burst(f):
     loads = {m.name: m.stats()["loads"] for m in mocks}
     f.check("a burst for an unloaded model loads it once", sum(loads.values()) == 1, loads)
     f.check("the whole burst succeeds", all(r.status == 200 for r in got), [r.status for r in got])
+
+
+def scenario_default_model(f):
+    # A group any member of which may answer; "Main" is preferred, so it is the primary.
+    models = ["Main", "Spare", "other"]
+    a, b, c = Mock(f, "a", models), Mock(f, "b", models, "Spare"), Mock(f, "c", models, "other")
+    f.start_olla([endpoint(m, p, 2, models) for m, p in ((a, 100), (b, 90), (c, 80))],
+                 model_aliases={"default": ["Main", "Spare"]})
+
+    def seen(reply, mock):
+        return reply.status, reply.endpoint, reply.model, mock.last_request()["body"]["model"]
+
+    chat = Chat(f, "default chat", "default")
+    got = seen(chat.say(), b)
+    f.check("a loaded member answers under its own name", got == (200, "b", "Spare", "Spare"), got)
+    got = seen(f.send([user("anthropic default")], "default", path=ANTHROPIC), b)
+    f.check("the Anthropic route picks it too", got == (200, "b", "Spare", "Spare"), got)
+    replies = [chat.say() for _ in range(3)]
+    got = {(r.endpoint, r.model, r.sticky) for r in replies}
+    f.check("the chat stays with that member", got == {("b", "Spare", "hit")}, got)
+    f.check("nothing was loaded or swapped", total_swaps(a, b, c) == 0 and a.stats()["loads"] == 0,
+            [m.stats() for m in (a, b, c)])
+
+    fill = [f.send([user(f"fill {i}")], "default", stream=True) for i in range(2)]
+    f.check("b is full", {r.endpoint for r in fill} == {"b"}, [r.endpoint for r in fill])
+    got = seen(f.send([user("one more")], "default"), a)
+    f.check("an empty host loads the primary", got == (200, "a", "Main", "Main"), got)
+    r = f.send([user("exact")], "Main")
+    f.check("a concrete name ignores the group", (r.endpoint, a.last_request()["body"]["model"]) == ("a", "Main"), r.endpoint)
 
 
 def scenario_drain(f):

@@ -7,6 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
 )
@@ -232,5 +233,141 @@ func TestLoadedModels_PinWinsOverLoadedModel(t *testing.T) {
 	// The pinned turn will swap x back in there, so others should expect that.
 	if got := f.pick(t, modelCtx(t, "evictor")); got == first.Name {
 		t.Errorf("sent the evicted model straight back to %s", got)
+	}
+}
+
+// choiceCtx is a request any of models may answer on every endpoint of the fleet.
+func (f *swapFleet) choiceCtx(t *testing.T, ctx context.Context, models ...string) (context.Context, *domain.ModelChoice) {
+	t.Helper()
+	candidates := make(map[string][]string)
+	for _, endpoint := range f.endpoints {
+		candidates[endpoint.URLString] = models
+	}
+	choice := domain.NewModelChoice(candidates, nil)
+	return constants.WithModelChoice(ctx, choice), choice
+}
+
+func (f *swapFleet) pickChoice(t *testing.T, ctx context.Context, models ...string) string {
+	t.Helper()
+	ctx, choice := f.choiceCtx(t, ctx, models...)
+	endpoint, err := f.selector.Select(ctx, f.endpoints)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, _ := choice.Model(endpoint.URLString)
+	return endpoint.Name + ":" + model
+}
+
+func TestModelChoice_PicksEndpointAndModelTogether(t *testing.T) {
+	tests := []struct {
+		name   string
+		loaded []string // on a, b and c
+		models []string
+		want   string
+	}{
+		{"loaded secondary beats an empty higher endpoint", []string{"", "Two", ""}, []string{"One", "Two"}, "b:Two"},
+		{"loaded primary beats an occupied higher endpoint", []string{"x", "", "One"}, []string{"One", "Two"}, "c:One"},
+		{"priority decides between loaded members", []string{"Two", "One", ""}, []string{"One", "Two"}, "a:Two"},
+		{"names match without regard to case", []string{"", "TWO", ""}, []string{"One", "Two"}, "b:Two"},
+		{"empty endpoint loads the primary", []string{"x", "", ""}, []string{"One", "Two"}, "b:One"},
+		{"evicting loads the primary", []string{"x", "y", "z"}, []string{"One", "Two"}, "a:One"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newSwapFleet()
+			f.report(tt.loaded...)
+			if got := f.pickChoice(t, t.Context(), tt.models...); got != tt.want {
+				t.Errorf("got %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestModelChoice_FirstLoadedCandidateWinsOnOneEndpoint(t *testing.T) {
+	f := newSwapFleet()
+	f.models.SetLoaded(f.endpoints[0].URLString, []string{"three", "two"}, time.Now())
+	if got := f.pickChoice(t, t.Context(), "one", "two", "three"); got != "a:two" {
+		t.Errorf("got %s, want a:two", got)
+	}
+}
+
+func TestModelChoice_BurstFollowsThePendingLoad(t *testing.T) {
+	f := newSwapFleet()
+	for range 10 {
+		if got := f.pickChoice(t, t.Context(), "one", "two"); got != "a:one" {
+			t.Fatalf("got %s, want a:one", got)
+		}
+	}
+	// A request for the load under way counts it as hot although it is not its primary.
+	if got := f.pickChoice(t, t.Context(), "two", "one"); got != "a:one" {
+		t.Errorf("got %s, want a:one", got)
+	}
+}
+
+func TestModelChoice_RetryChoosesAgain(t *testing.T) {
+	f := newSwapFleet()
+	f.report("two", "one", "")
+	ctx, choice := f.choiceCtx(t, t.Context(), "one", "two")
+	for i, want := range []string{"two", "one"} {
+		endpoint, err := f.selector.Select(ctx, f.endpoints[i:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if model, _ := choice.Model(endpoint.URLString); model != want || endpoint != f.endpoints[i] {
+			t.Errorf("attempt %d went to %s for %s, want %s", i, endpoint.Name, model, want)
+		}
+	}
+}
+
+func TestModelChoice_PinHoldsEndpointNotModel(t *testing.T) {
+	f := newSwapFleet()
+	f.report("two", "one", "")
+	sticky := NewStickySessionWrapper(f.selector, config.StickySessionConfig{Enabled: true, IdleTTLSeconds: 60, MaxSessions: 10})
+	turn := func() string {
+		ctx, choice := f.choiceCtx(t, chatCtx(t, "group"), "one", "two")
+		endpoint, err := sticky.Select(ctx, f.endpoints)
+		if err != nil {
+			t.Fatal(err)
+		}
+		model, _ := choice.Model(endpoint.URLString)
+		return endpoint.Name + ":" + model
+	}
+	for _, step := range []struct{ loaded, want string }{
+		{"two", "a:two"},
+		{"two", "a:two"},   // pinned: the loaded member, not the primary
+		{"one", "a:one"},   // the endpoint changed models under the chat
+		{"other", "a:one"}, // nothing suitable loaded: the primary
+	} {
+		f.report(step.loaded, "one", "")
+		if got := turn(); got != step.want {
+			t.Errorf("with %s loaded: got %s, want %s", step.loaded, got, step.want)
+		}
+	}
+}
+
+func TestModelChoice_PinnedTurnProtectsTheModelThatAnswered(t *testing.T) {
+	f := newSwapFleet()
+	f.report("two", "x", "y")
+	ctx, _ := f.choiceCtx(t, chatCtx(t, "group"), "one", "two")
+	f.selector.ObservePinned(ctx, f.endpoints[0])
+	if got := f.pick(t, modelCtx(t, "new")); got != "b" {
+		t.Errorf("evicted a model a chat had just used: got %s, want b", got)
+	}
+}
+
+func TestModelChoice_WithoutLoadedStateUsesThePrimary(t *testing.T) {
+	f := newSwapFleet()
+	stats := NewTestStatsCollector()
+	for _, selector := range []domain.EndpointSelector{
+		NewPrioritySelector(stats), NewRoundRobinSelector(stats), NewLeastConnectionsSelector(stats),
+	} {
+		ctx, choice := f.choiceCtx(t, t.Context(), "one", "two")
+		endpoint, err := selector.Select(ctx, f.endpoints)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if model, _ := choice.Model(endpoint.URLString); model != "one" {
+			t.Errorf("%s: got %s, want one", selector.Name(), model)
+		}
 	}
 }

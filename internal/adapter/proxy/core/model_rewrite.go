@@ -39,7 +39,7 @@ func GetCanonicalModel(ctx context.Context) (CanonicalModel, bool) {
 }
 
 // ResolvedModelName returns the model name actually dispatched to endpoint:
-// the alias map's per-endpoint entry if the request was alias-resolved, the
+// the endpoint's chosen model if the request was alias-resolved, the
 // native name when a bare Ollama name was resolved to it, otherwise
 // requestedModel unchanged (the common case, where the requested
 // name already is the resolved name). Callers should use this - not the raw
@@ -49,8 +49,8 @@ func GetCanonicalModel(ctx context.Context) (CanonicalModel, bool) {
 // served rather than fragmenting across whatever alias each client happened
 // to send.
 func ResolvedModelName(ctx context.Context, endpoint *domain.Endpoint, requestedModel string) string {
-	if aliasMap, ok := constants.GetModelAliasMap(ctx); ok && endpoint != nil {
-		if actualModel, ok := aliasMap[endpoint.GetURLString()]; ok {
+	if endpoint != nil {
+		if actualModel, ok := constants.GetEndpointModel(ctx, endpoint.GetURLString()); ok {
 			if canonical, ok := GetCanonicalModel(ctx); ok {
 				if native, ok := canonical.Targets[actualModel]; ok {
 					return native
@@ -75,17 +75,11 @@ func ResolvedModelName(ctx context.Context, endpoint *domain.Endpoint, requested
 // to the input except for the model name change.
 //
 // This is a no-op when:
-//   - there is no alias map in the context
-//   - the selected endpoint is not in the alias map
+//   - the context names no replacement model for the selected endpoint
 //   - the request has no body or is not JSON
 //   - the body does not contain a top-level "model" field
 func RewriteModelForAlias(ctx context.Context, r *http.Request, endpoint *domain.Endpoint) {
-	aliasMap, ok := constants.GetModelAliasMap(ctx)
-	if !ok || len(aliasMap) == 0 {
-		return
-	}
-
-	actualModel, ok := aliasMap[endpoint.GetURLString()]
+	actualModel, ok := constants.GetEndpointModel(ctx, endpoint.GetURLString())
 	if !ok {
 		return
 	}

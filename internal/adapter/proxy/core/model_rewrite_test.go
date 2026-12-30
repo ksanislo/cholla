@@ -7,10 +7,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/core/ports"
 )
 
 func TestRewriteModelForAlias_NoAliasMap(t *testing.T) {
@@ -427,5 +429,37 @@ func TestResolvedModelName(t *testing.T) {
 				t.Errorf("ResolvedModelName() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// The picked model must drive the body, the stats name and the response header alike.
+func TestModelChoiceDrivesRewriteStatsAndHeader(t *testing.T) {
+	endpoint := &domain.Endpoint{Name: "a", URLString: "http://a:8080"}
+	choice := domain.NewModelChoice(map[string][]string{endpoint.URLString: {"One", "Two"}}, nil)
+	ctx := constants.WithModelAliasMap(t.Context(), choice.Primaries())
+	ctx = constants.WithModelChoice(ctx, choice)
+
+	for _, want := range []string{"One", "Two"} { // unset falls back to the first
+		if want == "Two" {
+			choice.Pick(endpoint.URLString, "Two")
+		}
+		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"group"}`)).WithContext(ctx)
+		RewriteModelForAlias(ctx, r, endpoint)
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(body); got != `{"model":"`+want+`"}` {
+			t.Errorf("body = %s, want %s", got, want)
+		}
+		if got := ResolvedModelName(ctx, endpoint, "group"); got != want {
+			t.Errorf("ResolvedModelName() = %q, want %q", got, want)
+		}
+		w := httptest.NewRecorder()
+		SetResponseHeaders(w, &ports.RequestStats{Model: "group"}, endpoint)
+		SetModelChoiceHeaders(w, r, endpoint)
+		if got := w.Header().Get(constants.HeaderXOllaModel); got != want {
+			t.Errorf("model header = %q, want %q", got, want)
+		}
 	}
 }

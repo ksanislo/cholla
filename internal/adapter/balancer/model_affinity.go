@@ -136,7 +136,7 @@ type swapCandidate struct {
 	endpoint *domain.Endpoint
 	active   int64
 	limit    int64 // 0 = no limit
-	hot      bool  // holds the requested model
+	hot      bool  // holds a model that can answer the request
 	occupied bool  // known to hold only other models
 	inUse    bool  // what it holds would be missed
 }
@@ -188,7 +188,8 @@ func rankSwapCandidates(candidates []swapCandidate, hotOverflow int64) []*domain
 // them report their models and plain capacity routing should decide.
 //
 // The choice and its effect are recorded under one lock, so a burst for a model that
-// is not loaded settles on one endpoint rather than loading it on several.
+// is not loaded settles on one endpoint rather than loading it on several. When several
+// models can answer, the endpoint and its model are chosen together.
 func (p *PrioritySelector) selectAvoidingSwaps(ctx context.Context, routable []*domain.Endpoint) *domain.Endpoint {
 	l := p.loadedModels
 	if l == nil {
@@ -218,7 +219,7 @@ func (p *PrioritySelector) selectAvoidingSwaps(ctx context.Context, routable []*
 		host.expire(now, candidate.active, l.swapProtect)
 		if host.known(now) {
 			models := host.models()
-			_, candidate.hot = models[requestedModel(ctx, endpoint)]
+			_, candidate.hot = pickModel(ctx, endpoint, models)
 			candidate.occupied = !candidate.hot && len(models) > 0
 			candidate.inUse = candidate.active > 0
 			for model := range models {
@@ -239,7 +240,16 @@ func (p *PrioritySelector) selectAvoidingSwaps(ctx context.Context, routable []*
 func (l *LoadedModels) record(ctx context.Context, endpoint *domain.Endpoint, now time.Time) {
 	host := l.host(endpoint.URLString)
 	host.touched = now
-	model := requestedModel(ctx, endpoint)
+
+	var held map[string]struct{}
+	if host.known(now) {
+		held = host.models()
+	}
+	name, _ := pickModel(ctx, endpoint, held)
+	if choice := constants.GetModelChoice(ctx); choice != nil && name != "" {
+		choice.Pick(endpoint.URLString, name)
+	}
+	model := normaliseModelName(name)
 	if model == "" || endpoint.LoadedModelsURLString == "" {
 		return
 	}
@@ -252,26 +262,48 @@ func (l *LoadedModels) record(ctx context.Context, endpoint *domain.Endpoint, no
 }
 
 // ObservePinned records a request the sticky wrapper sent without asking Select, so
-// the models that pinned conversations rely on count as in use.
+// the models that pinned conversations rely on count as in use. The pin decides the
+// endpoint only; which of the request's models answers is still chosen here.
 func (p *PrioritySelector) ObservePinned(ctx context.Context, endpoint *domain.Endpoint) {
 	if p.loadedModels == nil {
 		return
 	}
-	p.loadedModels.mu.Lock()
-	defer p.loadedModels.mu.Unlock()
-	p.loadedModels.record(ctx, endpoint, time.Now())
+	active := p.statsCollector.GetConnectionCount(endpoint.URLString)
+
+	l := p.loadedModels
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	l.host(endpoint.URLString).expire(now, active, l.swapProtect)
+	l.record(ctx, endpoint, now)
 }
 
 // requestedModel is the name the endpoint will be asked for, which an alias may make
 // different on each one.
 func requestedModel(ctx context.Context, endpoint *domain.Endpoint) string {
-	if aliases, ok := constants.GetModelAliasMap(ctx); ok {
-		if model, ok := aliases[endpoint.URLString]; ok {
-			return normaliseModelName(model)
-		}
+	if model, ok := constants.GetEndpointModel(ctx, endpoint.URLString); ok {
+		return model
 	}
 	model, _ := constants.GetModel(ctx)
-	return normaliseModelName(model)
+	return model
+}
+
+// pickModel returns the model endpoint should answer the request with, and whether it
+// is among those held: the most preferred one held, else the most preferred.
+func pickModel(ctx context.Context, endpoint *domain.Endpoint, held map[string]struct{}) (model string, hot bool) {
+	var candidates []string
+	if choice := constants.GetModelChoice(ctx); choice != nil {
+		candidates = choice.Candidates(endpoint.URLString)
+	}
+	if len(candidates) == 0 {
+		candidates = []string{requestedModel(ctx, endpoint)}
+	}
+	for _, candidate := range candidates {
+		if _, ok := held[normaliseModelName(candidate)]; ok {
+			return candidate, true
+		}
+	}
+	return candidates[0], false
 }
 
 // normaliseModelName folds case because request names are lowercased before routing.
