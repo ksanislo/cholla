@@ -8,6 +8,9 @@ User=olla
 Group=olla
 # Must contain config/profiles: without it Olla silently uses its built-in profiles.
 WorkingDirectory=/opt/olla
+# Logs go to the journal. The file system is read-only here, and Olla would otherwise
+# fail to start because it cannot create ./logs.
+Environment=OLLA_FILE_OUTPUT=false
 ExecStart=/opt/olla/olla -c /etc/olla/olla.yaml
 Restart=on-failure
 RestartSec=2
