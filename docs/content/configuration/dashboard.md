@@ -19,7 +19,7 @@ binary and served on the same listener as the proxy. It answers "is my fleet hea
 | **Read-only** | No config editing, no endpoint control. Nothing in it changes state. |
 | **Polled** | Fetches the same `/internal/status*` JSON as the CLI on a 5-15s cycle, with `ETag`/`304` caching and gzip. No WebSocket, no push. |
 | **Same listener** | Shares `server.host` and `server.port` with the proxy. No second port, no separate TLS posture. |
-| **No authentication** | Access control is network-layer only. See [Security model](#security-model). |
+| **No login of its own** | Access control is network-layer only, or left to a reverse proxy that [logs visitors in](#behind-a-reverse-proxy-that-does-the-login). See [Security model](#security-model). |
 
 ## Getting there
 
@@ -66,6 +66,34 @@ Two columns are deliberately absent: circuit-breaker state (the breaker only tri
 health probes, so it would under-report live failures) and per-model traffic (the proxy
 engines don't record per-model counts).
 
+### What the fleet is doing
+
+The Overview starts with these parts. Each one only appears while its feature is in use.
+
+| Part | What it shows | Backed by |
+|------|---------------|-----------|
+| Links | Your own [links](#title-and-links) to other pages | `GET /internal/ui/settings.json` |
+| Hosts | Per host: the loaded models with their level; busy and total places, with those reserved for higher ranks and those taken by requests that did not come through this Olla; whether it is on hold, why and since when, or loading or paused; links to its page | `/internal/status/endpoints`, `/internal/stats/queue` |
+| Clients | Per client: running and waiting requests, its limits, and the longest wait. Above them the length of the [queue](../concepts/queueing.md) | `/internal/stats/queue` |
+| Model ranking | The [levels](../concepts/model-ranking.md), best first, where each model is loaded, and the task names that start at each level. A warning when the file could not be read again and an older version is in force | `/internal/status/endpoints` |
+
+Places are only known with the `priority` balancer, and loaded models for endpoints that report them.
+
+## Title and links
+
+```yaml
+dashboard:
+  title: "Our models"            # instead of OLLA, in the heading and the browser tab
+  links:
+    - name: "Host A"
+      url: "https://host-a.example.com/"
+      endpoint: host-a           # on that host's card; without it, at the top
+    - name: "Documentation"
+      url: "https://docs.example.com/"
+```
+
+Links must be `http://` or `https://` without a user name or password, and `endpoint` must be the name of a configured endpoint; anything else stops Olla at startup. Titles and names have at most 40 characters. Links open in a new tab. They are part of the dashboard only: clients with a key cannot read them.
+
 The frontend targets current evergreen browsers; older browsers are untested. Building
 the SPA is covered in [Development Setup](../development/setup.md#optional-bun-135-for-the-admin-dashboard).
 
@@ -93,6 +121,9 @@ requests get the default `404`, so the mount point is not discoverable when disa
 | `dashboard.enabled` | bool | `true` | Whether `/internal/ui/*` routes are registered |
 | `dashboard.access_policy.allowed_cidrs` | []string | `["127.0.0.0/8", "::1/128"]` | CIDR allowlist matched against the TCP source address. Must be non-empty when enabled |
 | `dashboard.access_policy.allowed_hosts` | []string | `["localhost"]` | Hostname allowlist matched against the `Host` header (port stripped, case-insensitive). May be empty: IP-literal Hosts are always accepted |
+| `dashboard.title` | string | `""` | Shown instead of `OLLA` |
+| `dashboard.links` | []object | `[]` | `name`, `url` and optionally `endpoint`. See [Title and links](#title-and-links) |
+| `dashboard.viewer_key_file` | string | `""` | File with the key of a [reverse proxy that does the login](#behind-a-reverse-proxy-that-does-the-login). At least 16 characters. Needs `clients` |
 | `dashboard.gate_internal_api` | bool | `false` | Reserved for a future release that extends `access_policy` to the rest of `/internal/*`. Inert today: setting it `true` logs a startup warning and changes nothing |
 
 Startup fails if `allowed_cidrs` is empty or a CIDR does not parse.
@@ -165,10 +196,123 @@ another compose service, or via a DNS name on your LAN) still needs that name in
     `allowed_cidrs: ["0.0.0.0/0"]`, which opens the dashboard to anyone who can
     reach the listener.
 
+## Behind a reverse proxy that does the login
+
+The access policy cannot tell visitors apart behind a reverse proxy: they all come from the proxy's address. So Olla does not go by the address there. The proxy proves with a key that it has logged the visitor in:
+
+```yaml
+dashboard:
+  enabled: true
+  viewer_key_file: "/etc/olla/viewer.key"   # openssl rand -hex 32
+clients:                                    # required, see below
+  - name: alice
+    # ...
+```
+
+The proxy sends the key as `X-Olla-Viewer-Key`, only for visitors who have logged in. What Olla makes of it:
+
+| Request | Answer |
+|---------|--------|
+| The right key, `GET` or `HEAD` of the dashboard or the data it shows | Served, whatever the address and `Host` |
+| The right key on any other path or method, such as inference, model lists, `/internal/metrics` | `403`, even with a client's key beside it |
+| A wrong key, two keys, or one while none is configured | `401`, even from an address in `allowed_cidrs` |
+| No key, but forwarding headers (`X-Forwarded-For`, `X-Real-IP`, `Via` and similar) | `403` for the page, `401` for the data |
+| No key and no forwarding headers | The access policy decides, as [without a proxy](#the-two-checks) |
+
+The key is not a client's key and does not work as one, nor the other way round. A visitor who sends the header without knowing the key gains nothing. The paths it opens are `/internal/ui/` and below, `/internal/status`, `/internal/status/endpoints`, `/internal/status/models`, `/internal/stats/queue`, `/internal/stats/sticky`, `/internal/stats/translators` and `/internal/process`. A viewer sees everything there: all hosts with their addresses, all clients' names, and the text and path of holds.
+
+Olla refuses to start when the file is missing, empty or too short, when its key is also a client's, or without `clients`. Without them, everybody who reaches Olla may read `/internal/*` anyway.
+
+### nginx, with the dashboard as the front page
+
+The page asks for its files and data under `/internal/` with absolute paths, so it can be served at `/` as it is. Create a file only root can read:
+
+```nginx
+# /etc/nginx/olla-viewer.conf: for visitors who have logged in
+limit_except GET { deny all; }                     # allows HEAD too
+auth_request /login-check;
+proxy_set_header X-Olla-Viewer-Key "PUT-THE-KEY-HERE";
+proxy_set_header Host $host;
+proxy_set_header X-Forwarded-For $remote_addr;     # replaces what the visitor sent
+proxy_set_header Authorization "";
+proxy_set_header X-Api-Key "";
+proxy_set_header Cookie "";
+```
+
+```nginx
+upstream olla { server 127.0.0.1:40114; }
+
+server {
+    listen 443 ssl;
+    server_name models.example.com;
+    # ssl_certificate ...
+
+    # The login service answers 2xx for a visitor who is logged in, else 401.
+    location = /login-check {
+        internal;
+        proxy_pass http://login.example.internal/check;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header X-Original-URI $request_uri;
+    }
+    location @login { return 302 https://login.example.com/?next=https://$host$request_uri; }
+
+    # The page
+    location = / {
+        include /etc/nginx/olla-viewer.conf;
+        error_page 401 = @login;
+        proxy_pass http://olla/internal/ui/;
+    }
+    location ^~ /internal/ui/ {
+        include /etc/nginx/olla-viewer.conf;
+        error_page 401 = @login;
+        proxy_pass http://olla;
+    }
+    # Its data. No redirect: the page says that it cannot reach Olla, reload to log in.
+    location ~ ^/internal/(status(/endpoints|/models)?|stats/(queue|sticky|translators)|process)$ {
+        include /etc/nginx/olla-viewer.conf;
+        proxy_pass http://olla;
+    }
+    location /internal/ { return 404; }            # the rest is never public
+
+    # The API. Olla checks the client's key.
+    location /olla/ {
+        proxy_pass http://olla;
+        proxy_set_header X-Olla-Viewer-Key "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_buffering off;
+        proxy_read_timeout 30m;
+        client_max_body_size 100m;
+    }
+    location /v1/ {
+        proxy_pass http://olla/olla/proxy/v1/;     # the rest as for /olla/
+        proxy_set_header X-Olla-Viewer-Key "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_buffering off;
+        proxy_read_timeout 30m;
+        client_max_body_size 100m;
+    }
+
+    # Everything else needs a login too, before it learns that there is nothing.
+    location / {
+        auth_request /login-check;
+        error_page 401 = @login;
+        try_files /nonexistent =404;
+    }
+}
+```
+
+Never pass any other `/internal/` path to Olla, nor add the viewer key in a location without `auth_request`. If one is added there by mistake, Olla still answers only the dashboard to it, but to anybody. Without the include, the page is refused rather than open.
+
+`allowed_cidrs` need not contain the proxy's address, and better does not.
+
 ## Security model
 
-The dashboard has no authentication, consistent with the rest of `/internal/*`. The
-access policy is the only control, enforced per request. Binding the listener to
+The dashboard has no login of its own, consistent with the rest of `/internal/*`. Unless
+a proxy vouches for visitors with the viewer key, the access policy is the only control,
+enforced per request. Binding the listener to
 loopback is not an alternative: the proxy legitimately binds `0.0.0.0` (the shipped
 `config.yaml` does), and the dashboard shares that listener.
 
@@ -211,9 +355,10 @@ A failed check returns a body naming what failed and what Olla saw, with a match
 !!! warning "A reverse proxy on the same host defeats the loopback check"
 
     If nginx, Caddy or Traefik forwards to Olla over `127.0.0.1`, every request arrives
-    from loopback, including public internet traffic. The dashboard never trusts
-    `X-Forwarded-For`, so there is no config fix: put your access control
-    (authentication, ACLs) at the reverse proxy.
+    from loopback, including public internet traffic. Log visitors in at the proxy and
+    set a [viewer key](#behind-a-reverse-proxy-that-does-the-login): Olla then refuses
+    the page to requests with forwarding headers but no key. Make sure that the proxy
+    sends such a header on every location; plain `proxy_pass` does not.
 
 !!! warning "Permissive CORS exposes the status JSON"
 

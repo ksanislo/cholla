@@ -4,8 +4,9 @@
 // helper that mounts the dashboard subtree. The static-asset handler itself
 // lives in embed.go.
 //
-// Security posture: there is no authentication. The dashboard relies entirely
-// on the two network-layer checks here, both of which must pass per request:
+// Security posture: there is no login. Unless a reverse proxy vouches for the visitor with
+// the viewer key (see RequireClientKey), the dashboard relies entirely on the two
+// network-layer checks here, both of which must pass per request:
 //  1. the TCP source (r.RemoteAddr, never a proxy header) is inside an allowed
 //     CIDR;
 //  2. r.Host (port stripped, case-insensitive) is either an IP literal or
@@ -20,6 +21,7 @@
 package dashboard
 
 import (
+	"context"
 	"io"
 	"net"
 	"net/http"
@@ -28,6 +30,7 @@ import (
 	"time"
 
 	"github.com/thushan/olla/internal/config"
+	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/logger"
 	"github.com/thushan/olla/internal/router"
 	"github.com/thushan/olla/internal/util"
@@ -85,6 +88,15 @@ func accessMiddleware(cfg config.DashboardConfig, log logger.StyledLogger, next 
 	parsed := cfg.ParsedCIDRs()
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isViewer(r.Context()) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if cfg.ViewerKeyFile != "" && ViaProxy(r.Header) {
+			reject(w, log, warnLog, "came through a proxy without the viewer key", "dashboard.viewer_key_file", util.GetClientIP(r, false, nil), r.Host)
+			return
+		}
+
 		// TCP source only (proxy trust off): the rate limiter honours X-Forwarded-For because the
 		// operator opted into trusted proxy CIDRs there, but the dashboard has no such setting and
 		// allowed_cidrs is an access control that a spoofable header must not be able to satisfy.
@@ -103,6 +115,26 @@ func accessMiddleware(cfg config.DashboardConfig, log logger.StyledLogger, next 
 
 		next.ServeHTTP(w, r)
 	})
+}
+
+type viewerContextKey struct{}
+
+// WithViewer marks a request whose viewer key has been checked. The key stands in for the
+// access policy, which sees only the proxy.
+func WithViewer(ctx context.Context) context.Context {
+	return context.WithValue(ctx, viewerContextKey{}, true)
+}
+
+func isViewer(ctx context.Context) bool {
+	viewer, _ := ctx.Value(viewerContextKey{}).(bool)
+	return viewer
+}
+
+var proxyHeaders = []string{constants.HeaderXForwardedFor, constants.HeaderXForwardedHost, constants.HeaderXRealIP, constants.HeaderVia, "Forwarded"}
+
+// ViaProxy reports whether the headers say that a proxy passed the request on.
+func ViaProxy(h http.Header) bool {
+	return slices.ContainsFunc(proxyHeaders, func(name string) bool { return h.Get(name) != "" })
 }
 
 // Permits reports whether the access policy would let r open the dashboard. cfg must
@@ -144,7 +176,7 @@ func RegisterRoutes(registry *router.RouteRegistry, cfg config.DashboardConfig, 
 		return false
 	}
 	warnLog := newAccessWarnThrottle(log, nil, set)
-	guarded := accessMiddleware(cfg, log, handler, warnLog)
+	guarded := accessMiddleware(cfg, log, withSettings(cfg, handler), warnLog)
 	registry.RegisterWithMethod(DashboardRoute, http.HandlerFunc(guarded.ServeHTTP), "Admin dashboard (read-only)", "GET")
 
 	// Gated separately from DashboardRoute above: same policy, same security

@@ -11,6 +11,7 @@
   // Overview is always-on (StatusStrip renders on every panel), so App owns
   // its lifecycle. Endpoints/models stores are started/stopped by their panels.
   import { overview } from './lib/stores/overview.svelte';
+  import { settings } from './lib/stores/settings.svelte';
   // Module side-effect: registers endpoints/models jobs with the scheduler.
   import './lib/stores/endpoints.svelte';
   import './lib/stores/models.svelte';
@@ -30,11 +31,17 @@
   $effect(() => {
     startClock();
     overview.start();
+    settings.start();
     pollScheduler.start();
     return () => {
       pollScheduler.stop();
       theme.destroy();
     };
+  });
+
+  $effect(() => {
+    const title = settings.data?.title;
+    if (title) document.title = title;
   });
 
   // URL hash routing. On mount, restore the panel (and any targeted endpoint

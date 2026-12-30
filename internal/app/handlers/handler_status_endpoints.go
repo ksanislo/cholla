@@ -39,8 +39,9 @@ type EndpointSummary struct {
 	// See buildEndpointIDs and stableEndpointID.
 	ID string `json:"id"`
 	PausedStatus
-	// LoadedModels is absent for an endpoint that does not report them.
-	LoadedModels []LoadedModelStatus `json:"loaded_models,omitempty"`
+	// LoadedModels is absent for an endpoint that does not report them, and empty for one
+	// that has none loaded.
+	LoadedModels []LoadedModelStatus `json:"loaded_models,omitzero"`
 	Priority     int                 `json:"priority"`
 	ModelCount   int                 `json:"model_count"`
 	RequestCount int64               `json:"request_count"`

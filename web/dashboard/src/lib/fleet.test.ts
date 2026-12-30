@@ -1,0 +1,77 @@
+import { describe, it, expect } from 'vitest';
+import { hostCards, isWebUrl, levelText, looseLinks, parseQueue, parseSettings, places, rankingLevels, shortWait } from './fleet';
+import type { EndpointSummary, ModelRanking } from './types';
+
+const host = (name: string, extra: Partial<EndpointSummary> = {}): EndpointSummary => ({
+  name, id: name, type: 'openai', status: 'healthy', health_check: '', success_rate: 'N/A', url: '', priority: 1,
+  model_count: 1, request_count: 0, min_latency_ms: 0, max_latency_ms: 0, active_connections: 0, ...extra,
+});
+const load = (name: string, extra = {}) => ({ name, running: 0, others: 0, max_active: 4, reserved_slots: 0, ...extra });
+
+describe('fleet payloads', () => {
+  it('accepts a queue without optional parts and refuses a broken one', () => {
+    expect(parseQueue({ enabled: false, clients: [], endpoints: [], waiting: 0 })).toMatchObject({ enabled: false, clients: [], max_wait: '' });
+    expect(parseQueue({ enabled: true, clients: [{ name: 7 }] })).toBeNull();
+    expect(parseQueue({})).toBeNull();
+  });
+
+  it('keeps only http(s) links', () => {
+    const urls = ['https://a.example', 'http://a.example/x', 'javascript:alert(1)', 'data:text/html,x', '//a.example', 'JaVaScRiPt:1'];
+    expect(urls.filter(isWebUrl)).toEqual(urls.slice(0, 2));
+    expect(parseSettings({ links: urls.map((url) => ({ name: 'x', url })) })?.links).toHaveLength(2);
+    expect(parseSettings({ links: null })).toEqual({ title: '', links: [] });
+  });
+});
+
+describe('hostCards', () => {
+  it('shows nothing when no feature has anything to say', () => {
+    expect(hostCards([host('a')], null, [])).toEqual([]);
+    expect(hostCards([host('a')], parseQueue({ enabled: false, endpoints: [load('a', { max_active: 0 })] }), [])).toEqual([]);
+  });
+
+  it('does not guess which of two namesakes a load belongs to', () => {
+    const queue = parseQueue({ enabled: true, endpoints: [load('a')] });
+    expect(hostCards([host('a', { loaded_models: [] }), host('a', { id: 'b' })], queue, []).map((c) => c.load)).toEqual([null, null]);
+  });
+
+  it('puts links on their host, and the rest on top', () => {
+    const links = [{ name: 'A', url: 'https://a.example', endpoint: 'a' }, { name: 'Docs', url: 'https://d.example', endpoint: '' }];
+    const cards = hostCards([host('a')], null, links);
+    expect(cards[0].links).toEqual([links[0]]);
+    expect(looseLinks(links, cards)).toEqual([links[1]]);
+    expect(looseLinks(links, [])).toEqual(links);
+  });
+});
+
+describe('places', () => {
+  it('adds up to the whole bar, also over the limit', () => {
+    const p = places(load('a', { running: 1, others: 1, reserved_slots: 1 }));
+    expect([p.own, p.others, p.reserved, p.text]).toEqual([25, 25, 25, '2 / 4']);
+    expect(p.detail).toBe('1 from elsewhere · 1 reserved for higher ranks');
+    const over = places(load('a', { running: 6, others: 2, reserved_slots: 1 }));
+    expect(over.own + over.others + over.reserved).toBe(100);
+    expect(places(load('a', { max_active: 0, running: 2 })).text).toBe('2');
+  });
+});
+
+describe('ranking', () => {
+  const ranking: ModelRanking = {
+    loaded_at: '', file: 'r.yaml', ranking: [['Big'], ['Mid', 'mid-code:latest']],
+    tasks: { default: 'Mid', coding: 'mid-code', best: 'Big' }, missing_models: ['Big'],
+  };
+  it('names levels, whatever the spelling', () => {
+    expect(levelText('MID-code', 'Mid', ranking)).toBe('level 2 of 2');
+    expect(levelText('other', 'unranked', ranking)).toBe('unranked');
+    expect(levelText('x', 'agent', undefined)).toBe('agent');
+    expect(levelText('x', undefined, undefined)).toBe('');
+  });
+  it('joins tasks and hosts to levels', () => {
+    const loaded = [{ model: 'mid', in_use: false, downgradable: false }];
+    const [big, mid] = rankingLevels(ranking, [host('a', { loaded_models: loaded })]);
+    expect([big.tasks, big.models[0].missing]).toEqual([['best'], true]);
+    expect([mid.tasks, mid.models[0].loadedOn, mid.models[1].loadedOn]).toEqual([['coding', 'default'], ['a'], []]);
+  });
+  it('shortens waits', () => {
+    expect(['10m0s', '1h0m0s', '1h5m0s', '30s', '1m30s'].map(shortWait)).toEqual(['10m', '1h', '1h5m', '30s', '1m30s']);
+  });
+});

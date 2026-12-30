@@ -113,10 +113,10 @@ A [peer](peers.md) does not make another Olla's requests wait. It refuses them w
 
 ```json
 {
-  "clients": [{"name": "agents", "running": 12, "waiting": 3, "max_concurrent": 12,
+  "clients": [{"name": "agents", "running": 12, "waiting": 3, "max_concurrent": 12, "longest_wait_ms": 42000,
                "endpoints": {"workstation": {"running": 1, "max_concurrent": 1}}}],
   "endpoints": [{"name": "big-server", "running": 11, "others": 0, "max_active": 16, "reserved_slots": 1}],
-  "max_wait": "10m0s", "waiting": 3, "queued_bytes": 182044, "enabled": true
+  "max_wait": "10m0s", "waiting": 3, "longest_wait_ms": 42000, "queued_bytes": 182044, "enabled": true
 }
 ```
 

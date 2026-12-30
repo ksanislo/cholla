@@ -99,7 +99,7 @@ An allowed request can still make a backend load a model or evict another, and w
 | Other `/internal/` routes and `/version`, read only | Allowed from where the dashboard may be opened, so that it keeps working. Otherwise `401` |
 | Everything else, including model lists | `401` |
 
-Reading status without a key requires all of these: the dashboard is enabled, the connection's source address is in `allowed_cidrs`, the `Host` is accepted, and the request has no `X-Forwarded-*`, `X-Real-IP`, `Via`, `Forwarded` or `Origin` header. Such a reader sees every endpoint. To always require a key, set `dashboard.enabled: false`.
+Reading status without a key requires all of these: the dashboard is enabled, the connection's source address is in `allowed_cidrs`, the `Host` is accepted, and the request has no `X-Forwarded-*`, `X-Real-IP`, `Via`, `Forwarded` or `Origin` header. Such a reader sees every endpoint. A reverse proxy that logs visitors in can open the dashboard, and only that, with a [viewer key](dashboard.md#behind-a-reverse-proxy-that-does-the-login). To always require a key, set `dashboard.enabled: false`.
 
 !!! danger "Block `/internal/` at a reverse proxy on the same host"
     Behind one, every visitor appears to come from `127.0.0.1`. Olla refuses requests with forwarding headers, but some proxies send none by default. Plain nginx `proxy_pass` also replaces `Host` with the upstream address, so public visitors would pass every check. Only expose `/olla/`:

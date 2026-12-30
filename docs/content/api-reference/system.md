@@ -298,7 +298,7 @@ curl -X GET http://localhost:40114/internal/status/endpoints
 }
 ```
 
-An endpoint that reports its loaded models also has `loaded_models`, and with a ranking file the response has `model_ranking`: the ranking and tasks in force, and what is wrong with the file, if anything. See [Model Ranking and Tasks](../concepts/model-ranking.md#seeing-what-happens). Clients with a key see neither.
+An endpoint that reports its loaded models also has `loaded_models`, which is empty when none is loaded, and with a ranking file the response has `model_ranking`: the ranking and tasks in force, and what is wrong with the file, if anything. See [Model Ranking and Tasks](../concepts/model-ranking.md#seeing-what-happens). Clients with a key see neither.
 
 ### Response Fields
 

@@ -1,0 +1,72 @@
+import { flushSync, mount, unmount } from 'svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import FleetCards from './FleetCards.svelte';
+import Header from '../layout/Header.svelte';
+import { endpoints } from '../lib/stores/endpoints.svelte';
+import { queue } from '../lib/stores/queue.svelte';
+import { settings } from '../lib/stores/settings.svelte';
+
+const mounted: ReturnType<typeof mount>[] = [];
+afterEach(() => {
+  mounted.splice(0).forEach((c) => unmount(c));
+  document.body.innerHTML = '';
+});
+
+const EVIL = '<img src=x onerror=alert(1)>';
+const base = { id: 'a', name: 'host-a', type: 'saguaro', status: 'healthy', success_rate: 'N/A', url: 'http://host-a' };
+
+async function show(endpointBody: unknown, queueBody: unknown, settingsBody: unknown) {
+  global.fetch = vi.fn(async (url: RequestInfo | URL) => {
+    const u = String(url);
+    const body = u.includes('queue') ? queueBody : u.includes('settings') ? settingsBody : endpointBody;
+    return { status: 200, ok: true, headers: { get: () => null }, json: async () => body };
+  }) as never;
+  mounted.push(mount(Header, { target: document.body }), mount(FleetCards, { target: document.body }));
+  const before = [endpoints, queue, settings].map((s) => s.lastUpdated);
+  await new Promise((r) => setTimeout(r, 5));
+  [endpoints, queue, settings].forEach((s) => s.refresh());
+  await vi.waitFor(() => [endpoints, queue, settings].forEach((s, i) => expect(s.lastUpdated).not.toBe(before[i])));
+  flushSync();
+}
+const part = (id: string) => document.querySelector(`[data-testid="fleet-${id}"]`);
+
+describe('FleetCards', () => {
+  it('shows hosts, clients, ranking and links, all of it as text', async () => {
+    await show(
+      {
+        endpoints: [
+          { ...base, paused: 'held', holds: [{ note: EVIL, path: '/run/a.hold', since: new Date(Date.now() - 3.5 * 3600e3).toISOString() }], loaded_models: [{ model: `Big-${EVIL}`, in_use: true, downgradable: false }] },
+          { ...base, id: 'b', name: 'host-b', paused: 'loading', loaded_models: [] },
+        ],
+        model_ranking: { loaded_at: new Date().toISOString(), file: 'r', error: `line 3: ${EVIL}`, ranking: [['Big'], [EVIL]], tasks: { coding: 'Big', [EVIL]: EVIL } },
+      },
+      {
+        enabled: true, max_wait: '10m0s', waiting: 2, longest_wait_ms: 65000,
+        clients: [{ name: 'agents', running: 2, waiting: 2, max_concurrent: 6, longest_wait_ms: 65000, endpoints: { 'host-a': { running: 2, max_concurrent: 3 } } }],
+        endpoints: [{ name: 'host-a', running: 2, others: 1, max_active: 4, reserved_slots: 1 }],
+      },
+      { title: EVIL, links: [{ name: EVIL, url: 'https://a.example', endpoint: 'host-a' }, { name: 'Docs', url: 'https://docs.example' }, { name: 'bad', url: 'javascript:alert(1)' }] }
+    );
+    const hosts = part('hosts')!.textContent!.replace(/\s+/g, ' ');
+    for (const want of ['on hold', '3h ago', 'unranked', 'in use', '3 / 4 places busy', '1 from elsewhere', '1 reserved', 'loading', 'no model loaded']) {
+      expect(hosts).toContain(want);
+    }
+    const clients = part('clients')!.textContent!.replace(/\s+/g, ' ');
+    for (const want of ['2 waiting, longest 1m', 'up to 10m', '2 / 6 running', 'host-a: 2 / 3']) expect(clients).toContain(want);
+    expect(part('ranking')!.textContent).toContain('last good one stays in force: line 3');
+    expect(part('ranking')!.querySelector('.pill')!.textContent).toBe('coding');
+
+    expect(document.querySelector('h1')!.textContent).toBe(EVIL);
+    expect(document.querySelector('img[onerror]')).toBeNull();
+    const anchors = [...document.querySelectorAll<HTMLAnchorElement>('a.site-link')];
+    expect(anchors.map((a) => a.getAttribute('href'))).toEqual(['https://docs.example', 'https://a.example']);
+    expect(anchors.every((a) => a.rel.includes('noopener'))).toBe(true);
+  });
+
+  it('shows nothing for features that are off', async () => {
+    await show({ endpoints: [base] }, { enabled: false, clients: [], endpoints: [], waiting: 0 }, { links: [] });
+    expect(['hosts', 'clients', 'ranking'].map(part)).toEqual([null, null, null]);
+    expect(document.querySelector('h1')!.textContent).toBe('OLLA');
+    expect(document.querySelector('.site-link')).toBeNull();
+  });
+});

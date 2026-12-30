@@ -1,0 +1,176 @@
+<script lang="ts">
+  // What the fleet is doing: links, a card per host, clients and the queue, and
+  // the model ranking. Each part is hidden while its feature is off or has never
+  // answered. Read-only.
+  import StatusTag from '../components/StatusTag.svelte';
+  import { endpoints } from '../lib/stores/endpoints.svelte';
+  import { queue } from '../lib/stores/queue.svelte';
+  import { settings } from '../lib/stores/settings.svelte';
+  import { clientLabel, hostCards, levelText, looseLinks, places, rankingLevels, shortWait } from '../lib/fleet';
+  import { fmtAgo, fmtDuration, fmtInt } from '../lib/format';
+  import { issueList } from '../lib/herd';
+  import { jumpToEndpoint } from '../lib/jump-to-endpoint';
+  import { getNow } from '../lib/clock.svelte';
+  import type { SiteLink } from '../lib/types';
+
+  // The panel around this owns the endpoints store.
+  $effect(() => {
+    queue.start();
+    return () => queue.stop();
+  });
+
+  const now = $derived(getNow());
+  const list = $derived(endpoints.data?.endpoints ?? []);
+  const links = $derived(settings.data?.links ?? []);
+  const cards = $derived(hostCards(list, queue.data, links));
+  const loose = $derived(looseLinks(links, cards));
+  const ranking = $derived(endpoints.data?.model_ranking);
+  const levels = $derived(ranking ? rankingLevels(ranking, list) : []);
+  const clients = $derived(queue.data?.clients ?? []);
+  const showClients = $derived(!!queue.data && (queue.data.enabled || clients.length > 0));
+
+  const degraded = (s: string) => (s === 'error' || s === 'stale' ? s : null);
+</script>
+
+{#snippet pageLink(link: SiteLink)}
+  <a class="site-link" href={link.url} target="_blank" rel="noopener noreferrer">{link.name}</a>
+{/snippet}
+
+{#if loose.length > 0}
+  <nav class="site-links" aria-label="Other pages">
+    {#each loose as link}{@render pageLink(link)}{/each}
+  </nav>
+{/if}
+
+{#if cards.length > 0}
+  <div class="section" data-testid="fleet-hosts">
+    <div class="section-head"><h3>Hosts</h3></div>
+    <div class="card-grid" data-state={degraded(endpoints.status)}>
+      {#each cards as { endpoint: e, load, links: pages }, i (`${e.id}-${i}`)}
+        <article class="fleet-card" aria-label={e.name}>
+          <header>
+            <button type="button" class="card-name" title="Open {e.name} in the Endpoints panel" onclick={() => jumpToEndpoint(e.id ?? e.url ?? e.name)}>{e.name}</button>
+            <StatusTag status={e.status} issues={issueList(e.issues)} />
+          </header>
+
+          {#if e.paused}
+            <div class="card-pause">
+              <strong>{e.paused === 'held' ? 'on hold' : e.paused}</strong>, takes no new requests
+              {#each e.holds ?? [] as hold}
+                <div class="card-hold" title={hold.path}>
+                  {hold.note || 'no reason given'}{#if hold.since}{' · '}since {fmtAgo(hold.since, now)}{/if}
+                </div>
+              {/each}
+            </div>
+          {/if}
+
+          {#if e.loaded_models}
+            <ul class="card-models">
+              {#each e.loaded_models as m}
+                {@const level = levelText(m.model, m.tier, ranking)}
+                <li>
+                  <span class="model-name">{m.model}</span>
+                  <span class="card-dim">
+                    {#if level}{level}{' · '}{/if}{m.in_use ? 'in use' : 'idle'}{#if m.loaded_since}{' · '}loaded {fmtAgo(m.loaded_since, now)}{/if}
+                  </span>
+                </li>
+              {:else}
+                <li class="card-dim">no model loaded</li>
+              {/each}
+            </ul>
+          {/if}
+
+          {#if load}
+            {@const p = places(load)}
+            <div class="card-places">
+              <span><strong>{p.text}</strong> {load.max_active > 0 ? 'places busy' : 'running, no limit'}</span>
+              {#if load.max_active > 0}
+                <div class="places-bar" aria-hidden="true">
+                  <span class="own" style:width="{p.own}%"></span><span class="others" style:width="{p.others}%"></span><span class="free" style:width="{100 - p.own - p.others - p.reserved}%"></span><span class="reserved" style:width="{p.reserved}%"></span>
+                </div>
+              {/if}
+              {#if p.detail}<span class="card-dim">{p.detail}</span>{/if}
+            </div>
+          {/if}
+
+          {#if pages.length > 0}
+            <div class="card-links">{#each pages as link}{@render pageLink(link)}{/each}</div>
+          {/if}
+        </article>
+      {/each}
+    </div>
+  </div>
+{/if}
+
+{#if showClients && queue.data}
+  <div class="section" data-testid="fleet-clients">
+    <div class="section-head">
+      <h3>Clients</h3>
+      <span class="section-note">
+        {#if queue.data.enabled}
+          {fmtInt(queue.data.waiting)} waiting{#if queue.data.waiting > 0}, longest {fmtDuration(queue.data.longest_wait_ms)}{/if}{#if queue.data.max_wait}{' · '}may wait up to {shortWait(queue.data.max_wait)}{/if}
+        {:else}
+          queue is off
+        {/if}
+      </span>
+    </div>
+    <div class="card-grid" data-state={degraded(queue.status)}>
+      {#each clients as c}
+        <article class="fleet-card" aria-label={clientLabel(c)}>
+          <header><span class="card-name">{clientLabel(c)}</span></header>
+          <div>
+            <strong>{c.running}{#if c.max_concurrent > 0}{' / '}{c.max_concurrent}{/if}</strong> running{#if c.waiting > 0}, <strong class="card-waiting">{c.waiting}</strong> waiting, longest {fmtDuration(c.longest_wait_ms)}{/if}
+          </div>
+          {#if c.endpoints.length > 0}
+            <ul class="card-dim">
+              {#each c.endpoints as e}
+                <li>{e.name}: {e.running}{#if e.max_concurrent > 0}{' / '}{e.max_concurrent}{/if}</li>
+              {/each}
+            </ul>
+          {/if}
+        </article>
+      {:else}
+        <article class="fleet-card card-dim">nothing has run since the start</article>
+      {/each}
+    </div>
+  </div>
+{/if}
+
+{#if ranking}
+  <div class="section" data-testid="fleet-ranking">
+    <div class="section-head">
+      <h3>Model ranking</h3>
+      <span class="section-note">best first · a task takes its level or better · read {fmtAgo(ranking.loaded_at, now)}</span>
+    </div>
+    {#if ranking.error}
+      <div class="banner stale" role="alert">
+        <span class="glyph" aria-hidden="true">◐</span>
+        <span class="banner-message">The ranking file cannot be used, the last good one stays in force: {ranking.error}</span>
+      </div>
+    {/if}
+    {#if ranking.shadowed_models?.length}
+      <div class="banner stale" role="alert">
+        <span class="banner-message">These models cannot be asked for, because a task has their name: {ranking.shadowed_models.join(', ')}</span>
+      </div>
+    {/if}
+    <ol class="ranking" data-state={degraded(endpoints.status)}>
+      {#each levels as level, i}
+        <li>
+          <span class="card-dim">{i + 1}</span>
+          <div class="ranking-models">
+            {#each level.models as m}
+              <div>
+                <span class="model-name">{m.model}</span>
+                {#if m.loadedOn.length > 0}<span class="ranking-loaded">loaded on {m.loadedOn.join(', ')}</span>{/if}
+                {#if m.missing}<span class="card-dim">on no host</span>{/if}
+              </div>
+            {/each}
+          </div>
+          <div class="ranking-tasks">
+            {#each level.tasks as task}<span class="pill">{task}</span>{/each}
+          </div>
+        </li>
+      {/each}
+    </ol>
+  </div>
+{/if}

@@ -10,6 +10,7 @@
   import { fmtBytes, fmtInt, fmtUptime, fmtMs, fmtUntil, shortCommit, parseTrafficBytes } from '../lib/format';
   import { stableId } from '../lib/dom-id';
   import RuntimeCards from './RuntimeCards.svelte';
+  import FleetCards from './FleetCards.svelte';
   import HerdFilter from '../components/HerdFilter.svelte';
   import { endpointFilter } from '../lib/stores/endpoint-filter.svelte';
   import ColumnPicker from '../components/ColumnPicker.svelte';
@@ -262,6 +263,10 @@
   tabindex="0"
 >
   <StatusBanner store={overview} />
+
+  <!-- What the fleet is doing right now comes first; like RuntimeCards below it
+       follows its own polls rather than /internal/status. -->
+  <FleetCards />
 
   <!-- The data-state attribute is deliberately on an inner wrapper, NOT the
        panel root: opacity/filter on an ancestor compound down the subtree, so

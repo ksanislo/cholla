@@ -147,6 +147,16 @@ type DashboardConfig struct {
 	// this branch (see GateInternalAPI).
 	AccessPolicy AccessPolicyConfig `yaml:"access_policy"`
 
+	// Title replaces "OLLA" in the page's heading and the browser tab.
+	Title string `yaml:"title,omitempty"`
+
+	// ViewerKeyFile holds the key with which a reverse proxy passes on visitors it has
+	// logged in. It opens the dashboard and the data shown there, and nothing else.
+	ViewerKeyFile string `yaml:"viewer_key_file,omitempty"`
+
+	// Links lead from the dashboard to other pages.
+	Links []DashboardLink `yaml:"links,omitempty"`
+
 	// Enabled controls whether /internal/ui/* routes are registered at all.
 	// The embedded assets are always compiled into the binary; this only
 	// governs whether they are ever served.
@@ -188,6 +198,9 @@ func (c *DashboardConfig) Validate() error {
 		return nil
 	}
 	if err := c.AccessPolicy.Validate("dashboard"); err != nil {
+		return fmt.Errorf("dashboard config invalid: %w", err)
+	}
+	if err := c.validateLabels(); err != nil {
 		return fmt.Errorf("dashboard config invalid: %w", err)
 	}
 	return nil

@@ -27,6 +27,8 @@ type ClientRegistry struct {
 	// clients is keyed by the SHA-256 of the key: a lookup then takes no longer for a
 	// nearly right key than for a wrong one, and the keys are not held in memory.
 	clients map[[sha256.Size]byte]*AuthenticatedClient
+	// viewer is the hash of the dashboard's viewer key, nil without one.
+	viewer *[sha256.Size]byte
 }
 
 // AuthenticatedClient is a recognised client and its request allowance.
@@ -70,7 +72,34 @@ func NewClientRegistry(cfg *config.Config) (*ClientRegistry, error) {
 			return nil, fmt.Errorf("client %q: %w", c.Name, err)
 		}
 	}
+	if cfg.Dashboard.Enabled && cfg.Dashboard.ViewerKeyFile != "" {
+		if err := r.addViewer(cfg.Dashboard.ViewerKeyFile); err != nil {
+			return nil, fmt.Errorf("dashboard.viewer_key_file: %w", err)
+		}
+	}
 	return r, nil
+}
+
+func (r *ClientRegistry) addViewer(file string) error {
+	key, err := resolveClientSecret("", file)
+	if err != nil {
+		return err
+	}
+	if len(key) < minClientKeyLength {
+		return fmt.Errorf("key must be at least %d characters", minClientKeyLength)
+	}
+	hash := sha256.Sum256([]byte(key))
+	if client, dup := r.clients[hash]; dup {
+		return fmt.Errorf("key is the same as client %q's; it must be one of its own", client.Client.Name)
+	}
+	r.viewer = &hash
+	return nil
+}
+
+// IsViewer reports whether keys, the values of the viewer key header, are the one viewer
+// key. More than one value means that somebody added to what the proxy sent.
+func (r *ClientRegistry) IsViewer(keys []string) bool {
+	return r.viewer != nil && len(keys) == 1 && sha256.Sum256([]byte(keys[0])) == *r.viewer
 }
 
 func (r *ClientRegistry) add(c *config.ClientConfig, endpoints map[string]*config.EndpointConfig, cfg *config.Config) error {

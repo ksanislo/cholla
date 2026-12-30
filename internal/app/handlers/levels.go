@@ -224,9 +224,12 @@ func (a *Application) loadedModelStatus(ctx context.Context, endpoint *domain.En
 	if a.modelsOnFn == nil || domain.ClientFrom(ctx) != nil {
 		return nil
 	}
-	quality := a.naming().quality
-	var loaded []LoadedModelStatus
-	for _, model := range a.modelsOnFn(endpoint) {
+	quality, models := a.naming().quality, a.modelsOnFn(endpoint)
+	if models == nil {
+		return nil
+	}
+	loaded := make([]LoadedModelStatus, 0, len(models))
+	for _, model := range models {
 		status := LoadedModelStatus{
 			Model: model.Model, LoadedSince: model.LoadedSince, LastNeeded: model.LastNeeded,
 			InUse: model.InUse, Downgradable: model.Downgradable,
@@ -241,6 +244,7 @@ func (a *Application) loadedModelStatus(ctx context.Context, endpoint *domain.En
 
 // hashLoadedModels skips the time of the last need, which changes with every request.
 func hashLoadedModels(h hash.Hash, loaded []LoadedModelStatus) {
+	hashEtagString(h, strconv.FormatBool(loaded == nil))
 	for i := range loaded {
 		model := &loaded[i]
 		hashEtagString(h, model.Model)

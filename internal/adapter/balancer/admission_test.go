@@ -331,7 +331,12 @@ func TestAdmission_Limits(t *testing.T) {
 			g.take(ctx, "b") // a has room, but not for this client
 			got := g.waitAll(0, ctx)
 			g.take(modelCtx(t, "m"), "a")
+			time.Sleep(3 * time.Second)
 			stats := g.Stats(client, g.endpoints)
+			all := g.Stats(nil, g.endpoints)
+			if stats.LongestWaitMs != 3000 || stats.Clients[0].LongestWaitMs != 3000 || all.LongestWaitMs != 3000 {
+				t.Errorf("the longest wait: %+v, %+v", stats, all)
+			}
 			if len(stats.Clients) != 1 || stats.Clients[0].Running != 2 || stats.Clients[0].Waiting != 1 || len(stats.Endpoints) != 0 {
 				t.Errorf("a client sees its own numbers: %+v", stats)
 			}

@@ -318,7 +318,7 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("server.cors config invalid: %w", err)
 	}
 
-	if err := c.Dashboard.Validate(); err != nil {
+	if err := c.validateDashboard(); err != nil {
 		return err
 	}
 

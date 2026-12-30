@@ -101,11 +101,13 @@ func (e *AdmissionError) Error() string {
 
 // AdmissionStats is what the queue is doing.
 type AdmissionStats struct {
-	MaxWait     string         `json:"max_wait,omitempty"`
-	Clients     []ClientLoad   `json:"clients"`
-	Endpoints   []EndpointLoad `json:"endpoints"`
-	Waiting     int            `json:"waiting"`
-	QueuedBytes int64          `json:"queued_bytes"`
+	MaxWait   string         `json:"max_wait,omitempty"`
+	Clients   []ClientLoad   `json:"clients"`
+	Endpoints []EndpointLoad `json:"endpoints"`
+	Waiting   int            `json:"waiting"`
+	// LongestWaitMs is how long the one that has waited longest has, among those counted.
+	LongestWaitMs int64 `json:"longest_wait_ms,omitempty"`
+	QueuedBytes   int64 `json:"queued_bytes"`
 	// Enabled is whether requests wait. The limits below apply without it too.
 	Enabled bool `json:"enabled"`
 }
@@ -117,6 +119,7 @@ type ClientLoad struct {
 	Running       int                           `json:"running"`
 	Waiting       int                           `json:"waiting"`
 	MaxConcurrent int                           `json:"max_concurrent,omitempty"`
+	LongestWaitMs int64                         `json:"longest_wait_ms,omitempty"`
 }
 
 // ClientEndpointLoad is a client's part of one endpoint.

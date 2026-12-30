@@ -111,9 +111,43 @@ export interface EndpointSummary {
   min_latency_ms: number;
   max_latency_ms: number;
   active_connections: number;
+  // "held", or what the backend says it is doing, such as "loading".
+  paused?: string;
+  holds?: HoldStatus[];
+  // Absent when the endpoint does not report them, [] when none is loaded.
+  loaded_models?: LoadedModel[];
+}
+
+// One hold on an endpoint. note and path come from the operator's own files.
+export interface HoldStatus {
+  since?: string;
+  age?: string;
+  path?: string;
+  note?: string;
+}
+
+export interface LoadedModel {
+  loaded_since?: string;
+  last_needed?: string;
+  model: string;
+  tier?: string;
+  in_use: boolean;
+  downgradable: boolean;
+}
+
+// Absent without a ranking file.
+export interface ModelRanking {
+  loaded_at: string;
+  tasks?: Record<string, string>;
+  file: string;
+  error?: string;
+  ranking: string[][];
+  missing_models?: string[];
+  shadowed_models?: string[];
 }
 
 export interface EndpointStatusResponse {
+  model_ranking?: ModelRanking;
   timestamp: string;
   endpoints: EndpointSummary[];
   total_count: number;
@@ -226,4 +260,45 @@ export interface ProcessStatsResponse {
   };
   goroutines: { health_status: string; count: number };
   runtime: { uptime: string; go_version: string; num_cpu: number };
+}
+
+// /internal/stats/queue. Clients is empty until something has run; its name is
+// "" when no client keys are configured.
+export interface ClientLoad {
+  endpoints: { name: string; running: number; max_concurrent: number }[];
+  name: string;
+  running: number;
+  waiting: number;
+  max_concurrent: number;
+  longest_wait_ms: number;
+}
+
+export interface EndpointLoad {
+  name: string;
+  // running counts Olla's own requests, others the ones it was not asked for.
+  running: number;
+  others: number;
+  max_active: number;
+  reserved_slots: number;
+}
+
+export interface QueueStats {
+  enabled: boolean;
+  max_wait: string;
+  waiting: number;
+  longest_wait_ms: number;
+  clients: ClientLoad[];
+  endpoints: EndpointLoad[];
+}
+
+// /internal/ui/settings.json, from the dashboard section of the config.
+export interface SiteLink {
+  name: string;
+  url: string;
+  endpoint: string;
+}
+
+export interface DashboardSettings {
+  title: string;
+  links: SiteLink[];
 }

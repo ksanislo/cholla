@@ -120,6 +120,11 @@ const (
 	// HeaderXOllaUnserved tells a calling Olla that no host was given the request, so it is
 	// safe to send elsewhere.
 	HeaderXOllaUnserved = "X-Olla-Unserved"
+
+	// HeaderXOllaViewerKey is how a reverse proxy vouches for a dashboard visitor. A header
+	// of its own, so that the key cannot pass for a client's, nor a visitor's key for it.
+	HeaderXOllaViewerKey = "X-Olla-Viewer-Key"
+
 	HeaderXOllaDegraded = "X-Olla-Degraded" // response: "min=<tier> got=<tier>" when it was not met
 
 	// Sticky session headers

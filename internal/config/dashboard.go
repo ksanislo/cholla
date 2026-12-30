@@ -1,0 +1,86 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+const (
+	// maxDashboardLabel keeps a title or link name on one line of a phone.
+	maxDashboardLabel = 40
+	maxDashboardURL   = 2048
+)
+
+// DashboardLink is a link to another page. With Endpoint it is shown on that host's card.
+type DashboardLink struct {
+	Name     string `yaml:"name" json:"name"`
+	URL      string `yaml:"url" json:"url"`
+	Endpoint string `yaml:"endpoint,omitempty" json:"endpoint,omitempty"`
+}
+
+func (c *DashboardConfig) validateLabels() error {
+	if err := checkDashboardLabel(c.Title); err != nil {
+		return fmt.Errorf("title: %w", err)
+	}
+	for i := range c.Links {
+		if err := c.Links[i].validate(); err != nil {
+			return fmt.Errorf("links[%d]: %w", i, err)
+		}
+	}
+	return nil
+}
+
+func (l *DashboardLink) validate() error {
+	if strings.TrimSpace(l.Name) == "" {
+		return errors.New("name is required")
+	}
+	if err := checkDashboardLabel(l.Name); err != nil {
+		return fmt.Errorf("name: %w", err)
+	}
+	// Errors leave the address out: it may hold a password, which is one reason to refuse it.
+	target, err := url.Parse(l.URL)
+	switch {
+	case err != nil || len(l.URL) > maxDashboardURL:
+		return errors.New("url is not a valid address")
+	case target.Scheme != "http" && target.Scheme != "https":
+		return errors.New("url must start with http:// or https://")
+	case target.Hostname() == "":
+		return errors.New("url has no host")
+	case target.User != nil:
+		return errors.New("url must not contain a user name or password")
+	}
+	return nil
+}
+
+// checkDashboardLabel also refuses the invisible characters that make a text read
+// differently from what it is.
+func checkDashboardLabel(label string) error {
+	if utf8.RuneCountInString(label) > maxDashboardLabel {
+		return fmt.Errorf("must be at most %d characters", maxDashboardLabel)
+	}
+	if strings.ContainsFunc(label, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return errors.New("must be printable text on one line")
+	}
+	return nil
+}
+
+// validateDashboard checks the section, and what it says about others.
+func (c *Config) validateDashboard() error {
+	if err := c.Dashboard.Validate(); err != nil || !c.Dashboard.Enabled {
+		return err
+	}
+	for i, link := range c.Dashboard.Links {
+		if link.Endpoint != "" && !slices.ContainsFunc(c.Discovery.Static.Endpoints, func(e EndpointConfig) bool { return e.Name == link.Endpoint }) {
+			return fmt.Errorf("dashboard.links[%d]: no endpoint is named %q", i, link.Endpoint)
+		}
+	}
+	if c.Dashboard.ViewerKeyFile != "" && len(c.Clients) == 0 {
+		return errors.New("dashboard.viewer_key_file needs clients: without them everybody who can reach Olla may read its status and use every endpoint")
+	}
+	return nil
+}

@@ -63,24 +63,24 @@ export function processUsable(p: ProcessStatsResponse | null | undefined): p is 
 // Shape checks run before a payload is cached, so a malformed body is treated
 // as a failed poll and the last good snapshot survives. Extra fields are
 // ignored; fields the cards format are coerced to a safe default.
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+export const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 // An absent field takes its default; a field that is present with the
 // wrong type throws, and each parser turns that into a rejected payload so the
 // previous snapshot is kept rather than silently zeroed.
 class BadPayload extends Error {}
 const missing = (v: unknown): boolean => v === undefined;
-const str = (v: unknown): string => {
+export const str = (v: unknown): string => {
   if (missing(v)) return '';
   if (typeof v !== 'string') throw new BadPayload();
   return v;
 };
-const num = (v: unknown): number => {
+export const num = (v: unknown): number => {
   if (missing(v)) return 0;
   if (typeof v !== 'number' || !Number.isFinite(v)) throw new BadPayload();
   return v;
 };
 const optNum = (v: unknown): number | undefined => (missing(v) ? undefined : num(v));
-const guarded =
+export const guarded =
   <T,>(fn: (raw: unknown) => T | null) =>
   (raw: unknown): T | null => {
     try {

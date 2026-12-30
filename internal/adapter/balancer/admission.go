@@ -493,14 +493,19 @@ func (a *Admission) Stats(client *domain.Client, endpoints []*domain.Endpoint) d
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	longest, now := make(map[*clientLoad]int64), time.Now()
+	for _, w := range a.waiting {
+		longest[w.load] = max(longest[w.load], (w.ticket.Waited + now.Sub(w.since)).Milliseconds())
+	}
 	if client != nil {
 		load := a.load(client)
-		stats.Clients = append(stats.Clients, load.report(client.Name))
-		stats.Waiting = load.waiting
+		stats.Clients = append(stats.Clients, load.report(client.Name, longest[load]))
+		stats.Waiting, stats.LongestWaitMs = load.waiting, longest[load]
 		return stats
 	}
 	for name, load := range a.clients {
-		stats.Clients = append(stats.Clients, load.report(name))
+		stats.Clients = append(stats.Clients, load.report(name, longest[load]))
+		stats.LongestWaitMs = max(stats.LongestWaitMs, longest[load])
 	}
 	slices.SortFunc(stats.Clients, func(x, y domain.ClientLoad) int { return cmp.Compare(x.Name, y.Name) })
 	stats.Waiting, stats.QueuedBytes = len(a.waiting), a.queuedBytes
@@ -518,8 +523,8 @@ func (a *Admission) Stats(client *domain.Client, endpoints []*domain.Endpoint) d
 	return stats
 }
 
-func (c *clientLoad) report(name string) domain.ClientLoad {
-	load := domain.ClientLoad{Name: name, Running: c.total, Waiting: c.waiting}
+func (c *clientLoad) report(name string, longestWaitMs int64) domain.ClientLoad {
+	load := domain.ClientLoad{Name: name, Running: c.total, Waiting: c.waiting, LongestWaitMs: longestWaitMs}
 	if c.limits == nil {
 		return load
 	}

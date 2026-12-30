@@ -1335,6 +1335,7 @@ def scenario_queue_sticky(f):
     mine = {"X-Olla-Session-ID": "mine"}
     r = f.send([user("one")], headers=mine)
     f.check("the chat starts on a", r.endpoint == "a", r.endpoint)
+    wait_for(lambda: queue_stats(f)["clients"][0]["running"] == 0, 5, "the place to be given back")
     other = f.send([user("other")], stream=True)
     turn = Later(f, [user("two")], headers=mine)
     f.check("it waits for its host while another is free", other.endpoint == "a" and turn.waits(1.5), turn.result(0))
@@ -1481,6 +1482,56 @@ def scenario_ranking(f):
     got = ranking_status(f)["error"], ask("coding")
     f.check("a bad file is reported and not used", "Nothing" in got[0] and got[1] == ("a", "Small"), got)
     f.check("and logged once", (f.dir / "olla.log").read_text().count("keeping the last good one") == 1)
+
+
+def scenario_dashboard(f):
+    """A proxy that has logged a visitor in opens the dashboard for them, and nothing else."""
+    a = Mock(f, "a", ["m"], "m")
+    viewer, client = "viewer-key-0123456789", "client-key-0123456789"
+    (f.dir / "viewer.key").write_text(viewer + "\n")
+    hold = f.dir / "a.hold"
+    f.start_olla(
+        [endpoint(a, 100, 2, ["m"], reserved_slots=1, hold_files=[str(hold)])], key=client, proxy={"queue": QUEUE},
+        clients=[{"name": "alice", "key": client, "max_concurrent": 3, "keychain": {"a": {"shared": True}}}],
+        dashboard={"enabled": True, "title": "Test fleet", "viewer_key_file": str(f.dir / "viewer.key"),
+                   "access_policy": {"allowed_cidrs": ["127.0.0.0/8"], "allowed_hosts": ["localhost"]},
+                   "links": [{"name": "Host A", "url": "https://host-a.example", "endpoint": "a"}]},
+        model_ranking_file=ranking_file(f, "ranking: [m]\ntasks: {coding: m}\n"))
+    proxied = {"Host": "models.example", "X-Forwarded-For": "203.0.113.9"}
+
+    def ask(path, method="GET", **headers):
+        conn = http.client.HTTPConnection("127.0.0.1", f.port, timeout=10)
+        body = json.dumps({"model": "m", "messages": [user("hi")]}) if method == "POST" else None
+        conn.request(method, path, body, {**proxied, "Content-Type": "application/json", **{k.replace("_", "-"): v for k, v in headers.items()}})
+        resp = conn.getresponse()
+        data = resp.read()
+        conn.close()
+        return resp.status, data
+
+    pages = ["/internal/ui/", "/internal/ui/settings.json", "/internal/status", "/internal/status/endpoints", "/internal/status/models",
+             "/internal/stats/queue", "/internal/stats/sticky", "/internal/stats/translators", "/internal/process"]
+    # A binary built without the page answers 503 for it, which is past the check too.
+    got = {p: ask(p, X_Olla_Viewer_Key=viewer)[0] for p in pages}
+    f.check("the viewer key opens the dashboard and its data", set(got.values()) <= {200, 503}, got)
+    for what, headers in (("no key", {}), ("a wrong key", {"X_Olla_Viewer_Key": "wrong-key-0123456789"}),
+                          ("the viewer key as a client's", {"Authorization": f"Bearer {viewer}"})):
+        got = {p: ask(p, **headers)[0] for p in pages}
+        f.check(f"{what} does not", set(got.values()) <= {401, 403}, got)
+    got = {p: ask(p, "POST", X_Olla_Viewer_Key=viewer)[0] for p in pages}
+    f.check("nor does it write", set(got.values()) == {403}, got)
+    others = [OPENAI, ANTHROPIC, "/olla/proxy/v1/models", "/olla/models", "/internal/metrics", "/internal/stats/models", "/version"]
+    got = {(p, m, bool(h)): ask(p, m, X_Olla_Viewer_Key=viewer, **h)[0] for p in others for m in ("GET", "POST") for h in ({}, bearer(client))}
+    f.check("it opens nothing else, even beside a client's key", set(got.values()) == {403}, got)
+
+    hold.write_text("a private reason")
+    data = lambda path, **h: json.loads(ask(path, **h)[1])
+    wait_for(lambda: data("/internal/status/endpoints", X_Olla_Viewer_Key=viewer)["endpoints"][0].get("holds"), 5, "the hold")
+    ours, theirs = data("/internal/status/endpoints", X_Olla_Viewer_Key=viewer), ask("/internal/status/endpoints", **bearer(client))[1].decode()
+    f.check("a viewer sees hold, models and ranking", ours["endpoints"][0]["paused"] == "held" and ours["model_ranking"]["tasks"] == {"coding": "m"}
+            and ours["endpoints"][0]["loaded_models"][0]["model"] == "m", ours)
+    leaked = [w for w in ("private reason", "a.hold", "model_ranking", "host-a.example", "ranking.yaml") if w in theirs]
+    f.check("a client does not", '"paused":"held"' in theirs and not leaked, (leaked, theirs))
+    f.check("the key is not logged", viewer not in (f.dir / "olla.log").read_text())
 
 
 def scenario_downgrade(f):

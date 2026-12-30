@@ -1128,3 +1128,166 @@ button.status-tag.has-issues {
     --logo-h: 42px;
   }
 }
+
+/* FLEET CARDS (hosts, clients, model ranking). Names come from hosts and files
+   and can be long, so they break anywhere rather than widen the page. */
+.site-links,
+.card-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.site-links {
+  margin-bottom: var(--space-4);
+}
+.card-links {
+  margin-top: auto;
+}
+.site-link {
+  color: var(--link);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  padding: 4px 10px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.site-link:hover {
+  border-color: var(--accent);
+}
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: var(--space-3);
+}
+.fleet-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  font-size: 0.8rem;
+}
+.fleet-card header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.fleet-card ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.card-name {
+  font: inherit;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--text);
+  background: none;
+  border: none;
+  padding: 0;
+  text-align: left;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+button.card-name {
+  cursor: pointer;
+}
+button.card-name:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.card-dim {
+  color: var(--text-dim);
+  font-size: 0.72rem;
+  overflow-wrap: anywhere;
+}
+.model-name {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.card-models li {
+  display: flex;
+  flex-direction: column;
+}
+.card-pause {
+  color: var(--amber);
+  background: var(--amber-bg);
+  border-radius: var(--radius-sm);
+  padding: 4px 8px;
+  font-size: 0.75rem;
+}
+.card-hold {
+  overflow-wrap: anywhere;
+}
+.card-waiting {
+  color: var(--amber);
+}
+.card-places {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.places-bar {
+  display: flex;
+  height: 8px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-strong);
+}
+.places-bar .own {
+  background: var(--accent);
+}
+.places-bar .others {
+  background: var(--blue);
+}
+.places-bar .reserved {
+  background: repeating-linear-gradient(135deg, var(--border-strong) 0 2px, transparent 2px 5px);
+}
+.ranking {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  font-size: 0.8rem;
+}
+.ranking li {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr) minmax(0, auto);
+  gap: var(--space-3);
+  align-items: baseline;
+  padding: 6px var(--space-3);
+}
+.ranking li + li {
+  border-top: 1px solid var(--border);
+}
+.ranking-loaded {
+  color: var(--green);
+  font-size: 0.72rem;
+  overflow-wrap: anywhere;
+}
+.ranking-tasks {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 3px;
+  max-width: 40vw;
+}
+.ranking-tasks .pill {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* A title of one's own can be any length, so it keeps to a size that fits. */
+.brand h1.custom {
+  font-size: 1.2rem;
+  line-height: 1.1;
+  max-width: 60vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

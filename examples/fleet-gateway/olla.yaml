@@ -178,6 +178,17 @@ model_registry:
 #     requests_per_minute: 60
 #     swap_protect: 45m                            # its chats pause for long tool runs
 
+# The web page at /internal/ui/, by default only from this machine. See the dashboard guide
+# for serving it through a reverse proxy that does the login.
+# dashboard:
+#   enabled: true
+#   title: "Our models"
+#   viewer_key_file: "/etc/olla/viewer.key"      # only the proxy has it; needs clients
+#   links:
+#     - {name: "big-server", url: "https://big-server.example.com/", endpoint: big-server}
+#   access_policy:
+#     allowed_cidrs: ["127.0.0.0/8", "::1/128"]
+
 logging:
   level: "info"
   format: "json"

@@ -18,6 +18,8 @@ import (
 const (
 	clientKeyRequired  = "a valid Olla API key is required"
 	clientLimitReached = "this API key has reached its request limit"
+	viewerKeyInvalid   = "the dashboard viewer key is not valid"
+	viewerPathRefused  = "the dashboard viewer key only allows reading the dashboard"
 
 	// maxDrainedBody bounds what is read of a refused request without a body limit.
 	maxDrainedBody = 32 << 20
@@ -27,7 +29,8 @@ const (
 // on in the request context. A nil registry leaves mux open, as without clients.
 //
 // Open to all are the health check, and the dashboard's own files behind its own access
-// policy. The status API the dashboard reads takes a key or that same policy.
+// policy. The status API the dashboard reads takes a key or that same policy. A viewer key
+// opens both, and only those.
 func (a *Application) RequireClientKey(mux *http.ServeMux, clients *security.ClientRegistry) http.Handler {
 	if clients == nil {
 		return mux
@@ -38,6 +41,12 @@ func (a *Application) RequireClientKey(mux *http.ServeMux, clients *security.Cli
 		// The pattern rather than the path, so a path the mux would clean or redirect
 		// cannot pass for a different route.
 		_, pattern := mux.Handler(r)
+		// Before anything else, so that this header never comes with more rights than its
+		// own, whatever other key or address the request has.
+		if keys := r.Header.Values(constants.HeaderXOllaViewerKey); len(keys) > 0 {
+			a.serveViewer(w, r, mux, pattern, clients.IsViewer(keys))
+			return
+		}
 		switch pattern {
 		case constants.DefaultHealthCheckEndpoint, dashboard.DashboardRoute, dashboard.SlashlessDashboardRoute:
 			mux.ServeHTTP(w, r)
@@ -72,6 +81,36 @@ func (a *Application) RequireClientKey(mux *http.ServeMux, clients *security.Cli
 	})
 }
 
+// viewerRoutes are the dashboard and the data it shows.
+var viewerRoutes = map[string]struct{}{
+	dashboard.DashboardRoute:          {},
+	dashboard.SlashlessDashboardRoute: {},
+	"/internal/status":                {},
+	"/internal/status/endpoints":      {},
+	"/internal/status/models":         {},
+	"/internal/stats/queue":           {},
+	"/internal/stats/sticky":          {},
+	"/internal/stats/translators":     {},
+	"/internal/process":               {},
+}
+
+// serveViewer answers a request that carries a viewer key: reading the dashboard, and
+// nothing else.
+func (a *Application) serveViewer(w http.ResponseWriter, r *http.Request, mux http.Handler, pattern string, valid bool) {
+	if !valid {
+		a.rejectClient(w, r, pattern, "", http.StatusUnauthorized, viewerKeyInvalid)
+		return
+	}
+	// With an Origin it is another site's script, using the visitor's login. The page's own
+	// files are no secret, and some browsers send one for them.
+	data := pattern != dashboard.DashboardRoute || r.URL.Path == dashboard.SettingsPath
+	if _, ok := viewerRoutes[pattern]; !ok || !isRead(r) || data && r.Header.Get("Origin") != "" {
+		a.rejectClient(w, r, pattern, "", http.StatusForbidden, viewerPathRefused)
+		return
+	}
+	mux.ServeHTTP(w, r.WithContext(dashboard.WithViewer(r.Context())))
+}
+
 func isRead(r *http.Request) bool {
 	return r.Method == http.MethodGet || r.Method == http.MethodHead
 }
@@ -89,10 +128,8 @@ func (a *Application) isDashboardRead(r *http.Request, pattern string) bool {
 	if !strings.HasPrefix(pattern, "/internal/") && pattern != "/version" {
 		return false
 	}
-	for _, name := range []string{constants.HeaderXForwardedFor, constants.HeaderXForwardedHost, constants.HeaderXRealIP, constants.HeaderVia, "Forwarded", "Origin"} {
-		if r.Header.Get(name) != "" {
-			return false
-		}
+	if dashboard.ViaProxy(r.Header) || r.Header.Get("Origin") != "" {
+		return false
 	}
 	return dashboard.Permits(a.Config.Dashboard, r)
 }
