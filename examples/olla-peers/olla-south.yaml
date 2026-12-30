@@ -1,0 +1,100 @@
+# Olla for the south site: its own hosts, plus the north site's Olla as a peer.
+# The north site runs the mirror image, olla-north.yaml.
+
+server:
+  # Put HTTPS in front of Olla before the other site connects. Expose only /olla/.
+  host: "127.0.0.1"
+  port: 40114
+  write_timeout: 0s
+  rate_limits:
+    global_requests_per_minute: 0
+    per_ip_requests_per_minute: 0
+
+proxy:
+  engine: "olla"
+  load_balancer: "priority"      # needed to use what the peer reports
+  priority_busy_threshold: 0
+  connection_timeout: 3s
+  response_header_timeout: 10m
+  sticky_sessions:
+    enabled: true                # on both sides, so a chat keeps its host across the link
+    idle_ttl_seconds: 14400
+    max_sessions: 100000
+    key_sources: ["session_header", "conversation"]
+  model_affinity:
+    hot_overflow: 2
+    swap_protect: 10m
+
+translators:
+  anthropic:
+    enabled: true
+    passthrough_enabled: false
+
+discovery:
+  type: "static"
+  health_tick_interval: 1s
+  model_discovery:
+    enabled: true
+    interval: 1m
+  static:
+    endpoints:
+      - name: gpu-1
+        url: "http://gpu-1.south.example:8080"
+        type: "openai-compatible"
+        priority: 100
+        max_active: 2
+        model_url: "/v1/models"
+        health_check_url: "/health"
+        loaded_models_url: "/running"
+        check_interval: 2s
+        check_timeout: 1s
+
+      # The other site's Olla. Its health, models and free slots come from /olla/fleet.
+      # The lower priority keeps work at home unless the peer can start it sooner or
+      # already has the model loaded.
+      - name: north
+        url: "https://llm.north.example"
+        peer: true
+        auth:                      # for its report; must be a key the other Olla accepts
+          type: bearer
+          token_file: "/etc/olla/hosts/south-main@north.key"
+        priority: 50
+        max_active: 4              # the most to send there at once
+        check_interval: 3s
+        check_timeout: 2s
+
+# Who may use this Olla. Each user has one key here and one per host, so hosts can tell
+# users apart. An endpoint missing from a keychain is never used for that user.
+clients:
+  - name: south-main
+    key_file: "/etc/olla/clients/south-main.key"
+    keychain:
+      gpu-1: { key_file: "/etc/olla/hosts/south-main@gpu-1.key" }
+      north: { key_file: "/etc/olla/hosts/south-main@north.key" }
+  - name: south-batch
+    key_file: "/etc/olla/clients/south-batch.key"
+    max_rank: 2
+    keychain:
+      gpu-1: { key_file: "/etc/olla/hosts/south-batch@gpu-1.key" }
+      north: { key_file: "/etc/olla/hosts/south-batch@north.key" }
+  # The north site's users, as its Olla presents them. They have no entry for "north":
+  # they came from there.
+  - name: north-main
+    key_file: "/etc/olla/clients/north-main.key"
+    max_rank: 5
+    keychain:
+      gpu-1: { key_file: "/etc/olla/hosts/north-main@gpu-1.key" }
+  - name: north-batch
+    key_file: "/etc/olla/clients/north-batch.key"
+    max_rank: 2
+    keychain:
+      gpu-1: { key_file: "/etc/olla/hosts/north-batch@gpu-1.key" }
+
+model_registry:
+  type: "memory"
+  enable_unifier: true
+
+logging:
+  level: "info"
+  format: "json"
+  output: "stdout"

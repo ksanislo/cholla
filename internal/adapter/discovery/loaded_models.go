@@ -29,6 +29,7 @@ const (
 // LoadedModelsSink receives what each endpoint reports.
 type LoadedModelsSink interface {
 	SetLoaded(endpointURL string, models []string, asOf time.Time)
+	SetFleet(endpointURL string, report *domain.FleetReport, asOf time.Time)
 	Forget(endpointURL string)
 }
 
@@ -116,6 +117,15 @@ func (p *LoadedModelsPoller) pollAll(ctx context.Context) {
 		polled[i] = true
 		wg.Go(func() {
 			asOf := time.Now()
+			if endpoint.Peer {
+				report, pollErr := p.fetchFleet(ctx, endpoint)
+				if pollErr != nil {
+					errs[i] = pollErr
+					return
+				}
+				p.sink.SetFleet(endpoint.URLString, report, asOf)
+				return
+			}
 			models, pollErr := p.fetch(ctx, endpoint)
 			if pollErr != nil {
 				errs[i] = pollErr
@@ -150,13 +160,34 @@ type loadedModelsResponse struct {
 	} `json:"running"`
 }
 
-func (p *LoadedModelsPoller) fetch(ctx context.Context, endpoint *domain.Endpoint) ([]string, error) {
+// fetchFleet reads another Olla's report. One with nothing usable answers 503 with a
+// valid report, which is news rather than a failure.
+func (p *LoadedModelsPoller) fetchFleet(ctx context.Context, endpoint *domain.Endpoint) (*domain.FleetReport, error) {
+	body, status, err := p.get(ctx, endpoint)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK && status != http.StatusServiceUnavailable {
+		return nil, fmt.Errorf("unexpected status %d", status)
+	}
+	var report domain.FleetReport
+	if err := json.Unmarshal(body, &report); err != nil {
+		return nil, fmt.Errorf("invalid report: %w", err)
+	}
+	if report.Version != domain.FleetReportVersion {
+		return nil, fmt.Errorf("unsupported report version %d", report.Version)
+	}
+	return &report, nil
+}
+
+// get reads the endpoint's loaded_models_url.
+func (p *LoadedModelsPoller) get(ctx context.Context, endpoint *domain.Endpoint) (body []byte, status int, err error) {
 	ctx, cancel := context.WithTimeout(ctx, loadedModelsTimeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.LoadedModelsURLString, http.NoBody)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	for name, value := range endpoint.Headers {
 		req.Header.Set(name, value)
@@ -167,15 +198,20 @@ func (p *LoadedModelsPoller) fetch(ctx context.Context, endpoint *domain.Endpoin
 
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxLoadedModelsBody))
+	body, err = io.ReadAll(io.LimitReader(resp.Body, maxLoadedModelsBody))
+	return body, resp.StatusCode, err
+}
+
+func (p *LoadedModelsPoller) fetch(ctx context.Context, endpoint *domain.Endpoint) ([]string, error) {
+	body, status, err := p.get(ctx, endpoint)
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected status %d", resp.StatusCode)
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("unexpected status %d", status)
 	}
 
 	var parsed loadedModelsResponse

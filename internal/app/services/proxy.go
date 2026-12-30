@@ -32,6 +32,8 @@ type ProxyServiceWrapper struct {
 	config       *config.ProxyConfig
 	proxyService ports.ProxyService
 	loadBalancer domain.EndpointSelector
+	// innerBalancer is loadBalancer without the sticky session wrapper.
+	innerBalancer domain.EndpointSelector
 	// stickyWrapper is non-nil when sticky sessions are enabled; held separately
 	// so Stop() can shut down its background goroutine.
 	stickyWrapper *balancer.StickySessionWrapper
@@ -103,6 +105,7 @@ func (s *ProxyServiceWrapper) Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to create load balancer: %w", err)
 	}
+	s.innerBalancer = s.loadBalancer
 	s.logger.Info("Load balancer created", "type", s.config.LoadBalancer)
 	if s.config.RankRouting.Enabled && s.config.LoadBalancer != balancer.DefaultBalancerPriority {
 		s.logger.Warn("rank_routing is only used by the priority load balancer, ranks will not affect routing",
@@ -303,6 +306,16 @@ func (s *ProxyServiceWrapper) StickyStats() *balancer.StickyStats {
 	return &stats
 }
 
+// Fleet reports what requests for offers would meet on endpoints. Balancers that do not
+// weigh loaded models report capacity alone.
+func (s *ProxyServiceWrapper) Fleet(ctx context.Context, endpoints []*domain.Endpoint, offers []balancer.FleetOffer) domain.FleetReport {
+	selector, ok := s.innerBalancer.(*balancer.PrioritySelector)
+	if !ok {
+		selector = balancer.NewPrioritySelector(s.statsCollector)
+	}
+	return selector.Fleet(ctx, endpoints, offers)
+}
+
 // PurgeDeadEndpoints removes sticky session entries that point to backends absent
 // from the routable set. It is a no-op when sticky sessions are disabled.
 func (s *ProxyServiceWrapper) PurgeDeadEndpoints(routable []*domain.Endpoint) {
@@ -322,7 +335,11 @@ func (a *endpointRepositoryAdapter) GetEndpoints(ctx context.Context) ([]*domain
 }
 
 func (a *endpointRepositoryAdapter) GetHealthyEndpoints(ctx context.Context) ([]*domain.Endpoint, error) {
-	return a.repo.GetHealthy(ctx)
+	endpoints, err := a.repo.GetHealthy(ctx)
+	if err != nil || !domain.IsViaOlla(ctx) {
+		return endpoints, err
+	}
+	return domain.WithoutPeers(endpoints), nil
 }
 
 func (a *endpointRepositoryAdapter) RefreshEndpoints(ctx context.Context) error {

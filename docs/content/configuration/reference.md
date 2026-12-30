@@ -359,6 +359,7 @@ discovery:
 | `static.endpoints[].health_check_url` | string | No | Health check path (optional, uses profile default if not specified); a path starting with exactly one leading `/` or an absolute `http(s)://` URL, no `@` or `%40` |
 | `static.endpoints[].model_url` | string | No | Model discovery path (optional, uses profile default if not specified); a path starting with exactly one leading `/` or an absolute `http(s)://` URL, no `@` or `%40` |
 | `static.endpoints[].loaded_models_url` | string | No | Where the backend lists the models it holds in memory, in llama-swap's `/running` format. Lets the priority balancer avoid evicting models in use; same URL rules as `model_url` |
+| `static.endpoints[].peer` | bool | No | The endpoint is another Olla (default: `false`). `url` is its address; type, health check, model list and loaded models are filled in. See [Peers](../concepts/peers.md) |
 | `static.endpoints[].check_interval` | duration | No | Health check interval (default: `5s`) |
 | `static.endpoints[].check_timeout` | duration | No | Health check timeout (default: `2s`) |
 | `static.endpoints[].model_filter` | object | No | Model filtering for this endpoint |

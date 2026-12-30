@@ -49,6 +49,8 @@ type hostModels struct {
 	pending map[string]time.Time
 	// turns holds when a pinned conversation last used each model here.
 	turns map[string]time.Time
+	// peer is set instead of the models above when the endpoint is another Olla.
+	peer peerState
 }
 
 // NewLoadedModels creates a tracker. hotOverflow is how many requests above its
@@ -103,6 +105,7 @@ func (l *LoadedModels) Forget(endpointURL string) {
 		host.reportedAt = time.Time{}
 		host.loaded = nil
 		host.alongside = nil
+		host.peer.models = nil
 		clear(host.pending)
 	}
 }
@@ -289,27 +292,7 @@ func (p *PrioritySelector) selectAvoidingSwaps(ctx context.Context, routable []*
 	now := time.Now()
 	candidates := make([]swapCandidate, 0, len(routable))
 	for _, endpoint := range routable {
-		candidate := swapCandidate{
-			endpoint: endpoint,
-			active:   p.statsCollector.GetConnectionCount(endpoint.URLString),
-			limit:    p.activeLimit(endpoint),
-		}
-		host := l.host(endpoint.URLString)
-		candidate.touched = host.touched
-		host.expire(now, candidate.active, l.swapProtect)
-		if host.known(now) {
-			models := host.models()
-			var model string
-			model, candidate.hot = pickModel(ctx, endpoint, host.answerable())
-			candidate.occupied = !candidate.hot && len(models) > 0 && !l.loadsAlongside(model)
-			candidate.inUse = candidate.active > 0
-			for model := range models {
-				if _, ok := host.turns[model]; ok {
-					candidate.inUse = true
-				}
-			}
-		}
-		candidates = append(candidates, candidate)
+		candidates = append(candidates, p.swapCandidate(ctx, l, endpoint, now))
 	}
 
 	chosen := p.selectByPriority(rankSwapCandidates(candidates, l.hotOverflow, isLowRank(ctx)))
@@ -317,9 +300,43 @@ func (p *PrioritySelector) selectAvoidingSwaps(ctx context.Context, routable []*
 	return chosen
 }
 
+// swapCandidate describes endpoint to the ranking. The caller holds l's lock.
+func (p *PrioritySelector) swapCandidate(ctx context.Context, l *LoadedModels, endpoint *domain.Endpoint, now time.Time) swapCandidate {
+	candidate := swapCandidate{
+		endpoint: endpoint,
+		active:   p.statsCollector.GetConnectionCount(endpoint.URLString),
+		limit:    p.activeLimit(endpoint),
+	}
+	host := l.host(endpoint.URLString)
+	candidate.touched = host.touched
+	host.expire(now, candidate.active, l.swapProtect)
+	if !host.known(now) {
+		return candidate
+	}
+	if endpoint.Peer {
+		return host.peer.candidate(candidate, modelCandidates(ctx, endpoint), l.hotOverflow, isLowRank(ctx))
+	}
+
+	models := host.models()
+	var model string
+	model, candidate.hot = pickModel(ctx, endpoint, host.answerable())
+	candidate.occupied = !candidate.hot && len(models) > 0 && !l.loadsAlongside(model)
+	candidate.inUse = candidate.active > 0
+	for model := range models {
+		if _, ok := host.turns[model]; ok {
+			candidate.inUse = true
+		}
+	}
+	return candidate
+}
+
 // record notes that a request is on its way to endpoint. The caller holds the lock.
 func (l *LoadedModels) record(ctx context.Context, endpoint *domain.Endpoint, now time.Time) {
 	host := l.host(endpoint.URLString)
+	if endpoint.Peer {
+		l.recordPeer(ctx, endpoint, host, now)
+		return
+	}
 
 	var held map[string]struct{}
 	if host.known(now) {
@@ -344,6 +361,19 @@ func (l *LoadedModels) record(ctx context.Context, endpoint *domain.Endpoint, no
 	if _, ok := host.models()[model]; !ok {
 		host.pending[model] = now
 	}
+}
+
+// recordPeer picks the model a peer is asked for and counts the request against the
+// slots it reported. What the peer does to its hosts shows in its next report.
+func (l *LoadedModels) recordPeer(ctx context.Context, endpoint *domain.Endpoint, host *hostModels, now time.Time) {
+	if choice := constants.GetModelChoice(ctx); choice != nil && host.known(now) {
+		if candidates := choice.Candidates(endpoint.URLString); len(candidates) > 0 {
+			name, _, _ := host.peer.pick(candidates, isLowRank(ctx))
+			choice.Pick(endpoint.URLString, name)
+		}
+	}
+	host.touched = now
+	host.peer.sent = append(host.peer.sent, now)
 }
 
 // ObservePinned records a request the sticky wrapper sent without asking Select, so
@@ -376,19 +406,24 @@ func requestedModel(ctx context.Context, endpoint *domain.Endpoint) string {
 // pickModel returns the model endpoint should answer the request with, and whether it
 // is among those held: the most preferred one held, else the most preferred.
 func pickModel(ctx context.Context, endpoint *domain.Endpoint, held map[string]struct{}) (model string, hot bool) {
-	var candidates []string
-	if choice := constants.GetModelChoice(ctx); choice != nil {
-		candidates = choice.Candidates(endpoint.URLString)
-	}
-	if len(candidates) == 0 {
-		candidates = []string{requestedModel(ctx, endpoint)}
-	}
+	candidates := modelCandidates(ctx, endpoint)
 	for _, candidate := range candidates {
 		if _, ok := held[normaliseModelName(candidate)]; ok {
 			return candidate, true
 		}
 	}
 	return candidates[0], false
+}
+
+// modelCandidates returns the models that may answer the request on endpoint, most
+// preferred first. There is always at least one.
+func modelCandidates(ctx context.Context, endpoint *domain.Endpoint) []string {
+	if choice := constants.GetModelChoice(ctx); choice != nil {
+		if candidates := choice.Candidates(endpoint.URLString); len(candidates) > 0 {
+			return candidates
+		}
+	}
+	return []string{requestedModel(ctx, endpoint)}
 }
 
 // normaliseModelName folds case because request names are lowercased before routing.

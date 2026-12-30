@@ -263,7 +263,11 @@ func (s *DiscoveryService) GetHealthyEndpoints(ctx context.Context) ([]*domain.E
 	if s.endpointRepo == nil {
 		return nil, errors.New("endpoint repository not initialized")
 	}
-	return s.endpointRepo.GetHealthy(ctx)
+	endpoints, err := s.endpointRepo.GetHealthy(ctx)
+	if err != nil || !domain.IsViaOlla(ctx) {
+		return endpoints, err
+	}
+	return domain.WithoutPeers(endpoints), nil
 }
 
 // GetEndpoints implements ports.DiscoveryService

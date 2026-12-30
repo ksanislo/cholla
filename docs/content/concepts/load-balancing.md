@@ -162,6 +162,8 @@ If a backend keeps small helper models loaded next to the main one, for example 
 
 `loaded_models_url` must answer in llama-swap's `/running` format. Olla reads it every 2 seconds with the endpoint's `auth` and `headers`. Endpoints without it count as step 2, and if no candidate has it these steps are skipped. The names must match the ones requests are routed with, so request models by their llama-swap ID (or an Olla [model alias](model-aliases.md) that maps to it) rather than by an alias defined inside llama-swap.
 
+Another Olla can be ranked by the same steps, one model at a time: see [Peers](peers.md).
+
 #### Route by request rank
 
 Off by default. When enabled, the priority balancer reads how important each request is and sends unimportant ones out of the way when endpoints are full:

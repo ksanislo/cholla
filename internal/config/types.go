@@ -381,6 +381,9 @@ type EndpointConfig struct {
 	// backends in one fleet rarely have the same capacity. 0 inherits the global value.
 	MaxActive    int  `yaml:"max_active"`
 	PreservePath bool `yaml:"preserve_path"`
+	// Peer marks an endpoint that is another Olla. Its health, models and free capacity
+	// then come from that Olla's own report.
+	Peer bool `yaml:"peer"`
 }
 
 // LoggingConfig holds logging configuration

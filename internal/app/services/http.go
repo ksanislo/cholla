@@ -152,6 +152,7 @@ func (s *HTTPService) Start(ctx context.Context) error {
 	// Wire sticky session stats if enabled - proxySvc holds the wrapper.
 	if s.proxySvc != nil {
 		s.application.SetStickyStatsFn(s.proxySvc.StickyStats)
+		s.application.SetFleetFn(s.proxySvc.Fleet)
 	}
 
 	// Wire real security adapters so non-proxy routes get size validation.
@@ -171,7 +172,7 @@ func (s *HTTPService) Start(ctx context.Context) error {
 	securityAdapters := s.application.GetSecurityAdapters()
 	routeRegistry.WireUpWithSecurityChain(mux, securityAdapters)
 
-	root := s.application.RequireClientKey(mux, clients)
+	root := middleware.MarkViaOlla(s.application.RequireClientKey(mux, clients))
 	root = applyCORS(root, s.fullConfig.Server.Cors)
 
 	if s.fullConfig.Server.Cors.Enabled {

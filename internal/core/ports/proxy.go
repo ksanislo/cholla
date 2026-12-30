@@ -66,6 +66,8 @@ type RequestStats struct {
 	PathResolutionMs    int64 // Time spent resolving the target path to an endpoint
 	SelectionMs         int64 // Time spent selecting endpoint
 
+	// Attempted is set once a backend may have received the request.
+	Attempted bool
 }
 
 // DiscoveryService defines the interface for service discovery

@@ -71,6 +71,12 @@ func IsProxyRequest(path string) bool {
 // isQuietPollOutcome.
 const internalPathPrefix = "/internal/"
 
+// isPolledPath reports whether path is read on a timer: the dashboard's status routes, and
+// the fleet report that a peer Olla fetches about once a second.
+func isPolledPath(path string) bool {
+	return strings.HasPrefix(path, internalPathPrefix) || path == domain.FleetPath
+}
+
 // isInternalPollMethod reports whether method is one a polling GET/HEAD
 // client would use. Anything else (POST, PUT, DELETE, ...) against
 // /internal/ is never routine polling traffic and must always log normally.
@@ -93,7 +99,7 @@ func isInternalPollMethod(method string) bool {
 // anyway. The "completed" line below is the one that must never hide a
 // real problem, and it does not depend on this pre-request line's decision.
 func isQuietPollRoute(method, path string) bool {
-	return IsProxyRequest(path) || (isInternalPollMethod(method) && strings.HasPrefix(path, internalPathPrefix))
+	return IsProxyRequest(path) || (isInternalPollMethod(method) && isPolledPath(path))
 }
 
 // isQuietPollOutcome is the authoritative, status-aware gate applied once
@@ -108,7 +114,7 @@ func isQuietPollOutcome(method, path string, status int) bool {
 	if IsProxyRequest(path) {
 		return true
 	}
-	if !isInternalPollMethod(method) || !strings.HasPrefix(path, internalPathPrefix) {
+	if !isInternalPollMethod(method) || !isPolledPath(path) {
 		return false
 	}
 	return (status >= 200 && status < 300) || status == http.StatusNotModified
@@ -127,7 +133,7 @@ func isQuietPollOutcome(method, path string, status int) bool {
 // regardless of status because the console has dedicated proxy-handler
 // logging; do not unify the two.
 func isQuietAccessOutcome(method, path string, status int) bool {
-	if !isInternalPollMethod(method) || !strings.HasPrefix(path, internalPathPrefix) {
+	if !isInternalPollMethod(method) || !isPolledPath(path) {
 		return false
 	}
 	return (status >= 200 && status < 300) || status == http.StatusNotModified

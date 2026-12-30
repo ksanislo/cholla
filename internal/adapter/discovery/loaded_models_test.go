@@ -15,6 +15,7 @@ import (
 )
 
 type recordingSink struct {
+	reports []*domain.FleetReport
 	loaded  map[string][]string
 	forgets int
 	mu      sync.Mutex
@@ -24,6 +25,12 @@ func (s *recordingSink) SetLoaded(endpointURL string, models []string, _ time.Ti
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.loaded[endpointURL] = models
+}
+
+func (s *recordingSink) SetFleet(_ string, report *domain.FleetReport, _ time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reports = append(s.reports, report)
 }
 
 func (s *recordingSink) Forget(string) {

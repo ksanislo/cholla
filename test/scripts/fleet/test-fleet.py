@@ -131,6 +131,15 @@ class Fleet:
         self.procs, self.logs, self.open = [], [], []
         self.check = lambda label, ok, detail="": report(name, label, ok, detail)
 
+    def sibling(self, name):
+        """A second Olla in the same scenario, stopped together with this one."""
+        other = Fleet.__new__(Fleet)
+        other.olla_bin, other.mock_bin, other.check = self.olla_bin, self.mock_bin, self.check
+        other.dir = self.dir / name
+        other.dir.mkdir()
+        other.procs, other.logs, other.open = self.procs, self.logs, self.open
+        return other
+
     def spawn(self, args, name):
         log = open(self.dir / f"{name}.log", "ab")
         self.logs.append(log)
@@ -138,9 +147,9 @@ class Fleet:
         self.procs.append(proc)
         return proc
 
-    def start_olla(self, endpoints, proxy=None, key=None, **extra):
+    def start_olla(self, endpoints, proxy=None, key=None, port=None, wait=True, **extra):
         """key is that of a client who may use every endpoint, when clients are configured."""
-        self.port = free_port()
+        self.port = port or free_port()
         config = {
             "server": {
                 "host": "127.0.0.1", "port": self.port,
@@ -168,6 +177,8 @@ class Fleet:
         path = self.dir / "olla.yaml"
         path.write_text(json.dumps(config, indent=2))  # JSON is valid YAML
         self.proc = self.spawn([self.olla_bin, "-c", str(path)], "olla")
+        if not wait:
+            return
         names = {e["name"] for e in endpoints}
         wait_for(lambda: self.healthy() >= names, 20, "all endpoints healthy in olla")
         models = {m for e in endpoints for m in e.pop("_models", [])}
@@ -524,6 +535,185 @@ def scenario_headers(f):
     f.check("header survives Anthropic translation", seen(a)[0] == ["high"], seen(a))
     f.send([user("hi")], "only-b", headers=high)
     f.check("endpoint headers override the client's", seen(b)[0] == ["low"], seen(b))
+
+
+def pair(f, xs, ys, peer_priority=50, x_side=None, y_side=None):
+    """Two Ollas that list each other as a peer. xs and ys are their own endpoints."""
+    y = f.sibling("y")
+    ports = free_port(), free_port()
+    # Without swap_protect the ranking depends only on what the checks hold open.
+    proxy = {"model_affinity": {"hot_overflow": 2, "swap_protect": "0s"}}
+    for side, own, port, other, extra in ((f, xs, *ports, x_side or {}), (y, ys, *reversed(ports), y_side or {})):
+        for e in own:
+            e.pop("_models")
+        peer = {"name": "peer", "url": f"http://127.0.0.1:{other}", "peer": True, "priority": peer_priority,
+                "check_interval": "2s", "check_timeout": "1s"}
+        extra = dict(extra)
+        if peer_key := extra.pop("peer_key", None):
+            peer["auth"] = {"type": "bearer", "token": peer_key}
+        side.start_olla([*own, peer], proxy={**proxy, **extra.pop("proxy", {})}, port=port, wait=False, **extra)
+    for side, own in ((f, xs), (y, ys)):
+        wait_for(lambda: side.healthy() >= {"peer", *(e["name"] for e in own)}, 25, "both Ollas healthy")
+    return y
+
+
+def fleet_report(f, key=None):
+    status, report = get_json(f.port, "/olla/fleet", headers=bearer(key))
+    return status, {m["id"]: m for m in report["data"]}
+
+
+def listed(f, key=None):
+    return {m["id"] for m in get_json(f.port, "/olla/proxy/v1/models", headers=bearer(key))[1]["data"]}
+
+
+def ran_on(mocks, text):
+    """The mock whose latest request contains text."""
+    for m in mocks:
+        with contextlib.suppress(OSError, ValueError):
+            if text in json.dumps(m.last_request().get("body")):
+                return m.name
+    return None
+
+
+def scenario_peers(f):
+    a = Mock(f, "a", ["m1", "m2", "x-only"], "m1")
+    c = Mock(f, "c", ["m1", "m2", "y-only"], "m2")
+    y = pair(f, [endpoint(a, 100, 2, ["m1"])], [endpoint(c, 100, 2, ["m1"])])
+    wait_for(lambda: "y-only" in listed(f) and "x-only" in listed(y), 20, "models listed across peers")
+    wait_for(lambda: fleet_report(y)[1]["m2"]["step"] == "loaded", 10, "loaded models reported")
+    time.sleep(2.2)  # one more poll, so each side has the other's report
+
+    _, report = fleet_report(y)
+    f.check("the report covers only its own hosts", set(report) == {"m1", "m2", "y-only"}, set(report))
+    m2 = report["m2"]
+    f.check("the report gives slots per step", (m2["loaded"], m2["free"], m2["slots"]["overflow"]) == (True, 2, 2), m2)
+
+    f.send([user("hold a")], model="m1", stream=True)
+    r = f.send([user("loaded on the peer")], model="m2")
+    f.check("a model loaded on the peer is not swapped in at home",
+            (r.endpoint, a.stats()["swaps"], ran_on([a, c], "loaded on the peer")) == ("peer", 0, "c"),
+            (r.status, r.endpoint, a.stats()))
+    r = f.send([user("loaded here")], model="m1")
+    f.check("own host comes first when it is as good", r.endpoint == "a", r.endpoint)
+    f.close_streams()
+
+    r = f.send([user("only over there")], model="y-only")
+    f.check("the peer's own models can be used", (r.status, r.endpoint) == (200, "peer"), (r.status, r.endpoint))
+    r = y.send([user("came through an olla")], model="x-only", headers={"Via": "1.1 olla/v1"})
+    f.check("a forwarded request is never sent to a peer",
+            r.status in (404, 503) and ran_on([a, c], "came through an olla") is None, (r.status, r.endpoint))
+
+    # y-only is loaded on c now. Load m2 again and take every slot, overflow included.
+    for i in range(4):
+        y.send([user(f"fill {i}")], model="m2", stream=True, headers={"Via": "1.1 olla/v1"})
+    wait_for(lambda: fleet_report(y)[1]["m2"]["step"] == "shared", 5, "peer full")
+    time.sleep(2.2)
+    r = f.send([user("peer is full")], model="m2")
+    f.check("a full peer is left alone", r.endpoint == "a", r.endpoint)
+
+
+def scenario_peers_down(f):
+    a, c = Mock(f, "a", ["m1", "m2"], "m1"), Mock(f, "c", ["m1", "m2"], "m2")
+    y = pair(f, [endpoint(a, 100, 2, ["m1"])], [endpoint(c, 100, 2, ["m1"])])
+    wait_for(lambda: fleet_report(y)[1]["m2"]["step"] == "loaded", 10, "loaded models reported")
+    time.sleep(2.2)
+
+    c.proc.kill()
+    c.proc.wait(5)
+    r = f.send([user("retry at home")], model="m2")
+    f.check("a request the peer had no host for is retried", (r.status, r.endpoint) == (200, "a"), (r.status, r.endpoint, r.body[:200]))
+    took = wait_for(lambda: "peer" not in f.healthy(), 10, "peer without hosts seen as down")
+    f.check(f"a peer without hosts goes down ({took:.1f}s)", took < 8)
+    f.check("it reports 503", fleet_report(y) == (503, {}), fleet_report(y))
+    r = y.send([user("borrow a host")], model="m2")
+    f.check("its own users still reach the other side", (r.status, r.endpoint) == (200, "peer"), (r.status, r.endpoint))
+
+    a.proc.kill()
+    wait_for(lambda: not f.healthy() and not y.healthy(), 10, "both sides down")
+    time.sleep(3)
+    f.check("two Ollas without hosts do not keep each other up", not f.healthy() and not y.healthy())
+    start = time.monotonic()
+    r = f.send([user("nobody home")], model="m2")
+    f.check("requests then fail at once", r.status in (404, 502, 503) and time.monotonic() - start < 2, r.status)
+
+    a.start()
+    wait_for(lambda: "peer" in y.healthy(), 15, "peer back")
+    f.check("the peer comes back with its host", y.healthy() == {"peer"}, y.healthy())
+
+
+def scenario_peers_sticky(f):
+    a = Mock(f, "a", ["other"], "other")
+    c, d = Mock(f, "c", ["m"], "m"), Mock(f, "d", ["m"], "m")
+    y = pair(f, [endpoint(a, 100, 2, ["other"])], [endpoint(c, 100, 2, ["m"]), endpoint(d, 90, 8, ["m"])])
+    wait_for(lambda: "m" in listed(f), 20, "models listed across peers")
+    for i in range(2):
+        y.send([user(f"hold c {i}")], stream=True)
+    chats = {s: Chat(f, f"{s} across peers", style=s) for s in ("openai", "openai-tools", "anthropic", "anthropic-tools")}
+    first = {s: (chat.say().endpoint, ran_on([c, d], f"{s} across peers")) for s, chat in chats.items()}
+    f.check("chats start on the peer's second host", set(first.values()) == {("peer", "d")}, first)
+    f.close_streams()
+    for style, chat in chats.items():
+        seen = []
+        for _ in range(3):
+            r = chat.say()
+            seen.append((r.status, r.endpoint, r.sticky, ran_on([c, d], f"{style} across peers")))
+        f.check(f"{style}: stays there once a better host is free", set(seen) == {(200, "peer", "hit", "d")}, seen)
+
+
+def scenario_peers_clients(f):
+    # Each side has two users of its own and lets in the other side's two, capped and
+    # without a key back to where they came from. This is the setup in examples/olla-peers.
+    a, c = Mock(f, "a", ["m", "x-only"], "m"), Mock(f, "c", ["m", "y-only"], "m")
+    key = {f"{u}@{s}": f"{u}-at-{s}-0123456789" for u in ("x-main", "x-batch", "y-main", "y-batch") for s in "xy"}
+
+    def side(me, other, host):
+        def user_entry(name, peer=None, **extra):
+            chain = {host: {"key": f"{name}-on-{host}"}, **({"peer": {"key": key[peer]}} if peer else {})}
+            return {"name": name, "key": key[f"{name}@{me}"], "keychain": chain, **extra}
+        return {
+            "peer_key": key[f"{me}-main@{other}"], "proxy": {"rank_routing": {"enabled": True}},
+            "clients": [user_entry(f"{me}-main", f"{me}-main@{other}"),
+                        user_entry(f"{me}-batch", f"{me}-batch@{other}", max_rank=2),
+                        user_entry(f"{other}-main", max_rank=5), user_entry(f"{other}-batch", max_rank=2)],
+        }
+
+    y = pair(f, [endpoint(a, 100, 1, ["m"])], [endpoint(c, 100, 4, ["m"])], x_side=side("x", "y", "a"), y_side=side("y", "x", "c"))
+    main, batch = bearer(key["x-main@x"]), bearer(key["x-batch@x"])
+    wait_for(lambda: "y-only" in listed(f, key["x-main@x"]) and "x-only" in listed(y, key["y-main@y"]), 20, "models listed")
+    time.sleep(2.2)
+
+    def seen(mock):
+        h = mock.last_request()["headers"]
+        return h.get("Authorization"), (h.get("X-Saguaro-Priority") or [None])[0]
+
+    r = f.send([user("home")], headers=main)
+    f.check("at home the host sees the user's key for it", (r.endpoint, seen(a)[0]) == ("a", ["Bearer x-main-on-a"]), (r.status, r.endpoint, seen(a)))
+    for name, headers, want in (("x-main", main, "x-main-on-c"), ("x-batch", batch, "x-batch-on-c")):
+        r = f.send([user(f"{name} abroad")], model="y-only", headers=headers)
+        f.check(f"{name}: the peer's host sees that user's key there", (r.status, r.endpoint, seen(c)[0]) == (200, "peer", [f"Bearer {want}"]),
+                (r.status, r.endpoint, seen(c)))
+    r = f.send([user("anthropic abroad")], model="y-only", path=ANTHROPIC, headers={"X-Api-Key": key["x-main@x"]})
+    f.check("Anthropic clients cross too", (r.status, seen(c)[0]) == (200, ["Bearer x-main-on-c"]), (r.status, seen(c)))
+    f.send([user("claims high")], model="y-only", headers={**batch, "X-Saguaro-Priority": "high"})
+    f.check("a cap at home holds on the peer's host", seen(c)[1] == "low", seen(c))
+
+    report = fleet_report(y, key["x-main@y"])[1]
+    f.check("a visitor's report covers only the other side's hosts", "y-only" in report and "x-only" not in report, set(report))
+    f.check("the report needs a key", get_json(y.port, "/olla/fleet")[0] == 401)
+    r = y.send([user("bounce")], model="x-only", headers=bearer(key["x-main@y"]))
+    f.check("a visitor cannot be sent back", r.status in (404, 503) and ran_on([a, c], "bounce") is None, (r.status, r.endpoint))
+    r = y.send([user("wrong side")], headers=main)
+    f.check("a key works only at its own Olla", r.status == 401, r.status)
+
+    f.send([user("hold a")], stream=True, headers=main)
+    chat_main, chat_batch = Chat(f, "overflow main"), Chat(f, "overflow batch")
+    got = [(chat.say(headers=h).endpoint, chat.say(headers=h).endpoint) for chat, h in ((chat_main, main), (chat_batch, batch))]
+    f.check("both users overflow to the peer and stay there", got == [("peer", "peer")] * 2, got)
+    c.proc.kill()
+    c.proc.wait(5)
+    f.close_streams()
+    r = f.send([user("peer lost its host")], headers=main)
+    f.check("work goes home when the peer has no host", (r.status, r.endpoint) == (200, "a"), (r.status, r.endpoint))
 
 
 def scenario_client_keys(f):
