@@ -255,7 +255,10 @@ type ProxyConfig struct {
 	Engine                string               `yaml:"engine"`
 	LoadBalancer          string               `yaml:"load_balancer"`
 	Profile               string               `yaml:"profile"`
+	RankRouting           RankRoutingConfig    `yaml:"rank_routing"`
 	StickySessions        StickySessionConfig  `yaml:"sticky_sessions"`
+	Retry                 RetryConfig          `yaml:"retry"`
+	ModelAffinity         ModelAffinityConfig  `yaml:"model_affinity"`
 	ConnectionTimeout     time.Duration        `yaml:"connection_timeout"`
 	ConnectionKeepAlive   time.Duration        `yaml:"connection_keep_alive"`
 	ResponseTimeout       time.Duration        `yaml:"response_timeout"`
@@ -266,8 +269,22 @@ type ProxyConfig struct {
 	StreamBufferSize      int                  `yaml:"stream_buffer_size"`
 	PriorityBusyThreshold int                  `yaml:"priority_busy_threshold"` // 0 = strict priority; positive = spill over at this many active connections
 	MaxRetries            int                  `yaml:"max_retries"`             // Deprecated: unused, set proxy.retry instead. TODO: Removal: v0.1.0
-	Retry                 RetryConfig          `yaml:"retry"`
-	ModelAffinity         ModelAffinityConfig  `yaml:"model_affinity"`
+}
+
+// RankRoutingConfig makes the priority balancer treat requests by the rank their client
+// gave them, 0 (least important) to 9. It only affects which endpoint is chosen: the
+// header and body are forwarded untouched for the backend to act on.
+type RankRoutingConfig struct {
+	// BodyField is the top-level JSON field read before Headers. Empty disables it.
+	BodyField string `yaml:"body_field"`
+	// Headers are tried in order until one holds a usable rank.
+	Headers []string `yaml:"headers"`
+	// DefaultRank applies when the request carries no usable rank.
+	DefaultRank int `yaml:"default_rank"`
+	// LowMax and NormalMax are the highest ranks of their bands; above them is high.
+	LowMax    int  `yaml:"low_max"`
+	NormalMax int  `yaml:"normal_max"`
+	Enabled   bool `yaml:"enabled"`
 }
 
 // ModelAffinityConfig tunes how the priority balancer avoids evicting models that are

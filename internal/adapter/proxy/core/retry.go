@@ -341,7 +341,7 @@ func (h *RetryHandler) preserveRequestBody(r *http.Request) ([]byte, error) {
 	}
 
 	if buffered, ok := r.Body.(*BufferedBody); ok {
-		if b, unread := buffered.unread(); unread {
+		if b, unread := buffered.Unread(); unread {
 			SetReplayableBody(r, b)
 			return b, nil
 		}
@@ -381,8 +381,8 @@ func NewBufferedBody(b []byte, orig io.Closer) *BufferedBody {
 	return &BufferedBody{Reader: bytes.NewReader(b), Closer: orig, b: b}
 }
 
-// unread returns the bytes if nothing has consumed any of them yet.
-func (bb *BufferedBody) unread() ([]byte, bool) {
+// Unread returns the bytes if nothing has consumed any of them yet.
+func (bb *BufferedBody) Unread() ([]byte, bool) {
 	return bb.b, bb.Len() == len(bb.b)
 }
 

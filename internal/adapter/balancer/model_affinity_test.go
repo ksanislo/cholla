@@ -23,27 +23,38 @@ func TestRankSwapCandidates(t *testing.T) {
 	other := func(name string, inUse bool, active, limit int64, idleFor time.Duration) swapCandidate {
 		return swapCandidate{endpoint: &domain.Endpoint{Name: name}, occupied: true, inUse: inUse, active: active, limit: limit, touched: now.Add(-idleFor)}
 	}
+	// A low request differs only where lowWant is set.
 	tests := []struct {
-		name string
-		in   []swapCandidate
-		want []string
+		name    string
+		in      []swapCandidate
+		want    []string
+		lowWant []string
 	}{
-		{"loaded with a free slot", []swapCandidate{empty("e", 0, 2), hot("h", 1, 2), other("o", false, 0, 2, 0)}, []string{"h"}},
-		{"nothing loaded before overflowing", []swapCandidate{hot("h", 2, 2), empty("e", 0, 2), other("o", false, 0, 2, 0)}, []string{"e"}},
-		{"overflow before evicting an idle model", []swapCandidate{hot("h", 3, 2), empty("e", 2, 2), other("o", false, 0, 2, 0)}, []string{"h"}},
-		{"evict an idle model past the overflow", []swapCandidate{hot("h", 4, 2), other("o", false, 0, 2, 0), other("u", true, 0, 2, 0)}, []string{"o"}},
-		{"share without bound before evicting one in use", []swapCandidate{hot("h", 40, 2), other("u", true, 0, 2, 0)}, []string{"h"}},
-		{"least recently used when unavoidable", []swapCandidate{other("a", true, 1, 2, time.Minute), other("b", true, 0, 2, time.Hour)}, []string{"b"}},
-		{"ties stay together for priority", []swapCandidate{hot("h1", 0, 0), hot("h2", 9, 0), hot("full", 1, 1)}, []string{"h1", "h2"}},
+		{"loaded with a free slot", []swapCandidate{empty("e", 0, 2), hot("h", 1, 2), other("o", false, 0, 2, 0)}, []string{"h"}, nil},
+		{"nothing loaded before overflowing", []swapCandidate{hot("h", 2, 2), empty("e", 0, 2), other("o", false, 0, 2, 0)}, []string{"e"}, nil},
+		{"overflow before evicting an idle model", []swapCandidate{hot("h", 3, 2), empty("e", 2, 2), other("o", false, 0, 2, 0)}, []string{"h"}, []string{"o"}},
+		{"evict an idle model past the overflow", []swapCandidate{hot("h", 4, 2), other("o", false, 0, 2, 0), other("u", true, 0, 2, 0)}, []string{"o"}, nil},
+		{"share without bound before evicting one in use", []swapCandidate{hot("h", 40, 2), other("u", true, 0, 2, 0)}, []string{"h"}, nil},
+		{"least recently used when unavoidable", []swapCandidate{other("a", true, 1, 2, time.Minute), other("b", true, 0, 2, time.Hour)}, []string{"b"}, nil},
+		{"ties stay together for priority", []swapCandidate{hot("h1", 0, 0), hot("h2", 9, 0), hot("full", 1, 1)}, []string{"h1", "h2"}, nil},
+		{"a slot beats least recently used", []swapCandidate{other("full", true, 2, 2, time.Hour), other("slot", true, 1, 2, 0)}, []string{"slot"}, nil},
+		{"loaded nowhere and all full", []swapCandidate{other("a", true, 2, 2, 0), empty("b", 2, 2)}, []string{"a", "b"}, nil},
+		{"loaded somewhere and all full", []swapCandidate{hot("h", 9, 2), other("o", true, 2, 2, 0)}, []string{"h"}, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var got []string
-			for _, endpoint := range rankSwapCandidates(tt.in, 2) {
-				got = append(got, endpoint.Name)
-			}
-			if !slices.Equal(got, tt.want) {
-				t.Errorf("got %v, want %v", got, tt.want)
+			for _, low := range []bool{false, true} {
+				want := tt.want
+				if low && tt.lowWant != nil {
+					want = tt.lowWant
+				}
+				var got []string
+				for _, endpoint := range rankSwapCandidates(tt.in, 2, low) {
+					got = append(got, endpoint.Name)
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("low rank %t: got %v, want %v", low, got, want)
+				}
 			}
 		})
 	}

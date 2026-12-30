@@ -1689,3 +1689,35 @@ func TestHealthTickInterval(t *testing.T) {
 		})
 	}
 }
+
+func TestRankRoutingConfig(t *testing.T) {
+	defaults := RankRoutingConfig{
+		Headers:     []string{"X-Priority-Rank", "X-Saguaro-Priority"},
+		BodyField:   "priority",
+		DefaultRank: 5,
+		LowMax:      3,
+		NormalMax:   6,
+	}
+	cfg, err := loadRetryYAML(t, "server:\n  port: 40114\n")
+	require.NoError(t, err)
+	assert.Equal(t, defaults, cfg.Proxy.RankRouting)
+
+	cfg, err = loadRetryYAML(t, "proxy:\n  rank_routing:\n    enabled: true\n    headers: [X-Rank]\n    body_field: \"\"\n    default_rank: 0\n    low_max: 0\n    normal_max: 9\n")
+	require.NoError(t, err)
+	assert.Equal(t, RankRoutingConfig{Enabled: true, Headers: []string{"X-Rank"}, NormalMax: 9}, cfg.Proxy.RankRouting)
+	assert.Empty(t, cfg.UnknownKeys)
+
+	for setting, want := range map[string]string{
+		"default_rank: 10": "default_rank",
+		"default_rank: -1": "default_rank",
+		"low_max: -1":      "low_max",
+		"low_max: 6":       "low_max",
+		"normal_max: 10":   "normal_max",
+		"headers: [\"\"]":  "headers",
+	} {
+		_, err = loadRetryYAML(t, "proxy:\n  rank_routing:\n    enabled: true\n    "+setting+"\n")
+		require.ErrorContains(t, err, want, setting)
+	}
+	_, err = loadRetryYAML(t, "proxy:\n  rank_routing:\n    low_max: 6\n")
+	require.NoError(t, err, "unused settings must not stop startup")
+}

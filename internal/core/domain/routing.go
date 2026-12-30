@@ -108,6 +108,24 @@ func (rp *RequestProfile) SetInspectionMeta(key string, value any) {
 	rp.InspectionMeta.Store(key, value)
 }
 
+// MaxRank is the highest request rank; 0 is the lowest.
+const MaxRank = 9
+
+// RankBand groups request ranks that are routed the same way.
+type RankBand string
+
+const (
+	RankBandLow    RankBand = "low"
+	RankBandNormal RankBand = "normal"
+	RankBandHigh   RankBand = "high"
+)
+
+// RequestRank is how important a client said its request is.
+type RequestRank struct {
+	Band RankBand
+	Rank int
+}
+
 // StickyOutcome carries the result of a sticky session selection back to the
 // handler layer via context. The handler allocates it, passes it in context,
 // and the proxy engine reads it to write response headers before WriteHeader.

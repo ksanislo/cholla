@@ -149,14 +149,18 @@ func (c *swapCandidate) under(extra int64) bool {
 // priority. Each step costs more than the one before it: a free slot on a loaded
 // model, a load that evicts nothing, sharing a loaded model a little beyond its
 // limit, evicting an idle model, sharing without bound, and only when the model is
-// loaded nowhere and everything is in use, evicting the least recently used.
-func rankSwapCandidates(candidates []swapCandidate, hotOverflow int64) []*domain.Endpoint {
+// loaded nowhere, evicting one in use where there is still a free slot.
+//
+// Low-rank requests get no overflow allowance. Once no free slot is left that spares the
+// models in use, they go over the limit on the lowest-priority endpoint they can share
+// without evicting anything, which keeps the preferred endpoints clear.
+func rankSwapCandidates(candidates []swapCandidate, hotOverflow int64, lowRank bool) []*domain.Endpoint {
 	steps := []func(*swapCandidate) bool{
 		func(c *swapCandidate) bool { return c.hot && c.under(0) },
 		func(c *swapCandidate) bool { return !c.hot && !c.occupied && c.under(0) },
-		func(c *swapCandidate) bool { return c.hot && c.under(hotOverflow) },
+		func(c *swapCandidate) bool { return !lowRank && c.hot && c.under(hotOverflow) },
 		func(c *swapCandidate) bool { return c.occupied && !c.inUse && c.under(0) },
-		func(c *swapCandidate) bool { return c.hot },
+		func(c *swapCandidate) bool { return !lowRank && c.hot },
 	}
 	for _, matches := range steps {
 		var picked []*domain.Endpoint
@@ -170,11 +174,51 @@ func rankSwapCandidates(candidates []swapCandidate, hotOverflow int64) []*domain
 		}
 	}
 
+	if lowRank {
+		if shared := sharedWithoutEviction(candidates); len(shared) > 0 {
+			return lowestPriority(shared)
+		}
+	}
+	if picked := leastRecentWithSlot(candidates); len(picked) > 0 {
+		return picked
+	}
+
+	all := make([]*domain.Endpoint, 0, len(candidates))
+	for i := range candidates {
+		all = append(all, candidates[i].endpoint)
+	}
+	if lowRank {
+		return lowestPriority(all)
+	}
+	return all
+}
+
+// sharedWithoutEviction returns the endpoints that hold the model, plus those not known
+// to hold another one, provided the model is held somewhere at all.
+func sharedWithoutEviction(candidates []swapCandidate) []*domain.Endpoint {
+	var shared []*domain.Endpoint
+	held := false
+	for i := range candidates {
+		held = held || candidates[i].hot
+		if !candidates[i].occupied {
+			shared = append(shared, candidates[i].endpoint)
+		}
+	}
+	if !held {
+		return nil
+	}
+	return shared
+}
+
+// leastRecentWithSlot returns the endpoints below their limit that were used longest
+// ago, because their models are the least likely to be missed.
+func leastRecentWithSlot(candidates []swapCandidate) []*domain.Endpoint {
 	var picked []*domain.Endpoint
 	var oldest time.Time
 	for i := range candidates {
 		c := &candidates[i]
 		switch {
+		case !c.under(0):
 		case len(picked) == 0 || c.touched.Before(oldest):
 			picked, oldest = append(picked[:0], c.endpoint), c.touched
 		case c.touched.Equal(oldest):
@@ -231,7 +275,7 @@ func (p *PrioritySelector) selectAvoidingSwaps(ctx context.Context, routable []*
 		candidates = append(candidates, candidate)
 	}
 
-	chosen := p.selectByPriority(rankSwapCandidates(candidates, l.hotOverflow))
+	chosen := p.selectByPriority(rankSwapCandidates(candidates, l.hotOverflow, isLowRank(ctx)))
 	l.record(ctx, chosen, now)
 	return chosen
 }

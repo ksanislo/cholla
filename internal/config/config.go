@@ -6,11 +6,13 @@ import (
 	"log"
 	"log/slog"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/thushan/olla/internal/core/constants"
+	"github.com/thushan/olla/internal/core/domain"
 
 	"github.com/thushan/olla/internal/util"
 
@@ -91,6 +93,13 @@ func DefaultConfig() *Config {
 			// startup warning.
 			Retry:         RetryConfig{Enabled: true, NonIdempotent: true},
 			ModelAffinity: ModelAffinityConfig{HotOverflow: 2, SwapProtect: 10 * time.Minute},
+			RankRouting: RankRoutingConfig{
+				Headers:     []string{"X-Priority-Rank", "X-Saguaro-Priority"},
+				BodyField:   "priority",
+				DefaultRank: 5,
+				LowMax:      3,
+				NormalMax:   6,
+			},
 			StickySessions: StickySessionConfig{
 				Enabled:         false,
 				IdleTTLSeconds:  600,
@@ -183,6 +192,25 @@ func DefaultConfig() *Config {
 	}
 }
 
+// validate checks the bands only when they are used, so a config built without the
+// defaults stays valid.
+func (c *RankRoutingConfig) validate() error {
+	if !c.Enabled {
+		return nil
+	}
+	if c.DefaultRank < 0 || c.DefaultRank > domain.MaxRank {
+		return fmt.Errorf("proxy.rank_routing.default_rank must be between 0 and %d, got %d", domain.MaxRank, c.DefaultRank)
+	}
+	if c.LowMax < 0 || c.LowMax >= c.NormalMax || c.NormalMax > domain.MaxRank {
+		return fmt.Errorf("proxy.rank_routing needs 0 <= low_max < normal_max <= %d, got low_max %d and normal_max %d",
+			domain.MaxRank, c.LowMax, c.NormalMax)
+	}
+	if slices.Contains(c.Headers, "") {
+		return errors.New("proxy.rank_routing.headers must not contain an empty name")
+	}
+	return nil
+}
+
 // Validate checks for dangerous zero/empty values that would cause panics or
 // silent failures at runtime. It is called after all config sources (file, env
 // overrides) have been applied, so the final merged state is what's checked.
@@ -204,6 +232,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Proxy.ModelAffinity.SwapProtect < 0 {
 		return fmt.Errorf("proxy.model_affinity.swap_protect must be >= 0, got %v", c.Proxy.ModelAffinity.SwapProtect)
+	}
+	if err := c.Proxy.RankRouting.validate(); err != nil {
+		return err
 	}
 	for i := range c.Discovery.Static.Endpoints {
 		if ep := &c.Discovery.Static.Endpoints[i]; ep.MaxActive < 0 {

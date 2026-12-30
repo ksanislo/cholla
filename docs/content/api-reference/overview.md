@@ -196,6 +196,7 @@ All responses include:
 | `X-Olla-Routing-Decision` | Routing decision made (routed/fallback/rejected) |
 | `X-Olla-Routing-Reason` | Human-readable reason for routing decision |
 | `X-Olla-Mode` | Translator mode (`passthrough` when native format used; absent for translation mode) |
+| `X-Olla-Rank` | Rank the request was routed by, 0 to 9 (only with `proxy.rank_routing` enabled) |
 | `X-Olla-Sticky-Session` | Sticky session status (hit/miss/repin/disabled) |
 | `X-Olla-Sticky-Key-Source` | Key source used (session_header/prefix_hash/auth_header/ip/none) |
 | `X-Olla-Session-ID` | Echoed session ID when client supplies one |

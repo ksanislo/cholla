@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"slices"
 
+	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
 	"github.com/thushan/olla/internal/core/ports"
 )
@@ -66,7 +67,7 @@ func (p *PrioritySelector) Select(ctx context.Context, endpoints []*domain.Endpo
 	if endpoint := p.selectAvoidingSwaps(ctx, routable); endpoint != nil {
 		return endpoint, nil
 	}
-	return p.selectByPriority(p.belowCapacity(routable)), nil
+	return p.selectByPriority(p.belowCapacity(routable, isLowRank(ctx))), nil
 }
 
 // activeLimit returns the in-flight count at which endpoint counts as busy.
@@ -81,7 +82,9 @@ func (p *PrioritySelector) activeLimit(endpoint *domain.Endpoint) int64 {
 // belowCapacity keeps strict priority among candidates below their busy
 // threshold. If every endpoint is busy it returns them all, preserving the usual
 // priority fallback rather than turning a routing preference into an admission limit.
-func (p *PrioritySelector) belowCapacity(routable []*domain.Endpoint) []*domain.Endpoint {
+// Low-rank requests then get the lowest-priority endpoints instead, which leaves the
+// better ones to requests that matter more.
+func (p *PrioritySelector) belowCapacity(routable []*domain.Endpoint, lowRank bool) []*domain.Endpoint {
 	available := make([]*domain.Endpoint, 0, len(routable))
 	for _, endpoint := range routable {
 		limit := p.activeLimit(endpoint)
@@ -89,10 +92,35 @@ func (p *PrioritySelector) belowCapacity(routable []*domain.Endpoint) []*domain.
 			available = append(available, endpoint)
 		}
 	}
-	if len(available) == 0 {
-		return routable
+	if len(available) > 0 {
+		return available
 	}
-	return available
+	if lowRank {
+		return lowestPriority(routable)
+	}
+	return routable
+}
+
+// isLowRank reports whether the request is in the low band. High and normal requests
+// are routed alike, as is everything when rank routing is off.
+func isLowRank(ctx context.Context) bool {
+	rank, _ := constants.GetRequestRank(ctx)
+	return rank.Band == domain.RankBandLow
+}
+
+// lowestPriority returns the endpoints sharing the lowest priority.
+func lowestPriority(endpoints []*domain.Endpoint) []*domain.Endpoint {
+	var lowest []*domain.Endpoint
+	for _, endpoint := range endpoints {
+		if len(lowest) > 0 && endpoint.Priority > lowest[0].Priority {
+			continue
+		}
+		if len(lowest) > 0 && endpoint.Priority < lowest[0].Priority {
+			lowest = lowest[:0]
+		}
+		lowest = append(lowest, endpoint)
+	}
+	return lowest
 }
 
 // selectByPriority picks from the highest-priority tier of a non-empty candidate

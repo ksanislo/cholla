@@ -24,6 +24,7 @@ to rejoin. The exit code is non-zero if any check fails, and logs are kept in th
 | `default_model` | A model group is answered by whichever member is loaded, on both API styles; its chats stay; an empty host loads the first member |
 | `quality` | A minimum-quality request is answered by a loaded model of that tier or better, by name or header; below-floor answers carry `X-Olla-Degraded`; unknown tiers get a 400 |
 | `drain` | A stopping host finishes its active stream while new requests go elsewhere |
+| `rank` | With rank routing on, low-rank requests skip overflow and, when all hosts are full, go to the lowest-priority one with the model loaded; others go to the top. Body and header, OpenAI and Anthropic; forwarded unchanged; pins win |
 | `headers` | Priority headers and body fields reach the backend; endpoint headers override the client's |
 
 Use `--only NAME` (repeatable) to run a subset and `--keep-logs` to keep logs on success.

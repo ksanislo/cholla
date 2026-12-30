@@ -38,6 +38,8 @@ type proxyRequest struct {
 	// selection so the routing outcome is visible in completed-request log lines.
 	// sessionID must only appear at DEBUG because client-supplied IDs are user data.
 	stickyOutcome string
+	// rank is nil when rank routing is off, because 0 is a real rank.
+	rank          *domain.RequestRank
 	stickySource  string
 	sessionID     string
 	contentLength int64
@@ -72,6 +74,8 @@ func (a *Application) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	if a.Config.Proxy.StickySessions.Enabled {
 		ctx, r, _ = a.injectStickyKey(ctx, r, a.stickyModelName(pr.model))
 	}
+
+	ctx, r = a.injectRankFromBody(ctx, w, r, pr)
 
 	endpoints, err := a.getCompatibleEndpoints(ctx, pr)
 	if err != nil {
@@ -342,7 +346,7 @@ func (a *Application) injectStickyKey(ctx context.Context, r *http.Request, mode
 	cfg := a.Config.Proxy.StickySessions
 
 	if balancer.NeedsFullBody(r, cfg) {
-		body := a.bufferStickyBody(r)
+		body := a.bufferBody(r)
 		return a.injectStickyKeyWithBody(ctx, r, modelName, body)
 	}
 
@@ -369,13 +373,18 @@ func (a *Application) injectStickyKey(ctx context.Context, r *http.Request, mode
 	return a.injectStickyKeyWithBody(ctx, r, modelName, bodySnap)
 }
 
-// bufferStickyBody reads the whole body for the conversation source and restores it,
-// or returns nil when the body cannot be used. The retry handler buffers every body
+// bufferBody reads the whole body for the conversation source or the request's rank and
+// restores it, or returns nil when the body cannot be used. The retry handler buffers every body
 // anyway, so handing it this buffer keeps the memory cost the same. The size limit
 // has already been applied to r.Body by the security middleware.
-func (a *Application) bufferStickyBody(r *http.Request) []byte {
+func (a *Application) bufferBody(r *http.Request) []byte {
 	if r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {
 		return nil
+	}
+	if buffered, ok := r.Body.(*core.BufferedBody); ok {
+		if body, unread := buffered.Unread(); unread {
+			return body
+		}
 	}
 	orig := r.Body
 	body, err := io.ReadAll(orig)
@@ -543,6 +552,7 @@ func (a *Application) logRequestRejected(pr *proxyRequest, status int, reason st
 	if pr.model != "" {
 		logFields = append(logFields, "model", pr.model)
 	}
+	logFields = appendRankFields(logFields, pr)
 
 	// routing fields explain why nothing was routable (strategy/action/reason)
 	if rd := pr.stats.RoutingDecision; rd != nil {
@@ -644,6 +654,8 @@ func (a *Application) logRequestCompleted(pr *proxyRequest, duration time.Durati
 		infoFields = append(infoFields, "sticky_outcome", pr.stickyOutcome)
 	}
 
+	infoFields = appendRankFields(infoFields, pr)
+
 	// the client-supplied session id, logged alongside the outcome so affinity
 	// routing can be traced without enabling DEBUG
 	if pr.sessionID != "" {
@@ -723,6 +735,7 @@ func (a *Application) buildLogFields(pr *proxyRequest, duration time.Duration) [
 	if pr.stickySource != "" && pr.stickySource != "none" {
 		fields = append(fields, "sticky_source", pr.stickySource)
 	}
+	fields = appendRankFields(fields, pr)
 	// also carried here so failed requests and the detailed metrics line keep
 	// the session id (the success path logs it at INFO)
 	if pr.sessionID != "" {

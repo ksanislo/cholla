@@ -231,6 +231,12 @@ proxy:
 |-------|------|---------|-------------|
 | `model_affinity.hot_overflow` | integer | `2` | Priority balancer with `loaded_models_url` only: requests above its limit that an endpoint already holding the model takes before another endpoint swaps to it |
 | `model_affinity.swap_protect` | duration | `10m` | How long after a pinned conversation's last turn its model still counts as in use. See [Load Balancing](../concepts/load-balancing.md#avoid-swapping-models-that-are-in-use) |
+| `rank_routing.enabled` | boolean | `false` | Priority balancer only: choose endpoints by each request's rank, 0 (least important) to 9. See [Load Balancing](../concepts/load-balancing.md#route-by-request-rank) |
+| `rank_routing.body_field` | string | `"priority"` | Top-level JSON field holding the rank, read before the headers. Empty disables it |
+| `rank_routing.headers` | list | `["X-Priority-Rank", "X-Saguaro-Priority"]` | Request headers holding the rank, tried in order |
+| `rank_routing.default_rank` | integer | `5` | Rank of a request without a usable one |
+| `rank_routing.low_max` | integer | `3` | Highest rank in the low band |
+| `rank_routing.normal_max` | integer | `6` | Highest rank in the normal band. Must be above `low_max` and at most `9` |
 | `retry.enabled` | boolean | `true` | `false` makes every request a single attempt with no failover |
 | `priority_busy_threshold` | integer | `0` | Priority balancer only: prefer endpoints with fewer active requests than this threshold. `0` preserves strict priority; all-busy falls back to strict priority. Best-effort routing, not an admission limit; existing sticky pins remain on their endpoint. Negative values are rejected |
 | `retry.max_attempts` | integer | `0` | Attempts per request, counting the first. `0` tries every eligible endpoint once; `N` caps it at `N` (never more than the eligible endpoints). Negative values are rejected at startup and by `--validate-config` |

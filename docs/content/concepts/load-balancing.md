@@ -153,11 +153,46 @@ Each new request takes the first of these that exists, by priority within a step
 3. The model is loaded and the endpoint is less than `hot_overflow` requests above its limit.
 4. Another model is loaded but not in use, and the endpoint is below its limit. That model is evicted.
 5. The model is loaded, however busy the endpoint is.
-6. The model is loaded nowhere and every endpoint is in use: the endpoint used least recently.
+6. The model is loaded nowhere, and every endpoint below its limit has another model in use: the one of those used least recently.
+7. Every endpoint is at its limit: strict priority.
 
 A model is in use while its endpoint has active requests, and for `swap_protect` after the last turn of a conversation held there by [sticky sessions](sticky-sessions.md). Existing pins always win, so a pinned conversation can still cause a swap.
 
 `loaded_models_url` must answer in llama-swap's `/running` format. Olla reads it every 2 seconds with the endpoint's `auth` and `headers`. Endpoints without it count as step 2, and if no candidate has it these steps are skipped. The names must match the ones requests are routed with, so request models by their llama-swap ID (or an Olla [model alias](model-aliases.md) that maps to it) rather than by an alias defined inside llama-swap.
+
+#### Route by request rank
+
+Off by default. When enabled, the priority balancer reads how important each request is and sends unimportant ones out of the way when endpoints are full:
+
+```yaml
+proxy:
+  load_balancer: "priority"
+  rank_routing:
+    enabled: true
+    headers: ["X-Priority-Rank", "X-Saguaro-Priority"]
+    body_field: "priority"
+    default_rank: 5
+    low_max: 3
+    normal_max: 6
+```
+
+A rank is a whole number from 0 (least important) to 9, or one of the words `low` (2), `normal` (5) and `high` (8) in any case. Olla uses the first usable value from the top-level `body_field`, then `headers` in order, then `default_rank`. Anything else is ignored, never an error.
+
+| Band | Default ranks | While an endpoint has a free slot | When every endpoint is at its limit |
+|---|---|---|---|
+| high | 7 to 9 | The usual order | The usual order: an endpoint with the model loaded, otherwise strict priority |
+| normal | 4 to 6 | Same as high | Same as high |
+| low | 0 to 3 | Takes free slots only, without the `hot_overflow` allowance | The lowest-priority endpoint, or with `loaded_models_url` the lowest-priority one it can share without evicting a model |
+
+- **High and normal are routed identically.** The difference between them is for the backend to act on: Olla forwards the header and body field unchanged, and does not queue or reject by rank.
+- **Low does not evict models in use** while the model it wants is loaded somewhere. With `loaded_models_url`, it goes over the limit on the lowest-priority endpoint it can share instead.
+- **Existing sticky pins win at every rank.**
+- **Limits matter.** Without `max_active` or `priority_busy_threshold` no endpoint is ever full, so ranks change nothing.
+- **An endpoint's own `headers`** replace the client's when forwarding, but routing uses what the client sent.
+- **Check your clients first.** Some backends give a `priority` field another meaning, for example lower is more important. A value from 0 to 9 would be read as a rank. Set `body_field: ""` to use headers only.
+- **Ranks are not authenticated.** Any client can claim any rank.
+
+The rank used is returned in `X-Olla-Rank` and logged as `rank` and `rank_band`.
 
 ### Round Robin
 

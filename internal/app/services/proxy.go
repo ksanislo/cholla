@@ -104,6 +104,10 @@ func (s *ProxyServiceWrapper) Start(ctx context.Context) error {
 		return fmt.Errorf("failed to create load balancer: %w", err)
 	}
 	s.logger.Info("Load balancer created", "type", s.config.LoadBalancer)
+	if s.config.RankRouting.Enabled && s.config.LoadBalancer != balancer.DefaultBalancerPriority {
+		s.logger.Warn("rank_routing is only used by the priority load balancer, ranks will not affect routing",
+			"load_balancer", s.config.LoadBalancer)
+	}
 
 	s.applyStickySessions()
 

@@ -110,6 +110,7 @@ const (
 	HeaderXOllaRoutingReason   = "X-Olla-Routing-Reason"
 	HeaderXOllaMode            = "X-Olla-Mode"
 	HeaderXOllaPartial         = "X-Olla-Partial" // merged /api/ps answer is missing endpoints
+	HeaderXOllaRank            = "X-Olla-Rank"    // rank the request was routed by, only with rank routing on
 
 	// Quality floor headers
 	HeaderXOllaMinQuality = "X-Olla-Min-Quality" // request: lowest acceptable quality tier

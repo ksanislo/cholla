@@ -207,6 +207,7 @@ func TestDefaultCORSExposedHeaders(t *testing.T) {
 		constants.HeaderXOllaMode,
 		constants.HeaderXOllaPartial,
 		constants.HeaderXOllaDegraded,
+		constants.HeaderXOllaRank,
 		constants.HeaderXOllaStickySession,
 		constants.HeaderXOllaStickyKeySource,
 		constants.HeaderXOllaSessionID,
