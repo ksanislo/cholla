@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/thushan/olla/internal/adapter/proxy/common"
 	proxyconfig "github.com/thushan/olla/internal/adapter/proxy/config"
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
@@ -515,9 +516,15 @@ func IsClientAbort(ctx context.Context, err error) bool {
 // Client-side context cancellations and deadline exceeded errors are NOT
 // connection errors — the backend is not at fault and must not be penalised
 // or failed-over with an already-expired context.
+// A dial timeout only counts once marked common.ErrDialTimeout: raw, it cannot be
+// told apart from the client's own deadline.
 func IsConnectionError(err error) bool {
 	if err == nil {
 		return false
+	}
+
+	if errors.Is(err, common.ErrDialTimeout) {
+		return true
 	}
 
 	// Short-circuit before the net.Error check: context.DeadlineExceeded's

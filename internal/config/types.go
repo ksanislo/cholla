@@ -279,7 +279,8 @@ type ModelAffinityConfig struct {
 }
 
 // RetryConfig controls failover between endpoints for a single request. Only
-// connection failures fail over; timeouts and HTTP error statuses do not.
+// connection failures fail over, including a connect that times out; timeouts
+// after connecting and HTTP error statuses do not.
 type RetryConfig struct {
 	MaxAttempts   int  `yaml:"max_attempts"`   // 0 = every eligible endpoint once
 	Enabled       bool `yaml:"enabled"`        // false = one attempt, no failover
@@ -291,7 +292,10 @@ type DiscoveryConfig struct {
 	Type            string                `yaml:"type"` // Only "static" is implemented
 	Static          StaticDiscoveryConfig `yaml:"static"`
 	RefreshInterval time.Duration         `yaml:"refresh_interval"`
-	ModelDiscovery  ModelDiscoveryConfig  `yaml:"model_discovery"`
+	// HealthTickInterval is how often the health scheduler looks for endpoints due
+	// a check. It is the floor on detection latency whatever check_interval says.
+	HealthTickInterval time.Duration        `yaml:"health_tick_interval"`
+	ModelDiscovery     ModelDiscoveryConfig `yaml:"model_discovery"`
 }
 
 // ModelDiscoveryConfig holds model discvery specific settings

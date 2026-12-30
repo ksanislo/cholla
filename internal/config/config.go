@@ -27,6 +27,10 @@ const (
 	DefaultLoadBalancer      = "least-connections"
 	DefaultModelRegistryType = "memory"
 	DefaultDiscoveryType     = "static"
+
+	DefaultHealthTickInterval = 30 * time.Second
+	// MinHealthTickInterval keeps a typo such as "1ms" from busy-looping the scheduler.
+	MinHealthTickInterval = 100 * time.Millisecond
 )
 
 var DefaultLocalNetworkTrustedCIDRs = []string{
@@ -96,8 +100,9 @@ func DefaultConfig() *Config {
 			},
 		},
 		Discovery: DiscoveryConfig{
-			Type:            DefaultDiscoveryType,
-			RefreshInterval: 30 * time.Second,
+			Type:               DefaultDiscoveryType,
+			RefreshInterval:    30 * time.Second,
+			HealthTickInterval: DefaultHealthTickInterval,
 			Static: StaticDiscoveryConfig{
 				Endpoints: []EndpointConfig{
 					{
@@ -209,6 +214,11 @@ func (c *Config) Validate() error {
 	}
 	if c.Server.Port <= 0 || c.Server.Port > 65535 {
 		return fmt.Errorf("server.port must be between 1 and 65535, got %d", c.Server.Port)
+	}
+
+	// Zero falls through to the health checker's own default.
+	if tick := c.Discovery.HealthTickInterval; tick != 0 && tick < MinHealthTickInterval {
+		return fmt.Errorf("discovery.health_tick_interval must be at least %v, got %v", MinHealthTickInterval, tick)
 	}
 
 	if c.Discovery.ModelDiscovery.Enabled {

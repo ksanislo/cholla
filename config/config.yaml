@@ -82,9 +82,9 @@ proxy:
     prefix_hash_bytes: 512      # how many leading bytes of the messages field to hash
 
   # Failover: when a connection to a backend fails (refused, reset, network
-  # unreachable), Olla marks that endpoint unhealthy and retries the request on
-  # the other healthy endpoints. Timeouts and HTTP error statuses (5xx, 429) do
-  # not fail over. Once any part of the response has reached the client the
+  # unreachable, or no answer within connection_timeout), Olla marks that endpoint
+  # unhealthy and retries the request on the other healthy endpoints. Timeouts
+  # after connecting and HTTP error statuses (5xx, 429) do not fail over. Once any part of the response has reached the client the
   # request is never retried. The defaults below are the behaviour with no block.
   # retry:
   #   enabled: true           # false = one attempt, no failover

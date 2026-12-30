@@ -141,11 +141,29 @@ endpoints:
 ```
 
 !!! note "Effective check frequency"
-    The health checker runs a background poller every 30 seconds. An endpoint becomes eligible for a check once its `check_interval` has elapsed since the last check, but the poller will only pick it up on its next 30-second tick. This means the effective minimum check granularity is approximately 30 seconds. The `check_interval` value still controls backoff calculation during failures and determines when the endpoint is next scheduled.
+    The health checker runs a background poller every `discovery.health_tick_interval` (default 30 seconds). An endpoint becomes eligible for a check once its `check_interval` has elapsed since the last check, but the poller only picks it up on its next tick, so with the default the effective minimum check granularity is approximately 30 seconds. The `check_interval` value still controls backoff calculation during failures and determines when the endpoint is next scheduled.
+
+To notice an idle host going away within a few seconds, lower the tick as well as the
+endpoint's own interval:
+
+```yaml
+discovery:
+  health_tick_interval: 1s
+  static:
+    endpoints:
+      - url: "http://gaming-rig:8080"
+        check_interval: 2s
+        check_timeout: 1s
+```
+
+Worst-case detection is roughly the tick, plus `check_interval`, plus `check_timeout`:
+about 4 seconds here. A single failed check takes the endpoint out of rotation, so allow
+a longer `check_timeout` on links that are slow or lossy. Recovery takes longer than
+removal because of the backoff and circuit breaker described below.
 
 **Recommendations**:
 
-- **Local endpoints**: 5-30 seconds (higher values match the poller granularity)
+- **Local endpoints**: 5-30 seconds (below 30 seconds only helps with a lower `health_tick_interval`)
 - **LAN endpoints**: 15-30 seconds
 - **Remote/Cloud**: 30-60 seconds
 - **Critical endpoints**: 5-10 seconds

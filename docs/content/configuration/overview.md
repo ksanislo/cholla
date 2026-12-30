@@ -190,9 +190,9 @@ Key timeout and retry settings:
 
 > **ℹ️ Automatic Retry Behaviour**
 >
-> When a connection to a backend fails (refused, reset, network unreachable), Olla marks
+> When a connection to a backend fails (refused, reset, network unreachable, or no answer within `connection_timeout`), Olla marks
 > that endpoint unhealthy and retries the request on the next eligible endpoint, trying each
-> at most once. Timeouts and HTTP error statuses (5xx, 429) do not fail over, and a request
+> at most once. Timeouts after connecting and HTTP error statuses (5xx, 429) do not fail over, and a request
 > is never retried once any of the response has reached the client.
 >
 > The `proxy.retry` block turns this off (`enabled: false`), caps attempts (`max_attempts`)

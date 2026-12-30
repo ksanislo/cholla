@@ -14,16 +14,31 @@ import (
 var (
 	// ErrNoHealthyEndpoints is returned when no healthy endpoints are available
 	ErrNoHealthyEndpoints = errors.New("no healthy endpoints available")
+
+	// ErrDialTimeout marks a TCP connect that got no answer, as from a sleeping
+	// or powered-off host. Unlike every other timeout, no part of the request
+	// was sent, so it is safe to try another endpoint.
+	ErrDialTimeout = errors.New("connection timed out")
 )
 
 // MakeUserFriendlyError converts technical errors into user-friendly messages with actionable guidance
 // all implementations should use this function to ensure consistent error handling with detailed context
 // for TUI output and logging.
 //
+// The original error is mostly flattened to text, so anything the retry handler
+// must still recognise (EOF, network errors, ErrDialTimeout) is wrapped explicitly.
+//
 //nolint:gocognit // intentionally complex; we could break it down further, but this is already quite readable
 func MakeUserFriendlyError(err error, duration time.Duration, errorContext string, responseTimeout time.Duration) error {
 	if err == nil {
 		return nil
+	}
+
+	// Checked first: Go reports a dial timeout as matching context.DeadlineExceeded,
+	// which would otherwise be mistaken for the overall response timeout below.
+	if opErr, ok := errors.AsType[*net.OpError](err); ok && opErr.Op == "dial" && opErr.Timeout() {
+		return fmt.Errorf("cannot reach LLM backend at %s after %.1fs (check the host is awake and reachable): %w",
+			opErr.Addr, duration.Seconds(), ErrDialTimeout)
 	}
 
 	switch {
