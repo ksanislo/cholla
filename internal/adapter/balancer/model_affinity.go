@@ -2,6 +2,7 @@ package balancer
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -28,7 +29,9 @@ const (
 // balancer can avoid evicting one that is being used. The endpoints report the
 // state through SetLoaded; selections add what is about to change.
 type LoadedModels struct {
-	hosts       map[string]*hostModels
+	hosts map[string]*hostModels
+	// alongside names models that load without evicting others.
+	alongside   map[string]struct{}
 	hotOverflow int64
 	swapProtect time.Duration
 	mu          sync.Mutex
@@ -40,6 +43,8 @@ type hostModels struct {
 	// model is least likely to be missed.
 	touched time.Time
 	loaded  map[string]struct{}
+	// alongside holds loaded models that take no room from the others.
+	alongside map[string]struct{}
 	// pending holds models a selected request will load, by when it was selected.
 	pending map[string]time.Time
 	// turns holds when a pinned conversation last used each model here.
@@ -48,9 +53,15 @@ type hostModels struct {
 
 // NewLoadedModels creates a tracker. hotOverflow is how many requests above its
 // limit an endpoint may take before another one is made to swap; swapProtect is how
-// long after a conversation's turn its model still counts as in use.
-func NewLoadedModels(hotOverflow int, swapProtect time.Duration) *LoadedModels {
+// long after a conversation's turn its model still counts as in use. alongside names
+// models the backends keep next to the others, so they neither evict nor get evicted.
+func NewLoadedModels(hotOverflow int, swapProtect time.Duration, alongside ...string) *LoadedModels {
+	names := make(map[string]struct{}, len(alongside))
+	for _, model := range alongside {
+		names[normaliseModelName(model)] = struct{}{}
+	}
 	return &LoadedModels{
+		alongside:   names,
 		hosts:       make(map[string]*hostModels),
 		hotOverflow: int64(hotOverflow),
 		swapProtect: swapProtect,
@@ -66,8 +77,16 @@ func (l *LoadedModels) SetLoaded(endpointURL string, models []string, asOf time.
 	host := l.host(endpointURL)
 	host.reportedAt = time.Now()
 	host.loaded = make(map[string]struct{}, len(models))
+	host.alongside = nil
 	for _, model := range models {
 		name := normaliseModelName(model)
+		if l.loadsAlongside(name) {
+			if host.alongside == nil {
+				host.alongside = make(map[string]struct{}, 1)
+			}
+			host.alongside[name] = struct{}{}
+			continue
+		}
 		host.loaded[name] = struct{}{}
 		if selected, ok := host.pending[name]; ok && !asOf.Before(selected) {
 			delete(host.pending, name)
@@ -83,8 +102,14 @@ func (l *LoadedModels) Forget(endpointURL string) {
 	if host, ok := l.hosts[endpointURL]; ok {
 		host.reportedAt = time.Time{}
 		host.loaded = nil
+		host.alongside = nil
 		clear(host.pending)
 	}
+}
+
+func (l *LoadedModels) loadsAlongside(model string) bool {
+	_, ok := l.alongside[normaliseModelName(model)]
+	return ok
 }
 
 func (l *LoadedModels) host(endpointURL string) *hostModels {
@@ -128,6 +153,17 @@ func (h *hostModels) models() map[string]struct{} {
 		models[model] = struct{}{}
 	}
 	return models
+}
+
+// answerable returns every model that can answer without a load: models plus those
+// kept alongside them, which a swap does not touch.
+func (h *hostModels) answerable() map[string]struct{} {
+	if len(h.alongside) == 0 {
+		return h.models()
+	}
+	all := maps.Clone(h.alongside)
+	maps.Copy(all, h.models())
+	return all
 }
 
 // swapCandidate is one endpoint as the ranking sees it.
@@ -263,8 +299,9 @@ func (p *PrioritySelector) selectAvoidingSwaps(ctx context.Context, routable []*
 		host.expire(now, candidate.active, l.swapProtect)
 		if host.known(now) {
 			models := host.models()
-			_, candidate.hot = pickModel(ctx, endpoint, models)
-			candidate.occupied = !candidate.hot && len(models) > 0
+			var model string
+			model, candidate.hot = pickModel(ctx, endpoint, host.answerable())
+			candidate.occupied = !candidate.hot && len(models) > 0 && !l.loadsAlongside(model)
 			candidate.inUse = candidate.active > 0
 			for model := range models {
 				if _, ok := host.turns[model]; ok {
@@ -283,17 +320,21 @@ func (p *PrioritySelector) selectAvoidingSwaps(ctx context.Context, routable []*
 // record notes that a request is on its way to endpoint. The caller holds the lock.
 func (l *LoadedModels) record(ctx context.Context, endpoint *domain.Endpoint, now time.Time) {
 	host := l.host(endpoint.URLString)
-	host.touched = now
 
 	var held map[string]struct{}
 	if host.known(now) {
-		held = host.models()
+		held = host.answerable()
 	}
 	name, _ := pickModel(ctx, endpoint, held)
 	if choice := constants.GetModelChoice(ctx); choice != nil && name != "" {
 		choice.Pick(endpoint.URLString, name)
 	}
 	model := normaliseModelName(name)
+	if l.loadsAlongside(model) {
+		// Says nothing about whether the models that can be evicted would be missed.
+		return
+	}
+	host.touched = now
 	if model == "" || endpoint.LoadedModelsURLString == "" {
 		return
 	}

@@ -255,10 +255,10 @@ type ProxyConfig struct {
 	Engine                string               `yaml:"engine"`
 	LoadBalancer          string               `yaml:"load_balancer"`
 	Profile               string               `yaml:"profile"`
+	ModelAffinity         ModelAffinityConfig  `yaml:"model_affinity"`
 	RankRouting           RankRoutingConfig    `yaml:"rank_routing"`
 	StickySessions        StickySessionConfig  `yaml:"sticky_sessions"`
 	Retry                 RetryConfig          `yaml:"retry"`
-	ModelAffinity         ModelAffinityConfig  `yaml:"model_affinity"`
 	ConnectionTimeout     time.Duration        `yaml:"connection_timeout"`
 	ConnectionKeepAlive   time.Duration        `yaml:"connection_keep_alive"`
 	ResponseTimeout       time.Duration        `yaml:"response_timeout"`
@@ -290,6 +290,9 @@ type RankRoutingConfig struct {
 // ModelAffinityConfig tunes how the priority balancer avoids evicting models that are
 // in use. It only applies to endpoints with a loaded_models_url.
 type ModelAffinityConfig struct {
+	// AlongsideModels are models the backends keep loaded next to the others, such as a
+	// small embedding model on CPU. They never count as occupying an endpoint.
+	AlongsideModels []string `yaml:"alongside_models"`
 	// HotOverflow is how many requests above its limit an endpoint already holding the
 	// model takes before another endpoint is made to swap to it.
 	HotOverflow int `yaml:"hot_overflow"`

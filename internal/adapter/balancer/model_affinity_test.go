@@ -382,3 +382,42 @@ func TestModelChoice_WithoutLoadedStateUsesThePrimary(t *testing.T) {
 		}
 	}
 }
+
+func TestPrioritySelector_AlongsideModels(t *testing.T) {
+	const helper = "Embed-Small"
+	fleet := func() *swapFleet {
+		f := newSwapFleet()
+		f.models = NewLoadedModels(2, 10*time.Minute, helper)
+		f.selector = NewPrioritySelector(NewTestStatsCollector(), WithLoadedModels(f.models))
+		return f
+	}
+
+	t.Run("does not occupy an endpoint", func(t *testing.T) {
+		f := fleet()
+		f.report(helper)
+		if got := f.pick(t, modelCtx(t, "m")); got != "a" {
+			t.Errorf("got %s, want a", got)
+		}
+	})
+	t.Run("loads next to a model in use", func(t *testing.T) {
+		f := fleet()
+		f.report("m", "x", "x")
+		f.selector.IncrementConnections(f.endpoints[0])
+		if got := f.pick(t, modelCtx(t, helper)); got != "a" {
+			t.Errorf("helper: got %s, want a", got)
+		}
+		if got := f.pick(t, modelCtx(t, "m")); got != "a" {
+			t.Errorf("m: got %s, want a, still loaded", got)
+		}
+	})
+	t.Run("stays loaded through a swap", func(t *testing.T) {
+		f := fleet()
+		f.report("", helper, "")
+		f.models.mu.Lock()
+		f.models.host(f.endpoints[1].URLString).pending["m"] = time.Now()
+		f.models.mu.Unlock()
+		if got := f.pick(t, modelCtx(t, helper)); got != "b" {
+			t.Errorf("got %s, want b", got)
+		}
+	})
+}

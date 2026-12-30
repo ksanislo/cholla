@@ -1654,9 +1654,9 @@ func TestModelAffinityConfig(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ModelAffinityConfig{HotOverflow: 2, SwapProtect: 10 * time.Minute}, cfg.Proxy.ModelAffinity)
 
-	cfg, err = loadRetryYAML(t, "proxy:\n  model_affinity:\n    hot_overflow: 0\n    swap_protect: 5m\ndiscovery:\n  static:\n    endpoints:\n      - url: http://localhost:8080\n        loaded_models_url: /running\n")
+	cfg, err = loadRetryYAML(t, "proxy:\n  model_affinity:\n    hot_overflow: 0\n    swap_protect: 5m\n    alongside_models: [small]\ndiscovery:\n  static:\n    endpoints:\n      - url: http://localhost:8080\n        loaded_models_url: /running\n")
 	require.NoError(t, err)
-	assert.Equal(t, ModelAffinityConfig{SwapProtect: 5 * time.Minute}, cfg.Proxy.ModelAffinity)
+	assert.Equal(t, ModelAffinityConfig{SwapProtect: 5 * time.Minute, AlongsideModels: []string{"small"}}, cfg.Proxy.ModelAffinity)
 	assert.Equal(t, "/running", cfg.Discovery.Static.Endpoints[0].LoadedModelsURL)
 	assert.Empty(t, cfg.UnknownKeys)
 

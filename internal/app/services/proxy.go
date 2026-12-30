@@ -169,7 +169,8 @@ func (s *ProxyServiceWrapper) newLoadedModels(ctx context.Context) (*balancer.Lo
 		"endpoints", reporting,
 		"hot_overflow", s.config.ModelAffinity.HotOverflow,
 		"swap_protect", s.config.ModelAffinity.SwapProtect)
-	return balancer.NewLoadedModels(s.config.ModelAffinity.HotOverflow, s.config.ModelAffinity.SwapProtect), nil
+	return balancer.NewLoadedModels(s.config.ModelAffinity.HotOverflow, s.config.ModelAffinity.SwapProtect,
+		s.config.ModelAffinity.AlongsideModels...), nil
 }
 
 // newMetricsExtractor builds the metrics extractor, returning nil when the profile

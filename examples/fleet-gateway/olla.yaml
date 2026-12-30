@@ -26,6 +26,8 @@ proxy:
   model_affinity:
     hot_overflow: 2              # requests over max_active before swapping a model elsewhere
     swap_protect: 10m            # a model used by a chat this recently is not swapped out
+    # Small models llama-swap keeps loaded next to the main one, if you have any.
+    # alongside_models: ["my-embedding-model"]
   # Clients can mark a request's importance, 0 (least) to 9 or low/normal/high, in a
   # "priority" body field or one of these headers. When every host is full, low ones
   # (0 to 3) go to the lowest-priority host that need not evict a model.
