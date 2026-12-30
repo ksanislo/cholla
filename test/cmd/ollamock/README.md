@@ -34,6 +34,8 @@ go run ./test/cmd/ollamock \
 | `--stream-chunks` | `5` | Number of content chunks per streamed response |
 | `--tei-kind` | `embedding` | Kind a TEI instance reports in `GET /info` `model_type` and serves: `embedding`, `reranker` or `classifier`. Routes for another kind answer 424 |
 | `--loaded` | (none) | Comma-separated models `GET /api/ps` reports as resident; empty reports none. Lets a fleet of instances hold different loaded sets |
+| `--llama-swap` | `false` | Behave like llama-swap: see below |
+| `--load-delay-ms` | `0` | How long a model load takes (with `--llama-swap`) |
 | `--tags-capabilities` | `false` | Emit per-model `capabilities` in `GET /api/tags`, as newer Ollama releases do: `["embedding"]` for names that look like embedders, otherwise `["completion"]` plus `"vision"` for names such as `qwen3-vl` or `llava` and `"tools"` for names such as `llama3.2` or `qwen3`. Off omits the field, which is what an older Ollama sends |
 
 ## Protocol Endpoints
@@ -98,6 +100,22 @@ Run one instance per kind to model a mixed TEI fleet:
 go run ./test/cmd/ollamock --addr 127.0.0.1:19438 --name mock-tei-embed  --models BAAI/bge-small-en-v1.5 --tei-kind embedding
 go run ./test/cmd/ollamock --addr 127.0.0.1:19439 --name mock-tei-rerank --models BAAI/bge-reranker-base  --tei-kind reranker
 go run ./test/cmd/ollamock --addr 127.0.0.1:19440 --name mock-tei-class  --models SamLowe/roberta-go-emotions --tei-kind classifier
+```
+
+## llama-swap mode
+
+`--llama-swap` models what a router in front of llama-swap has to cope with:
+
+- One model is resident at a time. `--loaded` names the one resident at startup; the default is none.
+- A chat, completion or messages request for another model waits until active requests finish, then swaps. Loading takes `--load-delay-ms`.
+- `GET /running` lists the resident model as `{"running":[{"model":"...","state":"starting|ready",...}]}`.
+- A model outside `--models` is a 404.
+- On SIGTERM it stops accepting connections at once and gives active requests 30s to finish (10s in normal mode).
+- `GET /_mock/stats` gains a `llama_swap` object: `loaded`, `in_flight`, `peak_in_flight`, `waiting`, `loads` and `swaps` (loads that evicted another model). `POST /_mock/reset` clears the counters but not the resident model.
+- `GET /_mock/last-request` returns the headers, path and body of the last inference request, to check what a proxy forwarded.
+
+```bash
+go run ./test/cmd/ollamock --llama-swap --load-delay-ms 500 --models model-a,model-b
 ```
 
 ## Behaviour Modes

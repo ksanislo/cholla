@@ -271,13 +271,20 @@ func (srv *mockServer) handlePostBehaviour(w http.ResponseWriter, r *http.Reques
 func (srv *mockServer) handleReset(w http.ResponseWriter, _ *http.Request) {
 	srv.bstate.reset()
 	srv.stats.reset()
+	if srv.swap != nil {
+		srv.swap.resetCounters()
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "reset"})
 }
 
 func (srv *mockServer) handleStats(w http.ResponseWriter, _ *http.Request) {
 	total, byPath := srv.stats.snapshot()
-	writeJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"total":   total,
 		"by_path": byPath,
-	})
+	}
+	if srv.swap != nil {
+		out["llama_swap"] = srv.swap.snapshot()
+	}
+	writeJSON(w, http.StatusOK, out)
 }

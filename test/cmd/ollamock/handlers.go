@@ -40,18 +40,23 @@ type serverConfig struct {
 	teiKind string
 	models  []string
 	// loaded names the models /api/ps reports as resident. Empty means none.
-	loaded       []string
+	loaded []string
+	// loadDelay is how long a model load takes with llamaSwap on.
+	loadDelay    time.Duration
 	ttftMS       int
 	tps          int
 	streamChunks int
 	// tagsCapabilities makes /api/tags carry per-model capabilities, as Ollama 0.30+
 	// does. Off (the default) keeps the pre-existing listing for the main fleet.
 	tagsCapabilities bool
+	// llamaSwap makes the instance hold one model at a time and serve /running.
+	llamaSwap bool
 }
 
 // mockServer is the central state container wired into the HTTP mux.
 type mockServer struct {
 	bstate *behaviourState
+	swap   *llamaSwap // nil unless cfg.llamaSwap
 	stats  statsStore
 	cfg    serverConfig
 }
@@ -63,10 +68,18 @@ func newServer(cfg serverConfig) *mockServer {
 	_, _ = h.Write([]byte(cfg.name))
 	seed := int64(h.Sum64())
 
-	return &mockServer{
+	srv := &mockServer{
 		cfg:    cfg,
 		bstate: newBehaviourState(seed),
 	}
+	if cfg.llamaSwap {
+		var preloaded string
+		if len(cfg.loaded) > 0 {
+			preloaded = cfg.loaded[0]
+		}
+		srv.swap = newLlamaSwap(cfg.loadDelay, preloaded)
+	}
+	return srv
 }
 
 // handler builds and returns the ServeMux for this server instance.
@@ -104,14 +117,19 @@ func (srv *mockServer) handler() http.Handler {
 	mux.HandleFunc("POST /similarity", srv.wrap(srv.handleTESimilarity))
 	mux.HandleFunc("GET /metrics", srv.wrap(srv.handleTEIMetrics))
 
+	if srv.swap != nil {
+		mux.HandleFunc("GET /running", srv.wrap(srv.handleRunning))
+		mux.HandleFunc("GET /_mock/last-request", srv.handleLastRequest)
+	}
+
 	// Inference endpoints - streaming handled in streaming.go.
-	mux.HandleFunc("POST /api/chat", srv.wrap(srv.handleOllamaChat))
-	mux.HandleFunc("POST /api/generate", srv.wrap(srv.handleOllamaGenerate))
+	mux.HandleFunc("POST /api/chat", srv.wrap(srv.inference(srv.handleOllamaChat)))
+	mux.HandleFunc("POST /api/generate", srv.wrap(srv.inference(srv.handleOllamaGenerate)))
 	mux.HandleFunc("POST /api/embed", srv.wrap(srv.handleOllamaEmbed))
-	mux.HandleFunc("POST /v1/chat/completions", srv.wrap(srv.handleOpenAIChat))
-	mux.HandleFunc("POST /v1/completions", srv.wrap(srv.handleOpenAICompletion))
-	mux.HandleFunc("POST /api/v1/chat/completions", srv.wrap(srv.handleOpenAIChat))
-	mux.HandleFunc("POST /v1/messages", srv.wrap(srv.handleAnthropicMessages))
+	mux.HandleFunc("POST /v1/chat/completions", srv.wrap(srv.inference(srv.handleOpenAIChat)))
+	mux.HandleFunc("POST /v1/completions", srv.wrap(srv.inference(srv.handleOpenAICompletion)))
+	mux.HandleFunc("POST /api/v1/chat/completions", srv.wrap(srv.inference(srv.handleOpenAIChat)))
+	mux.HandleFunc("POST /v1/messages", srv.wrap(srv.inference(srv.handleAnthropicMessages)))
 
 	return mux
 }
