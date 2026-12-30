@@ -201,6 +201,52 @@ func (s *StickySessionWrapper) findPin(affinity domain.StickyAffinity) *ttlcache
 	return nil
 }
 
+// pinFor returns where a request's conversation was last sent, and which source found it.
+// url is empty when it is not pinned.
+func (s *StickySessionWrapper) pinFor(affinity domain.StickyAffinity) (url, source string) {
+	if affinity.Key == "" {
+		return "", ""
+	}
+	item := s.findPin(affinity)
+	if item == nil {
+		return "", affinity.Source
+	}
+	if item.Key() == affinity.Also {
+		return item.Value(), affinity.AlsoSource
+	}
+	return item.Value(), affinity.Source
+}
+
+// settle records that a request whose pin was pinned went to chosen, for requests that did
+// not go through Select.
+func (s *StickySessionWrapper) settle(ctx context.Context, pinned, source, chosen string) {
+	affinity := constants.GetStickyAffinity(ctx)
+	result := "disabled"
+	switch {
+	case affinity.Key == "":
+		source = "none"
+	case pinned == chosen:
+		result = "hit"
+	case pinned == "":
+		result = "miss"
+	default:
+		result = "repin"
+	}
+	if affinity.Key != "" && (result != "hit" || affinity.Lookup != nil) {
+		s.pin(affinity, chosen)
+	}
+	if outcome, _ := constants.GetStickyOutcome(ctx); outcome != nil {
+		outcome.Result, outcome.Source = result, source
+	}
+}
+
+// unpin lets the conversation's next request go anywhere.
+func (s *StickySessionWrapper) unpin(affinity domain.StickyAffinity) {
+	for _, key := range append([]string{affinity.Key, affinity.Also}, affinity.Lookup...) {
+		s.store.Delete(key)
+	}
+}
+
 // PurgeDeadEndpoints removes session entries that point to backends no longer
 // present in the provided routable set. Callers can invoke this periodically
 // (e.g. on health-check updates) to reclaim store capacity proactively.

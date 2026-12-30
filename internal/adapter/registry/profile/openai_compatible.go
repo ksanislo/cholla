@@ -14,4 +14,6 @@ type OpenAICompatibleModel struct {
 	ContextWindow *int64  `json:"context_window,omitempty"`
 	ID            string  `json:"id"`
 	Object        string  `json:"object"`
+	// Alias is set by another Olla on names that stand for its other models.
+	Alias bool `json:"alias,omitempty"`
 }

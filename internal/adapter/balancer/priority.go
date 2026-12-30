@@ -16,6 +16,10 @@ type PrioritySelector struct {
 	statsCollector ports.StatsCollector
 	loadedModels   *LoadedModels
 	busyThreshold  int64
+	// reservedAbove is the rank above which a request may use reserved slots.
+	reservedAbove int
+	// queued is set when requests wait instead of going over an endpoint's limit.
+	queued bool
 }
 
 // PriorityOption configures opt-in priority routing behaviour.
@@ -32,9 +36,19 @@ func WithLoadedModels(models *LoadedModels) PriorityOption {
 	return func(p *PrioritySelector) { p.loadedModels = models }
 }
 
+// WithReservedSlots keeps each endpoint's reserved slots for requests above rank.
+func WithReservedSlots(rank int) PriorityOption {
+	return func(p *PrioritySelector) { p.reservedAbove = rank }
+}
+
+// WithQueue tells the selector that an Admission in front of it holds requests back.
+func WithQueue() PriorityOption {
+	return func(p *PrioritySelector) { p.queued = true }
+}
+
 // NewPrioritySelector creates a new priority-based endpoint selector
 func NewPrioritySelector(statsCollector ports.StatsCollector, options ...PriorityOption) *PrioritySelector {
-	p := &PrioritySelector{statsCollector: statsCollector}
+	p := &PrioritySelector{statsCollector: statsCollector, reservedAbove: -1}
 	for _, option := range options {
 		option(p)
 	}
@@ -67,7 +81,7 @@ func (p *PrioritySelector) Select(ctx context.Context, endpoints []*domain.Endpo
 	if endpoint := p.selectAvoidingSwaps(ctx, routable); endpoint != nil {
 		return endpoint, nil
 	}
-	return p.selectByPriority(p.belowCapacity(routable, isLowRank(ctx))), nil
+	return p.selectByPriority(p.belowCapacity(ctx, routable)), nil
 }
 
 // activeLimit returns the in-flight count at which endpoint counts as busy.
@@ -85,23 +99,39 @@ func (p *PrioritySelector) activeRequests(endpoint *domain.Endpoint) int64 {
 	return p.statsCollector.GetConnectionCount(endpoint.URLString) + endpoint.Availability.Others()
 }
 
+// kept is how many of endpoint's places are not for this request.
+func (p *PrioritySelector) kept(ctx context.Context, endpoint *domain.Endpoint) int64 {
+	if endpoint.ReservedSlots <= 0 {
+		return 0
+	}
+	if rank, ok := constants.GetRequestRank(ctx); !ok || rank.Rank > p.reservedAbove {
+		return 0
+	}
+	return int64(endpoint.ReservedSlots)
+}
+
+// hasRoom reports whether endpoint has a place for this request.
+func (p *PrioritySelector) hasRoom(ctx context.Context, endpoint *domain.Endpoint) bool {
+	limit := p.activeLimit(endpoint)
+	return limit <= 0 || p.activeRequests(endpoint)+p.kept(ctx, endpoint) < limit
+}
+
 // belowCapacity keeps strict priority among candidates below their busy
 // threshold. If every endpoint is busy it returns them all, preserving the usual
 // priority fallback rather than turning a routing preference into an admission limit.
 // Low-rank requests then get the lowest-priority endpoints instead, which leaves the
 // better ones to requests that matter more.
-func (p *PrioritySelector) belowCapacity(routable []*domain.Endpoint, lowRank bool) []*domain.Endpoint {
+func (p *PrioritySelector) belowCapacity(ctx context.Context, routable []*domain.Endpoint) []*domain.Endpoint {
 	available := make([]*domain.Endpoint, 0, len(routable))
 	for _, endpoint := range routable {
-		limit := p.activeLimit(endpoint)
-		if limit <= 0 || p.activeRequests(endpoint) < limit {
+		if p.hasRoom(ctx, endpoint) {
 			available = append(available, endpoint)
 		}
 	}
 	if len(available) > 0 {
 		return available
 	}
-	if lowRank {
+	if isLowRank(ctx) {
 		return lowestPriority(routable)
 	}
 	return routable

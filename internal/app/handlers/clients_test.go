@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/thushan/olla/internal/adapter/converter"
 	"github.com/thushan/olla/internal/adapter/proxy/core"
 	"github.com/thushan/olla/internal/adapter/security"
 	"github.com/thushan/olla/internal/adapter/translator/anthropic"
@@ -47,6 +48,13 @@ func newClientFleet(t *testing.T, passthrough bool, change func(*config.Config))
 	reg := f.app.routeRegistry
 	reg.RegisterWithMethod("/internal/health", f.app.healthHandler, "health", http.MethodGet)
 	reg.RegisterWithMethod("/internal/process", func(http.ResponseWriter, *http.Request) {}, "process", http.MethodGet)
+	reg.RegisterWithMethod("/internal/stats/queue", f.app.queueStatsHandler, "queue", http.MethodGet)
+	f.app.converterFactory = converter.NewConverterFactory()
+	trans, err := anthropic.NewTranslator(f.styledLogger, config.AnthropicTranslatorConfig{})
+	require.NoError(t, err)
+	reg.RegisterWithMethod("/olla/models", f.app.unifiedModelsHandler, "unified", http.MethodGet)
+	reg.RegisterWithMethod("/olla/proxy/v1/models", f.app.openaiModelsHandler, "models", http.MethodGet)
+	reg.RegisterWithMethod("/olla/anthropic/v1/models", f.app.translatorModelsHandler(trans), "models", http.MethodGet)
 	mux := http.NewServeMux()
 	reg.WireUp(mux)
 	clients, err := security.NewClientRegistry(cfg)

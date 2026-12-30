@@ -94,6 +94,13 @@ func (a *Application) executePassthroughRequest(
 	// Log request start
 	a.logRequestStart(pr, len(endpoints))
 
+	// With a second way to serve the request there is no waiting on the first one. The wait
+	// is then for all of them, translated, since those with native support serve that too.
+	if ticket := domain.TicketFrom(ctx); len(untried) > 0 {
+		ticket.NoWait = true
+		defer func() { ticket.NoWait = false }()
+	}
+
 	// Execute proxy
 	tracker := core.NewResponseStartedWriter(w)
 	err = a.proxyService.ProxyRequestToEndpoints(ctx, tracker, r, endpoints, pr.stats, pr.requestLogger)
@@ -102,6 +109,9 @@ func (a *Application) executePassthroughRequest(
 		pr.requestLogger.Info("No endpoint with native support took the request, translating it for the others", "error", err)
 		w.Header().Del(constants.HeaderXOllaMode)
 		r.URL.Path, r.ContentLength = originalPath, originalLength
+		if _, busy := errors.AsType[*domain.AdmissionError](err); busy {
+			untried = all
+		}
 		return false, untried
 	}
 
@@ -645,6 +655,9 @@ func (a *Application) translationHandler(trans translator.RequestTranslator) htt
 
 		// Read from the original body, because translation drops the field.
 		ctx, r = a.injectRank(ctx, w, r, pr, bodyBytes)
+		// Both ways to serve the request share one turn in the queue.
+		ctx = domain.WithTicket(ctx, &domain.Ticket{})
+		r = r.WithContext(ctx)
 
 		// Get compatible endpoints for this request
 		endpoints, err := a.getCompatibleEndpoints(ctx, pr)
@@ -1216,6 +1229,11 @@ func (a *Application) writeTranslatedProxyError(w http.ResponseWriter, trans tra
 		a.writeTranslatorError(w, trans, pr, errors.New(refusalMessage(refusal)), refusal.Status)
 		return
 	}
+	if refused, ok := errors.AsType[*domain.AdmissionError](err); ok {
+		setQueueHeaders(w, refused)
+		a.respondTranslatorError(w, trans, pr, refused, refused.Status, true)
+		return
+	}
 	if errors.Is(err, core.ErrEndpointsPaused) {
 		setPausedRetryAfter(w)
 		a.respondTranslatorError(w, trans, pr, errors.New(pausedError), http.StatusServiceUnavailable, true)
@@ -1343,6 +1361,7 @@ func (a *Application) copyOllaHeaders(from headerGetter, to http.ResponseWriter)
 		constants.HeaderXOllaBackendType,
 		constants.HeaderXOllaModel,
 		constants.HeaderXOllaResponseTime,
+		constants.HeaderXOllaQueueTime,
 		constants.HeaderXOllaRoutingStrategy,
 		constants.HeaderXOllaRoutingDecision,
 		constants.HeaderXOllaRoutingReason,

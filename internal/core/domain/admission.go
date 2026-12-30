@@ -1,0 +1,136 @@
+package domain
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"time"
+)
+
+// Admitter is an EndpointSelector that also decides when a request may start. Its Admit
+// replaces Select, IncrementConnections and DecrementConnections for requests that occupy
+// a place on their endpoint.
+type Admitter interface {
+	EndpointSelector
+	// Admit picks an endpoint and occupies a place there until the Place is released. It
+	// returns an *AdmissionError when the request may not start, or the context's error.
+	Admit(ctx context.Context, ticket *Ticket, endpoints []*Endpoint) (*Place, error)
+	// Queues reports whether Admit waits for a free place. It then looks for itself which
+	// endpoints take requests, so the ones given may include some that do not right now.
+	Queues() bool
+}
+
+// Place is a request's occupation of one endpoint.
+type Place struct {
+	Endpoint *Endpoint
+	release  func()
+	once     sync.Once
+}
+
+// NewPlace takes what to do when the request ends.
+func NewPlace(endpoint *Endpoint, release func()) *Place {
+	return &Place{Endpoint: endpoint, release: release}
+}
+
+// Release gives the place back. Only the first call counts.
+func (p *Place) Release() {
+	p.once.Do(p.release)
+}
+
+// Ticket is one request's standing in the queue. It keeps its turn when the request has to
+// be tried again somewhere else. Only the request's own goroutine may change it, and not
+// while Admit runs.
+type Ticket struct {
+	// Arrived is when the request first asked for a place.
+	Arrived time.Time
+	// declined holds until when each endpoint, by URL, is not to be asked again.
+	declined map[string]time.Time
+	// Number orders requests of the same rank. 0 until the first Admit.
+	Number uint64
+	// Waited is the time spent waiting so far.
+	Waited time.Duration
+	// BodyBytes is the memory the request holds while it waits.
+	BodyBytes int64
+	// NoWait refuses the request at once when no place is free.
+	NoWait bool
+}
+
+// Decline keeps the request away from an endpoint that said "not now".
+func (t *Ticket) Decline(endpointURL string, until time.Time) {
+	if t.declined == nil {
+		t.declined = make(map[string]time.Time, 1)
+	}
+	t.declined[endpointURL] = until
+}
+
+// Declined reports whether endpointURL asked not to be tried yet.
+func (t *Ticket) Declined(endpointURL string, now time.Time) bool {
+	return now.Before(t.declined[endpointURL])
+}
+
+type ticketContextKey struct{}
+
+// WithTicket lets several attempts at serving one request share its place in the queue.
+func WithTicket(ctx context.Context, ticket *Ticket) context.Context {
+	return context.WithValue(ctx, ticketContextKey{}, ticket)
+}
+
+// TicketFrom returns the request's ticket, or a new one.
+func TicketFrom(ctx context.Context) *Ticket {
+	if ticket, ok := ctx.Value(ticketContextKey{}).(*Ticket); ok {
+		return ticket
+	}
+	return &Ticket{}
+}
+
+// AdmissionError means that a request was not started because there is no place for it. It
+// is safe to send again.
+type AdmissionError struct {
+	Reason     string
+	Status     int
+	RetryAfter time.Duration
+	Waited     time.Duration
+}
+
+func (e *AdmissionError) Error() string {
+	if e.Waited > 0 {
+		return fmt.Sprintf("%s (waited %s)", e.Reason, e.Waited.Round(time.Second))
+	}
+	return e.Reason
+}
+
+// AdmissionStats is what the queue is doing.
+type AdmissionStats struct {
+	MaxWait     string         `json:"max_wait,omitempty"`
+	Clients     []ClientLoad   `json:"clients"`
+	Endpoints   []EndpointLoad `json:"endpoints"`
+	Waiting     int            `json:"waiting"`
+	QueuedBytes int64          `json:"queued_bytes"`
+	// Enabled is whether requests wait. The limits below apply without it too.
+	Enabled bool `json:"enabled"`
+}
+
+// ClientLoad is what one client has running and waiting. Name is empty without client keys.
+type ClientLoad struct {
+	Endpoints     map[string]ClientEndpointLoad `json:"endpoints,omitempty"`
+	Name          string                        `json:"name"`
+	Running       int                           `json:"running"`
+	Waiting       int                           `json:"waiting"`
+	MaxConcurrent int                           `json:"max_concurrent,omitempty"`
+}
+
+// ClientEndpointLoad is a client's part of one endpoint.
+type ClientEndpointLoad struct {
+	Running       int `json:"running"`
+	MaxConcurrent int `json:"max_concurrent,omitempty"`
+}
+
+// EndpointLoad is how full an endpoint is.
+type EndpointLoad struct {
+	Name string `json:"name"`
+	// Running counts this Olla's requests and Others the ones it was not asked for.
+	Running       int64 `json:"running"`
+	Others        int64 `json:"others"`
+	MaxActive     int64 `json:"max_active,omitempty"`
+	ReservedSlots int   `json:"reserved_slots,omitempty"`
+}

@@ -508,6 +508,9 @@ func (a *Application) getCompatibleEndpoints(ctx context.Context, pr *proxyReque
 // the model first and must not. If that leaves none, it notes whether the reason is a pause,
 // so that the client is told to come back rather than that there is no such model.
 func (a *Application) acceptingEndpoints(ctx context.Context, pr *proxyRequest, choose func(context.Context) ([]*domain.Endpoint, error)) ([]*domain.Endpoint, error) {
+	if endpoints := a.endpointsToWaitFor(ctx, pr, choose); len(endpoints) > 0 {
+		return endpoints, nil
+	}
 	endpoints, err := choose(ctx)
 	if err != nil {
 		return nil, err
@@ -676,6 +679,12 @@ func (a *Application) logRequestResult(pr *proxyRequest, err error) {
 		return
 	}
 
+	// Load, not a failure, and it comes in bursts, so it takes the sampled path too.
+	if refused, ok := errors.AsType[*domain.AdmissionError](err); ok {
+		a.logRequestRejected(pr, refused.Status, refused.Error())
+		return
+	}
+
 	// A translator panic after the first byte is recovered and the handler returns nil, so
 	// the caller sees no error; abortStream is the signal that the client got a truncated
 	// response. Without this it would be logged as a clean completion at INFO.
@@ -752,6 +761,7 @@ func (a *Application) logRequestCompleted(pr *proxyRequest, duration time.Durati
 
 	infoFields = appendRankFields(infoFields, pr)
 	infoFields = appendClientField(infoFields, pr)
+	infoFields = appendQueueField(infoFields, pr)
 
 	// the client-supplied session id, logged alongside the outcome so affinity
 	// routing can be traced without enabling DEBUG
@@ -834,6 +844,7 @@ func (a *Application) buildLogFields(pr *proxyRequest, duration time.Duration) [
 	}
 	fields = appendRankFields(fields, pr)
 	fields = appendClientField(fields, pr)
+	fields = appendQueueField(fields, pr)
 	// also carried here so failed requests and the detailed metrics line keep
 	// the session id (the success path logs it at INFO)
 	if pr.sessionID != "" {
@@ -883,6 +894,12 @@ func (a *Application) handleEndpointError(w http.ResponseWriter, pr *proxyReques
 // answerProxyError is handleProxyError, but keeps the details from a configured client.
 // Those of a 4xx stay: they are about the request, and a peer marks its own as its own.
 func (a *Application) answerProxyError(w *core.ResponseStartedWriter, pr *proxyRequest, err error) {
+	if refused, ok := errors.AsType[*domain.AdmissionError](err); ok && !w.Started() {
+		setQueueHeaders(w, refused)
+		w.Header().Set(constants.HeaderXOllaRequestID, pr.stats.RequestID)
+		writeAPIError(w, pr.targetPath, refused.Status, "", refused.Error())
+		return
+	}
 	if pr.client == "" || w.Started() {
 		a.handleProxyError(w, err)
 		return

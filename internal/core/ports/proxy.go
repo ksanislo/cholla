@@ -65,6 +65,7 @@ type RequestStats struct {
 	HeaderProcessingMs  int64 // Time spent processing headers
 	PathResolutionMs    int64 // Time spent resolving the target path to an endpoint
 	SelectionMs         int64 // Time spent selecting endpoint
+	QueueMs             int64 // Time spent waiting for a free place
 
 	// Attempted is set once a backend may have received the request.
 	Attempted bool

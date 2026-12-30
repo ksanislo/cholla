@@ -36,6 +36,11 @@ func (a *Application) fleetHandler(w http.ResponseWriter, r *http.Request) {
 	client := domain.ClientFrom(ctx)
 	own := slices.DeleteFunc(domain.WithoutPeers(healthy), func(e *domain.Endpoint) bool { return !client.Allows(e) })
 
+	// Places kept for more important requests are not free for a caller that cannot send any.
+	if limit := rankCap(ctx); limit != nil && a.Config.ReservesSlots() {
+		ctx = constants.WithRequestRank(ctx, domain.RequestRank{Rank: *limit})
+	}
+
 	offers := a.fleetOffers(ctx, own)
 	var report domain.FleetReport
 	if a.fleetFn != nil {

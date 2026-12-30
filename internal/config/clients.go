@@ -20,6 +20,9 @@ type ClientConfig struct {
 	KeyFile string `yaml:"key_file,omitempty"`
 	// RequestsPerMinute limits the client's inference requests. 0 means no limit.
 	RequestsPerMinute int `yaml:"requests_per_minute,omitempty"`
+	// MaxConcurrent limits how many completions the client may have running at once, over all
+	// endpoints. 0 means no limit.
+	MaxConcurrent int `yaml:"max_concurrent,omitempty"`
 	// AllowAllPaths lets the client use every path of the endpoints in its keychain, such
 	// as unloading models. Otherwise only inference and model information.
 	AllowAllPaths bool `yaml:"allow_all_paths,omitempty"`
@@ -75,5 +78,7 @@ func looksLikeClients(path string) bool {
 type KeychainEntry struct {
 	Key     string `yaml:"key,omitempty"`
 	KeyFile string `yaml:"key_file,omitempty"`
-	Shared  bool   `yaml:"shared,omitempty"`
+	// MaxConcurrent is the client's max_concurrent on this endpoint alone.
+	MaxConcurrent int  `yaml:"max_concurrent,omitempty"`
+	Shared        bool `yaml:"shared,omitempty"`
 }

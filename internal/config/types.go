@@ -268,7 +268,9 @@ type ProxyConfig struct {
 	ModelAffinity         ModelAffinityConfig  `yaml:"model_affinity"`
 	RankRouting           RankRoutingConfig    `yaml:"rank_routing"`
 	StickySessions        StickySessionConfig  `yaml:"sticky_sessions"`
+	Queue                 QueueConfig          `yaml:"queue"`
 	Retry                 RetryConfig          `yaml:"retry"`
+	ContextFit            ContextFitConfig     `yaml:"context_fit"`
 	ConnectionTimeout     time.Duration        `yaml:"connection_timeout"`
 	ConnectionKeepAlive   time.Duration        `yaml:"connection_keep_alive"`
 	ResponseTimeout       time.Duration        `yaml:"response_timeout"`
@@ -300,6 +302,34 @@ type RankRoutingConfig struct {
 	LowMax    int  `yaml:"low_max"`
 	NormalMax int  `yaml:"normal_max"`
 	Enabled   bool `yaml:"enabled"`
+}
+
+// QueueConfig makes requests for a completion wait in Olla until an endpoint has a free
+// place, instead of sending them to a full one. Other requests, such as embeddings and
+// model lists, never wait.
+type QueueConfig struct {
+	// MaxWait is how long a request may wait altogether before it is answered 503.
+	MaxWait time.Duration `yaml:"max_wait"`
+	// RetryAfter is what that answer tells the client to wait before it tries again.
+	RetryAfter time.Duration `yaml:"retry_after"`
+	// AgeStep raises a waiting request by one rank each time it passes, so that a stream of
+	// more important ones cannot keep it waiting for ever. 0 never raises it.
+	AgeStep time.Duration `yaml:"age_step"`
+	// MaxQueuedBytes bounds the memory held by the bodies of waiting requests.
+	MaxQueuedBytes int64 `yaml:"max_queued_bytes"`
+	// MaxQueued and MaxQueuedPerClient bound how many requests wait. 0 means no limit.
+	MaxQueued          int  `yaml:"max_queued"`
+	MaxQueuedPerClient int  `yaml:"max_queued_per_client"`
+	Enabled            bool `yaml:"enabled"`
+}
+
+// ContextFitConfig leaves out endpoints whose context is too small for a request while
+// another one's is large enough.
+type ContextFitConfig struct {
+	// BytesPerToken turns the length of a request's text into an estimate of its tokens. A
+	// lower number estimates more tokens.
+	BytesPerToken float64 `yaml:"bytes_per_token"`
+	Enabled       bool    `yaml:"enabled"`
 }
 
 // ModelAffinityConfig tunes how the priority balancer avoids evicting models that are
@@ -409,12 +439,21 @@ type EndpointConfig struct {
 	// MaxActive overrides proxy.priority_busy_threshold for this endpoint, because
 	// backends in one fleet rarely have the same capacity. 0 inherits the global value.
 	MaxActive int `yaml:"max_active"`
+	// ReservedSlots of the places under that limit are only for requests with a rank above
+	// proxy.rank_routing.low_max. Without proxy.queue it is a preference, not a limit.
+	ReservedSlots int `yaml:"reserved_slots"`
+	// ContextSize is the largest context to send here, in tokens, for proxy.context_fit. A
+	// smaller one that the backend reports wins. 0 relies on that report alone.
+	ContextSize int64 `yaml:"context_size"`
 	// OfflineAfter is how many health checks in a row must fail before a working endpoint
 	// counts as offline. 0 means 1.
 	OfflineAfter int `yaml:"offline_after"`
 	// OnlyWhenLoaded never sends a request that would make the backend load a model.
 	OnlyWhenLoaded bool `yaml:"only_when_loaded"`
-	PreservePath   bool `yaml:"preserve_path"`
+	// ModelSlots also reads the slots of each model that llama-swap runs, at the address its
+	// loaded_models_url gives. That counts requests which reach llama-swap without Olla.
+	ModelSlots   bool `yaml:"model_slots"`
+	PreservePath bool `yaml:"preserve_path"`
 	// Peer marks an endpoint that is another Olla. Its health, models and free capacity
 	// then come from that Olla's own report.
 	Peer bool `yaml:"peer"`

@@ -27,6 +27,7 @@ var DefaultCORSExposedHeaders = []string{
 	constants.HeaderXOllaPartial,
 	constants.HeaderXOllaDegraded,
 	constants.HeaderXOllaRank,
+	constants.HeaderXOllaQueueTime,
 	constants.HeaderXOllaStickySession,
 	constants.HeaderXOllaStickyKeySource,
 	constants.HeaderXOllaSessionID,

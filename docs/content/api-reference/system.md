@@ -16,6 +16,7 @@ Internal endpoints for health monitoring, system status, and process information
 | GET | `/internal/status/models` | Model registry status |
 | GET | `/internal/stats/models` | Model usage statistics |
 | GET | `/internal/stats/translators` | Translator usage and performance statistics |
+| GET | `/internal/stats/queue` | [Running and waiting requests](../concepts/queueing.md#watching-it), only a client's own with a client key |
 | GET | `/internal/stats/sticky` | Sticky session statistics (returns `{"enabled":false}` when sticky sessions are disabled) |
 | GET | `/internal/process` | Process information and metrics |
 

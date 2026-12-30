@@ -28,6 +28,7 @@ type saguaroState struct {
 	// Busy is how many slots are taken by requests this mock did not receive.
 	Busy     int  `json:"busy"`
 	Slots    int  `json:"slots"`
+	Context  int  `json:"context"`
 	Unloaded bool `json:"unloaded"`
 }
 
@@ -43,7 +44,7 @@ type saguaro struct {
 }
 
 func newSaguaro(slots int) *saguaro {
-	return &saguaro{state: saguaroState{Status: saguaroStatusOK, Slots: slots}}
+	return &saguaro{state: saguaroState{Status: saguaroStatusOK, Slots: slots, Context: 131072}}
 }
 
 func (srv *mockServer) saguaroHandlers(mux *http.ServeMux) {
@@ -124,9 +125,7 @@ func (srv *mockServer) handleSaguaroSlots(w http.ResponseWriter, _ *http.Request
 	srv.saguaro.mu.Unlock()
 	slots := []map[string]any{}
 	if !state.Unloaded {
-		for i := range state.Slots {
-			slots = append(slots, map[string]any{"id": i, "n_ctx": 131072, "is_processing": i < busy})
-		}
+		slots = slotList(state.Slots, busy, state.Context)
 	}
 	writeJSON(w, http.StatusOK, slots)
 }

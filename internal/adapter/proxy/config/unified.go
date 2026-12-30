@@ -57,6 +57,9 @@ type RetryPolicy struct {
 	// UnavailableWait is how long a request may wait for an endpoint that declined it
 	// with a 503 once no other is left; 0 passes the 503 on at once.
 	UnavailableWait time.Duration
+	// ContextBytesPerToken estimates a request's tokens, to leave out endpoints whose
+	// context is too small; 0 is off.
+	ContextBytesPerToken float64
 }
 
 // ProxyConfig defines the interface for all proxy configurations

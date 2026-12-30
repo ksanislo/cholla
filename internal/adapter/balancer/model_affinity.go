@@ -3,6 +3,7 @@ package balancer
 import (
 	"context"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -110,6 +111,19 @@ func (l *LoadedModels) Forget(endpointURL string) {
 	}
 }
 
+// NoteUse counts models as in use for as long as after a pinned conversation's turn.
+func (l *LoadedModels) NoteUse(endpointURL string, models []string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	host, now := l.host(endpointURL), time.Now()
+	for _, model := range models {
+		if l.loadsAlongside(model) {
+			continue
+		}
+		host.turns[normaliseModelName(model)], host.touched = now, now
+	}
+}
+
 func (l *LoadedModels) loadsAlongside(model string) bool {
 	_, ok := l.alongside[normaliseModelName(model)]
 	return ok
@@ -175,13 +189,16 @@ type swapCandidate struct {
 	endpoint *domain.Endpoint
 	active   int64
 	limit    int64 // 0 = no limit
+	kept     int64 // places under the limit that are not for this request
 	hot      bool  // holds a model that can answer the request
 	occupied bool  // known to hold only other models
 	inUse    bool  // what it holds would be missed
+	busy     bool  // what it holds is running requests right now
+	blocked  bool  // must not be chosen, but what it holds still matters
 }
 
 func (c *swapCandidate) under(extra int64) bool {
-	return c.limit <= 0 || c.active < c.limit+extra
+	return !c.blocked && (c.limit <= 0 || c.active+c.kept < c.limit+extra)
 }
 
 // rankSwapCandidates returns the endpoints a request should choose between, by
@@ -275,14 +292,7 @@ func leastRecentWithSlot(candidates []swapCandidate) []*domain.Endpoint {
 // models can answer, the endpoint and its model are chosen together.
 func (p *PrioritySelector) selectAvoidingSwaps(ctx context.Context, routable []*domain.Endpoint) *domain.Endpoint {
 	l := p.loadedModels
-	if l == nil {
-		return nil
-	}
-	tracked := false
-	for _, endpoint := range routable {
-		tracked = tracked || endpoint.LoadedModelsURLString != ""
-	}
-	if !tracked || requestedModel(ctx, routable[0]) == "" {
+	if !p.weighsModels(ctx, routable) {
 		return nil
 	}
 
@@ -300,13 +310,21 @@ func (p *PrioritySelector) selectAvoidingSwaps(ctx context.Context, routable []*
 	return chosen
 }
 
+// weighsModels reports whether what endpoints have loaded matters to this request.
+func (p *PrioritySelector) weighsModels(ctx context.Context, endpoints []*domain.Endpoint) bool {
+	return p.loadedModels != nil && requestedModel(ctx, endpoints[0]) != "" &&
+		slices.ContainsFunc(endpoints, func(e *domain.Endpoint) bool { return e.LoadedModelsURLString != "" })
+}
+
 // swapCandidate describes endpoint to the ranking. The caller holds l's lock.
 func (p *PrioritySelector) swapCandidate(ctx context.Context, l *LoadedModels, endpoint *domain.Endpoint, now time.Time) swapCandidate {
 	candidate := swapCandidate{
 		endpoint: endpoint,
 		active:   p.activeRequests(endpoint),
 		limit:    p.activeLimit(endpoint),
+		kept:     p.kept(ctx, endpoint),
 	}
+	candidate.busy = candidate.active > 0
 	host := l.host(endpoint.URLString)
 	candidate.touched = host.touched
 	host.expire(now, candidate.active, l.swapProtect)

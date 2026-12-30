@@ -102,6 +102,17 @@ func DefaultConfig() *Config {
 				LowMax:      3,
 				NormalMax:   6,
 			},
+			// Long enough for a busy fleet to free a place, and well inside the time that
+			// coding agents wait for an answer to begin, commonly 30 minutes.
+			Queue: QueueConfig{
+				MaxWait:            10 * time.Minute,
+				RetryAfter:         time.Minute,
+				AgeStep:            time.Minute,
+				MaxQueued:          200,
+				MaxQueuedPerClient: 50,
+				MaxQueuedBytes:     256 << 20,
+			},
+			ContextFit: ContextFitConfig{BytesPerToken: 3.5},
 			StickySessions: StickySessionConfig{
 				Enabled:         false,
 				IdleTTLSeconds:  600,
@@ -195,8 +206,8 @@ func DefaultConfig() *Config {
 }
 
 // validate checks the bands only when they are used, so a config built without the
-// defaults stays valid.
-func (c *RankRoutingConfig) validate() error {
+// defaults stays valid. used is set when something other than rank routing needs them.
+func (c *RankRoutingConfig) validate(used bool) error {
 	if c.RankField != "" && c.RankHeader == "" {
 		return errors.New("proxy.rank_routing.rank_field needs rank_header as well")
 	}
@@ -208,7 +219,7 @@ func (c *RankRoutingConfig) validate() error {
 			return fmt.Errorf("proxy.rank_routing.headers must not repeat rank_header %q", c.RankHeader)
 		}
 	}
-	if !c.Enabled {
+	if !c.Enabled && !used {
 		return nil
 	}
 	if c.DefaultRank < 0 || c.DefaultRank > domain.MaxRank {
@@ -256,7 +267,7 @@ func (c *Config) Validate() error {
 	if c.Proxy.ModelAffinity.SwapProtect < 0 {
 		return fmt.Errorf("proxy.model_affinity.swap_protect must be >= 0, got %v", c.Proxy.ModelAffinity.SwapProtect)
 	}
-	if err := c.Proxy.RankRouting.validate(); err != nil {
+	if err := c.validateAdmission(); err != nil {
 		return err
 	}
 	for i := range c.Discovery.Static.Endpoints {

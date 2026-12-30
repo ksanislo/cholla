@@ -20,9 +20,12 @@ const saguaroAliasRefresh = time.Minute
 // saguaroHealth is the part of Saguaro's GET /health that matters for routing. While it
 // loads or after a failed load the same body comes with a 503.
 type saguaroHealth struct {
-	Status   string `json:"status"`
-	Model    string `json:"model"`
-	Unloaded bool   `json:"unloaded"`
+	Status string `json:"status"`
+	Model  string `json:"model"`
+	// MaxContext is the longest context it may use, which is no promise that it fits in
+	// memory next to the others.
+	MaxContext int64 `json:"max_context"`
+	Unloaded   bool  `json:"unloaded"`
 }
 
 // parseSaguaroHealth also tells a Saguaro from whatever else might answer on that path,
@@ -69,7 +72,7 @@ func (p *LoadedModelsPoller) pollSaguaro(ctx context.Context, endpoint *domain.E
 	}
 
 	var models []string
-	running, stopped := p.slotsInUse(ctx, endpoint, asOf)
+	running, slotContext, stopped := p.slotsInUse(ctx, endpoint, asOf)
 	if health.Model != "" && !health.Unloaded && !stopped {
 		models = p.saguaroNames(ctx, endpoint, health.Model)
 	}
@@ -78,6 +81,15 @@ func (p *LoadedModelsPoller) pollSaguaro(ctx context.Context, endpoint *domain.E
 	state.Others = running
 	for _, model := range models {
 		state.Loaded = append(state.Loaded, strings.ToLower(model))
+	}
+	if slotContext == 0 {
+		slotContext = health.MaxContext
+	}
+	if slotContext > 0 {
+		state.Contexts = make(map[string]int64, len(models))
+		for _, model := range state.Loaded {
+			state.Contexts[model] = slotContext
+		}
 	}
 	if len(models) > 0 && endpoint.Availability.OnlyWhenLoaded() {
 		p.readSaguaroExpiry(ctx, endpoint, &state)
@@ -159,41 +171,34 @@ func (p *LoadedModelsPoller) readSaguaroExpiry(ctx context.Context, endpoint *do
 // otherRequests returns how many requests from elsewhere the endpoint is running, or 0 if
 // it does not say.
 func (p *LoadedModelsPoller) otherRequests(ctx context.Context, endpoint *domain.Endpoint, asOf time.Time) int64 {
-	others, _ := p.slotsInUse(ctx, endpoint, asOf)
+	others, _, _ := p.slotsInUse(ctx, endpoint, asOf)
 	return others
 }
 
-// slotsInUse counts the busy slots beyond this Olla's own requests. stopped is set when
+// slotsInUse counts the busy slots beyond this Olla's own requests. slotContext is the
+// context a slot has, 0 if it does not say. stopped is set when
 // the backend reports no slots at all, which means that its engine is not running.
 //
 // Own requests are counted before and after, and the larger number is taken off: one that
 // started or ended in between is then never mistaken for somebody else's.
-func (p *LoadedModelsPoller) slotsInUse(ctx context.Context, endpoint *domain.Endpoint, asOf time.Time) (others int64, stopped bool) {
+func (p *LoadedModelsPoller) slotsInUse(ctx context.Context, endpoint *domain.Endpoint, asOf time.Time) (others, slotContext int64, stopped bool) {
 	if endpoint.SlotsURLString == "" {
-		return 0, false
+		return 0, 0, false
 	}
 	own := p.ownRequests(endpoint.URLString)
 	got, err := p.getURL(ctx, endpoint, endpoint.SlotsURLString)
 	if err != nil || got.status != http.StatusOK {
-		return 0, false
+		return 0, 0, false
 	}
-	var slots []struct {
-		Processing bool `json:"is_processing"`
+	slots, err := parseSlots(got.body)
+	if err != nil {
+		return 0, 0, false
 	}
-	if json.Unmarshal(got.body, &slots) != nil || slots == nil {
-		return 0, false
-	}
-	var busy int64
-	for _, slot := range slots {
-		if slot.Processing {
-			busy++
-		}
-	}
-	if busy > 0 {
+	if slots.busy > 0 {
 		endpoint.Availability.NoteActive(asOf)
 	}
 	own = max(own, p.ownRequests(endpoint.URLString))
-	return max(0, busy-own), len(slots) == 0
+	return max(0, slots.busy-own), slots.context, slots.total == 0
 }
 
 // logPauses logs each endpoint that was paused or resumed since the last time.
@@ -206,11 +211,11 @@ func (p *LoadedModelsPoller) logPauses(ctx context.Context) {
 		why, holds := endpoint.Availability.Paused(), endpoint.Availability.Holds()
 		// One hold taking over from another is a change too, so compare them all.
 		now := why
-		var nowSb209 strings.Builder
+		var details strings.Builder
 		for _, hold := range holds {
-			nowSb209.WriteString("\n" + hold.Path + " " + hold.Note)
+			details.WriteString("\n" + hold.Path + " " + hold.Note)
 		}
-		now += nowSb209.String()
+		now += details.String()
 		if now == p.paused[endpoint.URLString] {
 			continue
 		}

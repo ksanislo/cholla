@@ -29,6 +29,7 @@ Internal endpoints for health monitoring, system status, and statistics.
 - `/internal/stats/models` - Model usage statistics
 - `/internal/stats/translators` - Translator usage and performance statistics
 - `/internal/stats/sticky` - Sticky session statistics
+- `/internal/stats/queue` - Running and waiting requests
 - `/internal/process` - Process information
 - `/version` - Olla version information
 
@@ -202,6 +203,7 @@ All responses include:
 | `X-Olla-Routing-Reason` | Human-readable reason for routing decision |
 | `X-Olla-Mode` | Translator mode (`passthrough` when native format used; absent for translation mode) |
 | `X-Olla-Rank` | Rank the request was routed by, 0 to 9 (only with `proxy.rank_routing` enabled) |
+| `X-Olla-Queue-Time` | How long the request [waited for a free place](../concepts/queueing.md), such as `1500ms` |
 | `X-Olla-Sticky-Session` | Sticky session status (hit/miss/repin/disabled) |
 | `X-Olla-Sticky-Key-Source` | Key source used (session_header/prefix_hash/auth_header/ip/none) |
 | `X-Olla-Session-ID` | Echoed session ID when client supplies one |

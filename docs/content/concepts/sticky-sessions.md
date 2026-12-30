@@ -73,6 +73,7 @@ The default configuration enables `session_header`, `prefix_hash`, and `auth_hea
 Chat clients resend the whole history each turn, so turn N+1 contains turn N's request plus a reply. Olla records which backend served each history, and finds it again on the next turn by looking for the longest recorded prefix that ends just before an assistant message.
 
 - **New chats are not pinned together.** A request with no assistant message is never looked up, so chats that share a system prompt still spread by the underlying balancer.
+- **With the [queue](queueing.md)**, a chat waits for its host while that is only full.
 - **Pins survive health flaps.** They are not purged when a backend goes unhealthy. The backend is checked when the next turn arrives: if it is routable the chat stays, otherwise it moves once and stays on the new backend.
 - **What is compared:** roles, text, images, tool calls and tool results. System and developer messages, `cache_control`, thinking or reasoning content and the spelling of tool call identifiers are ignored, because clients change those between turns.
 - **What is covered:** OpenAI chat completions, Anthropic Messages, Ollama `/api/chat`, and `/v1/responses` with a full `input` list. Requests using `previous_response_id`, `/v1/completions` and Ollama `/api/generate` fall through to the next source.

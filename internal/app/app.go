@@ -70,6 +70,7 @@ func registerServices(manager *services.ServiceManager, cfg *config.Config, logg
 		&cfg.Proxy,
 		logger,
 	)
+	proxyService.SetAdmissionNeeds(cfg.LimitsClients(), cfg.ReservesSlots())
 	if err := manager.Register(proxyService); err != nil {
 		return fmt.Errorf("failed to register proxy service: %w", err)
 	}

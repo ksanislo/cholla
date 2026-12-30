@@ -10,6 +10,9 @@ import (
 	"time"
 )
 
+// modelServerPath is where the resident model's own server is found.
+const modelServerPath = "/_model"
+
 const (
 	swapStateStarting = "starting"
 	swapStateReady    = "ready"
@@ -25,10 +28,12 @@ const (
 // resident one is idle, and loading takes time.
 type llamaSwap struct {
 	// changed is closed and replaced on every state change, waking all waiters.
-	changed   chan struct{}
-	lastReq   *recordedRequest
-	loaded    string
-	state     string
+	changed chan struct{}
+	lastReq *recordedRequest
+	loaded  string
+	state   string
+	// slots is what a test can change on /_mock/swap.
+	slots     swapSlots
 	loadDelay time.Duration
 	inFlight  int
 	peak      int
@@ -36,6 +41,14 @@ type llamaSwap struct {
 	loads     int
 	swaps     int
 	mu        sync.Mutex
+}
+
+// swapSlots describes the slots of the resident model, as its own server reports them.
+type swapSlots struct {
+	// Busy is how many are taken by requests that went to the model's server directly.
+	Busy    int `json:"busy"`
+	Slots   int `json:"slots"`
+	Context int `json:"context"`
 }
 
 // recordedRequest is the last inference request as the backend saw it, so a
@@ -47,7 +60,7 @@ type recordedRequest struct {
 }
 
 func newLlamaSwap(loadDelay time.Duration, preloaded string) *llamaSwap {
-	s := &llamaSwap{changed: make(chan struct{}), loadDelay: loadDelay}
+	s := &llamaSwap{changed: make(chan struct{}), loadDelay: loadDelay, slots: swapSlots{Slots: 4, Context: 131072}}
 	if preloaded != "" {
 		s.loaded, s.state = preloaded, swapStateReady
 	}
@@ -188,7 +201,39 @@ func (srv *mockServer) inference(inner http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func (srv *mockServer) handleRunning(w http.ResponseWriter, _ *http.Request) {
+// handleModelSlots answers for the model's own server, which is this one under another path.
+func (srv *mockServer) handleModelSlots(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Authorization") != "" {
+		writeJSON(w, http.StatusTeapot, map[string]string{"error": "the proxy's key was sent to the model"})
+		return
+	}
+	srv.swap.mu.Lock()
+	state, busy := srv.swap.slots, srv.swap.inFlight+srv.swap.slots.Busy
+	srv.swap.mu.Unlock()
+	writeJSON(w, http.StatusOK, slotList(state.Slots, busy, state.Context))
+}
+
+func slotList(count, busy, size int) []map[string]any {
+	slots := make([]map[string]any, 0, count)
+	for i := range count {
+		slots = append(slots, map[string]any{"id": i, "n_ctx": size, "is_processing": i < busy})
+	}
+	return slots
+}
+
+func (srv *mockServer) handleSetSwap(w http.ResponseWriter, r *http.Request) {
+	srv.swap.mu.Lock()
+	defer srv.swap.mu.Unlock()
+	next := srv.swap.slots
+	if err := json.NewDecoder(r.Body).Decode(&next); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	srv.swap.slots = next
+	writeJSON(w, http.StatusOK, next)
+}
+
+func (srv *mockServer) handleRunning(w http.ResponseWriter, r *http.Request) {
 	srv.swap.mu.Lock()
 	running := []map[string]any{}
 	if srv.swap.loaded != "" {
@@ -196,7 +241,7 @@ func (srv *mockServer) handleRunning(w http.ResponseWriter, _ *http.Request) {
 			"model":       srv.swap.loaded,
 			"state":       srv.swap.state,
 			"cmd":         "",
-			"proxy":       "",
+			"proxy":       "http://" + r.Host + modelServerPath,
 			"ttl":         0,
 			"name":        "",
 			"description": "",

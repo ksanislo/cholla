@@ -38,6 +38,8 @@ Clients send their key as `Authorization: Bearer <key>` or `X-Api-Key: <key>`, s
 | `keychain.<endpoint>.key` or `key_file` | Key sent to that endpoint |
 | `keychain.<endpoint>.shared` | `true` sends the endpoint's own `auth` credential |
 | `max_rank` | Highest [request priority](../concepts/load-balancing.md#route-by-request-rank) the client can claim, 0 to 9. Default: no cap |
+| `max_concurrent` | How many requests the client may [run at once](../concepts/queueing.md#limits-per-client). Default: no limit |
+| `keychain.<endpoint>.max_concurrent` | The same on one endpoint |
 | `requests_per_minute` | Limit on inference requests. Default: no limit |
 | `allow_all_paths` | `true` lifts the [restriction on paths](#what-a-client-can-call). Default: `false` |
 
@@ -51,7 +53,7 @@ Olla refuses to start, and `--validate-config` fails, when a key is missing, sho
 ## What Each Client Gets
 
 - **Routing:** only endpoints in the keychain are considered, including for retries, overflow, aliases and requests without a model. If none can serve the request the client gets a `404` or `503`.
-- **Model lists and status:** only models and endpoints in the keychain. Totals that are not per endpoint, such as request counts, cover all clients.
+- **Model lists and status:** only models and endpoints in the keychain, and [aliases](../concepts/model-aliases.md) that the client could use. Totals that are not per endpoint, such as request counts, cover all clients.
 - **Sticky sessions:** pins are separate, even when two clients send the same session ID.
 - **Host credentials:** a keychain key goes in the header the endpoint's `auth` type uses, or `Authorization: Bearer` when it has no `auth`. Olla removes the client's own Olla key. The endpoint's `auth` is still used for health checks and model discovery.
 - **Logs:** request lines carry `client`.
@@ -123,7 +125,7 @@ Reading status without a key requires all of these: the dashboard is enabled, th
 | `403` | A path that clients may not use |
 | `404` | No endpoint in the keychain has the model. The answer is the same whether others have it or nobody does |
 | `500`, `502`, `503` | The request failed, or the hosts with the model are down. The text has a request ID to look up in the log; host names and addresses are only there |
-| `429` | Over `requests_per_minute`; `Retry-After` says how many seconds to wait. Model lists and other `GET` requests are not counted |
+| `429` | Over `requests_per_minute`, `max_concurrent` or the [queue](../concepts/queueing.md)'s limit per client; `Retry-After` says how many seconds to wait. Model lists and other `GET` requests are not counted |
 | `401` from a backend | The backend rejected the keychain key. Olla passes it on |
 
 Refused keys are logged with the address they came from, and [sampled](practices/security.md#rejection-log-sampling) so that a flood cannot fill the log. The [server-wide rate limits](practices/rate-limits.md) apply after the key check, so they do not slow down guessing. Long random keys do.

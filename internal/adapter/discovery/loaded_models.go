@@ -32,6 +32,8 @@ type LoadedModelsSink interface {
 	SetLoaded(endpointURL string, models []string, asOf time.Time)
 	SetFleet(endpointURL string, report *domain.FleetReport, asOf time.Time)
 	Forget(endpointURL string)
+	// NoteUse records that somebody who does not go through this Olla is using models.
+	NoteUse(endpointURL string, models []string)
 }
 
 // LoadedModelsPoller asks endpoints with a loaded_models_url which models they
@@ -41,8 +43,10 @@ type LoadedModelsPoller struct {
 	sink   LoadedModelsSink
 	logger logger.StyledLogger
 	client *http.Client
-	cancel context.CancelFunc
-	done   chan struct{}
+	// slotsClient carries no credentials, for addresses that a backend gave.
+	slotsClient *http.Client
+	cancel      context.CancelFunc
+	done        chan struct{}
 	// ownRequests counts what this Olla has running on an endpoint, to tell its own
 	// requests from other people's in a backend's report.
 	ownRequests func(endpointURL string) int64
@@ -54,7 +58,9 @@ type LoadedModelsPoller struct {
 	failing map[string]bool
 	// aliases remembers the names of a Saguaro's model by endpoint URL.
 	aliases sync.Map
-	stop    sync.Once
+	// slotFailures remembers why a model's slots could not be read, by endpoint URL.
+	slotFailures sync.Map
+	stop         sync.Once
 }
 
 // NewLoadedModelsPoller creates a poller; call Start to run it. sink is nil when the
@@ -73,6 +79,7 @@ func NewLoadedModelsPoller(repo domain.EndpointRepository, sink LoadedModelsSink
 			MaxIdleConnsPerHost: 1,
 			IdleConnTimeout:     DefaultIdleConnTimeout,
 		}),
+		slotsClient: newModelSlotsClient(),
 		failing:     make(map[string]bool),
 		paused:      make(map[string]string),
 		ownRequests: func(string) int64 { return 0 },
@@ -84,6 +91,7 @@ type noSink struct{}
 func (noSink) SetLoaded(string, []string, time.Time)           {}
 func (noSink) SetFleet(string, *domain.FleetReport, time.Time) {}
 func (noSink) Forget(string)                                   {}
+func (noSink) NoteUse(string, []string)                        {}
 
 // CountOwnRequests sets how to look up what this Olla has running on an endpoint. Call it
 // before Start.
@@ -121,6 +129,7 @@ func (p *LoadedModelsPoller) Stop() {
 			<-p.done
 		}
 		p.client.CloseIdleConnections()
+		p.slotsClient.CloseIdleConnections()
 	})
 }
 
@@ -158,15 +167,20 @@ func (p *LoadedModelsPoller) pollAll(ctx context.Context) {
 				errs[i] = p.pollSaguaro(ctx, endpoint, asOf)
 				return
 			}
-			models, ready, pollErr := p.fetch(ctx, endpoint)
+			running, pollErr := p.fetch(ctx, endpoint)
 			if pollErr != nil {
 				errs[i] = pollErr
 				return
 			}
+			models, ready := loadedOf(running)
 			p.sink.SetLoaded(endpoint.URLString, models, asOf)
-			endpoint.Availability.SetBackend(domain.BackendState{
-				At: time.Now(), Loaded: ready, Others: p.otherRequests(ctx, endpoint, asOf),
-			})
+			state := domain.BackendState{At: time.Now(), Loaded: ready}
+			if endpoint.ModelSlots {
+				p.pollModelSlots(ctx, endpoint, running, asOf, &state)
+			} else {
+				state.Others = p.otherRequests(ctx, endpoint, asOf)
+			}
+			endpoint.Availability.SetBackend(state)
 		})
 	}
 	wg.Wait()
@@ -189,11 +203,10 @@ func (p *LoadedModelsPoller) pollAll(ctx context.Context) {
 
 // loadedModelsResponse is llama-swap's GET /running format.
 type loadedModelsResponse struct {
-	Running *[]struct {
-		Model string `json:"model"`
-		State string `json:"state"`
-	} `json:"running"`
+	Running *[]runningModel `json:"running"`
 }
+
+const stateReady = "ready"
 
 // fetchFleet reads another Olla's report. One with nothing usable answers 503 with a
 // valid report, which is news rather than a failure.
@@ -259,37 +272,41 @@ func (p *LoadedModelsPoller) getURL(ctx context.Context, endpoint *domain.Endpoi
 	return &pollReply{header: resp.Header, body: body, status: resp.StatusCode}, nil
 }
 
-// fetch reads llama-swap's list. models are those that occupy the endpoint, ready the
-// ones among them that can answer now, in lower case.
-func (p *LoadedModelsPoller) fetch(ctx context.Context, endpoint *domain.Endpoint) (models, ready []string, err error) {
+// fetch reads llama-swap's list.
+func (p *LoadedModelsPoller) fetch(ctx context.Context, endpoint *domain.Endpoint) ([]runningModel, error) {
 	body, status, err := p.get(ctx, endpoint)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if status != http.StatusOK {
-		return nil, nil, fmt.Errorf("unexpected status %d", status)
+		return nil, fmt.Errorf("unexpected status %d", status)
 	}
 
 	var parsed loadedModelsResponse
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, nil, fmt.Errorf("invalid response: %w", err)
+		return nil, fmt.Errorf("invalid response: %w", err)
 	}
 	if parsed.Running == nil {
 		// Some other JSON document; reading it as "nothing loaded" would be a guess.
-		return nil, nil, errors.New("response has no running list")
+		return nil, errors.New("response has no running list")
 	}
+	return *parsed.Running, nil
+}
 
-	models = make([]string, 0, len(*parsed.Running))
-	for _, m := range *parsed.Running {
+// loadedOf returns the models that occupy the endpoint, and those among them that can
+// answer now, in lower case.
+func loadedOf(running []runningModel) (models, ready []string) {
+	models = make([]string, 0, len(running))
+	for _, m := range running {
 		switch m.State {
 		case "stopping", "stopped", "shutdown":
 			// Already on its way out, so it cannot serve or be evicted.
-		case "ready":
+		case stateReady:
 			ready = append(ready, strings.ToLower(m.Model))
 			models = append(models, m.Model)
 		default:
 			models = append(models, m.Model)
 		}
 	}
-	return models, ready, nil
+	return models, ready
 }

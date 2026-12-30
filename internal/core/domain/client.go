@@ -10,6 +10,8 @@ type Client struct {
 	// MaxRank caps the rank the client's requests may claim; nil means no cap.
 	MaxRank *int
 	Name    string
+	// MaxConcurrent limits the completions the client has running at once; 0 is no limit.
+	MaxConcurrent int
 	// AllowAllPaths lifts the restriction to inference and model information.
 	AllowAllPaths bool
 }
@@ -18,6 +20,8 @@ type Client struct {
 type ClientCredential struct {
 	// Key is the client's own key for the endpoint.
 	Key string `json:"-"`
+	// MaxConcurrent is the client's limit on this endpoint; 0 is no limit.
+	MaxConcurrent int
 	// Shared uses the endpoint's own credential instead of Key.
 	Shared bool
 }

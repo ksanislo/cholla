@@ -266,7 +266,10 @@ func (a *Application) getProviderModels(ctx context.Context, providerType string
 
 // convertModelsToProviderFormat handles the final transformation step for model listings,
 // converting our internal UnifiedModel format to whatever the client expects (Ollama, OpenAI, etc.)
-func (a *Application) convertModelsToProviderFormat(models []*domain.UnifiedModel, format string) (any, error) {
+//
+// Aliases that would reach this provider are listed too: clients may refuse a name that is
+// not in the list.
+func (a *Application) convertModelsToProviderFormat(ctx context.Context, models []*domain.UnifiedModel, provider, format string) (any, error) {
 	converter, err := a.converterFactory.GetConverter(format)
 	if err != nil {
 		return nil, fmt.Errorf("unsupported format: %w", err)
@@ -278,5 +281,5 @@ func (a *Application) convertModelsToProviderFormat(models []*domain.UnifiedMode
 		return nil, fmt.Errorf("failed to convert models: %w", err)
 	}
 
-	return response, nil
+	return a.addAliases(ctx, response, provider), nil
 }

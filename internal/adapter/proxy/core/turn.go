@@ -1,0 +1,77 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/core/ports"
+)
+
+// turn gets one request its places, one for each attempt.
+type turn struct {
+	selector domain.EndpointSelector
+	// admitter is set when the request needs admission to a place.
+	admitter domain.Admitter
+	ticket   *domain.Ticket
+	// queues is set when the admitter waits, and looks for itself which endpoints are up.
+	queues bool
+}
+
+func newTurn(ctx context.Context, r *http.Request, selector domain.EndpointSelector, bodyBytes int) turn {
+	t := turn{selector: selector}
+	if admitter, ok := selector.(domain.Admitter); ok && Generates(r.Method, r.URL.Path) {
+		t.admitter, t.queues = admitter, admitter.Queues()
+		t.ticket = domain.TicketFrom(ctx)
+		t.ticket.BodyBytes = int64(bodyBytes)
+	}
+	return t
+}
+
+// accepting leaves out the endpoints that do not take requests right now, unless the
+// admitter does that when a place is free.
+func (t *turn) accepting(ctx context.Context, endpoints []*domain.Endpoint, model string) []*domain.Endpoint {
+	if t.queues {
+		return endpoints
+	}
+	return acceptingRequests(ctx, endpoints, model)
+}
+
+// take picks an endpoint and counts the request there until the place is released.
+func (t *turn) take(ctx context.Context, endpoints []*domain.Endpoint, stats *ports.RequestStats) (*domain.Place, error) {
+	if t.admitter == nil {
+		endpoint, err := t.selector.Select(ctx, endpoints)
+		if err != nil {
+			return nil, fmt.Errorf("endpoint selection failed: %w", err)
+		}
+		t.selector.IncrementConnections(endpoint)
+		return domain.NewPlace(endpoint, func() { t.selector.DecrementConnections(endpoint) }), nil
+	}
+
+	place, err := t.admitter.Admit(ctx, t.ticket, endpoints)
+	if stats != nil {
+		stats.QueueMs = t.ticket.Waited.Milliseconds()
+	}
+	if err != nil && t.ticket.NoWait {
+		return nil, &ExhaustedError{err: err} // the caller has another way to serve it
+	}
+	return place, err
+}
+
+// decline keeps the request in the queue after endpoint said "not now", but away from it
+// for as long as it asked. It returns false when the endpoint will not take it later either.
+func (t *turn) decline(endpoint *domain.Endpoint, err error) bool {
+	refusal, ok := errors.AsType[*RefusalError](err)
+	if !t.queues || !ok {
+		return false
+	}
+	// A peer refuses for many reasons. Only these pass with time.
+	if !errors.Is(err, ErrUnavailable) && refusal.Status != http.StatusServiceUnavailable && refusal.Status != http.StatusTooManyRequests {
+		return false
+	}
+	t.ticket.Decline(endpoint.URLString, time.Now().Add(max(retryAfter(refusal.Header), minUnavailableWait)))
+	return true
+}

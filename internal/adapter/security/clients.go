@@ -95,11 +95,16 @@ func (r *ClientRegistry) add(c *config.ClientConfig, endpoints map[string]*confi
 		return fmt.Errorf("requests_per_minute must be >= 0, got %d", c.RequestsPerMinute)
 	}
 
+	if c.MaxConcurrent < 0 {
+		return fmt.Errorf("max_concurrent must be >= 0, got %d", c.MaxConcurrent)
+	}
+
 	client := &domain.Client{
 		Name:     c.Name,
 		MaxRank:  c.MaxRank,
 		Keychain: make(map[string]domain.ClientCredential, len(c.Keychain)),
 
+		MaxConcurrent: c.MaxConcurrent,
 		AllowAllPaths: c.AllowAllPaths,
 	}
 	for name, entry := range c.Keychain {
@@ -107,6 +112,10 @@ func (r *ClientRegistry) add(c *config.ClientConfig, endpoints map[string]*confi
 		if err != nil {
 			return fmt.Errorf("keychain endpoint %q: %w", name, err)
 		}
+		if entry.MaxConcurrent < 0 {
+			return fmt.Errorf("keychain endpoint %q: max_concurrent must be >= 0, got %d", name, entry.MaxConcurrent)
+		}
+		credential.MaxConcurrent = entry.MaxConcurrent
 		client.Keychain[name] = credential
 	}
 

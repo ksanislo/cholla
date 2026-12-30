@@ -1,0 +1,123 @@
+---
+title: Queueing and Limits - Share a Fleet Between People and Agents
+description: Let requests wait for a free place instead of failing, limit how many a client may run at once, and keep places free for more important requests.
+keywords: olla queue, max_concurrent, reserved_slots, backpressure, agents, waiting requests
+---
+
+# Queueing and Limits
+
+> :memo: **Default Configuration**
+> ```yaml
+> proxy:
+>   queue:
+>     enabled: false
+>     max_wait: 10m
+>     retry_after: 1m
+>     age_step: 1m
+>     max_queued: 200
+>     max_queued_per_client: 50
+>     max_queued_bytes: 268435456   # 256 MiB
+> ```
+> **Key Points**:
+>
+> - Off by default. Without it, a request that finds every host full goes to one anyway
+> - `clients[].max_concurrent` and `reserved_slots` work with or without the queue
+> - The queue and `reserved_slots` need the `priority` balancer
+
+Programs that send many requests, such as coding agents, can fill every host and leave people waiting behind them. Three settings prevent that. Clients need no changes: they keep an ordinary URL, key and model name.
+
+```yaml
+proxy:
+  load_balancer: "priority"
+  queue:
+    enabled: true
+
+discovery:
+  static:
+    endpoints:
+      - name: big-server
+        max_active: 16
+        reserved_slots: 1        # low ranks see 15 places
+        # ...
+      - name: workstation
+        max_active: 2
+        reserved_slots: 1
+        # ...
+
+clients:
+  - name: alice                  # no limits
+    key_file: /etc/olla/clients/alice.key
+    keychain:
+      big-server: {shared: true}
+      workstation: {shared: true}
+  - name: agents
+    key_file: /etc/olla/clients/agents.key
+    max_rank: 2                  # always low
+    max_concurrent: 12
+    keychain:
+      big-server: {shared: true}
+      workstation: {shared: true, max_concurrent: 1}
+```
+
+## Limits per client
+
+`max_concurrent` is how many of a client's requests may run at once, over all endpoints. In a keychain entry it is the limit on that endpoint. A request counts from when it is given to a host until its answer ends, for whatever reason. One that waits does not count.
+
+Without the queue, a request over the limit gets `429` with `Retry-After: 5`. With it, the request waits. One that is over the limit of one endpoint only goes to another.
+
+## Places kept free
+
+`reserved_slots` keeps that many of an endpoint's `max_active` places for requests above the low band ([rank](load-balancing.md#route-by-request-rank) 4 and up, unless `rank_routing.low_max` says otherwise). It uses the rank after a client's `max_rank`, and does not need `rank_routing.enabled`: the settings under `rank_routing` still say where the rank is read from.
+
+- It must be less than `max_active`.
+- Low requests of a pinned chat count like others: they wait for a place that is not reserved.
+- Without the queue it is a preference, like `max_active`: when no host has a place left, low requests share one.
+
+## The queue
+
+A request that finds no free place waits until there is one. This makes `max_active` a real limit for requests that produce text.
+
+- **Order:** highest rank first, then first come, first served. Each `age_step` of waiting raises a request by one rank, so low ones get their turn in the end. `0` turns that off.
+- **Nobody holds up others.** A request that can only use a busy host does not delay one that can use another.
+- **It reacts at once** when a request ends, and within a quarter of a second to a hold that ended, a host that came back or a report of free slots.
+- **[Chats](sticky-sessions.md) wait for their own host** while it is only full, because it has their history in memory. If it is held, down or declines, the chat moves at once. If it is still full after `max_wait`, the chat moves too. It does not move back.
+- **Loaded models:** a waiting request may [replace a model](load-balancing.md) nobody uses. One that is running requests is only replaced after a wait of 30 seconds, and only if the wanted model is loaded nowhere. `hot_overflow` has no effect.
+- **A host that answers `503` with `Retry-After`** did not take the request, which keeps its turn and stays away from that host for as long as it asked. `retry.unavailable_wait` has no effect.
+
+### When it does not wait
+
+| Case | Answer |
+|------|--------|
+| Still no place after `max_wait` | `503`, `Retry-After` is `retry_after` |
+| `max_queued` requests or `max_queued_bytes` of request bodies already wait | the same, at once |
+| The client has `max_queued_per_client` waiting | `429`, `Retry-After` is `retry_after` |
+| Every host that has the model is down, or none may load it | `503` at once, as without a queue |
+| Olla is shutting down | `503`, `Retry-After: 5` |
+
+None of these reached a host, so sending the request again is safe. If the chat comes back after its wait ran out, it counts as waiting since the first try.
+
+Embeddings, reranking, token counts and model lists neither wait nor count towards `max_concurrent`.
+
+### Client timeouts
+
+A waiting request gets no bytes at all, so the client's time limit for the start of an answer must be longer than `max_wait`. So must that of a reverse proxy in between (nginx: `proxy_read_timeout`) and Olla's own `server.write_timeout`, unless it is `0`. Olla does not send keep-alive comments while a request waits: they would commit it to a `200`, and an error or another host would no longer be possible.
+
+### With peers
+
+A [peer](peers.md) does not make another Olla's requests wait. It refuses them with `Retry-After: 2`, and the Olla that has the client does the waiting and tries its other hosts meanwhile. Turn the queue on at both. `/olla/fleet` reports free places without the reserved ones to an Olla whose key has a low `max_rank`.
+
+## Watching it
+
+- `X-Olla-Queue-Time: 1500ms` on answers to requests that waited, and `queue_ms` in the log.
+- `GET /internal/stats/queue` shows who runs and waits. A client sees its own numbers only.
+
+```json
+{
+  "clients": [{"name": "agents", "running": 12, "waiting": 3, "max_concurrent": 12,
+               "endpoints": {"workstation": {"running": 1, "max_concurrent": 1}}}],
+  "endpoints": [{"name": "big-server", "running": 11, "others": 0, "max_active": 16, "reserved_slots": 1}],
+  "max_wait": "10m0s", "waiting": 3, "queued_bytes": 182044, "enabled": true
+}
+```
+
+`others` are requests that did not come through this Olla, for endpoints where it can [see them](load-balancing.md#requests-from-elsewhere).

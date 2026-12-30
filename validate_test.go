@@ -366,6 +366,11 @@ func TestRunValidateConfig_InvalidEndpointURLsFail(t *testing.T) {
         url: "http://localhost:11434"
         type: "ollama"
         model_url: "api/tags"
+      - name: "slowcheck"
+        url: "http://localhost:11435"
+        type: "ollama"
+        check_interval: 2s
+        check_timeout: 2s
 `
 	path := filepath.Join(t.TempDir(), "olla.yaml")
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
@@ -376,7 +381,7 @@ func TestRunValidateConfig_InvalidEndpointURLsFail(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1:\n%s", code, report)
 	}
-	for _, want := range []string{`"leaky"`, "url", `"badpath"`, "model_url"} {
+	for _, want := range []string{`"leaky"`, "url", `"badpath"`, "model_url", `"slowcheck"`, "check"} {
 		if !strings.Contains(report, want) {
 			t.Errorf("report should contain %q:\n%s", want, report)
 		}

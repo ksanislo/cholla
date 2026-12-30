@@ -19,7 +19,7 @@ func (a *Application) lmstudioOpenAIModelsHandler(w http.ResponseWriter, r *http
 		return
 	}
 
-	response, err := a.convertModelsToProviderFormat(models, "openai")
+	response, err := a.convertModelsToProviderFormat(ctx, models, "lmstudio", "openai")
 	if err != nil {
 		a.writeServerError(w, r, err.Error())
 		return
@@ -44,7 +44,7 @@ func (a *Application) lmstudioEnhancedModelsHandler(w http.ResponseWriter, r *ht
 	}
 
 	// use lmstudio format converter for enhanced metadata
-	response, err := a.convertModelsToProviderFormat(models, "lmstudio")
+	response, err := a.convertModelsToProviderFormat(ctx, models, "lmstudio", "lmstudio")
 	if err != nil {
 		a.writeServerError(w, r, err.Error())
 		return

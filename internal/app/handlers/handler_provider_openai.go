@@ -20,7 +20,7 @@ func (a *Application) openaiModelsHandler(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	response, err := a.convertModelsToProviderFormat(models, "openai")
+	response, err := a.convertModelsToProviderFormat(ctx, models, "openai", "openai")
 	if err != nil {
 		a.writeServerError(w, r, err.Error())
 		return

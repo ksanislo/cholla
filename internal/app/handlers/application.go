@@ -146,11 +146,12 @@ type Application struct {
 	translatorRegistry *translator.Registry
 	// stickyStatsFn is non-nil when sticky sessions are enabled. Stored as a
 	// closure so the handler layer does not need to import the balancer package.
-	stickyStatsFn func() *balancer.StickyStats
-	fleetFn       FleetFn
-	aliasResolver *registry.AliasResolver
-	quality       *qualityRanking // nil when no tiers are configured
-	rejectLog     *rejectLogs
+	stickyStatsFn    func() *balancer.StickyStats
+	fleetFn          FleetFn
+	admissionStatsFn AdmissionStatsFn
+	aliasResolver    *registry.AliasResolver
+	quality          *qualityRanking // nil when no tiers are configured
+	rejectLog        *rejectLogs
 	// throttles holds every rejection-log throttle the application created, so shutdown
 	// can report the tail of a flood that stopped just before it.
 	throttles *logger.ThrottleSet
@@ -311,6 +312,11 @@ func (a *Application) GetProfileLookup() translator.ProfileLookup {
 // Called by HTTPService when sticky sessions are enabled.
 func (a *Application) SetStickyStatsFn(fn func() *balancer.StickyStats) {
 	a.stickyStatsFn = fn
+}
+
+// SetAdmissionStatsFn wires in the counts of running and waiting requests.
+func (a *Application) SetAdmissionStatsFn(fn AdmissionStatsFn) {
+	a.admissionStatsFn = fn
 }
 
 // SetFleetFn wires in the balancer's view of the endpoints after construction.

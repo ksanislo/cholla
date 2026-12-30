@@ -267,6 +267,22 @@ With sticky sessions on, a failover moves the session's pin to the endpoint that
 
 **Deprecated:** `proxy.max_retries` and `proxy.retry_backoff` are still parsed but do nothing, and Olla logs a warning at startup when either is set to a non-zero value (an explicit `0` cannot be told from unset). They are not mapped onto `proxy.retry`; set that block instead. They will be removed in v0.1.0.
 
+### Queue and Context {#queue}
+
+See [Queueing and Limits](../concepts/queueing.md) and [context fit](../concepts/load-balancing.md#context-fit).
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `queue.enabled` | bool | `false` | Let requests wait for a free place. Needs `load_balancer: priority` |
+| `queue.max_wait` | duration | `10m` | Longest wait before a `503` |
+| `queue.retry_after` | duration | `1m` | `Retry-After` sent with it |
+| `queue.age_step` | duration | `1m` | Waiting time that raises a request by one rank. `0` turns it off |
+| `queue.max_queued` | int | `200` | Requests that may wait. `0`: no limit |
+| `queue.max_queued_per_client` | int | `50` | The same for each client. `0`: no limit |
+| `queue.max_queued_bytes` | int | `268435456` | Memory for the bodies of waiting requests |
+| `context_fit.enabled` | bool | `false` | Skip endpoints whose context is too small for the request |
+| `context_fit.bytes_per_token` | float | `3.5` | For estimating a request's length. Lower is more careful |
+
 ### Streaming Settings
 
 | Field | Type | Default | Description |
@@ -362,13 +378,16 @@ discovery:
 | `static.endpoints[].name` | string | Yes | Unique endpoint name |
 | `static.endpoints[].type` | string | Yes | Backend type (`ollama`, `lm-studio`, `llamacpp`, `vllm`, `vllm-mlx`, `sglang`, `lemonade`, `litellm`, `lmdeploy`, `docker-model-runner`, `omlx`, `rapid-mlx`, `saguaro`, `text-embeddings-inference`, `openai-compatible`). `openai` is accepted as an alias for `openai-compatible`. |
 | `static.endpoints[].priority` | int | No | Selection priority (higher=preferred, default: `100`) |
-| `static.endpoints[].max_active` | int | No | Priority balancer only: prefer other endpoints once this one has this many active requests. Overrides `proxy.priority_busy_threshold`; `0` (default) inherits it. A routing preference, not an admission limit |
+| `static.endpoints[].max_active` | int | No | Priority balancer only: prefer other endpoints once this one has this many active requests. Overrides `proxy.priority_busy_threshold`; `0` (default) inherits it. A routing preference; a limit with the [queue](../concepts/queueing.md) |
+| `static.endpoints[].reserved_slots` | int | No | Places of `max_active` kept free of [low-rank requests](../concepts/queueing.md#places-kept-free) (default: `0`). Priority balancer only |
+| `static.endpoints[].context_size` | int | No | Tokens that fit in one request there, for [`proxy.context_fit`](../concepts/load-balancing.md#context-fit). `0` (default): as the backend reports |
 | `static.endpoints[].preserve_path` | bool | No | Preserve base path in URL when proxying (default: `false`) |
 | `static.endpoints[].health_check_url` | string | No | Health check path (optional, uses profile default if not specified); a path starting with exactly one leading `/` or an absolute `http(s)://` URL, no `@` or `%40` |
 | `static.endpoints[].model_url` | string | No | Model discovery path (optional, uses profile default if not specified); a path starting with exactly one leading `/` or an absolute `http(s)://` URL, no `@` or `%40` |
 | `static.endpoints[].loaded_models_url` | string | No | Where the backend lists the models it holds in memory, in the format below. Lets the priority balancer avoid evicting models in use; same URL rules as `model_url`. Default for type `saguaro`: `/health` |
 | `static.endpoints[].loaded_models_format` | string | No | `llama-swap` (its `/running`, the default) or `saguaro` (its `/health`, which also [pauses](../concepts/load-balancing.md#pausing-an-endpoint) the endpoint while it loads) |
 | `static.endpoints[].slots_url` | string | No | A slot list in llama.cpp's `/slots` format, to count requests that did not come through Olla. Needs `loaded_models_url`. Default with the `saguaro` format: `/slots` |
+| `static.endpoints[].model_slots` | bool | No | With a llama-swap `loaded_models_url`: read the slots of the loaded models, to [count requests from elsewhere](../concepts/load-balancing.md#requests-from-elsewhere) (default: `false`) |
 | `static.endpoints[].hold_files` | []string | No | Absolute paths that [pause the endpoint](../concepts/load-balancing.md#pausing-an-endpoint) while they exist |
 | `static.endpoints[].only_when_loaded` | bool | No | Only send requests whose model is [loaded there](../concepts/load-balancing.md#only-when-loaded) (default: `false`). Needs `loaded_models_url` |
 | `static.endpoints[].idle_unload` | duration | No | The backend's idle unload time, for `only_when_loaded` |
@@ -742,6 +761,8 @@ Require a key to use Olla, and decide which endpoints each user may reach. Empty
 | `clients[].keychain.<endpoint>.key` / `key_file` | string | | Key to present at that endpoint. Endpoints not listed are never used |
 | `clients[].keychain.<endpoint>.shared` | bool | `false` | Present the endpoint's own `auth` credential instead |
 | `clients[].max_rank` | int | none | Highest priority (0 to 9) the client may claim |
+| `clients[].max_concurrent` | int | `0` | Requests the client may [run at once](../concepts/queueing.md#limits-per-client). `0`: no limit |
+| `clients[].keychain.<endpoint>.max_concurrent` | int | `0` | The same on one endpoint |
 | `clients[].requests_per_minute` | int | `0` | Limit on the client's inference requests. `0` means no limit |
 | `clients[].allow_all_paths` | bool | `false` | Allow paths beyond inference and model information, such as unloading models |
 

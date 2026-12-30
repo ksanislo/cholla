@@ -101,7 +101,7 @@ func rankBand(rank int, cfg *config.RankRoutingConfig) domain.RankBand {
 func (a *Application) injectRankFromBody(ctx context.Context, w http.ResponseWriter, r *http.Request, pr *proxyRequest) (_ context.Context, _ *http.Request, ok bool) {
 	var body []byte
 	cfg := &a.Config.Proxy.RankRouting
-	if (cfg.Enabled || rankCap(ctx) != nil) && (cfg.BodyField != "" || cfg.RankField != "") {
+	if (a.Config.UsesRank() || rankCap(ctx) != nil) && (cfg.BodyField != "" || cfg.RankField != "") {
 		body = a.bufferBody(r)
 	}
 	capped, err := a.capRank(ctx, r, body)
@@ -125,15 +125,19 @@ func (a *Application) injectRankFromBody(ctx context.Context, w http.ResponseWri
 // header is set here, before an endpoint is chosen, so rejections and errors carry it.
 func (a *Application) injectRank(ctx context.Context, w http.ResponseWriter, r *http.Request, pr *proxyRequest, body []byte) (context.Context, *http.Request) {
 	cfg := &a.Config.Proxy.RankRouting
-	if !cfg.Enabled {
+	if !a.Config.UsesRank() {
 		return ctx, r
 	}
 	rank := resolveRank(r.Header, body, cfg)
 	if limit := rankCap(ctx); limit != nil {
 		rank = min(rank, *limit)
 	}
-	pr.rank = &domain.RequestRank{Rank: rank, Band: rankBand(rank, cfg)}
-	w.Header().Set(constants.HeaderXOllaRank, strconv.Itoa(rank))
+	pr.rank = &domain.RequestRank{Rank: rank}
+	if cfg.Enabled {
+		// Only the band changes how endpoints are chosen.
+		pr.rank.Band = rankBand(rank, cfg)
+		w.Header().Set(constants.HeaderXOllaRank, strconv.Itoa(rank))
+	}
 	ctx = constants.WithRequestRank(ctx, *pr.rank)
 	return ctx, r.WithContext(ctx)
 }
@@ -319,7 +323,11 @@ func appendRankFields(fields []any, pr *proxyRequest) []any {
 	if pr.rank == nil {
 		return fields
 	}
-	return append(fields, "rank", pr.rank.Rank, "rank_band", string(pr.rank.Band))
+	fields = append(fields, "rank", pr.rank.Rank)
+	if pr.rank.Band != "" {
+		fields = append(fields, "rank_band", string(pr.rank.Band))
+	}
+	return fields
 }
 
 func appendClientField(fields []any, pr *proxyRequest) []any {

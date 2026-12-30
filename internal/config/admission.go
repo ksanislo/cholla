@@ -1,0 +1,85 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+)
+
+// queueLoadBalancer is the only balancer that knows which endpoints have a free place.
+const queueLoadBalancer = "priority"
+
+// UsesRank reports whether a request's rank decides anything in Olla. Rank routing is one
+// such thing; the order of the queue and places kept free are the others.
+func (c *Config) UsesRank() bool {
+	return c.Proxy.RankRouting.Enabled || c.Proxy.Queue.Enabled || c.ReservesSlots()
+}
+
+// ReservesSlots reports whether an endpoint keeps places for more important requests.
+func (c *Config) ReservesSlots() bool {
+	return slices.ContainsFunc(c.Discovery.Static.Endpoints, func(ep EndpointConfig) bool { return ep.ReservedSlots > 0 })
+}
+
+// LimitsClients reports whether a client has a limit on its running requests.
+func (c *Config) LimitsClients() bool {
+	return slices.ContainsFunc(c.Clients, func(client ClientConfig) bool {
+		if client.MaxConcurrent > 0 {
+			return true
+		}
+		for _, entry := range client.Keychain {
+			if entry.MaxConcurrent > 0 {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func (c *Config) validateAdmission() error {
+	if err := c.Proxy.RankRouting.validate(c.UsesRank()); err != nil {
+		return err
+	}
+	if err := c.Proxy.Queue.validate(); err != nil {
+		return err
+	}
+	if c.Proxy.ContextFit.Enabled && c.Proxy.ContextFit.BytesPerToken < 1 {
+		return fmt.Errorf("proxy.context_fit.bytes_per_token must be at least 1, got %v", c.Proxy.ContextFit.BytesPerToken)
+	}
+	if (c.Proxy.Queue.Enabled || c.ReservesSlots()) && c.Proxy.LoadBalancer != queueLoadBalancer {
+		return fmt.Errorf("proxy.queue and reserved_slots need proxy.load_balancer %q, got %q", queueLoadBalancer, c.Proxy.LoadBalancer)
+	}
+	for i := range c.Discovery.Static.Endpoints {
+		ep := &c.Discovery.Static.Endpoints[i]
+		if ep.ContextSize < 0 {
+			return fmt.Errorf("endpoint %q: context_size must be >= 0, got %d", ep.Name, ep.ContextSize)
+		}
+		if ep.ReservedSlots < 0 {
+			return fmt.Errorf("endpoint %q: reserved_slots must be >= 0, got %d", ep.Name, ep.ReservedSlots)
+		}
+		limit := ep.MaxActive
+		if limit == 0 {
+			limit = c.Proxy.PriorityBusyThreshold
+		}
+		// Keeping every place would shut the others out for good, and quietly.
+		if ep.ReservedSlots > 0 && ep.ReservedSlots >= limit {
+			return fmt.Errorf("endpoint %q: reserved_slots (%d) must be less than its max_active (%d)", ep.Name, ep.ReservedSlots, limit)
+		}
+	}
+	return nil
+}
+
+func (q *QueueConfig) validate() error {
+	if !q.Enabled {
+		return nil
+	}
+	if q.MaxWait <= 0 {
+		return fmt.Errorf("proxy.queue.max_wait must be > 0, got %v", q.MaxWait)
+	}
+	if q.RetryAfter < 0 || q.AgeStep < 0 || q.MaxQueued < 0 || q.MaxQueuedPerClient < 0 {
+		return errors.New("proxy.queue.retry_after, age_step, max_queued and max_queued_per_client must be >= 0")
+	}
+	if q.MaxQueuedBytes <= 0 {
+		return fmt.Errorf("proxy.queue.max_queued_bytes must be > 0, got %d", q.MaxQueuedBytes)
+	}
+	return nil
+}

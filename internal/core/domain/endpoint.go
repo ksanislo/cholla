@@ -74,10 +74,16 @@ type Endpoint struct {
 	// MaxActive is the in-flight request count at which the priority balancer
 	// prefers another endpoint. 0 inherits proxy.priority_busy_threshold.
 	MaxActive int
+	// ReservedSlots of those are only for requests that are not of low rank.
+	ReservedSlots int
+	// ContextSize is the operator's limit on a request's tokens here; 0 is none.
+	ContextSize int64
+	// Peer marks another Olla, which stands for all the hosts behind it.
+	Peer bool
+	// ModelSlots reads the slots of each model behind a llama-swap.
+	ModelSlots bool
 	// ForwardClientKey replaces AuthHeaderValue with the client's own key on proxied
 	// requests, so the backend can tell clients apart.
-	// Peer marks another Olla, which stands for all the hosts behind it.
-	Peer             bool
 	ForwardClientKey bool `json:"-"`
 	PreservePath     bool
 }

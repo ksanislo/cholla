@@ -112,6 +112,9 @@ const (
 	HeaderXOllaPartial         = "X-Olla-Partial" // merged /api/ps answer is missing endpoints
 	HeaderXOllaRank            = "X-Olla-Rank"    // rank the request was routed by, only with rank routing on
 
+	// HeaderXOllaQueueTime is how long the request waited for a free place, only if it did.
+	HeaderXOllaQueueTime = "X-Olla-Queue-Time"
+
 	// Quality floor headers
 	HeaderXOllaMinQuality = "X-Olla-Min-Quality" // request: lowest acceptable quality tier
 	// HeaderXOllaUnserved tells a calling Olla that no host was given the request, so it is

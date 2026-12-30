@@ -116,6 +116,17 @@ class Mock:
         if wait:
             self.proc.wait(40)
 
+    control = "/_mock/swap"
+
+    def set(self, settle=True, **state):
+        """settle waits for Olla's next look at it."""
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("POST", self.control, json.dumps(state))
+        assert conn.getresponse().status == 200, state
+        conn.close()
+        if settle:
+            time.sleep(2.5)
+
     def stats(self):
         return get_json(self.port, "/_mock/stats")[1]["llama_swap"]
 
@@ -132,14 +143,7 @@ class Saguaro(Mock):
                      "--models", ",".join(models), "--tps", "1", "--stream-chunks", "60"]
         self.start()
 
-    def set(self, settle=True, **state):
-        """settle waits for Olla's next look at it."""
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
-        conn.request("POST", "/_mock/saguaro", json.dumps(state))
-        assert conn.getresponse().status == 200, state
-        conn.close()
-        if settle:
-            time.sleep(2.5)
+    control = "/_mock/saguaro"
 
     def stats(self):
         return get_json(self.port, "/_mock/stats")[1]["saguaro"]
@@ -1237,6 +1241,188 @@ def scenario_session_ids(f):
     f.check("without the ID the history finds it", (r.endpoint, r.sticky) == ("b", "hit"), (r.endpoint, r.sticky))
     r = f.send([user("other")], headers={"X-Session-Id": "two"})
     f.check("another session is free to go elsewhere", r.endpoint == "a", r.endpoint)
+
+
+class Later:
+    """A request in the background, to see when and where it gets its answer."""
+
+    def __init__(self, fleet, messages, stream=True, **kw):
+        self.reply = self.error = None
+        self.start = time.monotonic()
+
+        def run():
+            try:
+                self.reply = fleet.send(messages, stream=stream, **kw)
+            except Exception as e:
+                self.error = e
+            self.took = time.monotonic() - self.start
+
+        self.thread = threading.Thread(target=run, daemon=True)
+        self.thread.start()
+
+    def waits(self, seconds=0.7):
+        self.thread.join(seconds)
+        return self.thread.is_alive()
+
+    def result(self, timeout=10):
+        self.thread.join(timeout)
+        if self.thread.is_alive() or self.error:
+            return None, str(self.error or "still waiting")
+        return self.reply.endpoint, self.reply.status
+
+
+def queue_stats(f, key=None):
+    return get_json(f.port, "/internal/stats/queue", headers=bearer(key))[1]
+
+
+QUEUE = {"enabled": True, "max_wait": "20s", "retry_after": "7s"}
+
+
+def scenario_queue(f):
+    a, b = Mock(f, "a", ["m"], "m"), Mock(f, "b", ["m"], "m")
+    hold = f.dir / "b.hold"
+    hold.touch()
+    f.start_olla([endpoint(a, 100, 2, ["m"], reserved_slots=1), endpoint(b, 90, 1, [], hold_files=[str(hold)])],
+                 proxy={"queue": QUEUE})
+    low, high = {"X-Priority-Rank": "2"}, {"X-Priority-Rank": "8"}
+
+    one = f.send([user("low 1")], headers=low, stream=True)
+    second = Later(f, [user("low 2")], headers=low)
+    f.check("a place is kept from low ranks", one.endpoint == "a" and second.waits())
+    top = f.send([user("high 1")], headers=high, stream=True)
+    f.check("a higher rank gets it at once", host_and_status(top) == ("a", 200), host_and_status(top))
+    third = Later(f, [user("high 2")], headers=high)
+    f.check("the next one waits too", third.waits(), third.result(0))
+    got = queue_stats(f)
+    f.check("the status shows who waits", got["waiting"] == 2 and got["clients"][0]["running"] == 2, got)
+    top.close()
+    got = third.result()
+    f.check("the higher rank is served first", got == ("a", 200) and second.waits(0.3), got)
+    f.check("and is told how long it waited", (third.reply.headers.get("X-Olla-Queue-Time") or "").endswith("ms"), dict(third.reply.headers))
+
+    hold.unlink()
+    got = second.result()
+    f.check("a hold that ends lets the next one in", got == ("b", 200), got)
+    f.close_streams()
+
+    # A client that leaves must not hold a place or a turn.
+    wait_for(lambda: queue_stats(f)["clients"][0]["running"] == 0, 5, "places to be given back")
+    fill = [f.send([user(f"fill {i}")], headers=high, stream=True).endpoint for i in range(3)]
+    f.check("full", sorted(fill) == ["a", "a", "b"], fill)
+    conn = http.client.HTTPConnection("127.0.0.1", f.port)
+    conn.request("POST", OPENAI, json.dumps({"model": "m", "messages": [user("leaves")]}), {"Content-Type": "application/json"})
+    wait_for(lambda: queue_stats(f)["waiting"] == 1, 5, "the request to wait")
+    conn.close()
+    took = wait_for(lambda: queue_stats(f)["waiting"] == 0, 5, "it to be forgotten")
+    f.check("a client that leaves is forgotten", took < 2, took)
+    before = a.stats()["in_flight"], b.stats()["in_flight"]
+    f.check("and no host got its request", before == (2, 1), before)
+
+    last = Later(f, [user("late")], path=ANTHROPIC, stream=False)
+    got = last.result(30)
+    f.check("the wait ends with 503 and Retry-After", got[1] == 503 and 19 < last.took < 23
+            and last.reply.headers.get("Retry-After") == "7" and b'"type":"error"' in last.reply.body.replace(b" ", b""),
+            (got, last.took, last.reply and last.reply.body))
+    r = f.send([user("x")], path="/olla/proxy/v1/embeddings", timeout=5)
+    f.check("embeddings do not wait", r.headers.get("X-Olla-Queue-Time") is None, r.status)
+
+
+def scenario_queue_sticky(f):
+    a, b = Mock(f, "a", ["m"], "m"), Mock(f, "b", ["m"], "m")
+    hold = f.dir / "a.hold"
+    f.start_olla([endpoint(a, 100, 1, ["m"], hold_files=[str(hold)]), endpoint(b, 90, 1, ["m"])],
+                 proxy={"queue": {**QUEUE, "max_wait": "6s"}})
+    mine = {"X-Olla-Session-ID": "mine"}
+    r = f.send([user("one")], headers=mine)
+    f.check("the chat starts on a", r.endpoint == "a", r.endpoint)
+    other = f.send([user("other")], stream=True)
+    turn = Later(f, [user("two")], headers=mine)
+    f.check("it waits for its host while another is free", other.endpoint == "a" and turn.waits(1.5), turn.result(0))
+    other.close()
+    got = turn.result()
+    f.check("and gets it", got == ("a", 200) and turn.reply.sticky == "hit", (got, turn.reply and turn.reply.sticky))
+    late = Later(f, [user("three")], headers=mine)  # a is taken by its own last turn
+    got = late.result(12)
+    f.check("it moves when the wait is over", got == ("b", 200) and late.took > 5, (got, late.took))
+    f.close_streams()
+    time.sleep(0.5)
+    r = f.send([user("four")], headers=mine)
+    f.check("and does not go back", (r.endpoint, r.sticky) == ("b", "hit"), (r.endpoint, r.sticky))
+    hold.touch()
+    f.send([user("held")], headers={"X-Olla-Session-ID": "x"}, stream=True)
+    time.sleep(0.7)
+    hold.unlink()
+    f.close_streams()
+    time.sleep(0.7)
+    r = f.send([user("start")], headers={"X-Olla-Session-ID": "y"})
+    hold.touch()
+    time.sleep(0.7)
+    start = time.monotonic()
+    r2 = f.send([user("next")], headers={"X-Olla-Session-ID": "y"})
+    took = time.monotonic() - start
+    f.check("a held host is left at once", (r.endpoint, r2.endpoint) == ("a", "b") and took < 2, (r.endpoint, r2.endpoint, took))
+
+
+def scenario_user_limits(f):
+    a, b = Mock(f, "a", ["m"], "m"), Mock(f, "b", ["m"], "m")
+    keys = {n: f"{n}-olla-key-0123456789" for n in ("user", "agent")}
+    both = {"a": {"shared": True}, "b": {"shared": True}}
+    f.start_olla([endpoint(a, 100, 8, ["m"]), endpoint(b, 90, 8, ["m"])], key=keys["user"], clients=[
+        {"name": "user", "key": keys["user"], "keychain": both},
+        {"name": "agent", "key": keys["agent"], "max_rank": 2, "max_concurrent": 3,
+         "keychain": {"a": {"shared": True, "max_concurrent": 1}, "b": {"shared": True}}}],
+        model_aliases={"default": ["m"], "nowhere": ["no-such"]})
+    agent, me = bearer(keys["agent"]), bearer(keys["user"])
+    got = [f.send([user(f"agent {i}")], headers=agent, stream=True) for i in range(4)]
+    f.check("one on a, then b, then no more", [r.endpoint for r in got[:3]] == ["a", "b", "b"] and got[3].status == 429,
+            [host_and_status(r) for r in got])
+    f.check("with Retry-After", int(got[3].headers.get("Retry-After") or 0) > 0, dict(got[3].headers))
+    r = f.send([user("mine")], headers=me)
+    f.check("others are not limited", host_and_status(r) == ("a", 200), host_and_status(r))
+    stats = queue_stats(f, keys["agent"])
+    f.check("a client sees its own numbers only", [c["name"] for c in stats["clients"]] == ["agent"]
+            and stats["clients"][0]["running"] == 3 and not stats["endpoints"], stats)
+    got[0].close()
+    wait_for(lambda: queue_stats(f, keys["agent"])["clients"][0]["running"] == 2, 5, "the place to be given back")
+    r = f.send([user("again")], headers=agent)
+    f.check("a client that left has given its place back", host_and_status(r) == ("a", 200), host_and_status(r))
+
+    for path in ("/olla/proxy/v1/models", "/olla/openai/v1/models", "/olla/anthropic/v1/models"):
+        names = {m["id"] for m in get_json(f.port, path, headers=me)[1]["data"]}
+        f.check(f"{path} lists a usable alias", "default" in names and "nowhere" not in names, names)
+    _, report = fleet_report(f, keys["user"])
+    f.check("the fleet report does not", "no-such" not in report, list(report))
+
+
+def scenario_context_fit(f):
+    a, s = Mock(f, "a", ["m"], "m"), Saguaro(f, "s", ["m"])
+    f.start_olla([endpoint(a, 100, 8, ["m"], context_size=8192), saguaro_endpoint(s, 90, 8, ["m"])],
+                 proxy={"context_fit": {"enabled": True}})
+    long, huge = "many words here " * 4000, "many words here " * 60000
+    got = [f.send([user("short")]).endpoint, f.send([user(long)]).endpoint, f.send([user("short")], max_tokens=9000).endpoint]
+    f.check("a host whose context is too small is left out", got == ["a", "s", "s"], got)
+    r = f.send([user(huge)])
+    f.check("the largest judges what seems to fit nowhere", r.endpoint == "s", r.endpoint)
+    s.set(context=4096)
+    got = f.send([user(long)]).endpoint
+    f.check("sizes that change are noticed", got == "a", got)
+
+
+def scenario_bypass_load(f):
+    a, b = Mock(f, "a", ["m", "n"], "m"), Mock(f, "b", ["m", "n"], "m")
+    own = {"type": "bearer", "token": "swap-key"}
+    f.start_olla([endpoint(a, 100, 2, ["m"], model_slots=True, auth=own), endpoint(b, 90, 2, ["n"], auth=own)])
+    a.set(busy=2)
+    r = f.send([user("x")])
+    f.check("requests that bypass olla fill a host", r.endpoint == "b", r.endpoint)
+    a.set(busy=1)
+    r = f.send([user("x")], "n")
+    f.check("the model they use is not replaced", r.endpoint == "b" and a.stats()["swaps"] == 0, (r.endpoint, a.stats()))
+    a.set(busy=0)
+    r = f.send([user("x")], "m")
+    f.check("and it is used when free", r.endpoint == "a", r.endpoint)
+    log = (f.dir / "olla.log").read_text()
+    f.check("the slots could be read", "Cannot read the slots" not in log)
 
 
 SCENARIOS = {n.removeprefix("scenario_"): fn for n, fn in list(globals().items()) if n.startswith("scenario_")}

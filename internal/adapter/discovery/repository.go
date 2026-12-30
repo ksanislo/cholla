@@ -88,10 +88,10 @@ func (r *StaticEndpointRepository) GetHealthy(ctx context.Context) ([]*domain.En
 
 	// Pre-allocate with capacity of all endpoints (worst case)
 	client := domain.ClientFrom(ctx)
-	paused := domain.IncludesPaused(ctx)
+	paused, unavailable := domain.IncludesPaused(ctx), domain.IncludesUnavailable(ctx)
 	healthy := make([]*domain.Endpoint, 0, len(r.endpoints))
 	for _, endpoint := range r.endpoints {
-		if endpoint.Status == domain.StatusHealthy && client.Allows(endpoint) && (paused || endpoint.Availability.Paused() == "") {
+		if (unavailable || endpoint.Status == domain.StatusHealthy) && client.Allows(endpoint) && (paused || endpoint.Availability.Paused() == "") {
 			healthyCopy := *endpoint
 			healthy = append(healthy, &healthyCopy)
 		}
@@ -236,6 +236,9 @@ func (r *StaticEndpointRepository) LoadFromConfig(ctx context.Context, configs [
 			NextCheckTime:         now,
 			PreservePath:          cfg.PreservePath,
 			MaxActive:             cfg.MaxActive,
+			ReservedSlots:         cfg.ReservedSlots,
+			ContextSize:           cfg.ContextSize,
+			ModelSlots:            cfg.ModelSlots,
 			Peer:                  cfg.Peer,
 		}
 

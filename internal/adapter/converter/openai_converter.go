@@ -19,6 +19,9 @@ type OpenAIModelData struct {
 	Object  string `json:"object"`
 	OwnedBy string `json:"owned_by"`
 	Created int64  `json:"created"`
+	// Alias marks a name for other models, so that an Olla reading this list does not take
+	// it for a model.
+	Alias bool `json:"alias,omitempty"`
 }
 
 // OpenAIConverter converts models to OpenAI-compatible format

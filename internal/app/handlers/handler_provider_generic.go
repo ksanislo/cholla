@@ -23,7 +23,7 @@ func (a *Application) genericProviderModelsHandler(providerType, format string) 
 		}
 
 		// Convert to requested format using the existing converter factory
-		response, err := a.convertModelsToProviderFormat(models, format)
+		response, err := a.convertModelsToProviderFormat(ctx, models, normalizedProvider, format)
 		if err != nil {
 			a.writeServerError(w, r, err.Error())
 			return

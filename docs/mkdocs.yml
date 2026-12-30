@@ -142,6 +142,7 @@ nav:
   - Concepts:
       - Overview: concepts/overview.md
       - Load Balancing: concepts/load-balancing.md
+      - Queueing and Limits: concepts/queueing.md
       - Sticky Sessions: concepts/sticky-sessions.md
       - Peers: concepts/peers.md
       - Model Routing: concepts/model-routing.md

@@ -46,9 +46,13 @@ func (p *PrioritySelector) Fleet(ctx context.Context, endpoints []*domain.Endpoi
 	defer l.mu.Unlock()
 	now := time.Now()
 
+	overflow := l.hotOverflow
+	if p.queued {
+		overflow = 0
+	}
 	free := 0
 	for _, endpoint := range endpoints {
-		free = addSlots(free, p.spare(endpoint))
+		free = addSlots(free, p.spare(ctx, endpoint))
 	}
 	report.Free = reportedSlots(free)
 
@@ -62,7 +66,7 @@ func (p *PrioritySelector) Fleet(ctx context.Context, endpoints []*domain.Endpoi
 				continue
 			}
 			served = true
-			l.addEndpoint(&model, p.swapCandidate(offerCtx, l, endpoint, now), l.host(endpoint.URLString).known(now))
+			l.addEndpoint(&model, p.swapCandidate(offerCtx, l, endpoint, now), l.host(endpoint.URLString).known(now), overflow)
 		}
 		if !served {
 			continue
@@ -79,21 +83,22 @@ func (p *PrioritySelector) Fleet(ctx context.Context, endpoints []*domain.Endpoi
 }
 
 // addEndpoint adds what one endpoint could take to model's slots.
-func (l *LoadedModels) addEndpoint(model *domain.FleetModel, c swapCandidate, known bool) {
+// overflow is how far a request may go over the limit of one that holds the model.
+func (l *LoadedModels) addEndpoint(model *domain.FleetModel, c swapCandidate, known bool, overflow int64) {
 	if known {
 		loaded := c.hot || (model.Loaded != nil && *model.Loaded)
 		model.Loaded = &loaded
 	}
 	spare := noLimit
 	if c.limit > 0 {
-		spare = int(c.limit - c.active)
+		spare = int(c.limit - c.active - c.kept)
 	}
 	slots := &model.Slots
 	switch {
 	case c.hot:
 		slots.Loaded = addSlots(slots.Loaded, spare)
 		if spare < noLimit {
-			slots.Overflow = addSlots(slots.Overflow, int(l.hotOverflow)+min(spare, 0))
+			slots.Overflow = addSlots(slots.Overflow, int(overflow)+min(spare, 0))
 		}
 	case !c.occupied:
 		slots.Empty = addSlots(slots.Empty, spare)
@@ -104,12 +109,12 @@ func (l *LoadedModels) addEndpoint(model *domain.FleetModel, c swapCandidate, kn
 	}
 }
 
-func (p *PrioritySelector) spare(endpoint *domain.Endpoint) int {
+func (p *PrioritySelector) spare(ctx context.Context, endpoint *domain.Endpoint) int {
 	limit := p.activeLimit(endpoint)
 	if limit <= 0 {
 		return noLimit
 	}
-	return int(limit - p.activeRequests(endpoint))
+	return int(limit - p.activeRequests(endpoint) - p.kept(ctx, endpoint))
 }
 
 // addSlots ignores an endpoint over its limit: it takes nothing from the others.
@@ -243,7 +248,7 @@ func (s *peerState) candidate(c swapCandidate, candidates []string, hotOverflow 
 	_, step, slots := s.pick(candidates, lowRank)
 	spare := int64(noLimit)
 	if c.limit > 0 {
-		spare = c.limit - c.active
+		spare = c.limit - c.active - c.kept
 	}
 	switch step {
 	case domain.FleetStepLoaded:
@@ -267,6 +272,7 @@ func (s *peerState) candidate(c swapCandidate, candidates []string, hotOverflow 
 		c.occupied, c.inUse = true, true
 		spare = min(spare, 0)
 	}
-	c.limit, c.active = 1, 1-spare
+	c.limit, c.active, c.kept = 1, 1-spare, 0
+	c.busy = c.inUse
 	return c
 }

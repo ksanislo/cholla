@@ -218,9 +218,11 @@ func (h *RetryHandler) ExecuteWithRetry(
 	var cbOpenCount, connErrCount int
 	var refusal error // from an endpoint that did not take the request
 	declined := declinedEndpoints{deadline: time.Now().Add(h.policy.UnavailableWait)}
+	turn := newTurn(ctx, r, selector, len(bodyBytes))
+	availableEndpoints = h.fitting(ctx, availableEndpoints, requestedModel(stats), r, bodyBytes)
 
 	for {
-		availableEndpoints = acceptingRequests(ctx, availableEndpoints, requestedModel(stats))
+		availableEndpoints = turn.accepting(ctx, availableEndpoints, requestedModel(stats))
 		if len(availableEndpoints) == 0 && lastErr == nil {
 			return &ExhaustedError{err: ErrEndpointsPaused}
 		}
@@ -240,16 +242,15 @@ func (h *RetryHandler) ExecuteWithRetry(
 		h.resetRequestBodyForRetry(r, bodyBytes, iteration)
 		iteration++
 
-		endpoint, selectErr := selector.Select(ctx, availableEndpoints)
-		if selectErr != nil {
-			return fmt.Errorf("endpoint selection failed: %w", selectErr)
+		place, placeErr := turn.take(ctx, availableEndpoints, stats)
+		if placeErr != nil {
+			return placeErr
 		}
-
-		pickLoaded(ctx, endpoint)
+		endpoint := place.Endpoint
 
 		attemptCount++
 		started := time.Now()
-		lastErr = h.executeProxyAttempt(ctx, tracker, r, endpoint, selector, stats, proxyFunc)
+		lastErr = h.executeProxyAttempt(ctx, tracker, r, place, stats, proxyFunc)
 
 		noteAttempt(stats, r, lastErr)
 		noteActivity(endpoint, r, tracker.Status(), started, lastErr)
@@ -300,12 +301,9 @@ func (h *RetryHandler) ExecuteWithRetry(
 		// The endpoint itself is fine, so it keeps its health.
 		if isRefusal(lastErr) {
 			refusal = moreUseful(refusal, lastErr)
-			declined.add(endpoint, lastErr)
-			h.logger.Debug("Endpoint did not take the request, failing over",
-				"error", lastErr,
-				"endpoint", endpoint.Name,
-				"remaining_endpoints", len(availableEndpoints)-1)
-			availableEndpoints = h.removeFailedEndpoint(availableEndpoints, endpoint)
+			var refunded int
+			availableEndpoints, refunded = h.afterRefusal(&turn, &declined, availableEndpoints, endpoint, lastErr)
+			attemptCount -= refunded
 			continue
 		}
 
@@ -463,14 +461,30 @@ func (h *RetryHandler) resetRequestBodyForRetry(r *http.Request, bodyBytes []byt
 	}
 }
 
-// executeProxyAttempt executes a single proxy attempt with connection counting
+// afterRefusal returns the endpoints left to try, and the attempts that did not count.
+func (h *RetryHandler) afterRefusal(turn *turn, declined *declinedEndpoints, endpoints []*domain.Endpoint, endpoint *domain.Endpoint, err error) (left []*domain.Endpoint, refunded int) {
+	if turn.decline(endpoint, err) {
+		// Turned away at the door, so it costs no attempt and may ask again later.
+		h.logger.Debug("Endpoint did not take the request, waiting for a place again",
+			"error", err, "endpoint", endpoint.Name)
+		return endpoints, 1
+	}
+	declined.add(endpoint, err)
+	h.logger.Debug("Endpoint did not take the request, failing over",
+		"error", err,
+		"endpoint", endpoint.Name,
+		"remaining_endpoints", len(endpoints)-1)
+	return h.removeFailedEndpoint(endpoints, endpoint), 0
+}
+
+// executeProxyAttempt executes a single proxy attempt and then gives its place back
 func (h *RetryHandler) executeProxyAttempt(ctx context.Context, w http.ResponseWriter, r *http.Request,
-	endpoint *domain.Endpoint, selector domain.EndpointSelector, stats *ports.RequestStats, proxyFunc ProxyFunc) error {
+	place *domain.Place, stats *ports.RequestStats, proxyFunc ProxyFunc) error {
 
-	selector.IncrementConnections(endpoint)
-	defer selector.DecrementConnections(endpoint)
+	defer place.Release()
 
-	return proxyFunc(ctx, w, r, endpoint, stats)
+	pickLoaded(ctx, place.Endpoint)
+	return proxyFunc(ctx, w, r, place.Endpoint, stats)
 }
 
 // handleConnectionFailure processes connection failures and manages endpoint removal.

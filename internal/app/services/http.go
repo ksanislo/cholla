@@ -153,6 +153,7 @@ func (s *HTTPService) Start(ctx context.Context) error {
 	if s.proxySvc != nil {
 		s.application.SetStickyStatsFn(s.proxySvc.StickyStats)
 		s.application.SetFleetFn(s.proxySvc.Fleet)
+		s.application.SetAdmissionStatsFn(s.proxySvc.AdmissionStats)
 	}
 
 	// Wire real security adapters so non-proxy routes get size validation.
@@ -357,6 +358,10 @@ func (s *HTTPService) Stop(ctx context.Context) error {
 	if s.server != nil {
 		shutdownCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
+		if s.proxySvc != nil {
+			// They would use up the time that running requests have to finish.
+			s.proxySvc.CloseQueue()
+		}
 
 		if err := s.server.Shutdown(shutdownCtx); err != nil {
 			s.logger.Error("HTTP server shutdown error", "error", err)

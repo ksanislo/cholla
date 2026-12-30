@@ -118,7 +118,8 @@ func (a *Application) translatorModelsHandler(trans translator.RequestTranslator
 		// GetUnifiedModels + filterModelsByHealth above are still called on every
 		// request so we always have fresh health data for the fingerprint, but the
 		// expensive JSON encoding and map allocation are skipped on a hit.
-		fp := modelSetFingerprint(healthyModels)
+		aliases := a.listedAliases(ctx, "", emittedModelIDs(healthyModels))
+		fp := modelSetFingerprint(healthyModels) + "\x00\x00" + strings.Join(aliases, "\x00")
 		if body := cache.get(fp); body != nil {
 			w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
 			w.WriteHeader(http.StatusOK)
@@ -127,7 +128,7 @@ func (a *Application) translatorModelsHandler(trans translator.RequestTranslator
 		}
 
 		// Cache miss: build the Anthropic-format response and store it.
-		response := a.convertModelsToAnthropicFormat(healthyModels)
+		response := a.convertModelsToAnthropicFormat(healthyModels, aliases)
 		body, err := json.Marshal(response)
 		if err != nil {
 			a.writeTranslatorModelsError(w, trans, "failed to encode models response")
@@ -144,16 +145,12 @@ func (a *Application) translatorModelsHandler(trans translator.RequestTranslator
 // convertModelsToAnthropicFormat emits the Anthropic GET /v1/models wire format.
 // The SDK uses "type" as a deserialise discriminator so it must be "model", not "chat".
 // "display_name" and "created_at" (RFC3339) match the published Anthropic spec.
-func (a *Application) convertModelsToAnthropicFormat(models []*domain.UnifiedModel) map[string]any {
-	data := make([]map[string]any, 0, len(models))
+// aliases are configured names that requests may use as well.
+func (a *Application) convertModelsToAnthropicFormat(models []*domain.UnifiedModel, aliases []string) map[string]any {
+	ids := append(emittedModelIDs(models), aliases...)
+	data := make([]map[string]any, 0, len(ids))
 
-	for _, model := range models {
-		// prefer the first alias as the canonical id clients send back to us
-		modelID := model.ID
-		if len(model.Aliases) > 0 {
-			modelID = model.Aliases[0].Name
-		}
-
+	for _, modelID := range ids {
 		entry := map[string]any{
 			"type":         "model",
 			"id":           modelID,
@@ -177,6 +174,20 @@ func (a *Application) convertModelsToAnthropicFormat(models []*domain.UnifiedMod
 		"first_id": firstID,
 		"last_id":  lastID,
 	}
+}
+
+// emittedModelIDs returns the name listed for each model: its first alias, which is what
+// clients send back to us, or else its ID.
+func emittedModelIDs(models []*domain.UnifiedModel) []string {
+	ids := make([]string, 0, len(models))
+	for _, model := range models {
+		if len(model.Aliases) > 0 {
+			ids = append(ids, model.Aliases[0].Name)
+		} else {
+			ids = append(ids, model.ID)
+		}
+	}
+	return ids
 }
 
 // send error response for models endpoint. All failure paths here are 500s —

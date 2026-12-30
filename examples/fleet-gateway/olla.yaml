@@ -42,6 +42,14 @@ proxy:
     rank_header: "X-Saguaro-Rank"
     rank_field: "rank"
     default_rank: 5
+  # Let requests wait for a free place instead of overfilling a host. max_active is then a
+  # real limit. Clients must accept max_wait without an answer.
+  # queue:
+  #   enabled: true
+  #   max_wait: 10m
+  # Skip hosts whose context is too small for a long request (see context_size, model_slots).
+  # context_fit:
+  #   enabled: true
 
 translators:
   anthropic:
@@ -67,6 +75,9 @@ discovery:
         model_url: "/v1/models"
         health_check_url: "/health"
         loaded_models_url: "/running"
+        # reserved_slots: 1      # of max_active, for requests that are not low rank
+        # model_slots: true      # also count requests that bypass Olla (same machine only)
+        # context_size: 131072   # if the host cannot tell
         check_interval: 2s
         check_timeout: 1s
 
@@ -157,6 +168,7 @@ model_registry:
 #     keychain:
 #       big-server: {key_file: "/etc/olla/keys/batch-big-server.key"}
 #     max_rank: 3                                  # cannot claim normal or high priority
+#     max_concurrent: 12                           # requests running at once, everywhere
 #     requests_per_minute: 60
 
 logging:

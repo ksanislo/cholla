@@ -17,6 +17,7 @@ import (
 type recordingSink struct {
 	reports []*domain.FleetReport
 	loaded  map[string][]string
+	used    []string
 	forgets int
 	mu      sync.Mutex
 }
@@ -101,4 +102,10 @@ func TestLoadedModelsPoller_StopIsSafe(t *testing.T) {
 	poller.Start()
 	poller.Stop()
 	poller.Stop()
+}
+
+func (s *recordingSink) NoteUse(_ string, models []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.used = append(s.used, models...)
 }

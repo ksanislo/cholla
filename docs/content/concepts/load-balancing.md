@@ -181,7 +181,7 @@ Another Olla can be ranked by the same steps, one model at a time: see [Peers](p
 - **Nothing new is sent there**, whether by a pin, a failover, overflow, a request without a model or a peer. Running requests finish. Olla notices a hold within half a second.
 - **Chats move and stay moved.** A chat that did not speak during the hold keeps its place.
 - **With no other host**, clients get a `503` with `Retry-After: 30`.
-- **A hold never ends by age.** A JSON file in a directory may have an `until` time (RFC 3339), after which it is over. Files starting with a dot are ignored.
+- **A hold never ends by age.** A JSON file in a directory may have an `until` time (RFC 3339), after which it is over. If it names a process on this machine (`host` and `pid`, and best also `pid_start`, field 22 of `/proc/<pid>/stat`), it is over when that process has ended. In a container, where that cannot be seen, it stays. Files starting with a dot are ignored.
 - **When in doubt, it is held:** a path that exists but cannot be read counts as a hold. Only a missing one does not.
 - **To find a forgotten hold**, look at `/internal/status/endpoints`: `paused` and `holds` with the path, age and first line of the file (or `who`, `reason` and `until` from JSON). Clients with a [key](../configuration/clients.md) see `paused` but not the holds. The log has a line for each change.
 
@@ -205,6 +205,39 @@ The paths are on the machine Olla runs on. A backend can also pause itself: see 
 - The endpoint gets a request only if the wanted model was reported ready within the last 3 seconds. Unknown means no, pins included. Requests without a model never go there.
 - Set `idle_unload` to the backend's own idle timeout. The model could otherwise unload between Olla's check and the request, so the endpoint stops counting as loaded one minute early (halfway, if the timeout is under two minutes). After Olla restarts it is not used until Olla sees a request running or a model being loaded there.
 - With no other host, clients get a `503` with `Retry-After: 30`.
+
+#### Requests from elsewhere {#requests-from-elsewhere}
+
+`max_active` normally counts Olla's own requests only. If others use a host directly, let Olla look at its slots:
+
+- **llama.cpp or Saguaro:** set `slots_url` (Saguaro has it by default).
+- **llama-swap in front of one:** set `model_slots: true`. Olla asks the server of each loaded model, at the address llama-swap's `/running` gives, for its `/slots`. It works when llama-swap runs on the same machine as Olla or gives an address on its own host. Olla sends no credentials there, follows no redirect, and never asks through llama-swap, which could load a model.
+
+```yaml
+      - url: "http://127.0.0.1:8080"
+        name: "gpu-1"
+        type: "openai-compatible"
+        max_active: 4
+        loaded_models_url: "/running"
+        model_slots: true
+```
+
+A model that others are using is not swapped out either.
+
+#### Leave out hosts with too small a context {#context-fit}
+
+Off by default. When enabled, a long request skips hosts whose context cannot hold it, as long as another host can:
+
+```yaml
+proxy:
+  context_fit:
+    enabled: true
+    bytes_per_token: 3.5
+```
+
+Olla knows a host's context from its slots (see above), or from `context_size` on the endpoint. The smaller one counts, and a host with neither is never left out. The size of a request is its text divided by `bytes_per_token`, plus the answer length it allows (`max_tokens`). That is an estimate, on the large side for English. Text in other scripts or dense code has fewer bytes per token: use a lower number for them.
+
+If it seems to fit nowhere, the request goes to the hosts with the largest context. The backend's own error is then what the client sees, which coding agents need to shorten the chat.
 
 #### Route by request rank
 
@@ -230,7 +263,7 @@ A rank is a whole number from 0 (least important) to 9, or one of the words `low
 | normal | 4 to 6 | Same as high | Same as high |
 | low | 0 to 3 | Takes free slots only, without the `hot_overflow` allowance | The lowest-priority endpoint, or with `loaded_models_url` the lowest-priority one it can share without evicting a model |
 
-- **High and normal are routed identically.** The difference between them is for the backend to act on: Olla forwards the header and body field unchanged, and does not queue or reject by rank.
+- **High and normal are routed identically.** The difference between them is for the backend to act on: Olla forwards the header and body field unchanged. The [queue](queueing.md), if enabled, serves higher ranks first.
 - **Low does not evict models in use** while the model it wants is loaded somewhere. With `loaded_models_url`, it goes over the limit on the lowest-priority endpoint it can share instead.
 - **Existing sticky pins win at every rank.**
 - **Limits matter.** Without `max_active` or `priority_busy_threshold` no endpoint is ever full, so ranks change nothing.

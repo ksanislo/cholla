@@ -352,6 +352,10 @@ func SetResponseHeaders(w http.ResponseWriter, stats *ports.RequestStats, endpoi
 			h.Set(constants.HeaderXOllaResponseTime, strconv.FormatInt(responseTimeMs, 10)+"ms")
 		}
 
+		if stats.QueueMs > 0 {
+			h.Set(constants.HeaderXOllaQueueTime, strconv.FormatInt(stats.QueueMs, 10)+"ms")
+		}
+
 		// set routing decision headers if available
 		if stats.RoutingDecision != nil {
 			h.Set(constants.HeaderXOllaRoutingStrategy, stats.RoutingDecision.Strategy)

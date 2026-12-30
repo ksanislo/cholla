@@ -174,7 +174,7 @@ func retryAfter(header http.Header) time.Duration {
 // noteActivity records that an endpoint has been generating, which restarts the time until
 // it unloads its model.
 func noteActivity(endpoint *domain.Endpoint, r *http.Request, status int, started time.Time, err error) {
-	if !endpoint.Availability.OnlyWhenLoaded() || status < http.StatusOK || status >= http.StatusMultipleChoices || !generates(r) {
+	if !endpoint.Availability.OnlyWhenLoaded() || status < http.StatusOK || status >= http.StatusMultipleChoices || !Generates(r.Method, r.URL.Path) {
 		return
 	}
 	endpoint.Availability.NoteActive(started)
@@ -183,12 +183,17 @@ func noteActivity(endpoint *domain.Endpoint, r *http.Request, status int, starte
 	}
 }
 
-func generates(r *http.Request) bool {
-	if r.Method != http.MethodPost {
+// Generates reports whether a request makes a backend produce text, which occupies one of
+// its slots. Embeddings, model lists and the like do not.
+func Generates(method, path string) bool {
+	if method != http.MethodPost {
 		return false
 	}
-	path := strings.TrimSuffix(r.URL.Path, "/")
-	for _, suffix := range []string{"/completions", "/messages", "/responses", "/api/chat", "/api/generate"} {
+	path = strings.TrimSuffix(path, "/")
+	for _, suffix := range []string{
+		"/completions", "/messages", "/responses", "/api/chat", "/api/generate", "/api/v1/chat",
+		"/completion", "/infill", "/generate", "/responses/compact", "/chat/completions/vision",
+	} {
 		if strings.HasSuffix(path, suffix) {
 			return true
 		}

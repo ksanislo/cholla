@@ -18,7 +18,7 @@ func (a *Application) ollamaModelsHandler(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	response, err := a.convertModelsToProviderFormat(models, "ollama")
+	response, err := a.convertModelsToProviderFormat(ctx, models, "ollama", "ollama")
 	if err != nil {
 		a.writeServerError(w, r, err.Error())
 		return
@@ -52,7 +52,7 @@ func (a *Application) ollamaOpenAIModelsHandler(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	response, err := a.convertModelsToProviderFormat(models, "openai")
+	response, err := a.convertModelsToProviderFormat(ctx, models, "ollama", "openai")
 	if err != nil {
 		a.writeServerError(w, r, err.Error())
 		return

@@ -29,24 +29,29 @@ const (
 // model. It manages the creation of load balancers and proxy engines, ensuring they
 // receive validated endpoints from the discovery service.
 type ProxyServiceWrapper struct {
-	config       *config.ProxyConfig
 	proxyService ports.ProxyService
 	loadBalancer domain.EndpointSelector
 	// innerBalancer is loadBalancer without the sticky session wrapper.
-	innerBalancer domain.EndpointSelector
+	innerBalancer    domain.EndpointSelector
+	endpointRepo     domain.EndpointRepository
+	discoveryService ports.DiscoveryService
+	statsCollector   ports.StatsCollector
+	metricsExtractor ports.MetricsExtractor
+	logger           logger.StyledLogger
+	config           *config.ProxyConfig
 	// stickyWrapper is non-nil when sticky sessions are enabled; held separately
 	// so Stop() can shut down its background goroutine.
 	stickyWrapper *balancer.StickySessionWrapper
+	// admission is non-nil when requests may have to wait or clients have limits.
+	admission *balancer.Admission
 	// loadedModelsPoller is non-nil when an endpoint reports its loaded models.
 	loadedModelsPoller *discovery.LoadedModelsPoller
-	endpointRepo       domain.EndpointRepository
-	discoveryService   ports.DiscoveryService
-	statsCollector     ports.StatsCollector
-	metricsExtractor   ports.MetricsExtractor
 	statsService       *StatsService
 	discoverySvc       *DiscoveryService
 	securityService    *SecurityService
-	logger             logger.StyledLogger
+	// limitsClients and reservesSlots say what the configuration outside config asks for.
+	limitsClients bool
+	reservesSlots bool
 }
 
 // NewProxyServiceWrapper creates a new proxy service wrapper
@@ -100,6 +105,12 @@ func (s *ProxyServiceWrapper) Start(ctx context.Context) error {
 	if loadedModels != nil {
 		priorityOptions = append(priorityOptions, balancer.WithLoadedModels(loadedModels))
 	}
+	if s.reservesSlots {
+		priorityOptions = append(priorityOptions, balancer.WithReservedSlots(s.config.RankRouting.LowMax))
+	}
+	if s.config.Queue.Enabled {
+		priorityOptions = append(priorityOptions, balancer.WithQueue())
+	}
 	balancerFactory := balancer.NewFactory(s.statsCollector, priorityOptions...)
 	s.loadBalancer, err = balancerFactory.Create(s.config.LoadBalancer)
 	if err != nil {
@@ -113,6 +124,7 @@ func (s *ProxyServiceWrapper) Start(ctx context.Context) error {
 	}
 
 	s.applyStickySessions()
+	s.applyAdmission()
 
 	// Create proxy configuration
 	proxyConfig := s.createProxyConfiguration()
@@ -284,8 +296,17 @@ func (s *ProxyServiceWrapper) createProxyConfiguration() *proxy.Configuration {
 			MaxAttempts:     s.config.Retry.MaxAttempts,
 			NoNonIdempotent: !s.config.Retry.NonIdempotent,
 			UnavailableWait: s.config.Retry.UnavailableWait,
+
+			ContextBytesPerToken: s.contextBytesPerToken(),
 		},
 	}
+}
+
+func (s *ProxyServiceWrapper) contextBytesPerToken() float64 {
+	if !s.config.ContextFit.Enabled {
+		return 0
+	}
+	return s.config.ContextFit.BytesPerToken
 }
 
 // GetProxyService returns the underlying proxy service
@@ -373,6 +394,56 @@ func (s *ProxyServiceWrapper) SetDiscoveryService(discoveryService *DiscoverySer
 // SetSecurityService sets the security service dependency
 func (s *ProxyServiceWrapper) SetSecurityService(securityService *SecurityService) {
 	s.securityService = securityService
+}
+
+// SetAdmissionNeeds says whether a client has a max_concurrent and whether an endpoint has
+// reserved_slots. Call it before Start.
+func (s *ProxyServiceWrapper) SetAdmissionNeeds(limitsClients, reservesSlots bool) {
+	s.limitsClients, s.reservesSlots = limitsClients, reservesSlots
+}
+
+// applyAdmission puts the queue and the clients' limits in front of the load balancer, only
+// when there are any.
+func (s *ProxyServiceWrapper) applyAdmission() {
+	if !s.config.Queue.Enabled && !s.limitsClients {
+		return
+	}
+	priority, _ := s.innerBalancer.(*balancer.PrioritySelector)
+	s.admission = balancer.NewAdmission(s.loadBalancer, priority, s.stickyWrapper, s.config.Queue, s.liveEndpoints, s.logger)
+	s.loadBalancer = s.admission
+	if s.config.Queue.Enabled {
+		s.logger.Info("Requests wait for a free place", "max_wait", s.config.Queue.MaxWait,
+			"max_queued", s.config.Queue.MaxQueued, "max_queued_per_client", s.config.Queue.MaxQueuedPerClient)
+	}
+}
+
+// liveEndpoints lists what takes requests right now.
+func (s *ProxyServiceWrapper) liveEndpoints() []*domain.Endpoint {
+	endpoints, err := s.endpointRepo.GetHealthy(context.Background())
+	if err != nil {
+		s.logger.Error("Failed to list endpoints for waiting requests", "error", err)
+	}
+	return endpoints
+}
+
+// CloseQueue refuses the requests that wait, for a shutdown.
+func (s *ProxyServiceWrapper) CloseQueue() {
+	if s.admission != nil {
+		s.admission.Close()
+	}
+}
+
+// AdmissionStats reports what is running and waiting: for client alone, or everybody when
+// nil. ok is false when nothing keeps count.
+func (s *ProxyServiceWrapper) AdmissionStats(ctx context.Context, client *domain.Client) (stats domain.AdmissionStats, ok bool) {
+	if s.admission == nil {
+		return stats, false
+	}
+	endpoints, err := s.endpointRepo.GetAll(ctx)
+	if err != nil {
+		s.logger.Error("Failed to list endpoints for the queue statistics", "error", err)
+	}
+	return s.admission.Stats(client, endpoints), true
 }
 
 // applyStickySessions wraps the current load balancer with KV-cache affinity routing

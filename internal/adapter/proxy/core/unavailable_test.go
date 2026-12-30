@@ -43,6 +43,7 @@ func TestDeclined(t *testing.T) {
 		want       bool
 	}{
 		{name: "not now", status: 503, retryAfter: "5", body: loading, endpoint: host, want: true},
+		{name: "no memory for the context", status: 503, retryAfter: "5", body: `{"error":{"message":"no VRAM is left for 131072 tokens of context","code":"model_loading","saguaro_code":"ERR-7"}}`, endpoint: host, want: true},
 		{name: "even if POSTs are not replayed", status: 503, retryAfter: "5", body: loading, endpoint: host, policy: proxyconfig.RetryPolicy{NoNonIdempotent: true}, want: true},
 		{name: "no Retry-After", status: 503, retryAfter: "", body: loading, endpoint: host},
 		{name: "another 5xx", status: 502, retryAfter: "5", body: loading, endpoint: host},

@@ -14,7 +14,9 @@ type ModelChoice struct {
 	picked     map[string]string
 	// degraded describes, by model, how an answer from it falls short of the request.
 	degraded map[string]string
-	// mu guards picked: selection may run on another goroutine than the handler.
+	// limited overrides candidates.
+	limited map[string][]string
+	// mu guards picked and limited: selection may run on another goroutine than the handler.
 	mu sync.Mutex
 }
 
@@ -30,7 +32,22 @@ func NewModelChoice(candidates map[string][]string, degraded map[string]string) 
 
 // Candidates returns the models endpointURL may be asked for, most preferred first.
 func (c *ModelChoice) Candidates(endpointURL string) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if models, ok := c.limited[endpointURL]; ok {
+		return models
+	}
 	return c.candidates[endpointURL]
+}
+
+// Limit narrows endpointURL's candidates to models.
+func (c *ModelChoice) Limit(endpointURL string, models []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.limited == nil {
+		c.limited = make(map[string][]string, 1)
+	}
+	c.limited[endpointURL] = models
 }
 
 // Pick records the model endpointURL will be asked for.
@@ -47,7 +64,11 @@ func (c *ModelChoice) Model(endpointURL string) (model string, ok bool) {
 	if model, ok = c.picked[endpointURL]; ok {
 		return model, true
 	}
-	if models := c.candidates[endpointURL]; len(models) > 0 {
+	models, narrowed := c.limited[endpointURL]
+	if !narrowed {
+		models = c.candidates[endpointURL]
+	}
+	if len(models) > 0 {
 		return models[0], true
 	}
 	return "", false

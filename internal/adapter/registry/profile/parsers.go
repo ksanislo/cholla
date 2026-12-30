@@ -277,7 +277,7 @@ func (p *openAIParser) Parse(data []byte) ([]*domain.ModelInfo, error) {
 	now := time.Now()
 
 	for _, model := range response.Data {
-		if model.ID == "" {
+		if model.ID == "" || model.Alias {
 			continue
 		}
 

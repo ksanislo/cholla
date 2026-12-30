@@ -67,6 +67,7 @@ A peer that turned a request down is asked again for the next one. The refusal c
 
 ## Things to know
 
+- **With the [queue](queueing.md)**, enable it on both sides. Requests wait at the Olla their client uses.
 - **`X-Olla-Endpoint` names the peer,** not the host behind it. The same goes for the other `X-Olla-*` headers, which always describe your own Olla.
 - **New models on a running peer** can take up to `model_discovery.interval` to become routable. Models that disappear stop being chosen within seconds.
 - **`X-Olla-Min-Quality` is settled by the first Olla** and not forwarded.

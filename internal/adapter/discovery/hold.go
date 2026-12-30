@@ -64,7 +64,7 @@ func holdsAt(path string, now time.Time) []domain.Hold {
 }
 
 // holdsIn reads a directory with one JSON file per hold. Each may name the time it ends,
-// in which case it is over by then; nothing else about a hold is taken as the end of it.
+// in which case it is over by then, and the process that took it, whose end ends it too.
 // Holds are reported under the directory, because a file may be named after its token.
 func holdsIn(dir string, now time.Time) []domain.Hold {
 	entries, err := os.ReadDir(dir)
@@ -97,9 +97,71 @@ func holdsIn(dir string, now time.Time) []domain.Hold {
 		if json.Unmarshal(text, &hold) == nil && !hold.Until.IsZero() && !now.Before(hold.Until) {
 			continue
 		}
+		if holderIsGone(text) {
+			continue
+		}
 		holds = append(holds, domain.Hold{Path: dir, Since: info.ModTime(), Note: holdNote(text)})
 	}
 	return holds
+}
+
+// holder is the process that a hold belongs to, if it names one.
+type holder struct {
+	Host string `json:"host"`
+	// PIDStart is the process's start time as the kernel counts it. A process ID alone may
+	// have gone to another process since.
+	PIDStart json.RawMessage `json:"pid_start"`
+	PID      int             `json:"pid"`
+}
+
+// holderIsGone reports whether a hold was left behind by a process that ended without
+// releasing it. Only a clear answer counts: a hold without a process, from another machine
+// or whose process cannot be looked at stays in force.
+func holderIsGone(text []byte) bool {
+	var h holder
+	if json.Unmarshal(text, &h) != nil || h.PID <= 0 {
+		return false
+	}
+	if here, err := os.Hostname(); err != nil || h.Host != here || !seesAllProcesses() {
+		return false
+	}
+	return processIsGone(h.PID, strings.Trim(string(h.PIDStart), `"`))
+}
+
+// initialPIDNamespace is a constant of the Linux kernel.
+const initialPIDNamespace = "pid:[4026531836]"
+
+// seesAllProcesses is false in a container, which has process IDs of its own, and where the
+// system hides other users' processes. A living process looks gone there.
+func seesAllProcesses() bool {
+	namespace, err := os.Readlink("/proc/self/ns/pid")
+	if err != nil || namespace != initialPIDNamespace {
+		return false
+	}
+	_, err = os.Stat("/proc/1/stat")
+	return err == nil
+}
+
+// processIsGone looks in /proc. started is the start time to expect, or empty or "null" if
+// it is not known.
+func processIsGone(pid int, started string) bool {
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	// The name in brackets may contain anything, so count from the end of it.
+	text := string(stat)
+	fields := strings.Fields(text[strings.LastIndexByte(text, ')')+1:])
+	if len(fields) < 20 {
+		return false
+	}
+	if fields[0] == "Z" || fields[0] == "X" {
+		return true
+	}
+	return started != "" && started != "null" && fields[19] != started
 }
 
 // readHold returns the start of a hold file, or nothing if it has no readable text. Only
@@ -211,6 +273,9 @@ func validateAvailability(cfg *config.EndpointConfig) error {
 	default:
 		return fmt.Errorf("unknown loaded_models_format %q, use %q or %q",
 			cfg.LoadedModelsFormat, domain.LoadedModelsLlamaSwap, domain.LoadedModelsSaguaro)
+	}
+	if err := validateModelSlots(cfg); err != nil {
+		return err
 	}
 	if cfg.OfflineAfter < 0 {
 		return fmt.Errorf("offline_after must be non-negative, got %d", cfg.OfflineAfter)

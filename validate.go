@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -100,7 +101,7 @@ func runValidateConfig(configFile string) (string, int) {
 		} else {
 			source = "loaded from " + source
 		}
-		items = append(items, validationItem{Name: "config.yaml", Detail: source, IgnoredIn: cfg.Filename, Ignored: append(unknownKeyStrings(cfg.UnknownKeys), deprecatedProxyRetryKeys(cfg)...), Warnings: discovery.DuplicateEndpointURLWarnings(cfg.Discovery.Static.Endpoints), Err: errors.Join(endpointURLErrors(cfg.Discovery.Static.Endpoints), clientErrors(cfg))})
+		items = append(items, validationItem{Name: "config.yaml", Detail: source, IgnoredIn: cfg.Filename, Ignored: append(unknownKeyStrings(cfg.UnknownKeys), deprecatedProxyRetryKeys(cfg)...), Warnings: discovery.DuplicateEndpointURLWarnings(cfg.Discovery.Static.Endpoints), Err: errors.Join(endpointErrors(cfg.Discovery.Static.Endpoints), clientErrors(cfg))})
 	}
 
 	_, modelErr := unifier.LoadModelConfig()
@@ -206,12 +207,13 @@ func clientErrors(cfg *config.Config) error {
 	return err
 }
 
-// endpointURLErrors reports every configured endpoint whose URLs fail the same
-// rules the loader enforces, so --validate-config agrees with startup.
-func endpointURLErrors(endpoints []config.EndpointConfig) error {
+// endpointErrors loads each endpoint the way startup does, so that --validate-config cannot
+// pass what startup refuses, and reports all that fail.
+func endpointErrors(endpoints []config.EndpointConfig) error {
 	var msgs []string
+	repo := discovery.NewStaticEndpointRepository()
 	for _, ep := range endpoints {
-		if err := discovery.ValidateEndpoint(ep); err != nil {
+		if err := repo.LoadFromConfig(context.Background(), []config.EndpointConfig{ep}); err != nil {
 			msgs = append(msgs, err.Error())
 		}
 	}

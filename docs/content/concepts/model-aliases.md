@@ -123,6 +123,8 @@ To let requests accept anything above a certain level instead of a fixed group, 
 
 ## Self-Referencing Aliases
 
+Aliases are listed in `GET /v1/models` (OpenAI and Anthropic format) while a request for them could be served, so clients that check the list accept them. They are marked `"alias": true` in the OpenAI format. `/olla/models` and the report for [peers](peers.md) list real models only.
+
 An alias name can also appear in its own list of actual model names. This is useful when the alias name is itself a real model name on one of the backends:
 
 ```yaml

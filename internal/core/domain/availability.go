@@ -49,6 +49,9 @@ type BackendState struct {
 	// UnloadsAt is when the backend will unload its model if nothing uses it, zero if it
 	// did not say.
 	UnloadsAt time.Time
+	// Contexts holds the context size of each loaded model that reports one, by its name in
+	// lower case.
+	Contexts map[string]int64
 	// Paused is why the backend refuses requests for now, such as "loading"; empty if it
 	// does not.
 	Paused string
@@ -181,6 +184,14 @@ func (a *Availability) Others() int64 {
 	return 0
 }
 
+// ContextOf returns the context size the backend reported for model, or 0 if it did not.
+func (a *Availability) ContextOf(model string) int64 {
+	if state := a.backendState(backendMaxAge); state != nil {
+		return state.Contexts[strings.ToLower(model)]
+	}
+	return 0
+}
+
 // OnlyWhenLoaded reports whether requests must never make this endpoint load a model.
 func (a *Availability) OnlyWhenLoaded() bool {
 	return a != nil && a.onlyWhenLoaded
@@ -248,6 +259,20 @@ type pausedContextKey struct{}
 // that is not about where to send a request.
 func WithPausedEndpoints(ctx context.Context) context.Context {
 	return context.WithValue(ctx, pausedContextKey{}, true)
+}
+
+type unavailableContextKey struct{}
+
+// WithUnavailableEndpoints makes repository lookups include endpoints that are paused or
+// not healthy, for requests that can wait until one of them is back.
+func WithUnavailableEndpoints(ctx context.Context) context.Context {
+	return context.WithValue(WithPausedEndpoints(ctx), unavailableContextKey{}, true)
+}
+
+// IncludesUnavailable reports whether WithUnavailableEndpoints was used.
+func IncludesUnavailable(ctx context.Context) bool {
+	included, _ := ctx.Value(unavailableContextKey{}).(bool)
+	return included
 }
 
 // IncludesPaused reports whether WithPausedEndpoints was used.

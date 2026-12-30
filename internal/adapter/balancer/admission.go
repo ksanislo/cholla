@@ -1,0 +1,535 @@
+package balancer
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"net/http"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/thushan/olla/internal/config"
+	"github.com/thushan/olla/internal/core/constants"
+	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/logger"
+)
+
+const (
+	// admissionTick is how often waiting requests look at what changed without a request
+	// ending here: a backend's report, a hold, an endpoint's health.
+	admissionTick = 250 * time.Millisecond
+
+	// busyModelPatience is how long a request waits before it makes an endpoint replace a
+	// model that is running requests. Two models that share one endpoint would otherwise
+	// take turns with every request.
+	busyModelPatience = 30 * time.Second
+
+	// limitRetryAfter is for a client over its own limit when nothing waits here, and
+	// peerRetryAfter for another Olla, which does the waiting for its clients.
+	limitRetryAfter = 5 * time.Second
+	peerRetryAfter  = 2 * time.Second
+
+	// lateEntryAge is how long after a request ran out of time its next try is recognised.
+	lateEntryAge = 10 * time.Minute
+
+	defaultQueueRank = 5
+
+	shuttingDown = "shutting down, try again"
+)
+
+// Admission decides when a request may start. It applies the clients' limits and, with the
+// queue enabled, keeps requests here until an endpoint has a free place for them.
+//
+// Finding a place and taking it happen under one lock, so a place is never given twice and
+// no request can slip past one that has been waiting longer for the same place.
+type Admission struct {
+	domain.EndpointSelector // the selector behind it, for everything else
+
+	priority *PrioritySelector     // only with the queue
+	sticky   *StickySessionWrapper // nil without sticky sessions
+	// live lists the endpoints that take requests right now, for any client.
+	live   func() []*domain.Endpoint
+	logger logger.StyledLogger
+	// kick wakes the dispatcher when a place was given back.
+	kick    chan struct{}
+	clients map[string]*clientLoad
+	// late remembers when requests that ran out of time first arrived.
+	late        map[string]time.Time
+	waiting     []*waiter // by number
+	cfg         config.QueueConfig
+	queuedBytes int64
+	lastNumber  uint64
+	mu          sync.Mutex
+	dispatching bool
+	closed      bool
+}
+
+type clientLoad struct {
+	// limits is the client as last seen; nil without client keys.
+	limits  *domain.Client
+	running map[string]int // by endpoint name
+	total   int
+	waiting int
+}
+
+// waiter is a request without a place. Everything in it belongs to Admission's lock.
+type waiter struct {
+	ctx       context.Context
+	since     time.Time
+	ticket    *domain.Ticket
+	client    *domain.Client
+	load      *clientLoad
+	endpoints map[string]struct{} // that may serve it, by URL
+	done      chan struct{}       // closed once place or err is set
+	place     *domain.Place
+	err       error
+	pinned    string
+	pinSource string
+	rank      int
+	// anywhere lets a pinned conversation leave its endpoint.
+	anywhere bool
+}
+
+// NewAdmission puts an Admission in front of selector. With the queue enabled, priority is
+// the balancer at its core and live lists the endpoints that take requests; sticky is nil
+// without sticky sessions.
+func NewAdmission(selector domain.EndpointSelector, priority *PrioritySelector, sticky *StickySessionWrapper,
+	cfg config.QueueConfig, live func() []*domain.Endpoint, log logger.StyledLogger,
+) *Admission {
+	return &Admission{
+		EndpointSelector: selector,
+		priority:         priority,
+		sticky:           sticky,
+		cfg:              cfg,
+		live:             live,
+		logger:           log,
+		kick:             make(chan struct{}, 1),
+		clients:          make(map[string]*clientLoad),
+		late:             make(map[string]time.Time),
+	}
+}
+
+// Queues reports whether requests wait here.
+func (a *Admission) Queues() bool { return a.cfg.Enabled }
+
+// DecrementConnections also tells waiting requests, for one that never needed a place.
+func (a *Admission) DecrementConnections(endpoint *domain.Endpoint) {
+	a.EndpointSelector.DecrementConnections(endpoint)
+	a.wake()
+}
+
+func (a *Admission) wake() {
+	select {
+	case a.kick <- struct{}{}:
+	default: // a wake-up is already on its way
+	}
+}
+
+func (a *Admission) load(client *domain.Client) *clientLoad {
+	var name string
+	if client != nil {
+		name = client.Name
+	}
+	load, ok := a.clients[name]
+	if !ok {
+		load = &clientLoad{running: make(map[string]int)}
+		a.clients[name] = load
+	}
+	load.limits = client
+	return load
+}
+
+// full reports whether the client has all the requests running that it may.
+func (c *clientLoad) full() bool {
+	return c.limits != nil && c.limits.MaxConcurrent > 0 && c.total >= c.limits.MaxConcurrent
+}
+
+func (c *clientLoad) fullOn(endpoint *domain.Endpoint) bool {
+	if c.limits == nil {
+		return false
+	}
+	limit := c.limits.Keychain[endpoint.Name].MaxConcurrent
+	return limit > 0 && c.running[endpoint.Name] >= limit
+}
+
+// occupy counts a request on endpoint until its place is released. The caller holds the
+// lock.
+func (a *Admission) occupy(load *clientLoad, endpoint *domain.Endpoint) *domain.Place {
+	a.IncrementConnections(endpoint)
+	load.total++
+	load.running[endpoint.Name]++
+	return domain.NewPlace(endpoint, func() {
+		a.mu.Lock()
+		load.total--
+		if load.running[endpoint.Name]--; load.running[endpoint.Name] == 0 {
+			delete(load.running, endpoint.Name)
+		}
+		a.mu.Unlock()
+		a.DecrementConnections(endpoint)
+	})
+}
+
+// Admit implements domain.Admitter.
+func (a *Admission) Admit(ctx context.Context, ticket *domain.Ticket, endpoints []*domain.Endpoint) (*domain.Place, error) {
+	if !a.cfg.Enabled {
+		return a.admitNow(ctx, endpoints)
+	}
+
+	w := &waiter{
+		ctx: ctx, ticket: ticket, client: domain.ClientFrom(ctx), since: time.Now(),
+		endpoints: make(map[string]struct{}, len(endpoints)), done: make(chan struct{}), rank: defaultQueueRank,
+	}
+	for _, endpoint := range endpoints {
+		w.endpoints[endpoint.URLString] = struct{}{}
+	}
+	if rank, ok := constants.GetRequestRank(ctx); ok {
+		w.rank = rank.Rank
+	}
+	if a.sticky != nil {
+		w.pinned, w.pinSource = a.sticky.pinFor(constants.GetStickyAffinity(ctx))
+	}
+
+	live := a.live()
+	a.mu.Lock()
+	w.load = a.load(w.client)
+	a.number(w)
+	// Ahead of the dispatch, so that the request takes its turn among those that wait.
+	a.enqueue(w)
+	a.dispatch(live)
+	if w.finished() {
+		a.mu.Unlock()
+		return w.place, w.err
+	}
+	left := a.cfg.MaxWait - ticket.Waited
+	if refusal := a.refusal(w, left); refusal != nil {
+		a.dequeue(w)
+		a.mu.Unlock()
+		return nil, refusal
+	}
+	if !a.dispatching {
+		a.dispatching = true
+		go a.dispatchLoop()
+	}
+	waiting := len(a.waiting)
+	a.mu.Unlock()
+
+	a.logWaiting(w, waiting)
+	return a.wait(w, left)
+}
+
+// number gives a request its turn, which it keeps when it asks again. The caller holds the
+// lock.
+func (a *Admission) number(w *waiter) {
+	if w.ticket.Number != 0 {
+		return
+	}
+	a.lastNumber++
+	w.ticket.Number, w.ticket.Arrived = a.lastNumber, w.since
+	if key := constants.GetStickyAffinity(w.ctx).Key; key != "" {
+		if first, ok := a.late[key]; ok {
+			w.ticket.Arrived = first
+			delete(a.late, key)
+		}
+	}
+}
+
+// refusal says why w may not wait, or returns nil. The caller holds the lock.
+func (a *Admission) refusal(w *waiter, left time.Duration) error {
+	busy := &domain.AdmissionError{
+		Status: http.StatusServiceUnavailable, RetryAfter: a.cfg.RetryAfter, Waited: w.ticket.Waited,
+		Reason: "every host for this request is busy, try again later",
+	}
+	switch {
+	case a.closed:
+		busy.Reason, busy.RetryAfter = shuttingDown, limitRetryAfter
+	case domain.IsViaOlla(w.ctx):
+		// The other Olla has the client and its other hosts, so the waiting is done there.
+		busy.RetryAfter = peerRetryAfter
+	case w.ticket.NoWait:
+	case left <= 0:
+		a.timedOut(w)
+	case a.cfg.MaxQueuedPerClient > 0 && w.load.waiting > a.cfg.MaxQueuedPerClient:
+		busy.Status = http.StatusTooManyRequests
+		busy.Reason = "this API key has too many requests waiting"
+	case a.cfg.MaxQueued > 0 && len(a.waiting) > a.cfg.MaxQueued,
+		a.queuedBytes > a.cfg.MaxQueuedBytes && len(a.waiting) > 1:
+		busy.Reason = "too many requests are waiting, try again later"
+	default:
+		return nil
+	}
+	return busy
+}
+
+// timedOut makes the client's next try a better one: it counts as waiting since this one
+// arrived, and a conversation no longer insists on its endpoint. The caller holds the lock.
+func (a *Admission) timedOut(w *waiter) {
+	affinity := constants.GetStickyAffinity(w.ctx)
+	if affinity.Key == "" {
+		return
+	}
+	now := time.Now()
+	for key, first := range a.late {
+		if now.Sub(first) > a.cfg.MaxWait+a.cfg.RetryAfter+lateEntryAge {
+			delete(a.late, key)
+		}
+	}
+	a.late[affinity.Key] = w.ticket.Arrived
+	if w.pinned != "" && a.sticky != nil {
+		a.sticky.unpin(affinity)
+	}
+}
+
+func (a *Admission) wait(w *waiter, left time.Duration) (*domain.Place, error) {
+	timer := time.NewTimer(left)
+	defer timer.Stop()
+	defer func() { w.ticket.Waited += time.Since(w.since) }()
+
+	select {
+	case <-w.done:
+	case <-w.ctx.Done():
+	case <-timer.C:
+	}
+	if w.ctx.Err() != nil {
+		a.mu.Lock()
+		if !w.finished() {
+			a.dequeue(w)
+		}
+		a.mu.Unlock()
+		if w.place != nil { // granted just as the client left
+			w.place.Release()
+		}
+		return nil, fmt.Errorf("request cancelled while waiting: %w", w.ctx.Err())
+	}
+
+	live := a.live()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !w.finished() {
+		// Out of time: a conversation may go anywhere now.
+		w.anywhere = true
+		a.dispatch(live)
+	}
+	if w.finished() {
+		return w.place, w.err
+	}
+	a.dequeue(w)
+	a.timedOut(w)
+	return nil, &domain.AdmissionError{
+		Status: http.StatusServiceUnavailable, RetryAfter: a.cfg.RetryAfter, Waited: w.ticket.Waited + time.Since(w.since),
+		Reason: "no host for this request became free in time, try again later",
+	}
+}
+
+func (w *waiter) finished() bool { return w.place != nil || w.err != nil }
+
+func (a *Admission) enqueue(w *waiter) {
+	a.waiting = append(a.waiting, w)
+	a.queuedBytes += w.ticket.BodyBytes
+	w.load.waiting++
+}
+
+func (a *Admission) dequeue(w *waiter) {
+	if i := slices.Index(a.waiting, w); i >= 0 {
+		a.waiting = slices.Delete(a.waiting, i, i+1)
+		a.queuedBytes -= w.ticket.BodyBytes
+		w.load.waiting--
+	}
+}
+
+// dispatchLoop runs while requests wait.
+func (a *Admission) dispatchLoop() {
+	ticker := time.NewTicker(admissionTick)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-a.kick:
+		case <-ticker.C:
+		}
+		// Not under the lock: it may read hold files.
+		live := a.live()
+		a.mu.Lock()
+		a.dispatch(live)
+		if len(a.waiting) == 0 {
+			a.dispatching = false
+			a.mu.Unlock()
+			return
+		}
+		a.mu.Unlock()
+	}
+}
+
+// dispatch gives every waiting request a place that can have one, the most important first
+// and then in order of arrival. One that has to go on waiting holds up nobody else, since
+// it waits for different endpoints. The caller holds the lock.
+func (a *Admission) dispatch(live []*domain.Endpoint) {
+	now := time.Now()
+	order := slices.Clone(a.waiting)
+	slices.SortFunc(order, func(x, y *waiter) int {
+		return cmp.Or(cmp.Compare(a.urgency(y, now), a.urgency(x, now)), cmp.Compare(x.ticket.Number, y.ticket.Number))
+	})
+	for _, w := range order {
+		if w.ctx.Err() != nil {
+			continue
+		}
+		endpoint := a.findPlace(w, live, now)
+		if endpoint == nil {
+			continue
+		}
+		w.place = a.occupy(w.load, endpoint)
+		if a.sticky != nil {
+			a.sticky.settle(w.ctx, w.pinned, w.pinSource, endpoint.URLString)
+		}
+		a.dequeue(w)
+		close(w.done)
+	}
+}
+
+// urgency is the request's rank, raised by how long it has been waiting.
+func (a *Admission) urgency(w *waiter, now time.Time) int {
+	if a.cfg.AgeStep <= 0 {
+		return w.rank
+	}
+	return min(domain.MaxRank, w.rank+int(now.Sub(w.ticket.Arrived)/a.cfg.AgeStep))
+}
+
+// findPlace picks an endpoint with a free place for w, or nil. The caller holds the lock.
+func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time) *domain.Endpoint {
+	if w.load.full() {
+		return nil
+	}
+	candidates := make([]*domain.Endpoint, 0, len(live))
+	var pinned *domain.Endpoint
+	for _, endpoint := range live {
+		if _, ok := w.endpoints[endpoint.URLString]; !ok || !endpoint.Status.IsRoutable() {
+			continue
+		}
+		if len(endpoint.Availability.Loaded(modelCandidates(w.ctx, endpoint))) == 0 {
+			continue
+		}
+		candidates = append(candidates, endpoint)
+		if endpoint.URLString == w.pinned && !w.ticket.Declined(endpoint.URLString, now) {
+			pinned = endpoint
+		}
+	}
+	if pinned != nil && !w.anywhere {
+		// Its host holds the conversation's cache, which is worth waiting for. One that is
+		// held, down or declining is not in this place, and the conversation moves on.
+		if w.load.fullOn(pinned) || !a.priority.takePinned(w.ctx, pinned) {
+			return nil
+		}
+		return pinned
+	}
+	return a.priority.selectPlace(w.ctx, candidates, placeOptions{
+		blocked: func(e *domain.Endpoint) bool {
+			return w.load.fullOn(e) || w.ticket.Declined(e.URLString, now)
+		},
+		// Another Olla has done its own waiting before it sent this.
+		evictBusy: w.anywhere || domain.IsViaOlla(w.ctx) || now.Sub(w.ticket.Arrived) >= busyModelPatience,
+	})
+}
+
+// admitNow applies the clients' limits to requests that do not wait.
+func (a *Admission) admitNow(ctx context.Context, endpoints []*domain.Endpoint) (*domain.Place, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	load := a.load(domain.ClientFrom(ctx))
+	allowed := endpoints
+	if load.limits != nil {
+		allowed = slices.DeleteFunc(slices.Clone(endpoints), load.fullOn)
+	}
+	if load.full() || (len(allowed) == 0 && len(endpoints) > 0) {
+		return nil, &domain.AdmissionError{
+			Status: http.StatusTooManyRequests, RetryAfter: limitRetryAfter,
+			Reason: "this API key has as many requests running as it may",
+		}
+	}
+	endpoint, err := a.Select(ctx, allowed)
+	if err != nil {
+		return nil, fmt.Errorf("endpoint selection failed: %w", err)
+	}
+	return a.occupy(load, endpoint), nil
+}
+
+func (a *Admission) logWaiting(w *waiter, waiting int) {
+	if a.logger == nil {
+		return
+	}
+	fields := []any{"rank", w.rank, "waiting", waiting, "endpoints", len(w.endpoints)}
+	if w.client != nil {
+		fields = append(fields, "client", w.client.Name)
+	}
+	if model, _ := constants.GetModel(w.ctx); model != "" {
+		fields = append(fields, "model", model)
+	}
+	if id, _ := w.ctx.Value(constants.ContextRequestIdKey).(string); id != "" {
+		fields = append(fields, "request_id", id)
+	}
+	a.logger.Info("Request waits for a free place", fields...)
+}
+
+// Close refuses the requests that wait and all that would have to, so that a shutdown is
+// not held up by requests that have not even started.
+func (a *Admission) Close() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.closed = true
+	for _, w := range slices.Clone(a.waiting) {
+		w.err = &domain.AdmissionError{
+			Status: http.StatusServiceUnavailable, RetryAfter: limitRetryAfter, Reason: shuttingDown,
+		}
+		a.dequeue(w)
+		close(w.done)
+	}
+}
+
+// Stats reports what is running and waiting: for client alone, or everybody when nil.
+func (a *Admission) Stats(client *domain.Client, endpoints []*domain.Endpoint) domain.AdmissionStats {
+	stats := domain.AdmissionStats{Enabled: a.cfg.Enabled, Clients: []domain.ClientLoad{}, Endpoints: []domain.EndpointLoad{}}
+	if a.cfg.Enabled {
+		stats.MaxWait = a.cfg.MaxWait.String()
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if client != nil {
+		load := a.load(client)
+		stats.Clients = append(stats.Clients, load.report(client.Name))
+		stats.Waiting = load.waiting
+		return stats
+	}
+	for name, load := range a.clients {
+		stats.Clients = append(stats.Clients, load.report(name))
+	}
+	slices.SortFunc(stats.Clients, func(x, y domain.ClientLoad) int { return cmp.Compare(x.Name, y.Name) })
+	stats.Waiting, stats.QueuedBytes = len(a.waiting), a.queuedBytes
+	if a.priority == nil {
+		return stats
+	}
+	for _, endpoint := range endpoints {
+		others := endpoint.Availability.Others()
+		stats.Endpoints = append(stats.Endpoints, domain.EndpointLoad{
+			Name: endpoint.Name, Running: a.priority.activeRequests(endpoint) - others, Others: others,
+			MaxActive: a.priority.activeLimit(endpoint), ReservedSlots: endpoint.ReservedSlots,
+		})
+	}
+	slices.SortFunc(stats.Endpoints, func(x, y domain.EndpointLoad) int { return cmp.Compare(x.Name, y.Name) })
+	return stats
+}
+
+func (c *clientLoad) report(name string) domain.ClientLoad {
+	load := domain.ClientLoad{Name: name, Running: c.total, Waiting: c.waiting}
+	if c.limits == nil {
+		return load
+	}
+	load.MaxConcurrent = c.limits.MaxConcurrent
+	for endpoint, credential := range c.limits.Keychain {
+		if running := c.running[endpoint]; running > 0 || credential.MaxConcurrent > 0 {
+			if load.Endpoints == nil {
+				load.Endpoints = make(map[string]domain.ClientEndpointLoad)
+			}
+			load.Endpoints[endpoint] = domain.ClientEndpointLoad{Running: running, MaxConcurrent: credential.MaxConcurrent}
+		}
+	}
+	return load
+}
