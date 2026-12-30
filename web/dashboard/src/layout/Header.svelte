@@ -1,6 +1,6 @@
 <script lang="ts">
   import ThemeToggle from '../components/ThemeToggle.svelte';
-  import ollaThumb from '../assets/logo/olla-thumb.png';
+  import logo from '../assets/logo/cholla.svg';
   import { getNow } from '../lib/clock.svelte';
   import { settings } from '../lib/stores/settings.svelte';
 
@@ -24,7 +24,7 @@
       rel="noopener noreferrer"
       title="Olla on TensorFoundry"
     >
-      <img class="brand-logo" src={ollaThumb} alt="Olla llama head logo" />
+      <img class="brand-logo" src={logo} alt="Teddy bear cholla cactus logo" />
       <span class="brand-text">
         <h1 class:custom={title !== ''}>{title || 'OLLA'}</h1>
         <span class="tag">herd status</span>
