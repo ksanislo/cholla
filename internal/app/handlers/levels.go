@@ -129,14 +129,16 @@ func hasImage(body []byte) bool {
 // of them answers, and where, is left to the balancer.
 func (a *Application) resolveLevelEndpoints(ctx context.Context, profile *domain.RequestProfile, floor *qualityFloor, candidates []*domain.Endpoint, log logger.StyledLogger) []*domain.Endpoint {
 	quality, rule, needs := floor.ranking, floor.rule, append(slices.Clone(floor.rule.Requires), floor.needs...)
+	var room contextRoom
 	fit := func(models []string) []string {
-		return slices.DeleteFunc(slices.Clone(models), func(m string) bool { return quality.ranking.Lacking(m, needs) })
+		models = slices.DeleteFunc(slices.Clone(models), func(m string) bool { return quality.ranking.Lacking(m, needs) })
+		return a.modelsWithContext(ctx, models, rule.Context, &room)
 	}
 	route := func(models []string, levels *domain.ModelLevels, action, reason string) []*domain.Endpoint {
 		if len(models) == 0 {
 			return nil
 		}
-		endpointModels := registry.ModelCandidates(ctx, models, a.modelRegistry, log)
+		endpointModels := a.candidatesWithContext(ctx, models, rule.Context)
 		endpoints := endpointsWithModels(candidates, endpointModels)
 		if len(endpoints) == 0 {
 			return nil
@@ -181,7 +183,83 @@ func (a *Application) resolveLevelEndpoints(ctx context.Context, profile *domain
 		}
 	}
 	profile.RoutingDecision = ports.NewRoutingDecision(qualityStrategy, ports.RoutingActionRejected, qualityCodeUnavailable)
+	if room.tooSmall && !room.enough {
+		// Waiting would not help, so the client is not told to come back.
+		profile.RoutingDecision.Reason = qualityCodeNoContext
+		profile.RoutingDecision.StatusCode = http.StatusNotFound
+	}
 	return []*domain.Endpoint{}
+}
+
+// contextRoom is what looking for a host with enough context has found.
+type contextRoom struct {
+	enough   bool // one has it, or may have it once it is back
+	tooSmall bool // one has the model, but not the context
+}
+
+// modelsWithContext leaves out the models that no host can give so much context, whether it
+// takes requests at the moment or not. One that may still say how much it has counts as able.
+func (a *Application) modelsWithContext(ctx context.Context, models []string, tokens int64, room *contextRoom) []string {
+	if tokens <= 0 || a.repository == nil {
+		return models
+	}
+	endpoints, err := a.repository.GetHealthy(domain.WithUnavailableEndpoints(ctx))
+	if err != nil {
+		return models
+	}
+	candidates := registry.ModelCandidates(ctx, models, a.modelRegistry, a.logger)
+	return slices.DeleteFunc(models, func(model string) bool {
+		has := false
+		for _, endpoint := range usableEndpoints(ctx, endpoints) {
+			if !slices.Contains(candidates[endpoint.URLString], model) {
+				continue
+			}
+			size := endpoint.ReliableContext(model)
+			if size >= tokens || (size == 0 && mayStillSay(endpoint)) {
+				has, room.enough = true, true
+			} else {
+				room.tooSmall = true
+			}
+		}
+		return !has
+	})
+}
+
+// mayStillSay reports whether endpoint is silent about its models only for now.
+func mayStillSay(endpoint *domain.Endpoint) bool {
+	return endpoint.Status != domain.StatusHealthy || endpoint.Availability.Paused() != "" ||
+		(endpoint.LoadedModelsURLString != "" && !endpoint.Availability.Reported())
+}
+
+// candidatesWithContext is registry.ModelCandidates for hosts that have so much context for
+// the model, 0 for any.
+func (a *Application) candidatesWithContext(ctx context.Context, models []string, tokens int64) map[string][]string {
+	candidates := registry.ModelCandidates(ctx, models, a.modelRegistry, a.logger)
+	if tokens <= 0 || a.repository == nil {
+		return candidates
+	}
+	endpoints, err := a.repository.GetHealthy(domain.WithUnavailableEndpoints(ctx))
+	if err != nil {
+		return nil
+	}
+	able := make(map[string][]string, len(candidates))
+	for _, endpoint := range endpoints {
+		fitting := slices.DeleteFunc(slices.Clone(candidates[endpoint.URLString]), func(model string) bool {
+			return endpoint.ReliableContext(model) < tokens
+		})
+		if len(fitting) > 0 {
+			able[endpoint.URLString] = fitting
+		}
+	}
+	return able
+}
+
+// contextOf is the context that a name asks for, or 0 if it is not a task with one.
+func (n *modelNaming) contextOf(name string) int64 {
+	if n.quality == nil || n.quality.rules[name] == nil {
+		return 0
+	}
+	return n.quality.rules[name].Context
 }
 
 // mayKeep reports whether the model that a conversation has had may go on answering it. It

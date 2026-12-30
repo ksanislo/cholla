@@ -101,7 +101,8 @@ func later(x, y time.Time) time.Time {
 // considerDowngrade turns an endpoint with a better model than the request needs into one
 // that is free to load the model it asks for, if nothing has needed the better one for long
 // enough and nobody is using it. The caller holds the lock.
-func (l *LoadedModels) considerDowngrade(ctx context.Context, c *swapCandidate, now time.Time) {
+func (p *PrioritySelector) considerDowngrade(ctx context.Context, c *swapCandidate, now time.Time) {
+	l := p.loadedModels
 	choice := constants.GetModelChoice(ctx)
 	levels := choice.Levels()
 	if l.downgradeAfter <= 0 || levels == nil || !c.hot || c.inUse || c.endpoint.Peer ||
@@ -126,6 +127,7 @@ func (l *LoadedModels) considerDowngrade(ctx context.Context, c *swapCandidate, 
 		}
 	}
 	c.model, c.hot, c.cost, c.occupied, c.downgrade = wanted, false, 0, true, true
+	p.setLimit(ctx, c, wanted)
 }
 
 // mayStay reports whether a conversation should go on where it is. There is no reason to once

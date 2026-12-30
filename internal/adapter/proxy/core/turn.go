@@ -31,6 +31,13 @@ func newTurn(ctx context.Context, r *http.Request, selector domain.EndpointSelec
 	return t
 }
 
+// measure tells the queue how much context memory the request will take.
+func (t *turn) measure(h *RetryHandler, endpoints []*domain.Endpoint, body []byte) {
+	if t.queues {
+		t.ticket.Tokens = h.tokensToPlace(endpoints, body)
+	}
+}
+
 // accepting leaves out the endpoints that do not take requests right now, unless the
 // admitter does that when a place is free.
 func (t *turn) accepting(ctx context.Context, endpoints []*domain.Endpoint, model string) []*domain.Endpoint {

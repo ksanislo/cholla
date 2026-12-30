@@ -1426,6 +1426,64 @@ def scenario_bypass_load(f):
     f.check("the slots could be read", "Cannot read the slots" not in log)
 
 
+def scenario_capacity_report(f):
+    """Hosts that say what they can take, one that is too old to, and tasks that name a size."""
+    a = Mock(f, "a", ["big", "small"], "big")
+    c, old = Saguaro(f, "c", ["big"], slots=4), Saguaro(f, "old", ["big"], slots=2)
+    a.set(settle=False, capacity=True, models={"big": {"slots": 3, "context": 1048576}, "small": {"slots": 1, "context": 262144}})
+    c.set(settle=False, capacity=True, advised_slots=2, context=1048576, advised_context=262144, context_total=300000)
+    hold = f.dir / "a.hold"
+    tasks = "".join(f"  coding-{k}: {{at_least: big, context: {k * 1024}}}\n" for k in (256, 1024, 4096))
+    f.start_olla([endpoint(a, 100, 0, ["big", "small"], model_slots=True, reserved_slots=1, hold_files=[str(hold)]),
+                  saguaro_endpoint(c, 90, 0, ["big"]), saguaro_endpoint(old, 80, 0, ["big"])],
+                 proxy={"queue": QUEUE, "context_fit": {"enabled": True},
+                        "model_affinity": {"hot_overflow": 2, "swap_protect": "1s"}},
+                 model_ranking_file=ranking_file(f, "ranking: [big, small]\ntasks:\n" + tasks))
+
+    def limits():
+        return {e["name"]: e.get("max_active") for e in queue_stats(f)["endpoints"]}
+
+    f.check("limits come from the hosts, the old one's slots included", limits() == {"a": 3, "c": 2, "old": 2}, limits())
+    r = f.send([user("x")], "small")
+    wait_for(lambda: limits()["a"] == 1, 6, "the limit of the other model")
+    f.check("and follow the model", r.endpoint == "a", r.endpoint)
+    wait_for(lambda: f.send([user("back")], "coding-1024").status == 200 and limits()["a"] == 3, 10, "the first model again")
+
+    listed = {m["id"]: m.get("context_length") for m in get_json(f.port, "/olla/proxy/v1/models")[1]["data"]}
+    f.check("tasks are listed with their size, if a host has it",
+            (listed.get("coding-256"), listed.get("coding-1024")) == (262144, 1048576) and "coding-4096" not in listed, listed)
+    r = f.send([user("x")], "coding-4096", timeout=5)
+    f.check("a size that no host has is refused at once", r.status == 404 and b"context size" in r.body, (r.status, r.body))
+
+    hold.touch()
+    time.sleep(0.7)
+    r = f.send([user("x")], "coding-256")
+    f.check("256K goes to another host that has it", r.endpoint == "c", r.endpoint)
+    late = Later(f, [user("x")], model="coding-1024")
+    f.check("1M waits for the only one", late.waits(1), late.result(0))
+    hold.unlink()
+    got = late.result()
+    f.check("until its hold ends", got == ("a", 200), got)
+
+    hold.touch()
+    c.set(context_active=290000)
+    late = Later(f, [user("x")], model="coding-256", max_tokens=20000)
+    f.check("a chat waits for context memory", late.waits(1), late.result(0))
+    r = f.send([user("x")], "coding-256", max_tokens=100, timeout=5)
+    f.check("a short one does not", r.endpoint == "c", r.endpoint)
+    c.set(settle=False, context_active=0)
+    got = late.result()
+    f.check("and starts when there is some", got == ("c", 200), got)
+
+    c.set(status="switching", target="other")
+    late = Later(f, [user("x")], model="coding-256")
+    shown = next(e for e in get_json(f.port, "/internal/status/endpoints")[1]["endpoints"] if e["name"] == "c")
+    f.check("a switching host gets nothing", late.waits(1) and shown.get("coming_model") == "other", shown)
+    c.set(settle=False, status="ok")
+    got = late.result()
+    f.check("until it is ready", got == ("c", 200), got)
+
+
 def ranking_file(f, content):
     """Replaces the file in one step, as an editor would."""
     path = f.dir / "ranking.yaml"

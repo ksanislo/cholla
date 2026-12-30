@@ -110,11 +110,11 @@ func (l *LoadedModels) addEndpoint(model *domain.FleetModel, c swapCandidate, kn
 }
 
 func (p *PrioritySelector) spare(ctx context.Context, endpoint *domain.Endpoint) int {
-	limit := p.activeLimit(endpoint)
+	limit := p.activeLimit(endpoint, "")
 	if limit <= 0 {
 		return noLimit
 	}
-	return int(limit - p.activeRequests(endpoint) - p.kept(ctx, endpoint))
+	return int(limit - p.activeRequests(endpoint) - p.kept(ctx, endpoint, limit))
 }
 
 // addSlots ignores an endpoint over its limit: it takes nothing from the others.

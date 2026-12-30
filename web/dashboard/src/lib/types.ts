@@ -113,6 +113,7 @@ export interface EndpointSummary {
   active_connections: number;
   // "held", or what the backend says it is doing, such as "loading".
   paused?: string;
+  coming_model?: string;
   holds?: HoldStatus[];
   // Absent when the endpoint does not report them, [] when none is loaded.
   loaded_models?: LoadedModel[];
@@ -139,6 +140,8 @@ export interface LoadedModel {
 export interface ModelRanking {
   loaded_at: string;
   tasks?: Record<string, string>;
+  // Tokens a task asks for, only for tasks that name a size.
+  task_contexts?: Record<string, number>;
   file: string;
   error?: string;
   ranking: string[][];

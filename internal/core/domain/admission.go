@@ -51,6 +51,8 @@ type Ticket struct {
 	Waited time.Duration
 	// BodyBytes is the memory the request holds while it waits.
 	BodyBytes int64
+	// Tokens estimates the context that the request will take, answer included; 0 is unknown.
+	Tokens int64
 	// NoWait refuses the request at once when no place is free.
 	NoWait bool
 }
@@ -136,4 +138,8 @@ type EndpointLoad struct {
 	Others        int64 `json:"others"`
 	MaxActive     int64 `json:"max_active,omitempty"`
 	ReservedSlots int   `json:"reserved_slots,omitempty"`
+	// ContextTotal and ContextActive are the tokens that fit in the endpoint's memory and
+	// those that running requests take, if it says so.
+	ContextTotal  int64 `json:"context_total,omitempty"`
+	ContextActive int64 `json:"context_active,omitempty"`
 }

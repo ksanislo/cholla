@@ -50,6 +50,7 @@ tasks:
     requires: [vision]        # only models that can do this: vision, tools
     degrade: true             # rather a worse model than none, marked X-Olla-Degraded
     swap_protect: 45m         # keep a model this long after a chat used it
+    context: 262144           # only where a request may be this long, in tokens
 
 lacks:                        # models that cannot do something
   vision: [medium-coder]
@@ -59,6 +60,25 @@ lacks:                        # models that cannot do something
 `lacks` applies to every task. A request with an image skips the models listed under `vision`, and one that offers tools those under `tools`. If that leaves nothing on the task's own level, the nearest better level takes its place.
 
 **Models that are not in the ranking** are never chosen for a task. They still answer when asked for by name, so leave embedding and reranking models out.
+
+### Context Size {#context-size}
+
+A chat that outgrows its host has to move or be cut short. With `context`, a task is only answered where a request of that length surely fits, so a client can rely on it from the first message:
+
+```yaml
+tasks:
+  coding-256:  {at_least: medium-coder, context: 262144}
+  coding-1024: {at_least: medium-coder, context: 1048576}
+```
+
+The names are free, the number is what counts. `/olla/proxy/v1/models` gives it as `context_length`.
+
+A host qualifies with a model if the context it [reports](load-balancing.md#limits-from-the-host) for that model is large enough, or else its `context_size`. When both are known the smaller one counts. Set `context_size` on
+
+- a host that promises more than works in practice
+- a host that cannot say, such as another Olla, or a llama-swap whose models have not all been loaded since Olla started. Until a model has been loaded once, `context_size` stands for it. For models that are never reported, make it the smallest that applies
+
+If every host that qualifies is full, held or down, the request waits or gets a `503` as usual. If none qualifies at all it gets a `404` with the code `context_unavailable` at once, and the task is not listed.
 
 ## Which Model Answers
 
@@ -111,6 +131,7 @@ A file that is missing or has an error is **not used**: the last good version st
 - a task whose model is not in the ranking
 - a model listed twice, or two tasks whose names differ only in case
 - a task with the name of a model or of a [model alias](model-aliases.md)
+- a negative `context`
 - an unknown setting
 
 A ranked model that no host has is only a warning, because its host may be off. The status lists it under `missing_models`. Whether a task has the name of an unranked model can only be known once the hosts have been asked. A changed file is then refused; one read at startup stays in use, with a warning and the name under `shadowed_models`.

@@ -70,6 +70,7 @@ Without the queue, a request over the limit gets `429` with `Retry-After: 5`. Wi
 `reserved_slots` keeps that many of an endpoint's `max_active` places for requests above the low band ([rank](load-balancing.md#route-by-request-rank) 4 and up, unless `rank_routing.low_max` says otherwise). It uses the rank after a client's `max_rank`, and does not need `rank_routing.enabled`: the settings under `rank_routing` still say where the rank is read from.
 
 - It must be less than `max_active`.
+- If a host [reports fewer places](load-balancing.md#limits-from-the-host) than are to be kept, one stays open to everybody.
 - Low requests of a pinned chat count like others: they wait for a place that is not reserved.
 - Without the queue it is a preference, like `max_active`: when no host has a place left, low requests share one.
 

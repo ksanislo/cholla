@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/thushan/olla/internal/adapter/converter"
-	"github.com/thushan/olla/internal/adapter/registry"
 	"github.com/thushan/olla/internal/core/domain"
 )
 
@@ -19,7 +18,8 @@ import (
 // They are added to a finished listing and never to the registry, where they would pass for
 // models.
 func (a *Application) listedAliases(ctx context.Context, provider string, taken []string) []string {
-	aliases := a.naming().aliases
+	named := a.naming()
+	aliases := named.aliases
 	if len(aliases) == 0 {
 		return nil
 	}
@@ -40,7 +40,7 @@ func (a *Application) listedAliases(ctx context.Context, provider string, taken 
 		if slices.ContainsFunc(taken, func(name string) bool { return strings.EqualFold(name, alias) }) {
 			continue
 		}
-		candidates := registry.ModelCandidates(ctx, models, a.modelRegistry, a.logger)
+		candidates := a.candidatesWithContext(ctx, models, named.contextOf(alias))
 		if len(endpointsWithModels(endpoints, candidates)) > 0 {
 			names = append(names, alias)
 		}
@@ -60,9 +60,11 @@ func (a *Application) addAliases(ctx context.Context, response any, provider str
 	for i := range listing.Data {
 		taken = append(taken, listing.Data[i].ID)
 	}
+	named := a.naming()
 	for _, name := range a.listedAliases(ctx, provider, taken) {
 		listing.Data = append(listing.Data, converter.OpenAIModelData{
 			ID: name, Object: "model", OwnedBy: "olla", Created: time.Now().Unix(), Alias: true,
+			ContextLength: named.contextOf(name),
 		})
 	}
 	return listing

@@ -23,7 +23,9 @@ type RankingStatus struct {
 	LoadedAt time.Time `json:"loaded_at"`
 	// Tasks maps each task to the model it needs at least.
 	Tasks map[string]string `json:"tasks,omitempty"`
-	File  string            `json:"file"`
+	// TaskContexts holds the context that a task asks for, in tokens, for those that do.
+	TaskContexts map[string]int64 `json:"task_contexts,omitempty"`
+	File         string           `json:"file"`
 	// Error is why the file as it is now is not used. The last good one stays in force.
 	Error string `json:"error,omitempty"`
 	// Ranking lists the levels, best first.
@@ -66,8 +68,12 @@ func (w *rankingWatch) use(ranking *config.ModelRanking) {
 	w.ranking, w.warned = ranking, make(map[string]struct{})
 	w.status.LoadedAt, w.status.Error = time.Now(), ""
 	w.status.Tasks = make(map[string]string, len(ranking.Tasks))
+	w.status.TaskContexts = make(map[string]int64)
 	for name, task := range ranking.Tasks {
 		w.status.Tasks[name] = task.AtLeast
+		if task.Context > 0 {
+			w.status.TaskContexts[name] = task.Context
+		}
 	}
 	w.status.Ranking = make([][]string, 0, len(ranking.Tiers))
 	for _, tier := range ranking.Tiers {

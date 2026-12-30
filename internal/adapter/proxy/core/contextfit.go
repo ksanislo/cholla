@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -127,6 +128,16 @@ func contextOf(endpoint *domain.Endpoint, model string) int64 {
 		return endpoint.ContextSize
 	}
 	return reported
+}
+
+// tokensToPlace estimates how much of a host's context memory the request will take, or
+// returns 0 when no endpoint says how full its memory is.
+func (h *RetryHandler) tokensToPlace(endpoints []*domain.Endpoint, body []byte) int64 {
+	if h.policy.ContextBytesPerToken <= 0 || len(body) == 0 ||
+		!slices.ContainsFunc(endpoints, func(e *domain.Endpoint) bool { return e.Availability.ContextUse() != nil }) {
+		return 0
+	}
+	return int64(textTokens(gjson.ParseBytes(body), h.policy.ContextBytesPerToken)) + answerTokens(body)
 }
 
 // answerTokens is how long an answer the request allows, which has to fit as well.

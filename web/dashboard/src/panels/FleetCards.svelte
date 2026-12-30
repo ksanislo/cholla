@@ -55,7 +55,7 @@
 
           {#if e.paused}
             <div class="card-pause">
-              <strong>{e.paused === 'held' ? 'on hold' : e.paused}</strong>, takes no new requests
+              <strong>{e.paused === 'held' ? 'on hold' : e.paused}</strong>{#if e.coming_model}{' '}{e.coming_model}{/if}, takes no new requests
               {#each e.holds ?? [] as hold}
                 <div class="card-hold" title={hold.path}>
                   {hold.note || 'no reason given'}{#if hold.since}{' · '}since {fmtAgo(hold.since, now)}{/if}

@@ -19,6 +19,8 @@ type OpenAIModelData struct {
 	Object  string `json:"object"`
 	OwnedBy string `json:"owned_by"`
 	Created int64  `json:"created"`
+	// ContextLength is only given for a name that stands for one.
+	ContextLength int64 `json:"context_length,omitempty"`
 	// Alias marks a name for other models, so that an Olla reading this list does not take
 	// it for a model.
 	Alias bool `json:"alias,omitempty"`

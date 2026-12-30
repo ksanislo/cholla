@@ -12,6 +12,9 @@ tasks:                    # any names; each accepts this model or a better one
   # agentic:              # the longer form
   #   at_least: medium-chat
   #   swap_protect: 45m   # keep a model this long after a chat used it
+  # coding-256:           # only where a chat may grow this long, in tokens
+  #   at_least: medium-coder
+  #   context: 262144
 
 # lacks:                  # an image request skips these
 #   vision: [medium-coder]

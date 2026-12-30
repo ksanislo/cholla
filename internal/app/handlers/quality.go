@@ -23,6 +23,7 @@ const (
 	qualityUnranked        = "unranked"
 	qualityCodeUnknownTier = "unknown_quality_tier"
 	qualityCodeUnavailable = "quality_unavailable"
+	qualityCodeNoContext   = "context_unavailable"
 
 	// anthropicErrorEnvelope is the envelope type of every Anthropic error response.
 	anthropicErrorEnvelope = "error"
@@ -322,6 +323,9 @@ func (a *Application) admitTranslatedQualityFloor(w http.ResponseWriter, r *http
 func qualityUnavailable(decision *domain.ModelRoutingDecision) error {
 	if decision == nil || decision.Strategy != qualityStrategy || decision.Action != ports.RoutingActionRejected {
 		return nil
+	}
+	if decision.Reason == qualityCodeNoContext {
+		return errors.New("no host can give this model name the context size it stands for")
 	}
 	return errors.New("no healthy endpoint serves a model of the requested quality")
 }

@@ -9,6 +9,9 @@ import (
 // queueLoadBalancer is the only balancer that knows which endpoints have a free place.
 const queueLoadBalancer = "priority"
 
+// saguaroFormat is both the endpoint type and the loaded_models_format of a Saguaro.
+const saguaroFormat = "saguaro"
+
 // UsesRank reports whether a request's rank decides anything in Olla. Rank routing is one
 // such thing; the order of the queue and places kept free are the others.
 func (c *Config) UsesRank() bool {
@@ -60,12 +63,19 @@ func (c *Config) validateAdmission() error {
 		if limit == 0 {
 			limit = c.Proxy.PriorityBusyThreshold
 		}
-		// Keeping every place would shut the others out for good, and quietly.
-		if ep.ReservedSlots > 0 && ep.ReservedSlots >= limit {
+		// Keeping every place would shut the others out for good, and quietly. Where the
+		// host says how many it has, that is seen to while running.
+		if ep.ReservedSlots > 0 && ep.ReservedSlots >= limit && (limit > 0 || !ep.reportsSlots()) {
 			return fmt.Errorf("endpoint %q: reserved_slots (%d) must be less than its max_active (%d)", ep.Name, ep.ReservedSlots, limit)
 		}
 	}
 	return nil
+}
+
+// reportsSlots says whether the endpoint tells how many requests it can run at once.
+func (e *EndpointConfig) reportsSlots() bool {
+	return e.ModelSlots || e.SlotsURL != "" || e.LoadedModelsFormat == saguaroFormat ||
+		(e.Type == saguaroFormat && !e.Peer && e.LoadedModelsURL == "")
 }
 
 func (q *QueueConfig) validate() error {

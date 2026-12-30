@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -25,6 +26,11 @@ const (
 	loadedModelsTimeout = 1500 * time.Millisecond
 
 	maxLoadedModelsBody = 1 << 20
+
+	// quietMisses is how many polls in a row may time out before that is worth a warning.
+	// What the host said last stays in use for about as long, so a busy one that is slow to
+	// answer now and then changes nothing.
+	quietMisses = 4
 )
 
 // LoadedModelsSink receives what each endpoint reports.
@@ -53,14 +59,19 @@ type LoadedModelsPoller struct {
 	// paused is why each endpoint was last seen paused, so a change logs once. Only the
 	// poll loop touches it.
 	paused map[string]string
-	// failing remembers which endpoints last failed, so an outage logs once rather
-	// than on every poll. Only the poll loop touches it.
-	failing map[string]bool
+	// failing counts how often each endpoint failed in a row, and warned remembers for
+	// which an outage was logged. Only the poll loop touches them.
+	failing map[string]int
+	warned  map[string]bool
+	// answered remembers which endpoints have ever answered. Only the poll loop touches it.
+	answered map[string]bool
 	// aliases remembers the names of a Saguaro's model by endpoint URL.
 	aliases sync.Map
 	// slotFailures remembers why a model's slots could not be read, by endpoint URL.
 	slotFailures sync.Map
-	stop         sync.Once
+	// noCapacity holds until when each backend is not asked for its capacity.
+	noCapacity sync.Map
+	stop       sync.Once
 }
 
 // NewLoadedModelsPoller creates a poller; call Start to run it. sink is nil when the
@@ -80,7 +91,9 @@ func NewLoadedModelsPoller(repo domain.EndpointRepository, sink LoadedModelsSink
 			IdleConnTimeout:     DefaultIdleConnTimeout,
 		}),
 		slotsClient: newModelSlotsClient(),
-		failing:     make(map[string]bool),
+		failing:     make(map[string]int),
+		warned:      make(map[string]bool),
+		answered:    make(map[string]bool),
 		paused:      make(map[string]string),
 		ownRequests: func(string) int64 { return 0 },
 	}
@@ -178,7 +191,7 @@ func (p *LoadedModelsPoller) pollAll(ctx context.Context) {
 			if endpoint.ModelSlots {
 				p.pollModelSlots(ctx, endpoint, running, asOf, &state)
 			} else {
-				state.Others = p.otherRequests(ctx, endpoint, asOf)
+				p.addSlots(ctx, endpoint, asOf, &state)
 			}
 			endpoint.Availability.SetBackend(state)
 		})
@@ -192,12 +205,28 @@ func (p *LoadedModelsPoller) pollAll(ctx context.Context) {
 		if !polled[i] {
 			continue
 		}
-		failed := errs[i] != nil
-		if failed && !p.failing[endpoint.URLString] {
-			p.logger.Warn("Cannot read loaded models, routing without them for this endpoint",
-				"endpoint", endpoint.Name, "error", errs[i])
-		}
-		p.failing[endpoint.URLString] = failed
+		p.logPoll(endpoint, errs[i])
+	}
+}
+
+// logPoll logs an outage once: at the first failure, or for an endpoint that has answered
+// before and is only slow, once what it said last is no longer used.
+func (p *LoadedModelsPoller) logPoll(endpoint *domain.Endpoint, err error) {
+	url := endpoint.URLString
+	if err == nil {
+		p.failing[url], p.warned[url], p.answered[url] = 0, false, true
+		return
+	}
+	p.failing[url]++
+	timeout, ok := errors.AsType[net.Error](err)
+	slow := ok && timeout.Timeout() && p.answered[url]
+	switch {
+	case p.warned[url]:
+	case slow && p.failing[url] <= quietMisses:
+		p.logger.Debug("No answer about loaded models, using the last one", "endpoint", endpoint.Name, "error", err)
+	default:
+		p.warned[url] = true
+		p.logger.Warn("Cannot read loaded models, routing without them for this endpoint", "endpoint", endpoint.Name, "error", err)
 	}
 }
 

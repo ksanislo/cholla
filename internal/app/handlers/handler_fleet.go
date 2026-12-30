@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/thushan/olla/internal/adapter/balancer"
-	"github.com/thushan/olla/internal/adapter/registry"
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
@@ -67,10 +66,10 @@ func (a *Application) fleetOffers(ctx context.Context, endpoints []*domain.Endpo
 		return nil
 	}
 	offers := make(map[string]balancer.FleetOffer)
-	add := func(id, kind string, models []string) {
+	add := func(id, kind string, models []string, tokens int64) {
 		key := strings.ToLower(id)
 		if _, taken := offers[key]; !taken {
-			offers[key] = balancer.FleetOffer{ID: id, Kind: kind, Candidates: registry.ModelCandidates(ctx, models, a.modelRegistry, a.logger)}
+			offers[key] = balancer.FleetOffer{ID: id, Kind: kind, Candidates: a.candidatesWithContext(ctx, models, tokens)}
 		}
 	}
 
@@ -78,11 +77,11 @@ func (a *Application) fleetOffers(ctx context.Context, endpoints []*domain.Endpo
 	named := a.naming()
 	if named.quality != nil {
 		for rank, tier := range named.quality.tiers {
-			add(config.QualityClassPrefix+tier.Name, fleetKindQuality, named.quality.models(0, rank, nil))
+			add(config.QualityClassPrefix+tier.Name, fleetKindQuality, named.quality.models(0, rank, nil), 0)
 		}
 	}
 	for alias, models := range named.aliases {
-		add(alias, fleetKindAlias, models)
+		add(alias, fleetKindAlias, models, named.contextOf(alias))
 	}
 	for _, endpoint := range endpoints {
 		models, err := a.modelRegistry.GetModelsForEndpoint(ctx, endpoint.URLString)
@@ -91,7 +90,7 @@ func (a *Application) fleetOffers(ctx context.Context, endpoints []*domain.Endpo
 			continue
 		}
 		for _, model := range models {
-			add(model.Name, fleetKindModel, []string{model.Name})
+			add(model.Name, fleetKindModel, []string{model.Name}, 0)
 		}
 	}
 	// Sorted so that a reader comparing reports sees only real changes.

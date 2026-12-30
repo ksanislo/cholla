@@ -141,8 +141,18 @@ export function rankingLevels(ranking: ModelRanking, endpoints: EndpointSummary[
         .map((e) => e.name),
       missing: missing.has(modelKey(model)),
     })),
-    tasks: tasks.filter(([, atLeast]) => models.some((m) => modelKey(m) === modelKey(atLeast))).map(([name]) => name),
+    tasks: tasks.filter(([, atLeast]) => models.some((m) => modelKey(m) === modelKey(atLeast))).map(([name]) => {
+      const tokens = Number(ranking.task_contexts?.[name]) || 0;
+      return tokens > 0 ? `${name} · ${contextText(tokens)}` : name;
+    }),
   }));
+}
+
+/** 262144 as "256K", in the powers of two that context sizes come in. */
+export function contextText(tokens: number): string {
+  if (tokens < 1024) return `${tokens}`;
+  const [size, unit] = tokens < 1024 ** 2 ? [tokens / 1024, 'K'] : [tokens / 1024 ** 2, 'M'];
+  return `${Number(size.toFixed(1))}${unit}`;
 }
 
 /** "10m0s" as Go prints it, without the zeros nobody needs. */

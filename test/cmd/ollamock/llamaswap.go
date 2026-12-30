@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -45,8 +46,16 @@ type llamaSwap struct {
 
 // swapSlots describes the slots of the resident model, as its own server reports them.
 type swapSlots struct {
+	// Models overrides slots and context for some models.
+	Models map[string]modelSlots `json:"models"`
+	mockCapacity
 	// Busy is how many are taken by requests that went to the model's server directly.
 	Busy    int `json:"busy"`
+	Slots   int `json:"slots"`
+	Context int `json:"context"`
+}
+
+type modelSlots struct {
 	Slots   int `json:"slots"`
 	Context int `json:"context"`
 }
@@ -208,8 +217,16 @@ func (srv *mockServer) handleModelSlots(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	srv.swap.mu.Lock()
-	state, busy := srv.swap.slots, srv.swap.inFlight+srv.swap.slots.Busy
+	state, busy, model := srv.swap.slots, srv.swap.inFlight+srv.swap.slots.Busy, srv.swap.loaded
 	srv.swap.mu.Unlock()
+	if own, ok := state.Models[model]; ok {
+		state.Slots, state.Context = own.Slots, own.Context
+		state.AdvisedContext = own.Context
+	}
+	if strings.HasSuffix(r.URL.Path, "/capacity") {
+		state.write(w, "ready", model, state.Slots, busy, state.Context)
+		return
+	}
 	writeJSON(w, http.StatusOK, slotList(state.Slots, busy, state.Context))
 }
 

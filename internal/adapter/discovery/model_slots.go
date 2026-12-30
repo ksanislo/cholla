@@ -29,9 +29,14 @@ type runningModel struct {
 // slotReport is what a backend's slots say: how many are busy, how many there are, and the
 // context each one has.
 type slotReport struct {
+	use     *domain.ContextUse // nil if not known
+	paused  string             // why it takes no requests, if it does not
+	coming  string             // the model being loaded while paused
 	context int64
 	busy    int64
-	total   int
+	total   int64
+	// unproven is set when context is only the most that may be asked for.
+	unproven bool
 }
 
 func parseSlots(body []byte) (slotReport, error) {
@@ -45,7 +50,7 @@ func parseSlots(body []byte) (slotReport, error) {
 	if slots == nil {
 		return slotReport{}, errors.New("no slots listed")
 	}
-	report := slotReport{total: len(slots)}
+	report := slotReport{total: int64(len(slots))}
 	for _, slot := range slots {
 		if slot.Processing {
 			report.busy++
@@ -73,10 +78,10 @@ func newModelSlotsClient() *http.Client {
 	}
 }
 
-// modelSlotsURL turns the address of a model behind llama-swap into that of its slots. The
+// modelServerURL checks the address of a model behind llama-swap. The
 // address comes from the backend, so it is only believed when it stays on the backend's own
 // machine. Loopback is that machine only if llama-swap runs on this one.
-func modelSlotsURL(endpoint *domain.Endpoint, proxy string, isLocal func(host string) bool) (string, error) {
+func modelServerURL(endpoint *domain.Endpoint, proxy string, isLocal func(host string) bool) (string, error) {
 	u, err := url.Parse(proxy)
 	if err != nil {
 		return "", errors.New("model address could not be parsed")
@@ -93,7 +98,7 @@ func modelSlotsURL(endpoint *domain.Endpoint, proxy string, isLocal func(host st
 	case !strings.EqualFold(host, own):
 		return "", errors.New("model address is on a different host")
 	}
-	return strings.TrimSuffix(u.String(), "/") + "/slots", nil
+	return strings.TrimSuffix(u.String(), "/"), nil
 }
 
 func isLoopback(host string) bool {
@@ -139,14 +144,27 @@ func (p *LoadedModelsPoller) pollModelSlots(ctx context.Context, endpoint *domai
 		if model.State != stateReady {
 			continue
 		}
-		wg.Go(func() { reports[i], errs[i] = p.fetchModelSlots(ctx, endpoint, model.Proxy) })
+		wg.Go(func() { reports[i], errs[i] = p.fetchModelSlots(ctx, endpoint, model) })
 	}
 	wg.Wait()
 
 	var busy int64
 	var used []string
-	state.Contexts = make(map[string]int64, len(running))
-	for i, report := range reports {
+	state.Contexts, state.Slots = make(map[string]int64, len(running)), make(map[string]int64, len(running))
+	if len(reports) == 1 {
+		// With several models it is not known which one a pause or the memory belongs to.
+		state.ContextUse = reports[0].use
+		if reports[0].paused != capacityFailed {
+			// A failed one is replaced by the next request for another model.
+			state.Paused, state.Coming = reports[0].paused, reports[0].coming
+		}
+	}
+	for i := range reports {
+		report := &reports[i]
+		if report.total > 0 {
+			state.Slots[strings.ToLower(running[i].Model)] = report.total
+		}
+		state.ContextsUnproven = state.ContextsUnproven || report.unproven
 		if report.context > 0 {
 			state.Contexts[strings.ToLower(running[i].Model)] = report.context
 		}
@@ -183,29 +201,49 @@ func (p *LoadedModelsPoller) logModelSlots(endpoint *domain.Endpoint, err error)
 	}
 }
 
-func (p *LoadedModelsPoller) fetchModelSlots(ctx context.Context, endpoint *domain.Endpoint, proxy string) (slotReport, error) {
-	address, err := modelSlotsURL(endpoint, proxy, isThisMachine)
+// fetchModelSlots asks a model's own server, for its capacity if it has that.
+func (p *LoadedModelsPoller) fetchModelSlots(ctx context.Context, endpoint *domain.Endpoint, model runningModel) (slotReport, error) {
+	address, err := modelServerURL(endpoint, model.Proxy, isThisMachine)
 	if err != nil {
 		return slotReport{}, err
 	}
+	asOf := time.Now()
+	// By the model's name, because its port changes with every load.
+	capacity, err := p.readCapacity(endpoint.URLString+" "+model.Model, func() (*pollReply, error) {
+		return p.getFromModel(ctx, address+capacityPath)
+	})
+	if err != nil {
+		return slotReport{}, err
+	}
+	if capacity != nil {
+		return capacity.report(asOf), nil
+	}
+	reply, err := p.getFromModel(ctx, address+"/slots")
+	if err != nil {
+		return slotReport{}, err
+	}
+	if reply.status != http.StatusOK {
+		return slotReport{}, fmt.Errorf("slots answered %d", reply.status)
+	}
+	return parseSlots(reply.body)
+}
+
+func (p *LoadedModelsPoller) getFromModel(ctx context.Context, address string) (*pollReply, error) {
 	// Without the endpoint's credential: it is meant for llama-swap, not for this address.
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, http.NoBody)
 	if err != nil {
-		return slotReport{}, err
+		return nil, err
 	}
 	resp, err := p.slotsClient.Do(req)
 	if err != nil {
-		return slotReport{}, err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxLoadedModelsBody))
 	if err != nil {
-		return slotReport{}, err
+		return nil, err
 	}
-	if resp.StatusCode != http.StatusOK {
-		return slotReport{}, fmt.Errorf("slots answered %d", resp.StatusCode)
-	}
-	return parseSlots(body)
+	return &pollReply{header: resp.Header, body: body, status: resp.StatusCode}, nil
 }
 
 func validateModelSlots(cfg *config.EndpointConfig) error {

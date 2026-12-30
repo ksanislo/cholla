@@ -115,6 +115,8 @@ go run ./test/cmd/ollamock --addr 127.0.0.1:19440 --name mock-tei-class  --model
 | `busy` | Slots taken by requests from elsewhere |
 | `expires_in` | Seconds until the idle unload, `0` for never |
 
+With `capacity: true` it also serves `GET /capacity` (format 1), a 404 otherwise. `advised_slots`, `advised_context`, `context_total` and `context_active` add those numbers, `target` the model that is coming.
+
 `GET /_mock/stats` adds a `saguaro` object with `active`, `loads` and `requests`.
 
 ## llama-swap mode
@@ -124,7 +126,7 @@ go run ./test/cmd/ollamock --addr 127.0.0.1:19440 --name mock-tei-class  --model
 - One model is resident at a time. `--loaded` names the one resident at startup; the default is none.
 - A chat, completion or messages request for another model waits until active requests finish, then swaps. Loading takes `--load-delay-ms`.
 - `GET /running` lists the resident model as `{"running":[{"model":"...","state":"starting|ready",...}]}`.
-- The `proxy` in that list is this mock under another path, whose `/slots` shows the active requests. `POST /_mock/swap` sets `busy` (slots taken by requests from elsewhere), `slots` and `context`.
+- The `proxy` in that list is this mock under another path, whose `/slots` shows the active requests. `POST /_mock/swap` sets `busy` (slots taken by requests from elsewhere), `slots`, `context`, `models` (`{"name": {"slots": 1, "context": 4096}}`, for models that differ) and the capacity settings below.
 - A model outside `--models` is a 404.
 - On SIGTERM it stops accepting connections at once and gives active requests 30s to finish (10s in normal mode).
 - `GET /_mock/stats` gains a `llama_swap` object: `loaded`, `in_flight`, `peak_in_flight`, `waiting`, `loads` and `swaps` (loads that evicted another model). `POST /_mock/reset` clears the counters but not the resident model.

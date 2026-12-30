@@ -26,6 +26,8 @@ type saguaroHealth struct {
 	// memory next to the others.
 	MaxContext int64 `json:"max_context"`
 	Unloaded   bool  `json:"unloaded"`
+	// Unbacked is set when it knows that MaxContext does not fit in its memory.
+	Unbacked bool `json:"context_unbacked"`
 }
 
 // parseSaguaroHealth also tells a Saguaro from whatever else might answer on that path,
@@ -54,48 +56,81 @@ func (p *LoadedModelsPoller) pollSaguaro(ctx context.Context, endpoint *domain.E
 	ctx, cancel := context.WithTimeout(ctx, loadedModelsTimeout)
 	defer cancel()
 
-	body, status, err := p.get(ctx, endpoint)
+	own := p.ownRequests(endpoint.URLString)
+	capacity, err := p.readCapacity(endpoint.URLString, func() (*pollReply, error) {
+		return p.getURL(ctx, endpoint, util.ResolveURLPath(endpoint.URLString, capacityPath))
+	})
 	if err != nil {
 		return err
 	}
-	health, err := parseSaguaroHealth(status, body)
-	if err != nil {
+	var report slotReport
+	var model string
+	var loaded bool
+	if capacity != nil {
+		report, model, loaded = capacity.report(asOf), capacity.Model, capacity.State == capacityReady
+	} else if report, model, loaded, err = p.olderSaguaro(ctx, endpoint); err != nil {
 		return err
 	}
 
-	state := domain.BackendState{At: time.Now()}
-	if health.Status != "ok" {
-		// Loading, reloading, updating or failed: requests get a 503 until it is over.
-		state.Paused = health.Status
+	state := domain.BackendState{At: time.Now(), Paused: report.paused, Coming: report.coming}
+	if report.paused != "" {
+		// Loading, switching or failed: requests get a 503 until it is over.
 		endpoint.Availability.SetBackend(state)
 		return nil
 	}
 
-	var models []string
-	running, slotContext, stopped := p.slotsInUse(ctx, endpoint, asOf)
-	if health.Model != "" && !health.Unloaded && !stopped {
-		models = p.saguaroNames(ctx, endpoint, health.Model)
+	var names []string
+	if model != "" && (loaded || capacity != nil) {
+		names = p.saguaroNames(ctx, endpoint, model)
 	}
-	p.sink.SetLoaded(endpoint.URLString, models, asOf)
-
-	state.Others = running
-	for _, model := range models {
-		state.Loaded = append(state.Loaded, strings.ToLower(model))
-	}
-	if slotContext == 0 {
-		slotContext = health.MaxContext
-	}
-	if slotContext > 0 {
-		state.Contexts = make(map[string]int64, len(models))
-		for _, model := range state.Loaded {
-			state.Contexts[model] = slotContext
+	state.ContextUse, state.ContextsUnproven = report.use, report.unproven
+	state.Slots, state.Contexts = make(map[string]int64, len(names)), make(map[string]int64, len(names))
+	for _, name := range names {
+		name = strings.ToLower(name)
+		if loaded {
+			state.Loaded = append(state.Loaded, name)
+		}
+		// These hold for a model that is not loaded too, once it is.
+		if report.total > 0 {
+			state.Slots[name] = report.total
+		}
+		if report.context > 0 {
+			state.Contexts[name] = report.context
 		}
 	}
-	if len(models) > 0 && endpoint.Availability.OnlyWhenLoaded() {
+	if loaded {
+		p.sink.SetLoaded(endpoint.URLString, names, asOf)
+	} else {
+		p.sink.SetLoaded(endpoint.URLString, nil, asOf)
+	}
+	state.Others = p.othersOf(endpoint, report.busy, own, asOf)
+	if len(state.Loaded) > 0 && endpoint.Availability.OnlyWhenLoaded() {
 		p.readSaguaroExpiry(ctx, endpoint, &state)
 	}
 	endpoint.Availability.SetBackend(state)
 	return nil
+}
+
+// olderSaguaro puts together what a Saguaro without /capacity says about its model.
+func (p *LoadedModelsPoller) olderSaguaro(ctx context.Context, endpoint *domain.Endpoint) (report slotReport, model string, loaded bool, err error) {
+	body, status, err := p.get(ctx, endpoint)
+	if err != nil {
+		return report, "", false, err
+	}
+	health, err := parseSaguaroHealth(status, body)
+	if err != nil {
+		return report, "", false, err
+	}
+	if health.Status != "ok" {
+		return slotReport{paused: health.Status}, health.Model, false, nil
+	}
+	report, answered := p.readSlots(ctx, endpoint)
+	if report.context == 0 {
+		report.context = health.MaxContext
+	}
+	report.unproven = health.Unbacked
+	// No slots at all means that its engine is not running.
+	return report, health.Model, health.Model != "" && !health.Unloaded && (!answered || report.total > 0), nil
 }
 
 // saguaroNames returns every name for the loaded model. Saguaro lists its aliases as
@@ -168,37 +203,45 @@ func (p *LoadedModelsPoller) readSaguaroExpiry(ctx context.Context, endpoint *do
 	state.UnloadsAt = expires
 }
 
-// otherRequests returns how many requests from elsewhere the endpoint is running, or 0 if
-// it does not say.
-func (p *LoadedModelsPoller) otherRequests(ctx context.Context, endpoint *domain.Endpoint, asOf time.Time) int64 {
-	others, _, _ := p.slotsInUse(ctx, endpoint, asOf)
-	return others
+// addSlots reads the endpoint's own slot list, if it has one, for what the state lacks.
+func (p *LoadedModelsPoller) addSlots(ctx context.Context, endpoint *domain.Endpoint, asOf time.Time, state *domain.BackendState) {
+	own := p.ownRequests(endpoint.URLString)
+	report, answered := p.readSlots(ctx, endpoint)
+	if !answered {
+		return
+	}
+	state.Others = p.othersOf(endpoint, report.busy, own, asOf)
+	state.Slots = make(map[string]int64, len(state.Loaded))
+	if report.total > 0 {
+		for _, model := range state.Loaded {
+			state.Slots[model] = report.total
+		}
+	}
 }
 
-// slotsInUse counts the busy slots beyond this Olla's own requests. slotContext is the
-// context a slot has, 0 if it does not say. stopped is set when
-// the backend reports no slots at all, which means that its engine is not running.
+// othersOf returns how many of the busy slots are not for this Olla's own requests.
 //
 // Own requests are counted before and after, and the larger number is taken off: one that
 // started or ended in between is then never mistaken for somebody else's.
-func (p *LoadedModelsPoller) slotsInUse(ctx context.Context, endpoint *domain.Endpoint, asOf time.Time) (others, slotContext int64, stopped bool) {
-	if endpoint.SlotsURLString == "" {
-		return 0, 0, false
-	}
-	own := p.ownRequests(endpoint.URLString)
-	got, err := p.getURL(ctx, endpoint, endpoint.SlotsURLString)
-	if err != nil || got.status != http.StatusOK {
-		return 0, 0, false
-	}
-	slots, err := parseSlots(got.body)
-	if err != nil {
-		return 0, 0, false
-	}
-	if slots.busy > 0 {
+func (p *LoadedModelsPoller) othersOf(endpoint *domain.Endpoint, busy, ownBefore int64, asOf time.Time) int64 {
+	if busy > 0 {
 		endpoint.Availability.NoteActive(asOf)
 	}
-	own = max(own, p.ownRequests(endpoint.URLString))
-	return max(0, slots.busy-own), slots.context, slots.total == 0
+	return max(0, busy-max(ownBefore, p.ownRequests(endpoint.URLString)))
+}
+
+// readSlots reads the endpoint's slots_url. answered is false if it has none or gives no
+// usable answer.
+func (p *LoadedModelsPoller) readSlots(ctx context.Context, endpoint *domain.Endpoint) (report slotReport, answered bool) {
+	if endpoint.SlotsURLString == "" {
+		return slotReport{}, false
+	}
+	got, err := p.getURL(ctx, endpoint, endpoint.SlotsURLString)
+	if err != nil || got.status != http.StatusOK {
+		return slotReport{}, false
+	}
+	report, err = parseSlots(got.body)
+	return report, err == nil
 }
 
 // logPauses logs each endpoint that was paused or resumed since the last time.

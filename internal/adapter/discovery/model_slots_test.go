@@ -18,13 +18,13 @@ import (
 	"github.com/thushan/olla/internal/core/domain"
 )
 
-func TestModelSlotsURL(t *testing.T) {
+func TestModelServerURL(t *testing.T) {
 	local := func(host string) bool { return host == "10.0.0.5" }
 	for _, tt := range []struct{ endpoint, proxy, want string }{
-		{"http://127.0.0.1:8080", "http://localhost:5801", "http://localhost:5801/slots"},
-		{"http://localhost:8080", "http://[::1]:5801/", "http://[::1]:5801/slots"},
-		{"http://10.0.0.5:8080", "http://127.0.0.1:5801", "http://127.0.0.1:5801/slots"},
-		{"http://10.0.0.9:8080", "http://10.0.0.9:5801/base", "http://10.0.0.9:5801/base/slots"},
+		{"http://127.0.0.1:8080", "http://localhost:5801", "http://localhost:5801"},
+		{"http://localhost:8080", "http://[::1]:5801/", "http://[::1]:5801"},
+		{"http://10.0.0.5:8080", "http://127.0.0.1:5801", "http://127.0.0.1:5801"},
+		{"http://10.0.0.9:8080", "http://10.0.0.9:5801/base", "http://10.0.0.9:5801/base"},
 		{"http://10.0.0.9:8080", "http://localhost:5801", ""},
 		{"http://10.0.0.9:8080", "http://10.0.0.1:5801", ""},
 		{"http://127.0.0.1:8080", "http://169.254.169.254", ""},
@@ -37,7 +37,7 @@ func TestModelSlotsURL(t *testing.T) {
 	} {
 		u, err := url.Parse(tt.endpoint)
 		require.NoError(t, err)
-		got, err := modelSlotsURL(&domain.Endpoint{URL: u}, tt.proxy, local)
+		got, err := modelServerURL(&domain.Endpoint{URL: u}, tt.proxy, local)
 		assert.Equal(t, tt.want, got, tt.proxy)
 		assert.Equal(t, tt.want == "", err != nil, tt.proxy)
 	}
@@ -48,6 +48,10 @@ func TestPollModelSlots(t *testing.T) {
 	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { elsewhere++ }))
 	defer other.Close()
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/capacity" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		assert.Equal(t, "/slots", r.URL.Path)
 		assert.Empty(t, r.Header.Get("Authorization"), "the key is for llama-swap only")
 		w.Header().Set("Location", other.URL)

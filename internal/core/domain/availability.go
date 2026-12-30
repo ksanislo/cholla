@@ -52,15 +52,43 @@ type BackendState struct {
 	// Contexts holds the context size of each loaded model that reports one, by its name in
 	// lower case.
 	Contexts map[string]int64
+	// Slots holds how many requests the backend runs at once with each model that it gave a
+	// number for, by its name in lower case. It is nil if the backend was not asked, and
+	// empty if it was and has nothing loaded.
+	Slots map[string]int64
+	// ContextUse is nil if the backend does not say how full its context memory is.
+	ContextUse *ContextUse
 	// Paused is why the backend refuses requests for now, such as "loading"; empty if it
 	// does not.
 	Paused string
+	// Coming is the model that a paused backend is loading, if it says so.
+	Coming string
 	// Loaded names the models that can answer without a load, in lower case.
 	Loaded []string
 	// Others counts requests running there that did not come through this Olla.
 	Others int64
 	// StaysLoaded is set when the backend said that it never unloads by itself.
 	StaysLoaded bool
+	// ContextsUnproven is set when Contexts are only the most a request may ask for, and the
+	// backend does not vouch that so much fits in its memory.
+	ContextsUnproven bool
+}
+
+// ContextUse is how much of the context memory that a backend's chats share is taken, in
+// tokens. Chats that are only kept for later do not count, since they make way.
+type ContextUse struct {
+	// AsOf is when the backend was asked.
+	AsOf   time.Time
+	Total  int64
+	Active int64
+}
+
+// modelFacts is what a backend last said about running a model. It outlives the model's
+// stay in memory, because it decides whether to load it again.
+type modelFacts struct {
+	context  int64
+	slots    int64
+	unproven bool
 }
 
 // Availability is whether an endpoint may be given new requests right now, apart from
@@ -70,6 +98,8 @@ type Availability struct {
 	findHolds      func() []Hold
 	holds          atomic.Pointer[holdCheck]
 	backend        atomic.Pointer[BackendState]
+	facts          sync.Map     // modelFacts by model name in lower case
+	lastSlots      atomic.Int64 // of whatever was loaded last; 0 is unknown
 	lastActive     atomic.Int64 // Unix nanoseconds; 0 is unknown
 	idleUnload     time.Duration
 	holdMu         sync.Mutex
@@ -142,6 +172,7 @@ func (a *Availability) SetBackend(state BackendState) {
 	if a == nil {
 		return
 	}
+	a.learn(&state)
 	previous := a.backend.Swap(&state)
 	if previous == nil {
 		return
@@ -152,6 +183,63 @@ func (a *Availability) SetBackend(state BackendState) {
 			return
 		}
 	}
+}
+
+// learn keeps what the report says about models. A number that is missing this time, as after
+// a question without an answer, leaves the earlier one in force.
+func (a *Availability) learn(state *BackendState) {
+	for model, size := range state.Contexts {
+		if size > 0 {
+			facts := a.factsOf(model)
+			facts.context, facts.unproven = size, state.ContextsUnproven
+			a.facts.Store(model, facts)
+		}
+	}
+	var most int64
+	for model, slots := range state.Slots {
+		if slots > 0 {
+			facts := a.factsOf(model)
+			facts.slots = slots
+			a.facts.Store(model, facts)
+			most = max(most, slots)
+		}
+	}
+	if most > 0 {
+		a.lastSlots.Store(most)
+	}
+}
+
+func (a *Availability) factsOf(model string) modelFacts {
+	known, _ := a.facts.Load(strings.ToLower(model))
+	facts, _ := known.(modelFacts)
+	return facts
+}
+
+// Limit is how many requests at once the backend should get that ask for model, or 0 for no
+// limit. What the backend says counts, for this model if it was ever loaded and otherwise for
+// what is loaded now; configured is an upper limit, or 0. model may be empty.
+//
+// While a model with an unknown number of slots is being loaded, and nothing is configured,
+// one request is enough: it makes the backend load the model and then tell the number.
+func (a *Availability) Limit(configured int64, model string) int64 {
+	if a == nil {
+		return configured
+	}
+	slots := a.factsOf(model).slots
+	if slots == 0 {
+		state := a.backendState(backendMaxAge)
+		if model != "" && state != nil && state.Slots != nil && len(state.Loaded) == 0 {
+			if configured > 0 {
+				return configured
+			}
+			return 1
+		}
+		slots = a.lastSlots.Load()
+	}
+	if configured > 0 && (slots == 0 || configured < slots) {
+		return configured
+	}
+	return slots
 }
 
 // PauseBackend records that a backend says it cannot take requests, when that is all that
@@ -184,12 +272,39 @@ func (a *Availability) Others() int64 {
 	return 0
 }
 
-// ContextOf returns the context size the backend reported for model, or 0 if it did not.
+// ContextOf returns the largest context that the backend last reported for model, or 0 if it
+// never did.
 func (a *Availability) ContextOf(model string) int64 {
-	if state := a.backendState(backendMaxAge); state != nil {
-		return state.Contexts[strings.ToLower(model)]
+	if a == nil {
+		return 0
 	}
-	return 0
+	return a.factsOf(model).context
+}
+
+// Reported reports whether the backend has said anything about itself yet.
+func (a *Availability) Reported() bool {
+	return a != nil && a.backend.Load() != nil
+}
+
+// ContextProven reports whether the backend vouches for the size that ContextOf returns.
+func (a *Availability) ContextProven(model string) bool {
+	return a != nil && !a.factsOf(model).unproven
+}
+
+// ContextUse returns how full the backend's context memory is, or nil if it does not say.
+func (a *Availability) ContextUse() *ContextUse {
+	if state := a.backendState(backendMaxAge); state != nil {
+		return state.ContextUse
+	}
+	return nil
+}
+
+// Coming returns the model that the backend is loading, or "" if it does not say.
+func (a *Availability) Coming() string {
+	if state := a.backendState(backendMaxAge); state != nil && state.Paused != "" {
+		return state.Coming
+	}
+	return ""
 }
 
 // OnlyWhenLoaded reports whether requests must never make this endpoint load a model.

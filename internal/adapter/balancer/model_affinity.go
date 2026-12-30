@@ -343,7 +343,7 @@ func (p *PrioritySelector) selectAvoidingSwaps(ctx context.Context, routable []*
 		if candidate.unfit {
 			continue
 		}
-		l.considerDowngrade(ctx, &candidate, now)
+		p.considerDowngrade(ctx, &candidate, now)
 		candidates = append(candidates, candidate)
 	}
 	if len(candidates) == 0 {
@@ -354,7 +354,7 @@ func (p *PrioritySelector) selectAvoidingSwaps(ctx context.Context, routable []*
 	if constants.GetModelChoice(ctx).Levels() != nil {
 		picked = sparingRunning(candidates, picked)
 	}
-	chosen := p.selectByPriority(picked)
+	chosen := p.selectByPriority(picked, chosenModel(candidates))
 	p.commit(ctx, candidates, chosen, now)
 	return chosen, nil
 }
@@ -413,9 +413,8 @@ func (p *PrioritySelector) swapCandidate(ctx context.Context, l *LoadedModels, e
 	candidate := swapCandidate{
 		endpoint: endpoint,
 		active:   p.activeRequests(endpoint),
-		limit:    p.activeLimit(endpoint),
-		kept:     p.kept(ctx, endpoint),
 	}
+	p.setLimit(ctx, &candidate, requestedModel(ctx, endpoint))
 	candidate.busy = candidate.active > 0
 	host := l.host(endpoint.URLString)
 	candidate.touched = host.touched
@@ -423,6 +422,7 @@ func (p *PrioritySelector) swapCandidate(ctx context.Context, l *LoadedModels, e
 	if !host.known(now) {
 		candidate.model, _, _ = pickModel(ctx, endpoint, nil)
 		candidate.unfit = unfit(ctx, candidate.model)
+		p.setLimit(ctx, &candidate, candidate.model)
 		return candidate
 	}
 	if endpoint.Peer {
@@ -432,6 +432,7 @@ func (p *PrioritySelector) swapCandidate(ctx context.Context, l *LoadedModels, e
 	models := host.models()
 	candidate.model, candidate.hot, candidate.cost = pickModel(ctx, endpoint, host.answerable())
 	candidate.unfit = unfit(ctx, candidate.model)
+	p.setLimit(ctx, &candidate, candidate.model)
 	candidate.occupied = !candidate.hot && len(models) > 0 && !l.loadsAlongside(candidate.model)
 	candidate.replaces = slices.Sorted(maps.Keys(models))
 	candidate.inUse = candidate.active > 0
@@ -441,6 +442,24 @@ func (p *PrioritySelector) swapCandidate(ctx context.Context, l *LoadedModels, e
 		}
 	}
 	return candidate
+}
+
+// setLimit applies the places that the endpoint has with model loaded.
+func (p *PrioritySelector) setLimit(ctx context.Context, c *swapCandidate, model string) {
+	c.limit = p.activeLimit(c.endpoint, model)
+	c.kept = p.kept(ctx, c.endpoint, c.limit)
+}
+
+// chosenModel is what each of candidates would be asked for.
+func chosenModel(candidates []swapCandidate) func(*domain.Endpoint) string {
+	return func(endpoint *domain.Endpoint) string {
+		for i := range candidates {
+			if candidates[i].endpoint == endpoint {
+				return candidates[i].model
+			}
+		}
+		return ""
+	}
 }
 
 // unfit reports whether pickModel found nothing that the request may use.

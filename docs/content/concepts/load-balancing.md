@@ -84,8 +84,7 @@ proxy:
 
 With `1`, a new request prefers the highest-priority tier containing an endpoint
 with no active requests. With `2`, an endpoint stays eligible until Olla tracks two
-active requests on it. Available endpoints in a tied tier retain the usual
-status-weighted selection. When a request finishes, that endpoint is eligible
+active requests on it. When a request finishes, that endpoint is eligible
 again. If every compatible routable endpoint meets the threshold, selection falls
 back to normal priority routing, so the setting does not reject requests.
 
@@ -110,7 +109,16 @@ discovery:
 ```
 
 An endpoint without `max_active` (or with `0`) uses `priority_busy_threshold`. When
-both are `0` the endpoint has no limit and never counts as busy.
+both are `0` the endpoint has no limit and never counts as busy, unless it
+[says how many slots it has](#limits-from-the-host).
+
+**Endpoints of the same priority** are filled evenly once all their limits are known: a
+new request goes to the one with the smallest share of its places in use, so with 5 of 12
+against 0 of 2 it goes to the second. Equal shares, and tiers where a limit is not known,
+use the status-weighted choice. Pins, loaded models and
+[ranking levels](model-ranking.md) come first: among equals, one that would have to load
+the model gets nothing while another that has it loaded has a free place. Simultaneous
+requests are counted one by one with the [queue](queueing.md) on.
 
 The default `0` disables this behaviour. The environment override is
 `OLLA_PROXY_PRIORITY_BUSY_THRESHOLD`. Negative values are rejected. Other load
@@ -226,6 +234,17 @@ The paths are on the machine Olla runs on. A backend can also pause itself: see 
 
 A model that others are using is not swapped out either.
 
+#### Limits from the host {#limits-from-the-host}
+
+An endpoint whose slots Olla can read (see above) needs no `max_active`. The number of slots is then its limit, and follows the loaded model: a server with 16 slots for one model and 8 for another gets as many requests as fit at the time.
+
+- **`max_active` is an upper limit**, as is `priority_busy_threshold`. The smaller of it and the host's number counts.
+- **`reserved_slots`** still applies. If the host has no more places than that, one stays open to everybody.
+- **A model whose slots are not known yet**, because it was never loaded since Olla started, gets one request to load it. The rest wait in the queue, or go elsewhere. With `max_active` set, that number is used instead.
+- **A host that stops reporting** keeps its last number.
+
+[Saguaro](../integrations/backend/saguaro.md#capacity) says more than its slots: how many it advises, what context fits, and how full its memory is.
+
 #### Leave out hosts with too small a context {#context-fit}
 
 Off by default. When enabled, a long request skips hosts whose context cannot hold it, as long as another host can:
@@ -237,7 +256,11 @@ proxy:
     bytes_per_token: 3.5
 ```
 
-Olla knows a host's context from its slots (see above), or from `context_size` on the endpoint. The smaller one counts, and a host with neither is never left out. The size of a request is its text divided by `bytes_per_token`, plus the answer length it allows (`max_tokens`). That is an estimate, on the large side for English. Text in other scripts or dense code has fewer bytes per token: use a lower number for them.
+Olla knows a host's context from its slots (see above), or from `context_size` on the endpoint. The smaller one counts, and a host with neither is never left out. What a host said about a model is remembered after it unloads. The size of a request is its text divided by `bytes_per_token`, plus the answer length it allows (`max_tokens`). That is an estimate, on the large side for English. Text in other scripts or dense code has fewer bytes per token: use a lower number for them.
+
+Hosts may also share one memory between all chats. If a host reports how much is taken by running chats, a request that does not fit in the rest is treated as if the host were full: it goes elsewhere or waits in the [queue](queueing.md), which this needs. A host that is running nothing always takes it.
+
+To choose hosts by context size rather than by the length of a request, give a [task a `context`](model-ranking.md#context-size).
 
 If it seems to fit nowhere, the request goes to the hosts with the largest context. The backend's own error is then what the client sees, which coding agents need to shorten the chat.
 

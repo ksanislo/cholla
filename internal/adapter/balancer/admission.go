@@ -54,6 +54,8 @@ type Admission struct {
 	// kick wakes the dispatcher when a place was given back.
 	kick    chan struct{}
 	clients map[string]*clientLoad
+	// contexts holds the running requests of each endpoint, by URL, whose length is known.
+	contexts map[string]map[*contextPlace]struct{}
 	// late remembers when requests that ran out of time first arrived.
 	late        map[string]time.Time
 	waiting     []*waiter // by number
@@ -71,6 +73,12 @@ type clientLoad struct {
 	running map[string]int // by endpoint name
 	total   int
 	waiting int
+}
+
+// contextPlace is the part of an endpoint's context memory that one request takes.
+type contextPlace struct {
+	since  time.Time
+	tokens int64
 }
 
 // waiter is a request without a place. Everything in it belongs to Admission's lock.
@@ -106,6 +114,7 @@ func NewAdmission(selector domain.EndpointSelector, priority *PrioritySelector, 
 		logger:           log,
 		kick:             make(chan struct{}, 1),
 		clients:          make(map[string]*clientLoad),
+		contexts:         make(map[string]map[*contextPlace]struct{}),
 		late:             make(map[string]time.Time),
 	}
 }
@@ -153,10 +162,37 @@ func (c *clientLoad) fullOn(endpoint *domain.Endpoint) bool {
 	return limit > 0 && c.running[endpoint.Name] >= limit
 }
 
+// contextFits reports whether endpoint has the memory left for a request of so many tokens.
+// It says yes when that is not known, and always on one that is running nothing: whether a
+// request fits at all is not decided here. The caller holds the lock.
+func (a *Admission) contextFits(endpoint *domain.Endpoint, tokens int64) bool {
+	use := endpoint.Availability.ContextUse()
+	if use == nil || tokens <= 0 {
+		return true
+	}
+	var own, unseen int64
+	for place := range a.contexts[endpoint.URLString] {
+		own += place.tokens
+		if !place.since.Before(use.AsOf) {
+			unseen += place.tokens
+		}
+	}
+	// A long prompt that is still being read may count for little in the report.
+	taken := max(own, use.Active+unseen)
+	return taken == 0 || taken+tokens <= use.Total
+}
+
 // occupy counts a request on endpoint until its place is released. The caller holds the
 // lock.
-func (a *Admission) occupy(load *clientLoad, endpoint *domain.Endpoint) *domain.Place {
+func (a *Admission) occupy(load *clientLoad, endpoint *domain.Endpoint, tokens int64) *domain.Place {
 	a.IncrementConnections(endpoint)
+	part := &contextPlace{since: time.Now(), tokens: tokens}
+	if tokens > 0 {
+		if a.contexts[endpoint.URLString] == nil {
+			a.contexts[endpoint.URLString] = make(map[*contextPlace]struct{})
+		}
+		a.contexts[endpoint.URLString][part] = struct{}{}
+	}
 	load.total++
 	load.running[endpoint.Name]++
 	return domain.NewPlace(endpoint, func() {
@@ -165,6 +201,7 @@ func (a *Admission) occupy(load *clientLoad, endpoint *domain.Endpoint) *domain.
 		if load.running[endpoint.Name]--; load.running[endpoint.Name] == 0 {
 			delete(load.running, endpoint.Name)
 		}
+		delete(a.contexts[endpoint.URLString], part)
 		a.mu.Unlock()
 		a.DecrementConnections(endpoint)
 	})
@@ -376,7 +413,7 @@ func (a *Admission) dispatch(live []*domain.Endpoint) {
 		if endpoint == nil {
 			continue
 		}
-		w.place = a.occupy(w.load, endpoint)
+		w.place = a.occupy(w.load, endpoint, w.ticket.Tokens)
 		if a.sticky != nil {
 			a.sticky.settle(w.ctx, w.pinned, w.pinSource, endpoint.URLString)
 		}
@@ -415,14 +452,14 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 	if pinned != nil && !w.anywhere {
 		// Its host holds the conversation's cache, which is worth waiting for. One that is
 		// held, down or declining is not in this place, and the conversation moves on.
-		if w.load.fullOn(pinned) || !a.priority.takePinned(w.ctx, pinned) {
+		if w.load.fullOn(pinned) || !a.contextFits(pinned, w.ticket.Tokens) || !a.priority.takePinned(w.ctx, pinned) {
 			return nil
 		}
 		return pinned
 	}
 	return a.priority.selectPlace(w.ctx, candidates, placeOptions{
 		blocked: func(e *domain.Endpoint) bool {
-			return w.load.fullOn(e) || w.ticket.Declined(e.URLString, now)
+			return w.load.fullOn(e) || w.ticket.Declined(e.URLString, now) || !a.contextFits(e, w.ticket.Tokens)
 		},
 		// Another Olla has done its own waiting before it sent this.
 		last:      w.anywhere,
@@ -449,7 +486,7 @@ func (a *Admission) admitNow(ctx context.Context, endpoints []*domain.Endpoint) 
 	if err != nil {
 		return nil, fmt.Errorf("endpoint selection failed: %w", err)
 	}
-	return a.occupy(load, endpoint), nil
+	return a.occupy(load, endpoint, 0), nil
 }
 
 func (a *Admission) logWaiting(w *waiter, waiting int) {
@@ -514,10 +551,17 @@ func (a *Admission) Stats(client *domain.Client, endpoints []*domain.Endpoint) d
 	}
 	for _, endpoint := range endpoints {
 		others := endpoint.Availability.Others()
-		stats.Endpoints = append(stats.Endpoints, domain.EndpointLoad{
+		load := domain.EndpointLoad{
 			Name: endpoint.Name, Running: a.priority.activeRequests(endpoint) - others, Others: others,
-			MaxActive: a.priority.activeLimit(endpoint), ReservedSlots: endpoint.ReservedSlots,
-		})
+			MaxActive: a.priority.activeLimit(endpoint, ""), ReservedSlots: endpoint.ReservedSlots,
+		}
+		if load.MaxActive > 0 {
+			load.ReservedSlots = min(load.ReservedSlots, int(load.MaxActive-1))
+		}
+		if use := endpoint.Availability.ContextUse(); use != nil {
+			load.ContextTotal, load.ContextActive = use.Total, use.Active
+		}
+		stats.Endpoints = append(stats.Endpoints, load)
 	}
 	slices.SortFunc(stats.Endpoints, func(x, y domain.EndpointLoad) int { return cmp.Compare(x.Name, y.Name) })
 	return stats

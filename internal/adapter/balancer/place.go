@@ -34,7 +34,7 @@ func (p *PrioritySelector) selectPlace(ctx context.Context, endpoints []*domain.
 		if len(free) == 0 {
 			return nil
 		}
-		return p.selectByPriority(free)
+		return p.selectByPriority(free, wantedModel(ctx))
 	}
 
 	l := p.loadedModels
@@ -48,7 +48,7 @@ func (p *PrioritySelector) selectPlace(ctx context.Context, endpoints []*domain.
 			continue
 		}
 		candidate.blocked = opts.blocked(endpoint)
-		l.considerDowngrade(ctx, &candidate, now)
+		p.considerDowngrade(ctx, &candidate, now)
 		candidates = append(candidates, candidate)
 	}
 	spare := opts.spares(constants.GetModelChoice(ctx).Levels() != nil)
@@ -56,7 +56,7 @@ func (p *PrioritySelector) selectPlace(ctx context.Context, endpoints []*domain.
 	if len(picked) == 0 {
 		return nil
 	}
-	chosen := p.selectByPriority(picked)
+	chosen := p.selectByPriority(picked, chosenModel(candidates))
 	p.commit(ctx, candidates, chosen, now)
 	return chosen
 }

@@ -88,16 +88,17 @@ func (p *PrioritySelector) Select(ctx context.Context, endpoints []*domain.Endpo
 	if endpoint, err := p.selectAvoidingSwaps(ctx, routable); endpoint != nil || err != nil {
 		return endpoint, err
 	}
-	return p.selectByPriority(p.belowCapacity(ctx, routable)), nil
+	return p.selectByPriority(p.belowCapacity(ctx, routable), wantedModel(ctx)), nil
 }
 
-// activeLimit returns the in-flight count at which endpoint counts as busy.
-// Zero means it never does.
-func (p *PrioritySelector) activeLimit(endpoint *domain.Endpoint) int64 {
+// activeLimit returns the in-flight count at which endpoint counts as busy for requests
+// for model, which may be empty. Zero means it never does.
+func (p *PrioritySelector) activeLimit(endpoint *domain.Endpoint, model string) int64 {
+	configured := p.busyThreshold
 	if endpoint.MaxActive > 0 {
-		return int64(endpoint.MaxActive)
+		configured = int64(endpoint.MaxActive)
 	}
-	return p.busyThreshold
+	return endpoint.Availability.Limit(configured, model)
 }
 
 // activeRequests counts what endpoint is running: this Olla's own requests, and those that
@@ -106,21 +107,22 @@ func (p *PrioritySelector) activeRequests(endpoint *domain.Endpoint) int64 {
 	return p.statsCollector.GetConnectionCount(endpoint.URLString) + endpoint.Availability.Others()
 }
 
-// kept is how many of endpoint's places are not for this request.
-func (p *PrioritySelector) kept(ctx context.Context, endpoint *domain.Endpoint) int64 {
+// kept is how many of endpoint's places are not for this request. One is always left: a
+// host may turn out to have fewer places than are to be kept.
+func (p *PrioritySelector) kept(ctx context.Context, endpoint *domain.Endpoint, limit int64) int64 {
 	if endpoint.ReservedSlots <= 0 {
 		return 0
 	}
 	if rank, ok := constants.GetRequestRank(ctx); !ok || rank.Rank > p.reservedAbove {
 		return 0
 	}
-	return int64(endpoint.ReservedSlots)
+	return min(int64(endpoint.ReservedSlots), max(0, limit-1))
 }
 
 // hasRoom reports whether endpoint has a place for this request.
 func (p *PrioritySelector) hasRoom(ctx context.Context, endpoint *domain.Endpoint) bool {
-	limit := p.activeLimit(endpoint)
-	return limit <= 0 || p.activeRequests(endpoint)+p.kept(ctx, endpoint) < limit
+	limit := p.activeLimit(endpoint, requestedModel(ctx, endpoint))
+	return limit <= 0 || p.activeRequests(endpoint)+p.kept(ctx, endpoint, limit) < limit
 }
 
 // belowCapacity keeps strict priority among candidates below their busy
@@ -167,8 +169,9 @@ func lowestPriority(endpoints []*domain.Endpoint) []*domain.Endpoint {
 }
 
 // selectByPriority picks from the highest-priority tier of a non-empty candidate
-// list. It reorders the slice it is given.
-func (p *PrioritySelector) selectByPriority(routable []*domain.Endpoint) *domain.Endpoint {
+// list, there the endpoint with the smallest share of its places in use. model names what
+// each would be asked for. It reorders the slice it is given.
+func (p *PrioritySelector) selectByPriority(routable []*domain.Endpoint, model func(*domain.Endpoint) string) *domain.Endpoint {
 	// Sort by priority (highest first). Unstable on purpose: an endpoint's
 	// position inside a tied tier does not change its share, because the
 	// weighted selection below gives every endpoint weight/total whatever
@@ -202,7 +205,38 @@ func (p *PrioritySelector) selectByPriority(routable []*domain.Endpoint) *domain
 	}
 
 	// Multiple endpoints at same priority - use weighted selection
-	return p.weightedSelect(highestPriorityEndpoints)
+	return p.weightedSelect(p.leastBusy(highestPriorityEndpoints, model))
+}
+
+// leastBusy keeps the endpoints with the smallest share of their places in use, those of
+// others included. It keeps all when the limit of one is not known, since nothing can then
+// be said about how they compare.
+func (p *PrioritySelector) leastBusy(endpoints []*domain.Endpoint, model func(*domain.Endpoint) string) []*domain.Endpoint {
+	var least []*domain.Endpoint
+	var active, limit int64 // of those kept
+	for _, endpoint := range endpoints {
+		ownLimit := p.activeLimit(endpoint, model(endpoint))
+		if ownLimit <= 0 {
+			return endpoints
+		}
+		own := p.activeRequests(endpoint)
+		// Compares own/ownLimit with active/limit without rounding.
+		diff := own*limit - active*ownLimit
+		if len(least) == 0 || diff < 0 {
+			least, active, limit = least[:0], own, ownLimit
+			diff = 0
+		}
+		if diff == 0 {
+			least = append(least, endpoint)
+		}
+	}
+	return least
+}
+
+// wantedModel is what each endpoint would be asked for when nothing is known about what is
+// loaded.
+func wantedModel(ctx context.Context) func(*domain.Endpoint) string {
+	return func(endpoint *domain.Endpoint) string { return requestedModel(ctx, endpoint) }
 }
 
 // weightedSelect performs weighted selection based on endpoint status

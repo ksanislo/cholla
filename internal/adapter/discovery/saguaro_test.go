@@ -90,7 +90,7 @@ func TestPollSaguaro(t *testing.T) {
 			assert.Equal(t, tt.wantLoaded, sink.loaded[endpoint.URLString])
 			assert.Equal(t, tt.wantOthers, endpoint.Availability.Others())
 			for request := range fake.asked {
-				assert.Contains(t, []string{"GET /health", "GET /slots", "GET /v1/models"}, request)
+				assert.Contains(t, []string{"GET /capacity", "GET /health", "GET /slots", "GET /v1/models"}, request)
 			}
 		})
 	}

@@ -23,6 +23,7 @@ type saguaroState struct {
 	Status string `json:"status"`
 	// Refuse is one of the constants above, or empty.
 	Refuse string `json:"refuse"`
+	mockCapacity
 	// ExpiresIn is the seconds until the idle unload that /api/ps reports, 0 for never.
 	ExpiresIn int `json:"expires_in"`
 	// Busy is how many slots are taken by requests this mock did not receive.
@@ -30,6 +31,41 @@ type saguaroState struct {
 	Slots    int  `json:"slots"`
 	Context  int  `json:"context"`
 	Unloaded bool `json:"unloaded"`
+}
+
+// mockCapacity is what GET /capacity says beyond the slots. Without Capacity there is no such
+// path, as in older versions. A number that is 0 is left out, which means unknown.
+type mockCapacity struct {
+	// Target is the model that is coming, while the state is loading or switching.
+	Target         string `json:"target"`
+	AdvisedSlots   int    `json:"advised_slots"`
+	AdvisedContext int    `json:"advised_context"`
+	ContextTotal   int    `json:"context_total"`
+	ContextActive  int    `json:"context_active"`
+	Capacity       bool   `json:"capacity"`
+}
+
+func (c *mockCapacity) write(w http.ResponseWriter, state, model string, slots, busy, size int) {
+	if !c.Capacity {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		return
+	}
+	slotCounts := map[string]any{"total": slots, "busy": busy}
+	memory := map[string]any{"per_chat": size}
+	body := map[string]any{"format": 1, "state": state, "model": model, "images": true, "queued": 0, "version": "mock", "slots": slotCounts, "context": memory}
+	if c.Target != "" {
+		body["target"] = c.Target
+	}
+	if c.AdvisedSlots > 0 {
+		slotCounts["advised"] = c.AdvisedSlots
+	}
+	if c.AdvisedContext > 0 {
+		memory["advised"] = c.AdvisedContext
+	}
+	if c.ContextTotal > 0 {
+		memory["total"], memory["active"], memory["kept"] = c.ContextTotal, c.ContextActive, 0
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 // saguaro models the parts of Saguaro that matter to a router: one model under several
@@ -49,6 +85,7 @@ func newSaguaro(slots int) *saguaro {
 
 func (srv *mockServer) saguaroHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("GET /slots", srv.wrap(srv.handleSaguaroSlots))
+	mux.HandleFunc("GET /capacity", srv.wrap(srv.handleSaguaroCapacity))
 	mux.HandleFunc("POST /_mock/saguaro", srv.handleSetSaguaro)
 	mux.HandleFunc("GET /_mock/last-request", srv.handleSaguaroLastRequest)
 }
@@ -128,6 +165,20 @@ func (srv *mockServer) handleSaguaroSlots(w http.ResponseWriter, _ *http.Request
 		slots = slotList(state.Slots, busy, state.Context)
 	}
 	writeJSON(w, http.StatusOK, slots)
+}
+
+func (srv *mockServer) handleSaguaroCapacity(w http.ResponseWriter, _ *http.Request) {
+	srv.saguaro.mu.Lock()
+	state, busy := srv.saguaro.state, srv.saguaro.active+srv.saguaro.state.Busy
+	srv.saguaro.mu.Unlock()
+	status := state.Status
+	switch {
+	case status == saguaroStatusOK && state.Unloaded:
+		status = "unloaded"
+	case status == saguaroStatusOK:
+		status = "ready"
+	}
+	state.write(w, status, srv.cfg.models[0], state.Slots, busy, state.Context)
 }
 
 func (srv *mockServer) handleSaguaroPS(w http.ResponseWriter, _ *http.Request) {

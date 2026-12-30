@@ -55,6 +55,8 @@ type ModelTask struct {
 	Exclude []string `yaml:"exclude"`
 	// Requires lists what every model that answers must be able to do.
 	Requires []string `yaml:"requires"`
+	// Context is how many tokens a host must have room for in one request; 0 is any.
+	Context int64 `yaml:"context"`
 	// LoadBetter allows loading a better model where the host lacks this one. Otherwise a
 	// better one only answers while it is loaded.
 	LoadBetter bool `yaml:"load_better"`
@@ -62,7 +64,7 @@ type ModelTask struct {
 	Degrade bool `yaml:"degrade"`
 }
 
-var modelTaskKeys = []string{"swap_protect", "at_least", "prefer", "order", "exclude", "requires", "load_better", "degrade"}
+var modelTaskKeys = []string{"swap_protect", "at_least", "prefer", "order", "exclude", "requires", "load_better", "degrade", "context"}
 
 // UnmarshalYAML also takes the model alone.
 func (t *ModelTask) UnmarshalYAML(node *yaml.Node) error {
@@ -181,6 +183,8 @@ func (r *ModelRanking) validateTask(name string) error {
 		return fmt.Errorf("%s: at_least (%q) is excluded", setting, task.AtLeast)
 	case !slices.Contains([]string{"", TaskPreferNearest, TaskPreferBest}, task.Prefer):
 		return fmt.Errorf("%s: prefer must be %q or %q, got %q", setting, TaskPreferNearest, TaskPreferBest, task.Prefer)
+	case task.Context < 0:
+		return fmt.Errorf("%s: context must be >= 0, got %d", setting, task.Context)
 	case task.SwapProtect != nil && *task.SwapProtect < 0:
 		return fmt.Errorf("%s: swap_protect must be >= 0, got %v", setting, *task.SwapProtect)
 	}
@@ -244,6 +248,7 @@ type LevelRule struct {
 	// Below holds the worse levels, best first. It is empty unless they may answer.
 	Below      [][]string
 	Requires   []string
+	Context    int64
 	LoadBetter bool
 	PreferBest bool
 }
@@ -265,7 +270,7 @@ func (r *ModelRanking) Rule(task ModelTask) *LevelRule {
 	}
 
 	rule := &LevelRule{
-		Level: make(map[string]int), Requires: task.Requires, SwapProtect: task.SwapProtect,
+		Level: make(map[string]int), Requires: task.Requires, SwapProtect: task.SwapProtect, Context: task.Context,
 		LoadBetter: task.LoadBetter, PreferBest: task.Prefer == TaskPreferBest,
 	}
 	for i := named; i >= 0; i-- {

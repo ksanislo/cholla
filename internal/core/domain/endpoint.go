@@ -96,6 +96,21 @@ func (e *Endpoint) GetHealthCheckURLString() string {
 	return e.HealthCheckURLString
 }
 
+// ReliableContext is how long a request for model may surely be here, in tokens, or 0 if
+// nobody says. The operator's own number stands in for a backend that does not know.
+func (e *Endpoint) ReliableContext(model string) int64 {
+	reported := e.Availability.ContextOf(model)
+	switch {
+	case reported == 0:
+		return e.ContextSize
+	case e.ContextSize > 0:
+		return min(reported, e.ContextSize)
+	case !e.Availability.ContextProven(model):
+		return 0
+	}
+	return reported
+}
+
 type EndpointStatus string
 
 const (

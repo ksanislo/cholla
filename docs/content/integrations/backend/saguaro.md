@@ -33,7 +33,6 @@ discovery:
         url: "http://workstation.example:8080"
         type: "saguaro"
         priority: 90
-        max_active: 2
         offline_after: 3
         check_interval: 2s
         check_timeout: 2s
@@ -44,14 +43,30 @@ discovery:
           token_file: "/etc/olla/workstation.token"
 ```
 
-The health check, model list, loaded model and slots need no settings. Every 2 seconds Olla reads:
+The health check, model list, loaded model and slots need no settings, and the number of slots is the host's [limit](../../concepts/load-balancing.md#limits-from-the-host). Every 2 seconds Olla reads [`/capacity`](#capacity), or on a Saguaro without it:
 
 - **`/health`**: the loaded model, or that it is unloaded. While it reports `loading`, `reloading` or `updating` the host is [paused](../../concepts/load-balancing.md#pausing-an-endpoint) rather than offline: it gets no new requests and is used again within 2 seconds of being ready. After a failed load it counts as unhealthy.
 - **`/slots`**, with the endpoint's `auth`: how many requests are running. Those that did not come through Olla count towards `max_active`. Without a valid key this is skipped.
 
-Neither loads a model or restarts Saguaro's idle timer; only generating does.
+None of these loads a model or restarts Saguaro's idle timer; only generating does.
 
 `model_filter` hides names that only make sense on the host. Olla's own [alias](../../concepts/model-aliases.md) `default` still works, because the host is sent the real model name. A request for a hidden name is a `404` under the default `strict` [routing strategy](../../configuration/reference.md); the others may pass names Olla does not know to any host.
+
+## Capacity {#capacity}
+
+A Saguaro with `GET /capacity` declares what it can take. Olla then asks only this one question, with the endpoint's `auth`:
+
+| Saguaro says | Olla does |
+|---|---|
+| `state` | Sends new requests only while it is `ready` or `unloaded`. In any other state the host is paused; requests that only it can serve wait in the [queue](../../concepts/queueing.md) |
+| `target` | Shows the model that is coming as `coming_model` in the status |
+| `slots.advised`, else `slots.total` | Uses it as the host's limit, or `max_active` if that is lower |
+| `slots.busy` | Counts requests that did not come through Olla |
+| `context.advised` | Relies on it for [tasks with a context](../../concepts/model-ranking.md#context-size) and [long requests](../../concepts/load-balancing.md#context-fit), or on `context_size` if that is lower |
+| `context.per_chat` | Without `advised`: skips the host for longer requests, but does not rely on it for tasks unless `context_size` is set |
+| `context.total`, `context.active` | Holds back a request that does not fit in the rest. Chats that are only kept (`context.kept`) make way, so they do not count |
+
+What is missing counts as unknown. A host that answers in another way, or with a later format, is read as before and asked again after a minute.
 
 ## Behind llama-swap
 
@@ -62,15 +77,15 @@ llama-swap passes `/v1/messages` on, so use the same type and point `loaded_mode
         url: "http://big-server.example:8080"
         type: "saguaro"
         priority: 100
-        max_active: 8
         loaded_models_url: "/running"      # llama-swap's list instead of /health
         loaded_models_format: "llama-swap"
+        model_slots: true                  # ask each loaded Saguaro itself for its capacity
         offline_after: 3
         check_interval: 2s
         check_timeout: 2s
 ```
 
-Use this only if every model behind that llama-swap speaks the Anthropic API. llama-swap does not relay `/slots`, so requests that bypass Olla are not counted.
+Use this only if every model behind that llama-swap speaks the Anthropic API. llama-swap does not relay `/capacity` or `/slots`, so `model_slots` asks the model's own server, which has to be [within reach](../../concepts/load-balancing.md#requests-from-elsewhere) and must not ask for a key. Without it, set `max_active`; requests that bypass Olla are then not counted.
 
 ## A desktop that must not be woken
 

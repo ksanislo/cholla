@@ -134,6 +134,7 @@ func (srv *mockServer) handler() http.Handler {
 	if srv.swap != nil {
 		mux.HandleFunc("GET /running", srv.wrap(srv.handleRunning))
 		mux.HandleFunc("GET "+modelServerPath+"/slots", srv.handleModelSlots)
+		mux.HandleFunc("GET "+modelServerPath+"/capacity", srv.handleModelSlots)
 		mux.HandleFunc("POST /_mock/swap", srv.handleSetSwap)
 		mux.HandleFunc("GET /_mock/last-request", srv.handleLastRequest)
 	}

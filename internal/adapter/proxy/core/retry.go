@@ -220,6 +220,7 @@ func (h *RetryHandler) ExecuteWithRetry(
 	declined := declinedEndpoints{deadline: time.Now().Add(h.policy.UnavailableWait)}
 	turn := newTurn(ctx, r, selector, len(bodyBytes))
 	availableEndpoints = h.fitting(ctx, availableEndpoints, requestedModel(stats), r, bodyBytes)
+	turn.measure(h, availableEndpoints, bodyBytes)
 
 	for {
 		availableEndpoints = turn.accepting(ctx, availableEndpoints, requestedModel(stats))
