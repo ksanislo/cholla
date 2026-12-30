@@ -148,6 +148,7 @@ type Application struct {
 	// closure so the handler layer does not need to import the balancer package.
 	stickyStatsFn func() *balancer.StickyStats
 	aliasResolver *registry.AliasResolver
+	quality       *qualityRanking // nil when no tiers are configured
 	rejectLog     *rejectLogs
 	// throttles holds every rejection-log throttle the application created, so shutdown
 	// can report the tail of a flood that stopped just before it.
@@ -264,6 +265,7 @@ func NewApplication(
 		converterFactory:   converter.NewConverterFactory(),
 		translatorRegistry: translatorRegistry,
 		aliasResolver:      aliasResolver,
+		quality:            newQualityRanking(cfg.QualityTiers, cfg.Quality),
 		rejectLog:          newRejectLogs(logger, throttles),
 		throttles:          throttles,
 		server:             server,

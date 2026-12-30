@@ -28,7 +28,10 @@ type Config struct {
 	//       - gpt-oss:120b
 	//       - gpt-oss-120b-MLX
 	//       - gguf_gpt_oss_120b.gguf
-	ModelAliases  map[string][]string `yaml:"model_aliases,omitempty"`
+	ModelAliases map[string][]string `yaml:"model_aliases,omitempty"`
+	// QualityTiers ranks models, best tier first, for requests that name a minimum tier.
+	QualityTiers  []QualityTier       `yaml:"quality_tiers,omitempty"`
+	Quality       QualityConfig       `yaml:"quality,omitempty"`
 	Logging       LoggingConfig       `yaml:"logging"`
 	Filename      string              `yaml:"-"`
 	UnknownKeys   []UnknownKey        `yaml:"-"` // keys in the file that nothing reads

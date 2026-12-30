@@ -74,6 +74,7 @@ class Reply:
         self.endpoint = resp.getheader("X-Olla-Endpoint")
         self.sticky = resp.getheader("X-Olla-Sticky-Session")
         self.model = resp.getheader("X-Olla-Model")
+        self.degraded = resp.getheader("X-Olla-Degraded")
         self.body = b"" if stream else resp.read()
         if not stream:
             conn.close()
@@ -436,6 +437,52 @@ def scenario_default_model(f):
     f.check("an empty host loads the primary", got == (200, "a", "Main", "Main"), got)
     r = f.send([user("exact")], "Main")
     f.check("a concrete name ignores the group", (r.endpoint, a.last_request()["body"]["model"]) == ("a", "Main"), r.endpoint)
+
+
+def scenario_quality(f):
+    models = ["Big", "Mid", "Small"]
+    a, b, c = Mock(f, "a", models), Mock(f, "b", models, "Mid"), Mock(f, "c", models, "Small")
+    d = Mock(f, "d", ["Huge"], "Huge")
+    f.start_olla([endpoint(a, 100, 2, models), endpoint(b, 90, 2, models), endpoint(c, 80, 2, models),
+                  endpoint(d, 10, 2, ["Huge"])],
+                 quality_tiers=[{"name": "frontier", "models": ["Huge"]}, {"name": "agent", "models": ["Big", "Mid"]},
+                                {"name": "chat", "models": ["Small"]}])
+
+    def ask(model, headers=None, **kw):
+        r = f.send([user(f"ask {model} {headers}")], model, headers=headers, **kw)
+        return r.endpoint, r.model, r.degraded
+
+    chat = Chat(f, "class chat", "min:agent")
+    replies = [chat.say() for _ in range(4)]
+    got = {(r.endpoint, r.model) for r in replies}
+    f.check("a loaded class member answers", got == {("b", "Mid")}, got)
+    got = [r.sticky for r in replies]
+    f.check("a class chat is recognised on later turns", got == ["miss", "hit", "hit", "hit"], got)
+    f.check("the backend receives its own model name", b.last_request()["body"]["model"] == "Mid")
+    got = ask("min:agent", path=ANTHROPIC)
+    f.check("the Anthropic route answers a class", got == ("b", "Mid", None), got)
+    got = ask("Big", {"X-Olla-Min-Quality": "agent"})
+    f.check("the header allows a loaded substitute", got == ("b", "Mid", None), got)
+    f.check("the header stops at the gateway", "X-Olla-Min-Quality" not in b.last_request()["headers"])
+    for i in range(2):
+        f.send([user(f"fill {i}")], "min:agent", stream=True)
+    got = ask("min:chat")
+    f.check("a loaded lower tier beats loading a higher one", got == ("c", "Small", None), got)
+    f.check("nothing was loaded or swapped", total_swaps(a, b, c) == 0 and a.stats()["loads"] == 0,
+            [m.stats() for m in (a, b, c)])
+    f.close_streams()
+
+    got = ask("min:frontier")
+    f.check("the best tier is not marked while it is up", got == ("d", "Huge", None), got)
+    d.stop()
+    wait_for(lambda: "d" not in f.healthy(), 45, "the frontier host to be marked offline")
+    for path in (OPENAI, ANTHROPIC):
+        r = f.send([user("next best")], "min:frontier", path=path)
+        got = (r.model, r.degraded)
+        f.check(f"then the next tier answers, marked ({path})", got == ("Mid", "min=frontier got=agent"), got)
+        r = f.send([user("x")], "min:genius", path=path)
+        f.check(f"an unknown tier is a JSON 400 ({path})",
+                r.status == 400 and "genius" in json.loads(r.body)["error"]["message"], f"{r.status} {r.body}")
 
 
 def scenario_drain(f):

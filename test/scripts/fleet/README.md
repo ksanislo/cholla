@@ -22,6 +22,7 @@ to rejoin. The exit code is non-zero if any check fails, and logs are kept in th
 | `swaps` | Interleaved chats on two models cause no swaps after the first loads |
 | `burst` | A burst for an unloaded model loads it on one host |
 | `default_model` | A model group is answered by whichever member is loaded, on both API styles; its chats stay; an empty host loads the first member |
+| `quality` | A minimum-quality request is answered by a loaded model of that tier or better, by name or header; below-floor answers carry `X-Olla-Degraded`; unknown tiers get a 400 |
 | `drain` | A stopping host finishes its active stream while new requests go elsewhere |
 | `headers` | Priority headers and body fields reach the backend; endpoint headers override the client's |
 

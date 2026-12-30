@@ -93,6 +93,16 @@ model_registry:
 #     - large-chat
 #     - medium-chat
 
+# Rank models, best tier first, and clients can ask for "min:agent" (or send the header
+# X-Olla-Min-Quality: agent) to get any model at least that good, preferring a loaded one.
+# quality_tiers:
+#   - name: agent
+#     models: [large-chat, large-coder]
+#   - name: chat
+#     models: [medium-chat]
+# quality:
+#   degrade: marker              # below the floor: answer, but set X-Olla-Degraded
+
 logging:
   level: "info"
   format: "json"

@@ -60,6 +60,12 @@ func CopyHeaders(proxyReq, originalReq *http.Request, endpoint *domain.Endpoint)
 			continue
 		}
 
+		// The floor is settled here. A second Olla behind this one would apply its own
+		// ranking to the model already chosen.
+		if normalisedHeader == constants.HeaderXOllaMinQuality {
+			continue
+		}
+
 		proxyReq.Header[header] = values
 	}
 
@@ -261,7 +267,7 @@ func SetStickySessionHeaders(w http.ResponseWriter, r *http.Request) {
 }
 
 // SetModelChoiceHeaders names the model that answered when the request could have been
-// answered by several. It replaces the requested name SetResponseHeaders wrote, so it
+// answered by several, and marks an answer below the requested quality. It replaces the requested name SetResponseHeaders wrote, so it
 // must be called after it and before w.WriteHeader().
 func SetModelChoiceHeaders(w http.ResponseWriter, r *http.Request, endpoint *domain.Endpoint) {
 	choice := constants.GetModelChoice(r.Context())
@@ -273,6 +279,9 @@ func SetModelChoiceHeaders(w http.ResponseWriter, r *http.Request, endpoint *dom
 		return
 	}
 	w.Header().Set(constants.HeaderXOllaModel, model)
+	if degraded := choice.Degraded(model); degraded != "" {
+		w.Header().Set(constants.HeaderXOllaDegraded, degraded)
+	}
 }
 
 // SetResponseHeaders sets common response headers

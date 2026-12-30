@@ -62,6 +62,9 @@ func (a *Application) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, r := a.setupRequestContext(r, pr.stats)
 
 	a.analyzeRequest(ctx, r, pr)
+	if !a.admitQualityFloor(w, r, pr) {
+		return
+	}
 
 	// Sticky session key must be computed after analyzeRequest so the model
 	// name is available; inject into context before endpoint selection.
@@ -171,6 +174,10 @@ func (a *Application) writeNoRoutableEndpoints(w http.ResponseWriter, r *http.Re
 	a.setStickyResponseHeadersFromRequest(w, r)
 	a.setRoutingDecisionHeaders(w, decision)
 
+	if err := qualityUnavailable(decision); err != nil {
+		writeAPIError(w, pr.targetPath, status, reason, err.Error())
+		return
+	}
 	http.Error(w, reason, status)
 }
 
@@ -880,6 +887,11 @@ func (a *Application) filterEndpointsByProfile(endpoints []*domain.Endpoint, pro
 	// stage 3: specific model filtering using routing strategy
 	if profile != nil && profile.ModelName != "" && a.modelRegistry != nil {
 		ctx := context.Background()
+
+		// a minimum quality widens or replaces the named model, alias or not
+		if floor := qualityFloorOf(profile); floor != nil {
+			return a.resolveQualityEndpoints(ctx, profile, floor, profileFiltered, logger)
+		}
 
 		// aliases map one name to multiple backend-specific models, so they
 		// need dedicated resolution rather than the standard single-model path

@@ -111,6 +111,10 @@ const (
 	HeaderXOllaMode            = "X-Olla-Mode"
 	HeaderXOllaPartial         = "X-Olla-Partial" // merged /api/ps answer is missing endpoints
 
+	// Quality floor headers
+	HeaderXOllaMinQuality = "X-Olla-Min-Quality" // request: lowest acceptable quality tier
+	HeaderXOllaDegraded   = "X-Olla-Degraded"    // response: "min=<tier> got=<tier>" when it was not met
+
 	// Sticky session headers
 	HeaderXOllaSessionID       = "X-Olla-Session-ID"        // client-supplied or echoed session identifier
 	HeaderXOllaStickySession   = "X-Olla-Sticky-Session"    // hit | miss | repin | disabled

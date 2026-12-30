@@ -495,6 +495,42 @@ func translatorBodyLimit(trans translator.RequestTranslator) int64 {
 	return limit
 }
 
+// rejectUnroutableTranslation answers a translator request that no endpoint can serve.
+func (a *Application) rejectUnroutableTranslation(w http.ResponseWriter, r *http.Request, pr *proxyRequest, trans translator.RequestTranslator) {
+	// A recorded routing decision (e.g. strict model_not_found/model_unavailable)
+	// carries the precise status and reason. Without one, defaulting to 404
+	// preserves the historical behaviour. Falling through to a hardcoded 404
+	// would flatten a strict "model only on unhealthy endpoints" 503 to 404 and
+	// drop the X-Olla-Routing-* headers, which the equivalent proxy-route
+	// rejection (writeNoRoutableEndpoints) always sets (#191).
+	var decision *domain.ModelRoutingDecision
+	if pr.profile != nil {
+		decision = pr.profile.RoutingDecision
+	}
+
+	status := http.StatusNotFound
+	reason := fmt.Sprintf("no healthy endpoints available for model: %s", pr.model)
+	if decision != nil && decision.StatusCode >= http.StatusBadRequest {
+		status = decision.StatusCode
+		reason = decision.Reason
+		pr.stats.RoutingDecision = decision
+		a.setRoutingDecisionHeaders(w, decision)
+	}
+
+	// Headers must be set before writeTranslatorError, which calls WriteHeader.
+	a.setStickyResponseHeadersFromRequest(w, r)
+
+	a.logRequestStart(pr, 0)
+	a.logRequestRejected(pr, status, reason)
+
+	clientErr := qualityUnavailable(decision)
+	if clientErr == nil {
+		clientErr = errors.New(reason)
+	}
+	a.respondTranslatorError(w, trans, pr, clientErr, status, true)
+	a.recordTranslatorMetrics(trans, pr, constants.TranslatorModeTranslation, constants.FallbackReasonNoCompatibleEndpoints)
+}
+
 // generic handler for any translator (eg anthropic to openai and back)
 func (a *Application) translationHandler(trans translator.RequestTranslator) http.HandlerFunc {
 	// Resolve body size limit once at registration time, not per-request.
@@ -566,6 +602,9 @@ func (a *Application) translationHandler(trans translator.RequestTranslator) htt
 		a.analyzeRequest(ctx, r, pr)
 
 		a.scopeProfileToTranslation(ctx, pr, trans)
+		if !a.admitTranslatedQualityFloor(w, r, pr, trans) {
+			return
+		}
 
 		// Inject sticky session key. bodyBytes is already buffered from the model-name
 		// extraction above, so pass it directly to avoid a second read/restore cycle.
@@ -586,34 +625,7 @@ func (a *Application) translationHandler(trans translator.RequestTranslator) htt
 		// make sure that we have at least one endpoint available
 		// prevents hanging when model routing fails to find compatible backends
 		if len(endpoints) == 0 {
-			// A recorded routing decision (e.g. strict model_not_found/model_unavailable)
-			// carries the precise status and reason. Without one, defaulting to 404
-			// preserves the historical behaviour. Falling through to a hardcoded 404
-			// would flatten a strict "model only on unhealthy endpoints" 503 to 404 and
-			// drop the X-Olla-Routing-* headers, which the equivalent proxy-route
-			// rejection (writeNoRoutableEndpoints) always sets (#191).
-			var decision *domain.ModelRoutingDecision
-			if pr.profile != nil {
-				decision = pr.profile.RoutingDecision
-			}
-
-			status := http.StatusNotFound
-			reason := fmt.Sprintf("no healthy endpoints available for model: %s", pr.model)
-			if decision != nil && decision.StatusCode >= http.StatusBadRequest {
-				status = decision.StatusCode
-				reason = decision.Reason
-				pr.stats.RoutingDecision = decision
-				a.setRoutingDecisionHeaders(w, decision)
-			}
-
-			// Headers must be set before writeTranslatorError, which calls WriteHeader.
-			a.setStickyResponseHeadersFromRequest(w, r)
-
-			a.logRequestStart(pr, 0)
-			a.logRequestRejected(pr, status, reason)
-
-			a.respondTranslatorError(w, trans, pr, errors.New(reason), status, true)
-			a.recordTranslatorMetrics(trans, pr, constants.TranslatorModeTranslation, constants.FallbackReasonNoCompatibleEndpoints)
+			a.rejectUnroutableTranslation(w, r, pr, trans)
 			return
 		}
 
@@ -1270,6 +1282,7 @@ func (a *Application) copyOllaHeaders(from headerGetter, to http.ResponseWriter)
 		constants.HeaderXOllaRoutingStrategy,
 		constants.HeaderXOllaRoutingDecision,
 		constants.HeaderXOllaRoutingReason,
+		constants.HeaderXOllaDegraded,
 	}
 
 	for _, header := range ollaHeaders {

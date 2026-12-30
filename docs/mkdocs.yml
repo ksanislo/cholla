@@ -145,6 +145,7 @@ nav:
       - Sticky Sessions: concepts/sticky-sessions.md
       - Model Routing: concepts/model-routing.md
       - Model Aliases: concepts/model-aliases.md
+      - Quality Tiers: concepts/quality-tiers.md
       - Model Unification: concepts/model-unification.md
       - Health Checking: concepts/health-checking.md
       - API Translation: concepts/api-translation.md

@@ -1,0 +1,321 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/thushan/olla/internal/adapter/registry"
+	"github.com/thushan/olla/internal/adapter/translator"
+	"github.com/thushan/olla/internal/config"
+	"github.com/thushan/olla/internal/core/constants"
+	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/core/ports"
+	"github.com/thushan/olla/internal/logger"
+)
+
+const (
+	qualityStrategy        = "quality"
+	qualityUnranked        = "unranked"
+	qualityCodeUnknownTier = "unknown_quality_tier"
+	qualityCodeUnavailable = "quality_unavailable"
+
+	// anthropicErrorEnvelope is the envelope type of every Anthropic error response.
+	anthropicErrorEnvelope = "error"
+
+	// inspectionMetaQualityFloor carries the parsed *qualityFloor to endpoint filtering.
+	inspectionMetaQualityFloor = "quality_floor"
+)
+
+// qualityRanking answers requests for "at least this tier" from the configured ranking.
+// Ranks count down from the best tier at 0.
+type qualityRanking struct {
+	tierRank  map[string]int // by lowercased tier name
+	modelRank map[string]int // by config.QualityModelKey
+	policy    config.QualityConfig
+	tiers     []config.QualityTier
+}
+
+// qualityFloor is what one request asked for.
+type qualityFloor struct {
+	// preferred are ranked models the client named, in its order of preference.
+	preferred []string
+	rank      int
+}
+
+// newQualityRanking returns nil when no tiers are configured.
+func newQualityRanking(tiers []config.QualityTier, policy config.QualityConfig) *qualityRanking {
+	if len(tiers) == 0 {
+		return nil
+	}
+	q := &qualityRanking{
+		tierRank:  make(map[string]int, len(tiers)),
+		modelRank: make(map[string]int),
+		tiers:     tiers,
+		policy:    policy,
+	}
+	for rank, tier := range tiers {
+		q.tierRank[strings.ToLower(tier.Name)] = rank
+		for _, model := range tier.Models {
+			q.modelRank[config.QualityModelKey(model)] = rank
+		}
+	}
+	return q
+}
+
+// tierOf names the tier a model belongs to.
+func (q *qualityRanking) tierOf(model string) string {
+	if rank, ok := q.modelRank[config.QualityModelKey(model)]; ok {
+		return q.tiers[rank].Name
+	}
+	return qualityUnranked
+}
+
+// ranked returns those of names that have a rank. A single model requested by name
+// arrives lowercased, so the ranking's own spelling is what a backend must be sent.
+func (q *qualityRanking) ranked(names []string) []string {
+	var ranked []string
+	for _, name := range names {
+		key := config.QualityModelKey(name)
+		rank, ok := q.modelRank[key]
+		if !ok {
+			continue
+		}
+		models := q.tiers[rank].Models
+		if !slices.Contains(models, name) {
+			name = models[slices.IndexFunc(models, func(m string) bool { return config.QualityModelKey(m) == key })]
+		}
+		ranked = append(ranked, name)
+	}
+	return ranked
+}
+
+// models lists the models of tiers best to worst, starting with the preferred ones
+// that belong to any of them.
+func (q *qualityRanking) models(best, worst int, preferred []string) []string {
+	var models []string
+	for _, name := range preferred {
+		if rank := q.modelRank[config.QualityModelKey(name)]; rank >= best && rank <= worst {
+			models = append(models, name)
+		}
+	}
+	for _, tier := range q.tiers[best : worst+1] {
+		models = append(models, tier.Models...)
+	}
+	return models
+}
+
+// readQualityFloor finds the minimum tier a request asks for, by model name or header,
+// and leaves it in the profile for filterEndpointsByProfile. An unknown tier is an
+// error: ignoring it would silently serve less than the client required.
+//
+// A header on a model without a rank changes nothing. Such a model answers only when it
+// is asked for by name, and clients that set the header on every request must not have
+// their embedding calls answered by a chat model.
+func (a *Application) readQualityFloor(r *http.Request, pr *proxyRequest) error {
+	if pr.profile == nil || pr.model == "" {
+		return nil
+	}
+	var wanted []string
+	if tier := strings.TrimSpace(r.Header.Get(constants.HeaderXOllaMinQuality)); tier != "" {
+		wanted = append(wanted, tier)
+	}
+	classTier, isClass := config.CutQualityClass(pr.model)
+	// Without a ranking "min:" is not special, so a model that has such a name still works.
+	isClass = isClass && a.quality != nil
+	if isClass {
+		wanted = append(wanted, classTier)
+	}
+	if len(wanted) == 0 {
+		return nil
+	}
+
+	floor := &qualityFloor{}
+	for i, tier := range wanted {
+		rank, ok := a.qualityRank(tier)
+		if !ok {
+			return a.unknownTierError(tier)
+		}
+		// Asked for in both places, the stricter one wins.
+		if i == 0 || rank < floor.rank {
+			floor.rank = rank
+		}
+	}
+
+	if isClass {
+		// One spelling, so every turn of a conversation gets the same sticky key.
+		pr.model = config.QualityClassPrefix + a.quality.tiers[floor.rank].Name
+		pr.stats.Model = pr.model
+		pr.profile.ModelName = pr.model
+	} else {
+		floor.preferred = a.quality.ranked(a.modelsNamed(pr.model))
+		if len(floor.preferred) == 0 {
+			return nil
+		}
+	}
+	pr.profile.SetInspectionMeta(inspectionMetaQualityFloor, floor)
+	return nil
+}
+
+func (a *Application) qualityRank(tier string) (int, bool) {
+	if a.quality == nil {
+		return 0, false
+	}
+	rank, ok := a.quality.tierRank[strings.ToLower(tier)]
+	return rank, ok
+}
+
+func (a *Application) unknownTierError(tier string) error {
+	if a.quality == nil {
+		return fmt.Errorf("unknown quality tier %q: no quality tiers are configured", tier)
+	}
+	names := make([]string, 0, len(a.quality.tiers))
+	for _, t := range a.quality.tiers {
+		names = append(names, t.Name)
+	}
+	return fmt.Errorf("unknown quality tier %q: expected one of %s", tier, strings.Join(names, ", "))
+}
+
+// modelsNamed expands an alias to its members; any other name stands for itself.
+func (a *Application) modelsNamed(name string) []string {
+	if a.aliasResolver != nil {
+		if members := a.aliasResolver.GetActualModels(name); len(members) > 0 {
+			return members
+		}
+	}
+	return []string{name}
+}
+
+func qualityFloorOf(profile *domain.RequestProfile) *qualityFloor {
+	if profile == nil || profile.InspectionMeta == nil {
+		return nil
+	}
+	raw, _ := profile.InspectionMeta.Load(inspectionMetaQualityFloor)
+	floor, _ := raw.(*qualityFloor)
+	return floor
+}
+
+// resolveQualityEndpoints narrows candidates, which are healthy, to those with a model
+// at or above the floor, or applies the degrade policy when there are none. Which of an
+// endpoint's models answers is left to the balancer, which knows what is loaded.
+func (a *Application) resolveQualityEndpoints(ctx context.Context, profile *domain.RequestProfile, floor *qualityFloor, candidates []*domain.Endpoint, log logger.StyledLogger) []*domain.Endpoint {
+	q := a.quality
+	minimum := q.tiers[floor.rank].Name
+
+	route := func(models []string, action, reason string) []*domain.Endpoint {
+		endpointModels := registry.ModelCandidates(ctx, models, a.modelRegistry, log)
+		endpoints := endpointsWithModels(candidates, endpointModels)
+		if len(endpoints) == 0 {
+			return nil
+		}
+		var degraded map[string]string
+		if action == ports.RoutingActionFallback {
+			degraded = make(map[string]string, len(models))
+			for _, model := range models {
+				degraded[model] = "min=" + minimum + " got=" + q.tierOf(model)
+			}
+		}
+		storeModelChoice(profile, domain.NewModelChoice(endpointModels, degraded))
+		profile.RoutingDecision = ports.NewRoutingDecision(qualityStrategy, action, reason)
+		log.Debug("Quality floor resolved",
+			"minimum", minimum,
+			"action", action,
+			"matched_endpoints", len(endpoints),
+			"total_candidates", len(candidates))
+		return endpoints
+	}
+
+	if endpoints := route(q.models(0, floor.rank, floor.preferred), ports.RoutingActionRouted, "quality_floor_met"); endpoints != nil {
+		return endpoints
+	}
+
+	switch q.policy.Degrade {
+	case config.QualityDegradeReject:
+	case config.QualityDegradeFallback:
+		if endpoints := route(a.modelsNamed(q.policy.FallbackModel), ports.RoutingActionFallback, "quality_fallback_model"); endpoints != nil {
+			return endpoints
+		}
+	default:
+		for rank := floor.rank + 1; rank < len(q.tiers); rank++ {
+			if endpoints := route(q.models(rank, rank, floor.preferred), ports.RoutingActionFallback, "quality_degraded"); endpoints != nil {
+				return endpoints
+			}
+		}
+	}
+
+	profile.RoutingDecision = ports.NewRoutingDecision(qualityStrategy, ports.RoutingActionRejected, qualityCodeUnavailable)
+	return []*domain.Endpoint{}
+}
+
+// admitQualityFloor reads the floor on proxy routes. It answers the request and returns
+// false when the floor is invalid.
+func (a *Application) admitQualityFloor(w http.ResponseWriter, r *http.Request, pr *proxyRequest) bool {
+	err := a.readQualityFloor(r, pr)
+	if err == nil {
+		return true
+	}
+	a.logRequestStart(pr, 0)
+	a.logRequestRejected(pr, http.StatusBadRequest, qualityCodeUnknownTier)
+	writeAPIError(w, pr.targetPath, http.StatusBadRequest, qualityCodeUnknownTier, err.Error())
+	return false
+}
+
+// admitTranslatedQualityFloor is admitQualityFloor for translator routes, which have
+// their own error format.
+func (a *Application) admitTranslatedQualityFloor(w http.ResponseWriter, r *http.Request, pr *proxyRequest, trans translator.RequestTranslator) bool {
+	err := a.readQualityFloor(r, pr)
+	if err == nil {
+		return true
+	}
+	a.logRequestStart(pr, 0)
+	a.logRequestRejected(pr, http.StatusBadRequest, qualityCodeUnknownTier)
+	a.respondTranslatorError(w, trans, pr, err, http.StatusBadRequest, true)
+	a.recordTranslatorMetrics(trans, pr, constants.TranslatorModeTranslation, constants.FallbackReasonNone)
+	return false
+}
+
+// qualityUnavailable returns the client-facing error when decision refused a request
+// because its quality floor cannot be met, or nil for any other decision.
+func qualityUnavailable(decision *domain.ModelRoutingDecision) error {
+	if decision == nil || decision.Strategy != qualityStrategy || decision.Action != ports.RoutingActionRejected {
+		return nil
+	}
+	return errors.New("no healthy endpoint serves a model of the requested quality")
+}
+
+type apiErrorDetail struct {
+	Message string `json:"message"`
+	Type    string `json:"type"`
+	Code    string `json:"code,omitempty"`
+}
+
+type apiErrorBody struct {
+	Error any    `json:"error"`
+	Type  string `json:"type,omitempty"`
+}
+
+// writeAPIError answers in the error format of the API that path belongs to.
+func writeAPIError(w http.ResponseWriter, path string, status int, code, message string) {
+	detail := apiErrorDetail{Message: message, Type: "invalid_request_error", Code: code}
+	if status >= http.StatusInternalServerError {
+		detail.Type = "api_error"
+	}
+
+	body := apiErrorBody{Error: &detail}
+	switch {
+	case isAnthropicMessagesPath(path):
+		detail.Code = ""
+		body.Type = anthropicErrorEnvelope
+	case strings.HasPrefix(path, "/api/") && !strings.HasPrefix(path, "/api/v"):
+		body.Error = message // Ollama's own API; LM Studio's is /api/v0
+	}
+
+	w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
+	w.WriteHeader(status)
+	// The status is already sent; a failed write means the client has gone.
+	_ = json.NewEncoder(w).Encode(body)
+}

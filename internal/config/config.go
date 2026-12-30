@@ -99,6 +99,7 @@ func DefaultConfig() *Config {
 				PrefixHashBytes: 512,
 			},
 		},
+		Quality: QualityConfig{Degrade: QualityDegradeMarker},
 		Discovery: DiscoveryConfig{
 			Type:               DefaultDiscoveryType,
 			RefreshInterval:    30 * time.Second,
@@ -253,6 +254,10 @@ func (c *Config) Validate() error {
 	}
 
 	if err := c.Dashboard.Validate(); err != nil {
+		return err
+	}
+
+	if err := c.ValidateQuality(); err != nil {
 		return err
 	}
 

@@ -119,6 +119,8 @@ When an endpoint has more than one of the listed models, one of them is chosen:
 
 Olla does not check that the members can do the same work. Only group models that can.
 
+To let requests accept anything above a certain level instead of a fixed group, see [Quality Tiers](quality-tiers.md).
+
 ## Self-Referencing Aliases
 
 An alias name can also appear in its own list of actual model names. This is useful when the alias name is itself a real model name on one of the backends:

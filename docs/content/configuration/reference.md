@@ -681,6 +681,32 @@ model_aliases:
 !!! note
     Alias names take priority over standard model routing. If no endpoints are found for the alias, Olla falls back to standard routing using the alias name as a regular model name, honouring the configured routing strategy. Under `strict` (the default) an alias whose targets are all unavailable is rejected (`404`/`503`), not proxied to a compatible-but-wrong backend. See [Model Aliases](../concepts/model-aliases.md) for details.
 
+## Quality Tiers Configuration
+
+Rank models so clients can ask for a minimum quality instead of a model. See [Quality Tiers](../concepts/quality-tiers.md).
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `quality_tiers[].name` | string | | Tier name, matched without regard to case. Tiers are ordered best first |
+| `quality_tiers[].models` | []string | | Model names as the backends list them, most preferred first. A model belongs to one tier |
+| `quality.degrade` | string | `marker` | When no healthy endpoint has a model at or above the requested tier: `marker` answers from the best tier below and sets `X-Olla-Degraded`, `reject` answers `503`, `fallback` uses `fallback_model` |
+| `quality.fallback_model` | string | `""` | Alias or model used by `degrade: fallback`, and required by it |
+
+Example:
+
+```yaml
+quality_tiers:
+  - name: agent
+    models: [large-chat, large-coder]
+  - name: chat
+    models: [medium-chat]
+
+quality:
+  degrade: marker
+```
+
+Duplicate or empty tier names, a model listed twice, and an unknown `degrade` value are rejected at startup and by `--validate-config`.
+
 ## Routing Response Headers
 
 Routing decisions are exposed via response headers:
@@ -690,6 +716,7 @@ Routing decisions are exposed via response headers:
 | `X-Olla-Routing-Strategy` | Strategy used (strict/optimistic/discovery) |
 | `X-Olla-Routing-Decision` | Action taken (routed/fallback/rejected) |
 | `X-Olla-Routing-Reason` | Human-readable reason for decision |
+| `X-Olla-Degraded` | `min=<tier> got=<tier>` when the answer is below the requested [quality tier](../concepts/quality-tiers.md) |
 
 The routing strategy itself is configured under `model_registry.routing_strategy`. See [Model Registry Configuration](#model-registry-configuration) above.
 

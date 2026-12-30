@@ -95,6 +95,9 @@ func (a *Application) providerProxyHandler(w http.ResponseWriter, r *http.Reques
 
 	ctx, r = a.setupRequestContext(r, pr.stats)
 	a.analyzeRequest(ctx, r, pr)
+	if !a.admitQualityFloor(w, r, pr) {
+		return
+	}
 
 	// Sticky session key must be computed after analyzeRequest so the model name
 	// is populated; inject into context before endpoint selection so the sticky
@@ -156,7 +159,7 @@ func (a *Application) getProviderEndpoints(ctx context.Context, providerType str
 
 	// If the request has specific requirements (e.g., needs vision support),
 	// apply those filters on top of the provider constraint
-	if pr.profile != nil && len(pr.profile.SupportedBy) > 0 {
+	if pr.profile != nil && (len(pr.profile.SupportedBy) > 0 || qualityFloorOf(pr.profile) != nil) {
 		providerEndpoints = a.filterEndpointsByProfile(providerEndpoints, pr.profile, pr.requestLogger)
 	}
 
