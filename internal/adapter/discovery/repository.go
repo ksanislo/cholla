@@ -192,11 +192,6 @@ func (r *StaticEndpointRepository) LoadFromConfig(ctx context.Context, configs [
 			return fmt.Errorf("invalid model URL %q: %w", modelURLString, err)
 		}
 
-		var loadedModelsURLString string
-		if cfg.LoadedModelsURL != "" {
-			loadedModelsURLString = util.ResolveURLPath(urlString, cfg.LoadedModelsURL)
-		}
-
 		newEndpoint := &domain.Endpoint{
 			Name:                  cfg.Name,
 			URL:                   endpointURL,
@@ -212,7 +207,7 @@ func (r *StaticEndpointRepository) LoadFromConfig(ctx context.Context, configs [
 			HealthCheckPathString: healthCheckPath,
 			HealthCheckURLString:  healthCheckURLString,
 			ModelURLString:        userModelURL(cfg, modelURLString),
-			LoadedModelsURLString: loadedModelsURLString,
+			LoadedModelsURLString: resolveLoadedModelsURL(urlString, cfg.LoadedModelsURL),
 			BackoffMultiplier:     1,
 			NextCheckTime:         now,
 			PreservePath:          cfg.PreservePath,
@@ -255,6 +250,15 @@ func (r *StaticEndpointRepository) noteURL(firstNameByURL map[string]string, url
 			"url", urlString, "replaced", first, "replacedBy", name)
 	}
 	firstNameByURL[urlString] = name
+}
+
+// resolveLoadedModelsURL keeps an unset path empty: that is what marks an endpoint as not
+// reporting its loaded models.
+func resolveLoadedModelsURL(baseURL, path string) string {
+	if path == "" {
+		return ""
+	}
+	return util.ResolveURLPath(baseURL, path)
 }
 
 // userModelURL returns the resolved model URL only when discovery should treat it as a user

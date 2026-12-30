@@ -123,7 +123,7 @@ func TestHealthTick_DetectionLatency(t *testing.T) {
 				checker := NewHTTPHealthChecker(repo, log, fleet)
 				checker.SetTickInterval(tt.tick)
 				require.NoError(t, checker.StartChecking(t.Context()))
-				defer func() { _ = checker.StopChecking(context.Background()) }()
+				defer func() { _ = checker.StopChecking(t.Context()) }()
 
 				if tt.healthyAt == 0 {
 					time.Sleep(20 * time.Second)
@@ -154,7 +154,7 @@ func TestHealthTick_SlowProbeKeepsItsTimeout(t *testing.T) {
 		checker := NewHTTPHealthChecker(repo, log, fleet)
 		checker.SetTickInterval(time.Second)
 		require.NoError(t, checker.StartChecking(t.Context()))
-		defer func() { _ = checker.StopChecking(context.Background()) }()
+		defer func() { _ = checker.StopChecking(t.Context()) }()
 
 		time.Sleep(time.Minute)
 		synctest.Wait()

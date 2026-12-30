@@ -282,8 +282,11 @@ def scenario_capacity(f):
     got = [f.send([user(f"chat {i}")], stream=True) for i in range(12)]
     order = "".join(str(r.endpoint) for r in got)
     f.check("fills a to 8, then b to 2, then c to 2", order == "aaaaaaaabbcc", order)
-    more = [f.send([user(f"extra {i}")], stream=True) for i in range(4)]
-    f.check("overflow returns to the top host", all(r.endpoint == "a" for r in more), [r.endpoint for r in more])
+    more = [f.send([user(f"extra {i}")], stream=True) for i in range(9)]
+    # The model is loaded everywhere, so each host takes hot_overflow (2) more in priority
+    # order. Only then does everything else land on the top host.
+    order = "".join(str(r.endpoint) for r in more)
+    f.check("overflow uses hot_overflow, then returns to the top host", order == "aabbccaaa", order)
     bad = [r.status for r in got + more if r.status != 200]
     f.check("nothing is rejected when full", not bad, bad)
 
@@ -333,8 +336,11 @@ def scenario_failover(f):
     f.check("restarted host rejoins within 60s", took <= 60, f"{took:.1f}s")
     hosts, sticky, _ = run_turns(chat, 2)
     f.check("chat does not jump back", set(hosts) == {"b"} and set(sticky) == {"hit"}, f"{hosts} {sticky}")
-    r = f.send([user("a new chat")])
-    f.check("new chats use the returned host", r.endpoint == "a", r.endpoint)
+    # The restarted host has nothing loaded, so b (model loaded) is filled to its cap of 2
+    # first. The next chat must then load on a rather than overfill b.
+    got = [f.send([user(f"new chat {i}")], stream=True) for i in range(3)]
+    order = "".join(str(r.endpoint) for r in got)
+    f.check("new chats fill the loaded host, then use the returned one", order == "bba", order)
 
 
 def black_hole():

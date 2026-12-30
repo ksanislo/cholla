@@ -14,7 +14,7 @@ to rejoin. The exit code is non-zero if any check fails, and logs are kept in th
 
 | Scenario | Checks |
 |---|---|
-| `capacity` | Hosts fill in priority order up to `max_active`; overflow returns to the top host; nothing is rejected |
+| `capacity` | Hosts fill in priority order up to `max_active`; overflow uses `hot_overflow`, then returns to the top host; nothing is rejected |
 | `shared_prompt` | New chats sharing a long system prompt spread out |
 | `sticky` | OpenAI and Anthropic chats, with and without tool calls, stay on one host with no special headers, even above its cap |
 | `failover` | An idle dead host is noticed within 5s; its chats move once and stay moved |

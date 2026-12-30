@@ -102,7 +102,7 @@ func TestLlamaSwap_HTTP(t *testing.T) {
 	var running struct {
 		Running []struct{ Model, State string } `json:"running"`
 	}
-	decodeJSON(t, getURL(t, ts.URL+"/running"), &running)
+	getJSON(t, ts.URL+"/running", &running)
 	if running.Running == nil || len(running.Running) != 0 {
 		t.Fatalf("idle /running = %+v, want an empty list", running)
 	}
@@ -114,13 +114,13 @@ func TestLlamaSwap_HTTP(t *testing.T) {
 			t.Fatalf("model %s: status %d", model, resp.StatusCode)
 		}
 	}
-	decodeJSON(t, getURL(t, ts.URL+"/running"), &running)
+	getJSON(t, ts.URL+"/running", &running)
 	if len(running.Running) != 1 || running.Running[0].Model != "b" || running.Running[0].State != swapStateReady {
 		t.Errorf("/running = %+v, want b ready", running)
 	}
 
 	var stats swapStats
-	decodeJSON(t, getURL(t, ts.URL+"/_mock/stats"), &stats)
+	getJSON(t, ts.URL+"/_mock/stats", &stats)
 	if stats.LlamaSwap == nil || stats.LlamaSwap.Loads != 2 || stats.LlamaSwap.Swaps != 1 {
 		t.Errorf("stats = %+v, want 2 loads and 1 swap", stats.LlamaSwap)
 	}
@@ -136,7 +136,7 @@ func TestLlamaSwap_HTTP(t *testing.T) {
 	}
 	resp.Body.Close()
 	var last recordedRequest
-	decodeJSON(t, getURL(t, ts.URL+"/_mock/last-request"), &last)
+	getJSON(t, ts.URL+"/_mock/last-request", &last)
 	if last.Path != "/v1/messages" || last.Headers.Get("X-Test") != "seen" || string(last.Body) != `{"model":"b"}` {
 		t.Errorf("last request = %+v", last)
 	}
@@ -152,7 +152,7 @@ func TestLlamaSwap_OffByDefault(t *testing.T) {
 	t.Parallel()
 	ts := testServer(t)
 	var stats swapStats
-	decodeJSON(t, getURL(t, ts.URL+"/_mock/stats"), &stats)
+	getJSON(t, ts.URL+"/_mock/stats", &stats)
 	if stats.LlamaSwap != nil {
 		t.Error("llama_swap stats present without the mode")
 	}
