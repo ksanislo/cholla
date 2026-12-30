@@ -66,7 +66,7 @@ describe('FleetCards', () => {
   it('shows nothing for features that are off', async () => {
     await show({ endpoints: [base] }, { enabled: false, clients: [], endpoints: [], waiting: 0 }, { links: [] });
     expect(['hosts', 'clients', 'ranking'].map(part)).toEqual([null, null, null]);
-    expect(document.querySelector('h1')!.textContent).toBe('OLLA');
+    expect(document.querySelector('h1')!.textContent).toBe('Cholla');
     expect(document.querySelector('.site-link')).toBeNull();
   });
 });

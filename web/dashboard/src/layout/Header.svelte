@@ -2,9 +2,9 @@
   import ThemeToggle from '../components/ThemeToggle.svelte';
   import logo from '../assets/logo/cholla.svg';
   import { getNow } from '../lib/clock.svelte';
-  import { settings } from '../lib/stores/settings.svelte';
+  import { pageTitle } from '../lib/title';
 
-  const title = $derived(settings.data?.title ?? '');
+  const title = $derived(pageTitle());
 
   // Live clock ticking once per second, grounding the operator that "this
   // view is live, the data is from N seconds ago". Sourced from the shared
@@ -17,17 +17,12 @@
 
 <div class="brand-row">
   <div class="brand">
-    <a
-      class="brand-link"
-      href="https://tensorfoundry.io/products/olla"
-      target="_blank"
-      rel="noopener noreferrer"
-      title="Olla on TensorFoundry"
-    >
+    <!-- "./" is the front page both here and behind a proxy that serves it at "/". -->
+    <a class="brand-link" href="./" title="Front page">
       <img class="brand-logo" src={logo} alt="Teddy bear cholla cactus logo" />
       <span class="brand-text">
-        <h1 class:custom={title !== ''}>{title || 'OLLA'}</h1>
-        <span class="tag">herd status</span>
+        <h1 class:long={title.length > 10}>{title}</h1>
+        <span class="tag">garden status</span>
       </span>
     </a>
   </div>

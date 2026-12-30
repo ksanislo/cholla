@@ -24,7 +24,7 @@ export interface OptionalColumn {
 // the picker. Everything below is optional and is the only thing persisted.
 export const OPTIONAL_COLUMNS: OptionalColumn[] = [
   { key: 'active_connections', label: 'In flight', hint: 'Requests being served right now', defaultOn: true },
-  { key: 'request_count', label: 'Requests', hint: 'Requests proxied since Olla started', defaultOn: true },
+  { key: 'request_count', label: 'Requests', hint: 'Requests proxied since the last restart', defaultOn: true },
   { key: 'type', label: 'Type', hint: 'Backend kind (ollama, vllm, ...)', defaultOn: true },
   { key: 'model_count', label: 'Models', hint: 'Models discovered on this endpoint', defaultOn: true },
   { key: 'priority', label: 'Priority', hint: 'Balancer priority; higher is preferred', defaultOn: false },

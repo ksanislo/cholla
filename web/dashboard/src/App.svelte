@@ -12,6 +12,7 @@
   // its lifecycle. Endpoints/models stores are started/stopped by their panels.
   import { overview } from './lib/stores/overview.svelte';
   import { settings } from './lib/stores/settings.svelte';
+  import { pageTitle } from './lib/title';
   // Module side-effect: registers endpoints/models jobs with the scheduler.
   import './lib/stores/endpoints.svelte';
   import './lib/stores/models.svelte';
@@ -40,8 +41,7 @@
   });
 
   $effect(() => {
-    const title = settings.data?.title;
-    if (title) document.title = title;
+    document.title = pageTitle();
   });
 
   // URL hash routing. On mount, restore the panel (and any targeted endpoint

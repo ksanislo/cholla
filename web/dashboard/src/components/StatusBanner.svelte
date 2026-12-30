@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { pageTitle } from '../lib/title';
+
   // Renders the inline banner shown when a panel's source is in error or
   // stale. Keeps the prior data rendered (greyed) rather than blanking.
 
@@ -21,8 +23,8 @@
 
   const message = $derived(
     isStale
-      ? `Olla's ${store.name} status has been unreachable for a while, showing the last good snapshot and retrying.`
-      : `Couldn't reach Olla's ${store.name} status API, retrying.`
+      ? `${pageTitle()}'s ${store.name} status has been unreachable for a while, showing the last good snapshot and retrying.`
+      : `Couldn't reach ${pageTitle()}'s ${store.name} status API, retrying.`
   );
 
   function fmtTime(d: Date | null): string {

@@ -1571,6 +1571,8 @@ def scenario_dashboard(f):
     # A binary built without the page answers 503 for it, which is past the check too.
     got = {p: ask(p, X_Olla_Viewer_Key=viewer)[0] for p in pages}
     f.check("the viewer key opens the dashboard and its data", set(got.values()) <= {200, 503}, got)
+    status, page = ask("/internal/ui/", X_Olla_Viewer_Key=viewer)
+    f.check("the page has its own name from the start", status == 503 or b"<title>Test fleet</title>" in page, page[:400])
     for what, headers in (("no key", {}), ("a wrong key", {"X_Olla_Viewer_Key": "wrong-key-0123456789"}),
                           ("the viewer key as a client's", {"Authorization": f"Bearer {viewer}"})):
         got = {p: ask(p, **headers)[0] for p in pages}

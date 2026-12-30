@@ -27,7 +27,7 @@ func TestMountDashboard_Disabled_DoesNotConstructHandler(t *testing.T) {
 	t.Cleanup(func() { dashboardHandlerFactory = orig })
 
 	called := false
-	dashboardHandlerFactory = func() http.Handler {
+	dashboardHandlerFactory = func(string) http.Handler {
 		called = true
 		return http.NotFoundHandler()
 	}
@@ -57,7 +57,7 @@ func TestMountDashboard_Enabled_ConstructsHandler(t *testing.T) {
 	t.Cleanup(func() { dashboardHandlerFactory = orig })
 
 	calls := 0
-	dashboardHandlerFactory = func() http.Handler {
+	dashboardHandlerFactory = func(string) http.Handler {
 		calls++
 		return http.NotFoundHandler()
 	}

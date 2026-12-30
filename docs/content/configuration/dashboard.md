@@ -83,7 +83,7 @@ Places are only known with the `priority` balancer, and loaded models for endpoi
 
 ```yaml
 dashboard:
-  title: "Our models"            # instead of OLLA, in the heading and the browser tab
+  title: "Our models"            # instead of Cholla, in the heading and the browser tab
   links:
     - name: "Host A"
       url: "https://host-a.example.com/"
@@ -121,7 +121,7 @@ requests get the default `404`, so the mount point is not discoverable when disa
 | `dashboard.enabled` | bool | `true` | Whether `/internal/ui/*` routes are registered |
 | `dashboard.access_policy.allowed_cidrs` | []string | `["127.0.0.0/8", "::1/128"]` | CIDR allowlist matched against the TCP source address. Must be non-empty when enabled |
 | `dashboard.access_policy.allowed_hosts` | []string | `["localhost"]` | Hostname allowlist matched against the `Host` header (port stripped, case-insensitive). May be empty: IP-literal Hosts are always accepted |
-| `dashboard.title` | string | `""` | Shown instead of `OLLA` |
+| `dashboard.title` | string | `""` | Shown instead of `Cholla` |
 | `dashboard.links` | []object | `[]` | `name`, `url` and optionally `endpoint`. See [Title and links](#title-and-links) |
 | `dashboard.viewer_key_file` | string | `""` | File with the key of a [reverse proxy that does the login](#behind-a-reverse-proxy-that-does-the-login). At least 16 characters. Needs `clients` |
 | `dashboard.gate_internal_api` | bool | `false` | Reserved for a future release that extends `access_policy` to the rest of `/internal/*`. Inert today: setting it `true` logs a startup warning and changes nothing |

@@ -5,6 +5,8 @@
   import NavTabs from './NavTabs.svelte';
   import SparkStrip from '../components/SparkStrip.svelte';
 
+  import { pageTitle } from '../lib/title';
+
   let { children }: { children: Snippet<[]> } = $props();
 </script>
 
@@ -20,6 +22,9 @@
 </main>
 
 <footer>
-  <span>Olla is a local, self-hosted proxy. This view never leaves your network.</span>
-  <span>Olla by <a class="footer-link" href="https://tensorfoundry.io" target="_blank" rel="noopener noreferrer">TensorFoundry</a></span>
+  <span>{pageTitle()} is a self-hosted gateway to your own models.</span>
+  <span>
+    <a class="footer-link" href="https://github.com/ksanislo/cholla" target="_blank" rel="noopener noreferrer">Cholla</a>, based on
+    <a class="footer-link" href="https://github.com/thushan/olla" target="_blank" rel="noopener noreferrer">Olla</a> by TensorFoundry
+  </span>
 </footer>

@@ -35,32 +35,36 @@
 }
 
 /* ============================================================
-   DESIGN TOKENS (ported verbatim from design/mockups/v2-terminal-dense.html)
+   DESIGN TOKENS
+   Accent, neutrals and sunset come from the logo. --green means "healthy": it is a cooler
+   green than the accent, so that a status never looks like decoration.
    ============================================================ */
 :root {
   color-scheme: light;
 
-  --bg: #f1efe5;
-  --bg-elevated: #fbfaf4;
-  --bg-inset: #e7e4d6;
-  --bg-header: #e9e6d8;
-  --border: #cfc9b4;
-  --border-strong: #a89f80;
-  --text: #23261f;
-  --text-dim: #5c5a49;
-  --text-faint: #6d6a58;
-  --accent: #0d6b60;
-  --accent-soft: #d9ece7;
-  --link: #0d6b60;
+  --bg: #f6f1e7;
+  --bg-elevated: #fffcf5;
+  --bg-inset: #ebe3d4;
+  --bg-header: #f0e8d9;
+  --border: #d8cdb8;
+  --border-strong: #ac9b7d;
+  --text: #1f2a20;
+  --text-dim: #565543;
+  --text-faint: #66614b;
+  --accent: #3b6b37;
+  --accent-soft: #dfe9d3;
+  --link: #3b6b37;
   --blue: #0094c2;
 
-  --green: #187338;
-  --green-bg: #dcecdd;
-  --amber: #8a5a00;
-  --amber-bg: #f1e4bf;
-  --red: #a3241c;
-  --red-bg: #f3dcd8;
-  --neutral: #8c8871;
+  --green: #00705c;
+  --green-bg: #d3ebe3;
+  --amber: #855500;
+  --amber-bg: #f5e3b3;
+  --red: #b3221f;
+  --red-bg: #f8dcd6;
+  --neutral: #8d8269;
+
+  --sunset: linear-gradient(90deg, #f59e0b, #f2643c 55%, #e8508a);
 
   --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas,
     'Liberation Mono', monospace;
@@ -83,76 +87,76 @@
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --bg: #0a0d0d;
-    --bg-elevated: #101414;
-    --bg-inset: #151a1a;
-    --bg-header: #0d1111;
-    --border: #223030;
-    --border-strong: #35504c;
-    --text: #d9e4e1;
-    --text-dim: #8ba39d;
-    --text-faint: #738581;
-    --accent: #5fd9c6;
-    --accent-soft: #113330;
-    --link: #7ee6d3;
+    --bg: #12110d;
+    --bg-elevated: #1a1813;
+    --bg-inset: #232019;
+    --bg-header: #161410;
+    --border: #363126;
+    --border-strong: #5c5341;
+    --text: #ece5d6;
+    --text-dim: #b3a991;
+    --text-faint: #968c74;
+    --accent: #93c587;
+    --accent-soft: #22341f;
+    --link: #a6d19a;
     --blue: #3fbce6;
 
-    --green: #4fbd7a;
-    --green-bg: #123322;
-    --amber: #e0ac47;
-    --amber-bg: #3a2c0e;
-    --red: #e5695f;
-    --red-bg: #3a1815;
-    --neutral: #5c716c;
+    --green: #35cda4;
+    --green-bg: #0f332a;
+    --amber: #eec14e;
+    --amber-bg: #3b2d0c;
+    --red: #f37a70;
+    --red-bg: #431b17;
+    --neutral: #7c725c;
   }
 }
 
 :root[data-theme='light'] {
   color-scheme: light;
-  --bg: #f1efe5;
-  --bg-elevated: #fbfaf4;
-  --bg-inset: #e7e4d6;
-  --bg-header: #e9e6d8;
-  --border: #cfc9b4;
-  --border-strong: #a89f80;
-  --text: #23261f;
-  --text-dim: #5c5a49;
-  --text-faint: #6d6a58;
-  --accent: #0d6b60;
-  --accent-soft: #d9ece7;
-  --link: #0d6b60;
+  --bg: #f6f1e7;
+  --bg-elevated: #fffcf5;
+  --bg-inset: #ebe3d4;
+  --bg-header: #f0e8d9;
+  --border: #d8cdb8;
+  --border-strong: #ac9b7d;
+  --text: #1f2a20;
+  --text-dim: #565543;
+  --text-faint: #66614b;
+  --accent: #3b6b37;
+  --accent-soft: #dfe9d3;
+  --link: #3b6b37;
   --blue: #0094c2;
-  --green: #187338;
-  --green-bg: #dcecdd;
-  --amber: #8a5a00;
-  --amber-bg: #f1e4bf;
-  --red: #a3241c;
-  --red-bg: #f3dcd8;
-  --neutral: #8c8871;
+  --green: #00705c;
+  --green-bg: #d3ebe3;
+  --amber: #855500;
+  --amber-bg: #f5e3b3;
+  --red: #b3221f;
+  --red-bg: #f8dcd6;
+  --neutral: #8d8269;
 }
 
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --bg: #0a0d0d;
-  --bg-elevated: #101414;
-  --bg-inset: #151a1a;
-  --bg-header: #0d1111;
-  --border: #223030;
-  --border-strong: #35504c;
-  --text: #d9e4e1;
-  --text-dim: #8ba39d;
-  --text-faint: #738581;
-  --accent: #5fd9c6;
-  --accent-soft: #113330;
-  --link: #7ee6d3;
+  --bg: #12110d;
+  --bg-elevated: #1a1813;
+  --bg-inset: #232019;
+  --bg-header: #161410;
+  --border: #363126;
+  --border-strong: #5c5341;
+  --text: #ece5d6;
+  --text-dim: #b3a991;
+  --text-faint: #968c74;
+  --accent: #93c587;
+  --accent-soft: #22341f;
+  --link: #a6d19a;
   --blue: #3fbce6;
-  --green: #4fbd7a;
-  --green-bg: #123322;
-  --amber: #e0ac47;
-  --amber-bg: #3a2c0e;
-  --red: #e5695f;
-  --red-bg: #3a1815;
-  --neutral: #5c716c;
+  --green: #35cda4;
+  --green-bg: #0f332a;
+  --amber: #eec14e;
+  --amber-bg: #3b2d0c;
+  --red: #f37a70;
+  --red-bg: #431b17;
+  --neutral: #7c725c;
 }
 
 /* ============================================================

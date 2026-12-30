@@ -117,7 +117,7 @@ func (a *Application) mountDashboard() {
 	if !a.Config.Dashboard.Enabled {
 		return
 	}
-	dashboard.RegisterRoutes(a.routeRegistry, a.Config.Dashboard, a.logger, dashboardHandlerFactory(), a.throttles)
+	dashboard.RegisterRoutes(a.routeRegistry, a.Config.Dashboard, a.logger, dashboardHandlerFactory(a.Config.Dashboard.Title), a.throttles)
 }
 
 // translatorRejectWriter returns the writer that formats a security rejection in the

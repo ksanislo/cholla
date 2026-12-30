@@ -25,14 +25,14 @@ var populatedFS = fstest.MapFS{
 // mountedHandler wires the handler under test behind the same /internal/ui/
 // prefix production mounts it under, so tests exercise the real request path.
 func mountedHandler(root fs.FS) http.Handler {
-	return http.StripPrefix(DashboardRoute, dashboardHandler(root))
+	return http.StripPrefix(DashboardRoute, dashboardHandler(root, ""))
 }
 
 // TestHandlerServesIndexAtRoot drives the mounted handler over HTTP rather
 // than poking the FS directly, so the test exercises the full path the
 // request takes through ServeHTTP including headers.
 func TestHandlerServesIndexAtRoot(t *testing.T) {
-	ts := httptest.NewServer(dashboardHandler(populatedFS))
+	ts := httptest.NewServer(dashboardHandler(populatedFS, ""))
 	defer ts.Close()
 
 	resp, err := http.Get(ts.URL + "/")
@@ -342,7 +342,7 @@ func TestConditionalGET(t *testing.T) {
 
 // TestMethodNotAllowed confirms GET/HEAD only - the dashboard is read-only.
 func TestMethodNotAllowed(t *testing.T) {
-	ts := httptest.NewServer(dashboardHandler(populatedFS))
+	ts := httptest.NewServer(dashboardHandler(populatedFS, ""))
 	defer ts.Close()
 
 	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/", nil)
@@ -365,7 +365,7 @@ func TestMethodNotAllowed(t *testing.T) {
 func TestHandlerRejectsWhenNotBuilt(t *testing.T) {
 	// Only the sentinel is present - no index.html, no assets.
 	sentinelOnly := fstest.MapFS{".gitkeep": &fstest.MapFile{Data: nil}}
-	ts := httptest.NewServer(dashboardHandler(sentinelOnly))
+	ts := httptest.NewServer(dashboardHandler(sentinelOnly, ""))
 	defer ts.Close()
 
 	resp, err := http.Get(ts.URL + "/internal/ui/")
@@ -403,7 +403,7 @@ func TestServeIndexMissingGuardsNoPanic(t *testing.T) {
 	root := fstest.MapFS{
 		"assets/payload.js": &fstest.MapFile{Data: []byte("console.log(1)")},
 	}
-	h := dashboardHandler(root)
+	h := dashboardHandler(root, "")
 
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -544,7 +544,7 @@ func TestSecurityHeadersOn405(t *testing.T) {
 
 func TestSecurityHeadersOnNotBuilt503(t *testing.T) {
 	sentinelOnly := fstest.MapFS{".gitkeep": &fstest.MapFile{Data: nil}}
-	ts := httptest.NewServer(dashboardHandler(sentinelOnly))
+	ts := httptest.NewServer(dashboardHandler(sentinelOnly, ""))
 	defer ts.Close()
 
 	resp, err := http.Get(ts.URL + "/")
@@ -701,7 +701,7 @@ func TestRangeRequestOnCachedAsset(t *testing.T) {
 // io.ReadAll + sha256 on the hot path would surface as an allocation count
 // spike here.
 func BenchmarkSPAHandler_AssetServing(b *testing.B) {
-	h := dashboardHandler(populatedFS)
+	h := dashboardHandler(populatedFS, "")
 	req := httptest.NewRequest(http.MethodGet, "/assets/index-AbC123.js", nil)
 
 	b.ReportAllocs()
@@ -712,5 +712,36 @@ func BenchmarkSPAHandler_AssetServing(b *testing.B) {
 		if w.Code != http.StatusOK {
 			b.Fatalf("status: %d", w.Code)
 		}
+	}
+}
+
+func TestHandler_TitleIsInTheFirstResponse(t *testing.T) {
+	root := fstest.MapFS{indexFile: &fstest.MapFile{Data: []byte(
+		`<title>` + titlePlaceholder + `</title><meta name="application-name" content="` + titlePlaceholder + `">`)}}
+	get := func(title, etag string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, DashboardRoute, http.NoBody)
+		if etag != "" {
+			req.Header.Set("If-None-Match", etag)
+		}
+		rec := httptest.NewRecorder()
+		dashboardHandler(root, title).ServeHTTP(rec, req)
+		return rec
+	}
+
+	plain := get("", "")
+	if want := `<title>Cholla</title><meta name="application-name" content="Cholla">`; plain.Body.String() != want {
+		t.Errorf("default title: got %q, want %q", plain.Body.String(), want)
+	}
+	const evil = `</title><script>"x"&'`
+	const escaped = `&lt;/title&gt;&lt;script&gt;&#34;x&#34;&amp;&#39;`
+	own := get(evil, plain.Header().Get("ETag"))
+	if own.Code != http.StatusOK {
+		t.Fatalf("a new title must not be answered from the browser's cache: got %d", own.Code)
+	}
+	if want := `<title>` + escaped + `</title><meta name="application-name" content="` + escaped + `">`; own.Body.String() != want {
+		t.Errorf("own title: got %q, want %q", own.Body.String(), want)
+	}
+	if again := get(evil, own.Header().Get("ETag")); again.Code != http.StatusNotModified {
+		t.Errorf("same title: got %d, want 304", again.Code)
 	}
 }

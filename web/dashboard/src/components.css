@@ -11,6 +11,13 @@
   background: var(--bg-header);
   border-bottom: 1px solid var(--border-strong);
 }
+/* The logo's sunset, used only here: anywhere else it would read as a warning. */
+.site-header::before {
+  content: '';
+  display: block;
+  height: 3px;
+  background: var(--sunset);
+}
 .brand-row {
   display: flex;
   align-items: center;
@@ -25,7 +32,7 @@
   margin-right: auto;
 }
 /* Logo + wordmark lockup: the link carries the brand identity through to the
-   product page. Bottom-aligned so a taller logo reaches the header's lower
+   front page. Bottom-aligned so a taller logo reaches the header's lower
    border instead of floating mid-line; height-only sizing keeps the aspect
    ratio whatever the source asset. */
 .brand-link {
@@ -50,7 +57,7 @@
   width: auto;
   flex-shrink: 0;
 }
-/* Wordmark column: OLLA stacked over the subtitle, bottom-aligned against
+/* Wordmark column: name stacked over the subtitle, bottom-aligned against
    the logo so the lockup stays compact. */
 .brand-text {
   display: flex;
@@ -63,15 +70,14 @@
 .brand h1 {
   /* Proportional to the logo (54px desktop, 42px mobile) so the wordmark
      scales with it and never needs its own breakpoint. */
-  font-size: calc(var(--logo-h) * var(--lockup-scale) * 0.783);
+  font-size: calc(var(--logo-h) * var(--lockup-scale) * 0.62);
   line-height: 0.8;
   letter-spacing: 0.04em;
   margin: 0;
 }
 .brand .tag {
   color: var(--text-faint);
-  /* Mono face: 11 characters of tagline against 4 of wordmark, so this ratio
-     squares the two lines off to the same visible width. */
+  /* Mono face: sized so the tagline is about as wide as "Cholla" above it. */
   font-size: calc(var(--logo-h) * var(--lockup-scale) * 0.299);
   line-height: 1;
   white-space: nowrap;
@@ -1282,8 +1288,8 @@ button.card-name:hover {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-/* A title of one's own can be any length, so it keeps to a size that fits. */
-.brand h1.custom {
+/* A long name keeps to a size that fits a phone. */
+.brand h1.long {
   font-size: 1.2rem;
   line-height: 1.1;
   max-width: 60vw;

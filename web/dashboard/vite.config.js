@@ -25,12 +25,21 @@ function restoreGitkeep() {
   };
 }
 
+// The Go server puts the configured name into index.html. The dev server has no Go behind it.
+function devTitle() {
+  return {
+    name: 'dev-title',
+    apply: 'serve',
+    transformIndexHtml: (html) => html.replaceAll('__DASHBOARD_TITLE__', 'Cholla'),
+  };
+}
+
 // Served at /internal/ui/ on the proxy listener. The Go go:embed handler
 // mounts under that subpath, so the SPA must request its hashed assets from
 // /internal/ui/assets/... rather than the site root.
 export default defineConfig({
   base: '/internal/ui/',
-  plugins: [svelte(), tailwindcss(), restoreGitkeep()],
+  plugins: [svelte(), tailwindcss(), devTitle(), restoreGitkeep()],
   build: {
     outDir: EMBED_DIST,
     emptyOutDir: true,

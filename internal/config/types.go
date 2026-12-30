@@ -147,7 +147,7 @@ type DashboardConfig struct {
 	// this branch (see GateInternalAPI).
 	AccessPolicy AccessPolicyConfig `yaml:"access_policy"`
 
-	// Title replaces "OLLA" in the page's heading and the browser tab.
+	// Title replaces "Cholla" in the page's heading and the browser tab.
 	Title string `yaml:"title,omitempty"`
 
 	// ViewerKeyFile holds the key with which a reverse proxy passes on visitors it has

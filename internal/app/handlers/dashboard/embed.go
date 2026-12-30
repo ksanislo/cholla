@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"html"
 	"io/fs"
 	"log/slog"
 	"mime"
@@ -47,6 +48,12 @@ var notBuiltWarn sync.Once
 const (
 	distRoot  = "dist"
 	indexFile = "index.html"
+
+	// DefaultTitle is the name the page goes by when the config gives none.
+	DefaultTitle = "Cholla"
+	// titlePlaceholder stands for the name in the built index.html. Filling it in here,
+	// rather than in the browser, is what gives the first paint the right name.
+	titlePlaceholder = "__DASHBOARD_TITLE__"
 )
 
 // mimeOverrides patches extensions Go's registry gets wrong or omits. Without
@@ -77,7 +84,8 @@ var hashedAsset = regexp.MustCompile(`-[A-Za-z0-9_-]{6,}\.(js|mjs|css|woff2?|png
 // RegisterRoutes so the access middleware applies uniformly to /dashboard/
 // and every sub-path. The handler is safe for concurrent use; the embedded FS
 // is read-only and the per-file ETag is derived deterministically from bytes.
-func Handler() http.Handler {
+// title is the configured name of the page, or empty for DefaultTitle.
+func Handler(title string) http.Handler {
 	sub, err := fs.Sub(embeddedFS, distRoot)
 	if err != nil {
 		// Should never happen: distRoot ships populated via go:embed.
@@ -86,7 +94,7 @@ func Handler() http.Handler {
 			http.Error(w, "dashboard assets unavailable", http.StatusInternalServerError)
 		})
 	}
-	return dashboardHandler(sub)
+	return dashboardHandler(sub, title)
 }
 
 // AssetsBuilt reports whether the embedded dist carries a built index.html.
@@ -120,11 +128,11 @@ func assetsBuiltIn(root fs.FS) bool {
 // compiled without `make build-web`), it returns a not-built handler that logs
 // a startup warning once and serves 503, so a stale or unbuilt dashboard is
 // obvious to the operator instead of silently serving a placeholder shell.
-func dashboardHandler(root fs.FS) http.Handler {
+func dashboardHandler(root fs.FS, title string) http.Handler {
 	if !assetsBuiltIn(root) {
 		return notBuiltHandler()
 	}
-	h, err := newSPAHandler(root)
+	h, err := newSPAHandler(root, title)
 	if err != nil {
 		// Unreachable for a real embed (assetsBuiltIn passed above), but a
 		// synthetic fstest could surface a mid-walk read error. Degrade to the
@@ -170,7 +178,10 @@ type spaHandler struct {
 // its SHA-256 ETag. Walking at construction (rather than lazily on first
 // request) means the first dashboard hit is no slower than any subsequent hit
 // and the request-time hot path is a pure map lookup.
-func newSPAHandler(root fs.FS) (*spaHandler, error) {
+func newSPAHandler(root fs.FS, title string) (*spaHandler, error) {
+	if title == "" {
+		title = DefaultTitle
+	}
 	h := &spaHandler{
 		root:   root,
 		assets: make(map[string]cachedAsset),
@@ -188,6 +199,10 @@ func newSPAHandler(root fs.FS) (*spaHandler, error) {
 		data, rerr := fs.ReadFile(root, p)
 		if rerr != nil {
 			return rerr
+		}
+		if p == indexFile {
+			// Before the ETag, so that a new title is not answered with a 304.
+			data = bytes.ReplaceAll(data, []byte(titlePlaceholder), []byte(html.EscapeString(title)))
 		}
 		h.assets[p] = cachedAsset{
 			data:         data,

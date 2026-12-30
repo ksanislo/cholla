@@ -156,7 +156,7 @@
       hideNarrow: true,
       title: 'Latency of the last health-check probe, not of proxied requests',
     },
-    traffic_bytes: { key: 'traffic_bytes', label: 'Traffic', sortable: true, num: true, align: 'right', hideNarrow: true, title: 'Bytes served since Olla started' },
+    traffic_bytes: { key: 'traffic_bytes', label: 'Traffic', sortable: true, num: true, align: 'right', hideNarrow: true, title: 'Bytes served since the last restart' },
     failures: {
       key: 'failures',
       label: 'Failures',
@@ -284,7 +284,7 @@
       </div>
     </div>
     <div class="section">
-      <div class="section-head"><h3>Herd at a glance</h3></div>
+      <div class="section-head"><h3>Endpoints at a glance</h3></div>
       {#each Array(4) as _, i}<div class="skeleton row-skel"></div>{/each}
     </div>
   {:else if sys}
@@ -389,7 +389,7 @@
 
     <div class="section">
       <div class="section-head">
-        <h3>Herd at a glance</h3>
+        <h3>Endpoints at a glance</h3>
         <span class="section-note">click a name to jump to its endpoint detail · sorted unhealthy first by default</span>
       </div>
       <div class="herd-controls">
