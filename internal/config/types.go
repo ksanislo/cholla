@@ -351,6 +351,9 @@ type AuthConfig struct {
 	Password     string `yaml:"password,omitempty"`
 	PasswordFile string `yaml:"password_file,omitempty"`
 	Type         string `yaml:"type,omitempty"`
+	// ForwardClientKey sends each client's own key with its requests instead of this
+	// credential, which then only serves Olla's health checks and model polling.
+	ForwardClientKey bool `yaml:"forward_client_key,omitempty"`
 }
 
 // EndpointConfig holds configuration for an AI inference endpoint

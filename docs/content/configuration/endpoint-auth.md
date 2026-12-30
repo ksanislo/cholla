@@ -200,6 +200,24 @@ auth:
   token: "${VLLM_API_KEY}"
 ```
 
+## Client Keys
+
+By default Olla removes the key a client sends and uses its own, so a backend sees every client as Olla. If your backends issue a key per client, for example to set limits per key, forward them instead:
+
+```yaml
+        auth:
+          type: bearer
+          token_file: /run/secrets/olla-key   # Olla's own key: health checks and model discovery
+          forward_client_key: true            # clients' requests carry the client's key
+```
+
+- The key is read from `Authorization: Bearer` or, failing that, `X-Api-Key`, and sent in the header this endpoint's `type` uses. Clients of the Anthropic API therefore work with backends that expect a bearer token.
+- **A client that sends no key gets none.** The backend rejects it; Olla never lends its own.
+- **Every backend that can serve a client must accept that client's key.** Olla does not check keys, and passes a 401 on rather than trying another endpoint. A key missing from one backend shows up as errors only when traffic spills over to it.
+- **Set it on every endpoint, or accept the gap.** Requests routed to an endpoint without it use Olla's key, whoever sent them.
+- **Olla's own pages are not covered.** Model lists, `/internal/*` and `/version` are answered without a key, so limit who can reach Olla.
+- Keys cross the network in clear text unless you put TLS in front of Olla and use `https` backends.
+
 ## The `headers:` Escape Hatch
 
 For backends that need authentication headers that don't fit bearer/api_key/basic, use the
@@ -223,7 +241,7 @@ When a forwarded request is assembled, headers are applied in this order:
 
 1. **Client request headers** are stripped of hop-by-hop headers
 2. **`headers:` map** values are set verbatim
-3. **`auth:`** sets the credential header (overrides any `headers:` entry for the same name)
+3. **`auth:`** sets the credential header (overrides any `headers:` entry for the same name), with the client's key when `forward_client_key` is on
 
 The `auth:` block intentionally wins over `headers:` for the credential header. This prevents
 an operator from accidentally overriding a resolved secret with a static `headers:` entry.
@@ -235,7 +253,7 @@ path (backend to your client) is handled separately, and the two do not interact
 
 Client request headers pass through to the backend untouched, apart from hop-by-hop headers and
 the inbound `Authorization` / `Cookie` strip that protects against client credentials leaking
-upstream. Configuring `auth:` or `headers:` on an endpoint does not strip or rewrite anything a
+upstream (see [Client Keys](#client-keys) to forward them). Configuring `auth:` or `headers:` on an endpoint does not strip or rewrite anything a
 client sends.
 
 On the response path, Olla strips a small set of headers the backend returns before forwarding

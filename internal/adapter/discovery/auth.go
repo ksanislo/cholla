@@ -196,6 +196,9 @@ func validateAPIKeyAuth(name string, cfg *config.AuthConfig) error {
 }
 
 func validateBasicAuth(name string, cfg *config.AuthConfig) error {
+	if cfg.ForwardClientKey {
+		return fmt.Errorf("endpoint %q: forward_client_key needs bearer or api_key auth, not basic", name)
+	}
 	hasUsername := cfg.Username != ""
 	hasUsernameFile := cfg.UsernameFile != ""
 	hasPassword := cfg.Password != ""

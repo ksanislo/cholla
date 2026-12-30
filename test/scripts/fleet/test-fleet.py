@@ -521,6 +521,29 @@ def scenario_headers(f):
     f.check("endpoint headers override the client's", seen(b)[0] == ["low"], seen(b))
 
 
+def scenario_client_keys(f):
+    # a gets each client's own key. b gets Olla's, as without the option.
+    a, b = Mock(f, "a", ["m"], "m"), Mock(f, "b", ["n"], "n")
+    own = {"type": "bearer", "token": "olla-own"}
+    f.start_olla([endpoint(a, 100, 8, ["m"], auth={**own, "forward_client_key": True}),
+                  endpoint(b, 90, 8, ["n"], auth=own)])
+
+    def seen(mock):
+        h = mock.last_request()["headers"]
+        return h.get("Authorization"), h.get("X-Api-Key")
+
+    for label, kw, want in [
+        ("OpenAI client", {"headers": {"Authorization": "Bearer client-1"}}, ["Bearer client-1"]),
+        ("another client", {"headers": {"Authorization": "Bearer client-2"}}, ["Bearer client-2"]),
+        ("Anthropic client", {"headers": {"X-Api-Key": "client-3"}, "path": ANTHROPIC}, ["Bearer client-3"]),
+        ("no key", {}, None),
+    ]:
+        f.send([user(label)], **kw)
+        f.check(f"{label}: host sees {want}", seen(a) == (want, None), seen(a))
+    f.send([user("own")], model="n", headers={"Authorization": "Bearer client-1"})
+    f.check("a host without the option never sees a client's key", seen(b) == (["Bearer olla-own"], None), seen(b))
+
+
 def scenario_rank(f):
     # Only a holds the model; what b and c hold is idle.
     a, b, c = [Mock(f, n, ["m", "x"], loaded) for n, loaded in zip("abc", "mxx")]

@@ -110,9 +110,42 @@ func CopyHeaders(proxyReq, originalReq *http.Request, endpoint *domain.Endpoint)
 		// The strip loop above already removed client credentials; Set() here is
 		// defensive so future strip-list gaps can't leak client creds to the upstream.
 		if endpoint.AuthHeaderName != "" {
-			proxyReq.Header.Set(endpoint.AuthHeaderName, endpoint.AuthHeaderValue)
+			if endpoint.ForwardClientKey {
+				setClientKey(proxyReq.Header, originalReq.Header, endpoint.AuthHeaderName)
+			} else {
+				proxyReq.Header.Set(endpoint.AuthHeaderName, endpoint.AuthHeaderValue)
+			}
 		}
 	}
+}
+
+// setClientKey sends the client's own key in the header the backend reads. Clients of
+// the Anthropic API send X-Api-Key where an OpenAI-style backend expects a bearer token,
+// so the key is moved rather than the header copied.
+//
+// A client without a key gets none: falling back to Olla's own credential would let
+// anyone who can reach Olla use the backend.
+func setClientKey(out, client http.Header, headerName string) {
+	key := clientKey(client)
+	switch {
+	case key == "":
+		out.Del(headerName)
+	case http.CanonicalHeaderKey(headerName) == constants.HeaderAuthorization:
+		out.Set(headerName, constants.AuthSchemeBearer+key)
+	default:
+		out.Set(headerName, key)
+	}
+}
+
+// clientKey returns the key a client sent as a bearer token or, failing that, X-Api-Key.
+func clientKey(h http.Header) string {
+	auth := strings.TrimSpace(h.Get(constants.HeaderAuthorization))
+	if scheme, token, ok := strings.Cut(auth, " "); ok && strings.EqualFold(scheme, "bearer") {
+		if token = strings.TrimSpace(token); token != "" {
+			return token
+		}
+	}
+	return strings.TrimSpace(h.Get(constants.HeaderXAPIKey))
 }
 
 // SHERPA-81: Update X-Forwarded-* headers in request

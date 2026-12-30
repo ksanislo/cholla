@@ -380,6 +380,7 @@ Attaches credentials to requests forwarded from Olla to a backend. See [Endpoint
 | `auth.username_file` | string | Path to a file containing the username. |
 | `auth.password` | string | Password for `basic` type. Mutually exclusive with `password_file`. |
 | `auth.password_file` | string | Path to a file containing the password. |
+| `auth.forward_client_key` | boolean | Send each client's own key with its requests, and use this credential only for health checks and model discovery. `bearer` and `api_key` only (default: `false`). See [Client Keys](endpoint-auth.md#client-keys). |
 
 `${VAR}` interpolation works on every value field. `_file` fields read and trim the file contents at startup. Setting both the inline field and its `_file` sibling is a fatal error, as is an unresolved `${VAR}` with no default.
 

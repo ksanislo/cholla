@@ -162,7 +162,7 @@ Currently, Olla does not implement authentication at the proxy level. Authentica
 - Network-level security (firewalls, VPNs)
 - Reverse proxy authentication (nginx, Traefik)
 
-Authentication headers (e.g. `x-api-key`, `Authorization`) are forwarded to backends without modification.
+Client authentication headers (e.g. `x-api-key`, `Authorization`) are removed by default. Set `auth.forward_client_key` on an endpoint to [send each client's own key](../configuration/endpoint-auth.md#client-keys).
 
 ## Rate Limiting
 

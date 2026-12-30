@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/thushan/olla/internal/config"
+	"github.com/thushan/olla/internal/core/domain"
 )
 
 // validEndpointBase returns a minimal EndpointConfig that passes all
@@ -530,5 +531,36 @@ func TestAuthSecurity_AuthHeaderValue_NotInJSON(t *testing.T) {
 	}
 	if strings.Contains(ep.GetHealthCheckURLString(), "secret") {
 		t.Errorf("GetHealthCheckURLString leaks credential: %q", ep.GetHealthCheckURLString())
+	}
+}
+
+func TestLoadFromConfig_ForwardClientKey(t *testing.T) {
+	load := func(auth *config.AuthConfig) (*domain.Endpoint, error) {
+		repo := NewStaticEndpointRepository()
+		err := repo.LoadFromConfig(t.Context(), []config.EndpointConfig{{
+			Name: "a", URL: "http://localhost:9", Type: "openai-compatible",
+			CheckInterval: 2 * time.Second, CheckTimeout: time.Second, Auth: auth,
+		}})
+		if err != nil {
+			return nil, err
+		}
+		endpoints, err := repo.GetAll(t.Context())
+		if err != nil {
+			return nil, err
+		}
+		return endpoints[0], nil
+	}
+
+	endpoint, err := load(&config.AuthConfig{Type: "bearer", Token: "own", ForwardClientKey: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !endpoint.ForwardClientKey || endpoint.AuthHeaderValue != "Bearer own" {
+		t.Errorf("forward %t, own %q: health checks still need Olla's own key", endpoint.ForwardClientKey, endpoint.AuthHeaderValue)
+	}
+
+	_, err = load(&config.AuthConfig{Type: "basic", Username: "u", Password: "p", ForwardClientKey: true})
+	if err == nil || !strings.Contains(err.Error(), "forward_client_key") {
+		t.Errorf("basic auth: got %v, want a forward_client_key error", err)
 	}
 }

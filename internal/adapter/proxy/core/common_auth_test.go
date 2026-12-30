@@ -3,6 +3,7 @@ package core
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -295,4 +296,42 @@ func TestCopyHeaders_CustomHeaders(t *testing.T) {
 		assert.Equal(t, "ap-southeast-2", proxyReq.Header.Get("X-Region"))
 		assert.Equal(t, "high", proxyReq.Header.Get("X-Priority"))
 	})
+}
+
+func TestCopyHeaders_ForwardClientKey(t *testing.T) {
+	const own = "olla-own-key"
+	tests := []struct {
+		name   string
+		client map[string]string
+		header string // the endpoint's auth header
+		want   string
+	}{
+		{"bearer to bearer", map[string]string{"Authorization": "Bearer c1"}, "Authorization", "Bearer c1"},
+		{"scheme case", map[string]string{"Authorization": "bearer c1"}, "Authorization", "Bearer c1"},
+		{"x-api-key to bearer", map[string]string{"X-Api-Key": "c1"}, "Authorization", "Bearer c1"},
+		{"bearer to api key", map[string]string{"Authorization": "Bearer c1"}, "X-Api-Key", "c1"},
+		{"bearer wins over x-api-key", map[string]string{"Authorization": "Bearer c1", "X-Api-Key": "c2"}, "Authorization", "Bearer c1"},
+		{"empty bearer uses x-api-key", map[string]string{"Authorization": "Bearer ", "X-Api-Key": "c2"}, "Authorization", "Bearer c2"},
+		{"basic is not a key", map[string]string{"Authorization": "Basic dTpw"}, "Authorization", ""},
+		{"no key never uses Olla's own", nil, "Authorization", ""},
+		{"no key, api key backend", nil, "X-Api-Key", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			orig := httptest.NewRequest(http.MethodPost, "/", http.NoBody)
+			for name, value := range tt.client {
+				orig.Header.Set(name, value)
+			}
+			out := httptest.NewRequest(http.MethodPost, "/", http.NoBody)
+			CopyHeaders(out, orig, &domain.Endpoint{AuthHeaderName: tt.header, AuthHeaderValue: own, ForwardClientKey: true})
+			if got := out.Header.Get(tt.header); got != tt.want {
+				t.Errorf("%s = %q, want %q", tt.header, got, tt.want)
+			}
+			for name, values := range out.Header {
+				if name != tt.header && (strings.Contains(strings.Join(values, " "), "c1") || strings.Contains(strings.Join(values, " "), own)) {
+					t.Errorf("credential also sent in %s", name)
+				}
+			}
+		})
+	}
 }

@@ -333,7 +333,7 @@ curl -X POST http://localhost:40114/olla/openai/v1/images/generations \
 
 ## Authentication
 
-The Authorization header is forwarded to the backend as-is. For most local backends no key is required, but if your backend expects one you can pass it through:
+Olla removes the client's Authorization header. For most local backends no key is required. If yours expects one, configure it on the endpoint, or set `auth.forward_client_key` to [send each client's own key](../configuration/endpoint-auth.md#client-keys):
 
 ```yaml
 discovery:
@@ -342,8 +342,9 @@ discovery:
       - url: "http://localhost:8080"
         name: "my-openai-compatible-backend"
         type: "openai-compatible"  # or "openai" - both are accepted aliases
-        headers:
-          Authorization: "Bearer ${API_KEY}"
+        auth:
+          type: bearer
+          token: "${API_KEY}"
 ```
 
 ## Rate Limits

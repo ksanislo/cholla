@@ -56,8 +56,11 @@ type Endpoint struct {
 	BackoffMultiplier   int
 	// MaxActive is the in-flight request count at which the priority balancer
 	// prefers another endpoint. 0 inherits proxy.priority_busy_threshold.
-	MaxActive    int
-	PreservePath bool
+	MaxActive int
+	// ForwardClientKey replaces AuthHeaderValue with the client's own key on proxied
+	// requests, so the backend can tell clients apart.
+	ForwardClientKey bool `json:"-"`
+	PreservePath     bool
 }
 
 func (e *Endpoint) GetURLString() string {

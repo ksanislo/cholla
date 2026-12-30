@@ -216,6 +216,7 @@ func (r *StaticEndpointRepository) LoadFromConfig(ctx context.Context, configs [
 
 		if cfg.Auth != nil {
 			newEndpoint.AuthHeaderName, newEndpoint.AuthHeaderValue = precomputeAuthHeaders(resolved)
+			newEndpoint.ForwardClientKey = cfg.Auth.ForwardClientKey
 		}
 
 		if len(cfg.Headers) > 0 {
