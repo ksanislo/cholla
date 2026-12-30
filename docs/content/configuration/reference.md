@@ -196,7 +196,7 @@ proxy:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `connection_timeout` | duration | `60s` | Backend connection timeout |
+| `connection_timeout` | duration | `60s` | Time allowed to connect to a backend. When it expires the endpoint is marked unhealthy and the request fails over |
 | `connection_keep_alive` | duration | `30s` | TCP keep-alive interval for backend connections |
 | `response_timeout` | duration | `15m` | Response timeout |
 | `read_timeout` | duration | `10m` | Read timeout |
@@ -238,11 +238,11 @@ The defaults are Olla's behaviour with no `retry:` block. Each field also has an
 
 What does and does not fail over:
 
-- **Fails over:** a connection error before any response was received. The failed endpoint is marked unhealthy even when the policy stops the request failing over, because the connection genuinely failed.  The exception is an EOF on a reused keep-alive connection (a backend closing an idle pooled connection as the request is sent): it fails over but the endpoint is not marked unhealthy.
+- **Fails over:** a connection error before any response was received, including a host that does not answer within `connection_timeout` (asleep or powered off). Lower `connection_timeout` from its 60s default to make that quick. The failed endpoint is marked unhealthy even when the policy stops the request failing over, because the connection genuinely failed.  The exception is an EOF on a reused keep-alive connection (a backend closing an idle pooled connection as the request is sent): it fails over but the endpoint is not marked unhealthy.
 - **Also skipped past:** an endpoint whose circuit breaker is open (Olla engine). It was never contacted, so `non_idempotent: false` does not stop this and it does not use up an attempt, even with `enabled: false`.
 - **Never retried:** a request once any part of the response has reached the client, whatever the method. The client would otherwise receive one backend's partial output followed by another's.
 - **Mid-stream failure:** if the backend dies after part of the response reached the client, Olla ends the response with an error event in the format the client is already reading, then drops the connection, so the client's read fails instead of finishing cleanly. OpenAI-style streams get a final `data: {"error":{...}}` event, Anthropic routes an `event: error` event, and Ollama NDJSON streams a `{"error":"..."}` line. Plain JSON bodies get no extra bytes, only the dropped connection, and a response that declares a `Content-Length` with too few bytes left for the event gets no event either. No `[DONE]` or `message_stop` follows. A client that disconnects itself is not treated as a failure.
-- **Does not fail over:** timeouts (dial, TLS handshake, response header or read) and HTTP error statuses such as 5xx and 429. The client receives the failure as is.
+- **Does not fail over:** timeouts once connected (TLS handshake, response header or read) and HTTP error statuses such as 5xx and 429. The client receives the failure as is.
 - A setup with a single eligible endpoint never fails over.
 
 A POST that the backend read before the connection dropped (for example a backend that crashes after accepting a long prompt) is replayed on the next endpoint by default, so the prompt may run twice. Set `non_idempotent: false` if that matters more than availability.
