@@ -76,13 +76,15 @@ type EndpointResponse struct {
 	Models        EndpointModelsResponse `json:"models"`
 	Name          string                 `json:"name"`
 	Status        string                 `json:"status"`
-	SuccessRate   string                 `json:"success_rate"`
-	AvgLatency    string                 `json:"avg_latency"`
-	Traffic       string                 `json:"traffic"`
-	LastCheck     string                 `json:"last_check"`
-	NextCheck     string                 `json:"next_check"`
-	Issues        string                 `json:"issues"`
-	URL           string                 `json:"url"`
+	// Paused is why it takes no new requests; status/endpoints has the details.
+	Paused      string `json:"paused,omitempty"`
+	SuccessRate string `json:"success_rate"`
+	AvgLatency  string `json:"avg_latency"`
+	Traffic     string `json:"traffic"`
+	LastCheck   string `json:"last_check"`
+	NextCheck   string `json:"next_check"`
+	Issues      string `json:"issues"`
+	URL         string `json:"url"`
 	// ID is a stable, opaque identifier derived from the SANITISED endpoint
 	// URL via buildEndpointIDs; see handler_status_endpoints.go.
 	ID          string `json:"id"`
@@ -318,6 +320,7 @@ func (a *Application) buildUnifiedEndpoints(all []*domain.Endpoint, statsMap map
 		endpoints[i] = EndpointResponse{
 			Name:        endpoint.Name,
 			Status:      endpoint.Status.String(),
+			Paused:      endpoint.Availability.Paused(),
 			Priority:    endpoint.Priority,
 			Connections: connections,
 			Requests:    requests,
@@ -431,7 +434,8 @@ func (a *Application) getEndpointCounts(ctx context.Context) (all, healthy, rout
 	if all, err = a.repository.GetAll(ctx); err != nil {
 		return
 	}
-	if healthy, err = a.repository.GetHealthy(ctx); err != nil {
+	// A pause is not ill health; routable is what leaves it out.
+	if healthy, err = a.repository.GetHealthy(domain.WithPausedEndpoints(ctx)); err != nil {
 		return
 	}
 	if routable, err = a.repository.GetRoutable(ctx); err != nil {
@@ -634,6 +638,7 @@ func hashEndpointResponse(h hash.Hash, ep *EndpointResponse) {
 	hashEtagString(h, ep.ID)
 	hashEtagString(h, ep.Name)
 	hashEtagString(h, ep.Status)
+	hashEtagString(h, ep.Paused)
 	hashEtagString(h, ep.URL)
 	hashEtagString(h, ep.SuccessRate)
 	hashEtagString(h, ep.AvgLatency)

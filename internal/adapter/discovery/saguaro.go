@@ -1,0 +1,231 @@
+package discovery
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/util"
+)
+
+// saguaroAliasRefresh is how long the names of a loaded model are remembered.
+const saguaroAliasRefresh = time.Minute
+
+// saguaroHealth is the part of Saguaro's GET /health that matters for routing. While it
+// loads or after a failed load the same body comes with a 503.
+type saguaroHealth struct {
+	Status   string `json:"status"`
+	Model    string `json:"model"`
+	Unloaded bool   `json:"unloaded"`
+}
+
+// parseSaguaroHealth also tells a Saguaro from whatever else might answer on that path,
+// such as a proxy's own error page or a plain "OK".
+func parseSaguaroHealth(status int, body []byte) (saguaroHealth, error) {
+	var health saguaroHealth
+	if status != http.StatusOK && status != http.StatusServiceUnavailable {
+		return health, fmt.Errorf("unexpected status %d", status)
+	}
+	if err := json.Unmarshal(body, &health); err != nil {
+		return health, fmt.Errorf("invalid response: %w", err)
+	}
+	if health.Status == "" {
+		return health, errors.New("response has no status")
+	}
+	if status == http.StatusServiceUnavailable && health.Status == "ok" {
+		return health, errors.New("unexpected status 503")
+	}
+	return health, nil
+}
+
+// pollSaguaro reads what a Saguaro is doing. Only reading endpoints are used: its idle
+// timer restarts on generation alone, so watching it does not keep a model loaded.
+func (p *LoadedModelsPoller) pollSaguaro(ctx context.Context, endpoint *domain.Endpoint, asOf time.Time) error {
+	// One limit for all the questions, so that a slow host cannot delay the next poll.
+	ctx, cancel := context.WithTimeout(ctx, loadedModelsTimeout)
+	defer cancel()
+
+	body, status, err := p.get(ctx, endpoint)
+	if err != nil {
+		return err
+	}
+	health, err := parseSaguaroHealth(status, body)
+	if err != nil {
+		return err
+	}
+
+	state := domain.BackendState{At: time.Now()}
+	if health.Status != "ok" {
+		// Loading, reloading, updating or failed: requests get a 503 until it is over.
+		state.Paused = health.Status
+		endpoint.Availability.SetBackend(state)
+		return nil
+	}
+
+	var models []string
+	running, stopped := p.slotsInUse(ctx, endpoint, asOf)
+	if health.Model != "" && !health.Unloaded && !stopped {
+		models = p.saguaroNames(ctx, endpoint, health.Model)
+	}
+	p.sink.SetLoaded(endpoint.URLString, models, asOf)
+
+	state.Others = running
+	for _, model := range models {
+		state.Loaded = append(state.Loaded, strings.ToLower(model))
+	}
+	if len(models) > 0 && endpoint.Availability.OnlyWhenLoaded() {
+		p.readSaguaroExpiry(ctx, endpoint, &state)
+	}
+	endpoint.Availability.SetBackend(state)
+	return nil
+}
+
+// saguaroNames returns every name for the loaded model. Saguaro lists its aliases as
+// models of their own, and the one model it runs answers to all of them.
+func (p *LoadedModelsPoller) saguaroNames(ctx context.Context, endpoint *domain.Endpoint, model string) []string {
+	type names struct {
+		at    time.Time
+		model string
+		all   []string
+	}
+	if cached, ok := p.aliases.Load(endpoint.URLString); ok {
+		if known, ok := cached.(names); ok && known.model == model && time.Since(known.at) < saguaroAliasRefresh {
+			return known.all
+		}
+	}
+	all := []string{model}
+	got, err := p.getURL(ctx, endpoint, util.ResolveURLPath(endpoint.URLString, "/v1/models"))
+	if err != nil || got.status != http.StatusOK {
+		return all // asked again at the next poll
+	}
+	var listing struct {
+		Data []struct {
+			ID      string `json:"id"`
+			AliasOf string `json:"alias_of"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(got.body, &listing) != nil {
+		return all
+	}
+	for _, entry := range listing.Data {
+		if entry.AliasOf == model && !slices.Contains(all, entry.ID) {
+			all = append(all, entry.ID)
+		}
+	}
+	p.aliases.Store(endpoint.URLString, names{at: time.Now(), model: model, all: all})
+	return all
+}
+
+// readSaguaroExpiry adds when the model will be unloaded, from GET /api/ps. Where that is
+// switched off, which is a 404, idle_unload is used instead. With no answer the model may
+// already be on its way out, so it does not count as loaded.
+func (p *LoadedModelsPoller) readSaguaroExpiry(ctx context.Context, endpoint *domain.Endpoint, state *domain.BackendState) {
+	got, err := p.getURL(ctx, endpoint, util.ResolveURLPath(endpoint.URLString, "/api/ps"))
+	if err == nil && got.status == http.StatusNotFound {
+		return
+	}
+	if err != nil || got.status != http.StatusOK {
+		state.Loaded = nil
+		return
+	}
+	var listing struct {
+		Models *[]struct {
+			ExpiresAt time.Time `json:"expires_at"`
+		} `json:"models"`
+	}
+	if json.Unmarshal(got.body, &listing) != nil || listing.Models == nil || len(*listing.Models) == 0 {
+		// An empty list means that its weights are still being read.
+		state.Loaded = nil
+		return
+	}
+	expires := (*listing.Models)[0].ExpiresAt
+	if expires.Year() <= 1 {
+		state.StaysLoaded = true
+		return
+	}
+	// By the backend's own clock, which may be off by more than the margin allows for.
+	if date, dateErr := http.ParseTime(got.header.Get("Date")); dateErr == nil {
+		expires = time.Now().Add(expires.Sub(date))
+	}
+	state.UnloadsAt = expires
+}
+
+// otherRequests returns how many requests from elsewhere the endpoint is running, or 0 if
+// it does not say.
+func (p *LoadedModelsPoller) otherRequests(ctx context.Context, endpoint *domain.Endpoint, asOf time.Time) int64 {
+	others, _ := p.slotsInUse(ctx, endpoint, asOf)
+	return others
+}
+
+// slotsInUse counts the busy slots beyond this Olla's own requests. stopped is set when
+// the backend reports no slots at all, which means that its engine is not running.
+//
+// Own requests are counted before and after, and the larger number is taken off: one that
+// started or ended in between is then never mistaken for somebody else's.
+func (p *LoadedModelsPoller) slotsInUse(ctx context.Context, endpoint *domain.Endpoint, asOf time.Time) (others int64, stopped bool) {
+	if endpoint.SlotsURLString == "" {
+		return 0, false
+	}
+	own := p.ownRequests(endpoint.URLString)
+	got, err := p.getURL(ctx, endpoint, endpoint.SlotsURLString)
+	if err != nil || got.status != http.StatusOK {
+		return 0, false
+	}
+	var slots []struct {
+		Processing bool `json:"is_processing"`
+	}
+	if json.Unmarshal(got.body, &slots) != nil || slots == nil {
+		return 0, false
+	}
+	var busy int64
+	for _, slot := range slots {
+		if slot.Processing {
+			busy++
+		}
+	}
+	if busy > 0 {
+		endpoint.Availability.NoteActive(asOf)
+	}
+	own = max(own, p.ownRequests(endpoint.URLString))
+	return max(0, busy-own), len(slots) == 0
+}
+
+// logPauses logs each endpoint that was paused or resumed since the last time.
+func (p *LoadedModelsPoller) logPauses(ctx context.Context) {
+	endpoints, err := p.repo.GetAll(ctx)
+	if err != nil {
+		return
+	}
+	for _, endpoint := range endpoints {
+		why, holds := endpoint.Availability.Paused(), endpoint.Availability.Holds()
+		// One hold taking over from another is a change too, so compare them all.
+		now := why
+		var nowSb209 strings.Builder
+		for _, hold := range holds {
+			nowSb209.WriteString("\n" + hold.Path + " " + hold.Note)
+		}
+		now += nowSb209.String()
+		if now == p.paused[endpoint.URLString] {
+			continue
+		}
+		p.paused[endpoint.URLString] = now
+		if why == "" {
+			p.logger.Info("Endpoint takes requests again", "endpoint", endpoint.Name)
+			continue
+		}
+		fields := []any{"endpoint", endpoint.Name, "reason", why}
+		for _, hold := range holds {
+			fields = append(fields, "hold", hold.Path, "note", hold.Note)
+			if !hold.Since.IsZero() {
+				fields = append(fields, "held_for", time.Since(hold.Since).Round(time.Second).String())
+			}
+		}
+		p.logger.Warn("Endpoint paused, sending it no new requests", fields...)
+	}
+}

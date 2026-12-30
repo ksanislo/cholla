@@ -286,6 +286,19 @@ func (c *HTTPHealthChecker) checkEndpoint(ctx context.Context, endpoint *domain.
 		endpointCopy.RateLimitedUntil = time.Time{} // clear on non-429 responses
 	}
 
+	if toleratesMiss(endpoint, result.Status) {
+		c.logger.Debug("Health check missed, endpoint stays in use",
+			"endpoint", endpoint.Name, "missed", endpoint.ConsecutiveFailures+1, "offline_after", endpoint.OfflineAfter, "error", err)
+		endpointCopy.Status = oldStatus
+		endpointCopy.ConsecutiveFailures++
+		endpointCopy.NextCheckTime = now.Add(endpoint.CheckInterval)
+		if repoErr := c.repository.UpdateEndpoint(ctx, &endpointCopy); repoErr != nil {
+			c.logger.Error("Failed to update endpoint", "error",
+				domain.NewEndpointError("update_endpoint", endpoint.GetURLString(), repoErr))
+		}
+		return
+	}
+
 	isSuccess := result.Status == domain.StatusHealthy
 	nextInterval, newMultiplier := calculateBackoff(&endpointCopy, isSuccess)
 
@@ -360,6 +373,13 @@ func (c *HTTPHealthChecker) checkEndpoint(ctx context.Context, endpoint *domain.
 	}
 
 	c.logHealthCheckResult(endpoint, oldStatus, newStatus, statusChanged, result, nextInterval, err)
+}
+
+// toleratesMiss reports whether a failed check still leaves the endpoint in use, because
+// fewer than offline_after have failed in a row. A refused credential is not a miss.
+func toleratesMiss(endpoint *domain.Endpoint, result domain.EndpointStatus) bool {
+	return (result == domain.StatusOffline || result == domain.StatusUnhealthy) &&
+		endpoint.Status.IsRoutable() && endpoint.ConsecutiveFailures+1 < endpoint.OfflineAfter
 }
 
 func (c *HTTPHealthChecker) logHealthCheckResult(

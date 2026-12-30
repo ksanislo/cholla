@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/tidwall/gjson"
+
 	"github.com/thushan/olla/internal/version"
 
 	"github.com/thushan/olla/internal/core/domain"
@@ -174,11 +176,39 @@ func (hc *HealthClient) performSingleCheck(ctx context.Context, endpoint *domain
 	result.StatusCode = resp.StatusCode
 	result.Status = determineStatus(resp.StatusCode, result.Latency, nil, domain.ErrorTypeNone)
 
+	if why := loadingSaguaro(resp, endpoint); why != "" {
+		// It is up and will be back shortly. Pausing it keeps new requests away without
+		// the backoff and rediscovery that follow an outage.
+		result.Status = domain.StatusHealthy
+		endpoint.Availability.PauseBackend(why)
+	}
+
 	if resp.StatusCode == http.StatusTooManyRequests {
 		result.RateLimitedUntil = parseRetryAfter(resp.Header.Get("Retry-After"), endpoint.Name)
 	}
 
 	return result, nil
+}
+
+// maxHealthBody is more than any health report needs.
+const maxHealthBody = 64 << 10
+
+// loadingSaguaro returns what a Saguaro is busy with when its 503 says that it is starting
+// or changing its model, else "". One whose load failed stays down until somebody acts.
+func loadingSaguaro(resp *http.Response, endpoint *domain.Endpoint) string {
+	if resp.StatusCode != http.StatusServiceUnavailable || endpoint.LoadedModelsFormat != domain.LoadedModelsSaguaro {
+		return ""
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxHealthBody))
+	if err != nil {
+		return ""
+	}
+	switch status := gjson.GetBytes(body, "status").String(); status {
+	case "loading", "reloading", "updating":
+		return status
+	default:
+		return ""
+	}
 }
 
 // parseRetryAfter interprets the Retry-After header value per RFC 9110.

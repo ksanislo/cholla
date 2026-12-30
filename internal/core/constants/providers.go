@@ -14,6 +14,7 @@ const (
 	ProviderTypeDockerMR     = "docker-model-runner"
 	ProviderTypeOMLX         = "omlx"
 	ProviderTypeRapidMLX     = "rapid-mlx"
+	ProviderTypeSaguaro      = "saguaro"
 
 	// Text Embeddings Inference (Hugging Face TEI) serves embedding, classifier
 	// and reranker models, one per instance, and discovers its model from /info
@@ -33,6 +34,7 @@ const (
 	ProviderDisplayDockerMR                = "Docker Model Runner"
 	ProviderDisplayOMLX                    = "oMLX"
 	ProviderDisplayRapidMLX                = "Rapid-MLX"
+	ProviderDisplaySaguaro                 = "Saguaro"
 	ProviderDisplayTextEmbeddingsInference = "Text Embeddings Inference"
 
 	// Common provider prefixes

@@ -302,6 +302,7 @@ Backends that support passthrough (native Anthropic Messages API):
 | LM Studio | v0.4.1+ | No | `config/profiles/lmstudio.yaml` |
 | Ollama | v0.14.0+ | No | `config/profiles/ollama.yaml` |
 | oMLX | v0.4.2+ | No (not yet forwarded) | `config/profiles/omlx.yaml` |
+| Saguaro | Any | No | `config/profiles/saguaro.yaml` |
 | Rapid-MLX | Not specified | No | `config/profiles/rapid-mlx.yaml` |
 | Docker Model Runner | recent | Yes | `config/profiles/dmr.yaml` |
 | SGLang | v0.5.9+ | Yes | `config/profiles/sglang.yaml` |

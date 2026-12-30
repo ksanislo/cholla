@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/thushan/olla/internal/adapter/balancer"
@@ -20,10 +21,12 @@ import (
 )
 
 type proxyRequest struct {
-	requestLogger            logger.StyledLogger
-	stats                    *ports.RequestStats
-	profile                  *domain.RequestProfile
-	endpointPaths            map[string]string
+	requestLogger logger.StyledLogger
+	stats         *ports.RequestStats
+	profile       *domain.RequestProfile
+	endpointPaths map[string]string
+	// rank is nil when rank routing is off, because 0 is a real rank.
+	rank                     *domain.RequestRank
 	clientIP                 string
 	targetPath               string
 	model                    string
@@ -38,8 +41,6 @@ type proxyRequest struct {
 	// selection so the routing outcome is visible in completed-request log lines.
 	// sessionID must only appear at DEBUG because client-supplied IDs are user data.
 	stickyOutcome string
-	// rank is nil when rank routing is off, because 0 is a real rank.
-	rank          *domain.RequestRank
 	stickySource  string
 	sessionID     string
 	client        string // the client's name; empty without client keys
@@ -47,8 +48,10 @@ type proxyRequest struct {
 	// upstreamStatus is the HTTP status the client received for a request that reached the
 	// proxy engine; 0 when unknown. Logged so a backend's own 4xx/5xx is visible per request.
 	upstreamStatus int
-	hadError       bool
-	isStreaming    bool
+	// paused is set when only paused endpoints could have served the request.
+	paused      bool
+	hadError    bool
+	isStreaming bool
 	// abortStream is set when a backend failed after response bytes were committed;
 	// the handler then drops the connection instead of finishing the body cleanly.
 	abortStream bool
@@ -188,6 +191,11 @@ func (a *Application) writeNoRoutableEndpoints(w http.ResponseWriter, r *http.Re
 	a.setStickyResponseHeadersFromRequest(w, r)
 	a.setRoutingDecisionHeaders(w, decision)
 	markUnserved(w, r)
+	if pr.paused {
+		setPausedRetryAfter(w)
+		writeAPIError(w, pr.targetPath, status, "", pausedError)
+		return
+	}
 
 	if err := qualityUnavailable(decision); err != nil {
 		writeAPIError(w, pr.targetPath, status, reason, err.Error())
@@ -491,6 +499,63 @@ func (a *Application) setStickyResponseHeaders(w http.ResponseWriter, r *http.Re
 }
 
 func (a *Application) getCompatibleEndpoints(ctx context.Context, pr *proxyRequest) ([]*domain.Endpoint, error) {
+	return a.acceptingEndpoints(ctx, pr, func(ctx context.Context) ([]*domain.Endpoint, error) {
+		return a.selectCompatibleEndpoints(ctx, pr)
+	})
+}
+
+// acceptingEndpoints returns what choose finds, less the endpoints that would have to load
+// the model first and must not. If that leaves none, it notes whether the reason is a pause,
+// so that the client is told to come back rather than that there is no such model.
+func (a *Application) acceptingEndpoints(ctx context.Context, pr *proxyRequest, choose func(context.Context) ([]*domain.Endpoint, error)) ([]*domain.Endpoint, error) {
+	endpoints, err := choose(ctx)
+	if err != nil {
+		return nil, err
+	}
+	endpoints = domain.AcceptingRequests(endpoints, pr.wantedModels)
+	if len(endpoints) > 0 || !a.anyRestricted(ctx) {
+		return endpoints, nil
+	}
+
+	var decision *domain.ModelRoutingDecision
+	if pr.profile != nil {
+		decision = pr.profile.RoutingDecision
+	}
+	others, err := choose(domain.WithPausedEndpoints(ctx))
+	if err != nil || len(others) == 0 {
+		if pr.profile != nil {
+			pr.profile.RoutingDecision = decision
+		}
+		return nil, nil
+	}
+	pr.paused = true
+	if pr.profile != nil {
+		pr.profile.RoutingDecision = ports.NewRoutingDecision("availability", ports.RoutingActionRejected, "paused")
+	}
+	return nil, nil
+}
+
+// anyRestricted reports whether an endpoint is out of use for a reason other than health.
+func (a *Application) anyRestricted(ctx context.Context) bool {
+	endpoints, err := a.discoveryService.GetHealthyEndpoints(domain.WithPausedEndpoints(ctx))
+	return err == nil && slices.ContainsFunc(usableEndpoints(ctx, endpoints), func(e *domain.Endpoint) bool {
+		return e.Availability.OnlyWhenLoaded() || e.Availability.Paused() != ""
+	})
+}
+
+// wantedModels lists what this request may ask endpoint for.
+func (pr *proxyRequest) wantedModels(endpoint *domain.Endpoint) []string {
+	if pr.profile != nil {
+		if raw, ok := pr.profile.InspectionMeta.Load(constants.InspectionMetaModelChoiceKey); ok {
+			if choice, ok := raw.(*domain.ModelChoice); ok {
+				return choice.Candidates(endpoint.URLString)
+			}
+		}
+	}
+	return []string{pr.model}
+}
+
+func (a *Application) selectCompatibleEndpoints(ctx context.Context, pr *proxyRequest) ([]*domain.Endpoint, error) {
 	endpoints, err := a.discoveryService.GetHealthyEndpoints(ctx)
 	if err != nil {
 		pr.requestLogger.Error("Failed to get healthy endpoints", "error", err)
@@ -826,9 +891,14 @@ func (a *Application) answerProxyError(w *core.ResponseStartedWriter, pr *proxyR
 		a.handleProxyError(w, err)
 		return
 	}
+	if errors.Is(err, core.ErrEndpointsPaused) {
+		a.handleProxyError(w, err)
+		return
+	}
 	status := http.StatusBadGateway
-	if refusal, ok := errors.AsType[*core.PeerRefusalError](err); ok {
-		if refusal.Status < http.StatusInternalServerError {
+	if refusal, ok := errors.AsType[*core.RefusalError](err); ok {
+		// A 5xx of one of Olla's own hosts is relayed as ever; a peer's may name its hosts.
+		if refusal.Status < http.StatusInternalServerError || errors.Is(err, core.ErrUnavailable) {
 			a.handleProxyError(w, err)
 			return
 		}
@@ -863,8 +933,14 @@ func (a *Application) handleProxyError(w *core.ResponseStartedWriter, err error)
 		return
 	}
 
-	if refusal, ok := errors.AsType[*core.PeerRefusalError](err); ok {
-		writePeerRefusal(w, refusal)
+	if errors.Is(err, core.ErrEndpointsPaused) {
+		setPausedRetryAfter(w)
+		http.Error(w, pausedError, http.StatusServiceUnavailable)
+		return
+	}
+
+	if refusal, ok := errors.AsType[*core.RefusalError](err); ok {
+		writeRefusal(w, refusal)
 		return
 	}
 	if errors.Is(err, core.ErrPeerUnserved) {

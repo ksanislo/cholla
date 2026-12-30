@@ -35,6 +35,7 @@ go run ./test/cmd/ollamock \
 | `--tei-kind` | `embedding` | Kind a TEI instance reports in `GET /info` `model_type` and serves: `embedding`, `reranker` or `classifier`. Routes for another kind answer 424 |
 | `--loaded` | (none) | Comma-separated models `GET /api/ps` reports as resident; empty reports none. Lets a fleet of instances hold different loaded sets |
 | `--llama-swap` | `false` | Behave like llama-swap: see below |
+| `--saguaro` | `0` | Behave like a Saguaro with this many slots: see below |
 | `--load-delay-ms` | `0` | How long a model load takes (with `--llama-swap`) |
 | `--tags-capabilities` | `false` | Emit per-model `capabilities` in `GET /api/tags`, as newer Ollama releases do: `["embedding"]` for names that look like embedders, otherwise `["completion"]` plus `"vision"` for names such as `qwen3-vl` or `llava` and `"tools"` for names such as `llama3.2` or `qwen3`. Off omits the field, which is what an older Ollama sends |
 
@@ -101,6 +102,20 @@ go run ./test/cmd/ollamock --addr 127.0.0.1:19438 --name mock-tei-embed  --model
 go run ./test/cmd/ollamock --addr 127.0.0.1:19439 --name mock-tei-rerank --models BAAI/bge-reranker-base  --tei-kind reranker
 go run ./test/cmd/ollamock --addr 127.0.0.1:19440 --name mock-tei-class  --models SamLowe/roberta-go-emotions --tei-kind classifier
 ```
+
+## Saguaro mode
+
+`--saguaro SLOTS` serves one model, the first of `--models`; the others are aliases of it. It adds `/health` with a state, `/slots`, an expiry in `/api/ps`, and `GET /_mock/last-request`. `POST /_mock/saguaro` changes any of:
+
+| Field | Meaning |
+|---|---|
+| `status` | What `/health` reports: `ok`, `loading`, `reloading`, `updating`, `failed`. Anything but `ok` turns requests away |
+| `unloaded` | The model is not in memory; the next request loads it and counts in `loads` |
+| `refuse` | `busy` (503 with `Retry-After`), `wait_expired` (503 without), or empty |
+| `busy` | Slots taken by requests from elsewhere |
+| `expires_in` | Seconds until the idle unload, `0` for never |
+
+`GET /_mock/stats` adds a `saguaro` object with `active`, `loads` and `requests`.
 
 ## llama-swap mode
 

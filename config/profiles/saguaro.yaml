@@ -1,0 +1,123 @@
+# Saguaro inference platform profile
+# Saguaro serves one large model at a time on one machine. It speaks the OpenAI,
+# Anthropic and part of the Ollama API natively, so requests pass through untranslated.
+#
+# An endpoint of this type also gets loaded_models_url: /health, in the saguaro
+# format, and slots_url: /slots unless the endpoint sets loaded_models_url itself.
+# Behind llama-swap, set loaded_models_url: /running, which does that.
+name: saguaro
+version: "1.0"
+display_name: "Saguaro"
+description: "Saguaro single-model inference server"
+
+# Routing configuration
+routing:
+  prefixes:
+    - saguaro
+
+# API compatibility
+api:
+  openai_compatible: true
+
+  # /v1/messages is native. There is no /v1/messages/count_tokens; Olla answers that
+  # itself on /olla/anthropic, as it does for every backend.
+  anthropic_support:
+    enabled: true
+    messages_path: /v1/messages
+    token_count: false
+    limitations:
+      - no_token_counting
+
+  paths:
+    - /health                 # 0: state, without a key
+    - /v1/models              # 1: the model and its aliases
+    - /v1/chat/completions    # 2: chat completions
+    - /v1/responses           # 3: OpenAI Responses API
+    - /v1/messages            # 4: Anthropic Messages API
+    - /tokenize               # 5: text to token IDs
+    - /detokenize             # 6: token IDs to text
+    - /props                  # 7: server properties, llama.cpp format
+    - /slots                  # 8: what is running, llama.cpp format
+    # The part of the Ollama API it has. No /api/embed and no /v1/embeddings.
+    - /api/chat               # 9
+    - /api/generate           # 10
+    - /api/show               # 11
+    - /api/tags               # 12
+    - /api/ps                 # 13
+    - /api/version            # 14
+
+  model_discovery_path: /v1/models
+  health_check_path: /health
+
+# Platform characteristics
+characteristics:
+  timeout: 10m # a prompt can be read for minutes before the first token
+  max_concurrent_requests: 8
+  default_priority: 80
+  streaming_support: true
+  auth:
+    required: false
+    types:
+      - bearer
+
+# Not auto-detected: set type: saguaro.
+detection:
+  path_indicators:
+    - "/health"
+  default_ports:
+    - 8080
+
+# Request/response handling
+request:
+  model_field_paths:
+    - "model"
+  response_format: "openai"
+  parsing_rules:
+    chat_completions_path: "/v1/chat/completions"
+    model_field_name: "model"
+    supports_streaming: true
+
+# Path indices for specific functions. -1: Saguaro does not have it.
+path_indices:
+  health: 0
+  models: 1
+  chat_completions: 2
+  completions: -1
+  embeddings: -1
+
+# Model handling
+models:
+  name_format: "{{.Name}}"
+  capability_patterns:
+    chat:
+      - "*"
+
+# Resource management. Saguaro plans its own memory, so these are only nominal.
+resources:
+  defaults:
+    min_memory_gb: 8
+    recommended_memory_gb: 32
+    min_gpu_memory_gb: 8
+    requires_gpu: true
+    estimated_load_time_ms: 120000
+  concurrency_limits:
+    - min_memory_gb: 0
+      max_concurrent: 8
+  timeout_scaling:
+    base_timeout_seconds: 600
+    load_time_buffer: true
+
+# Metrics extraction from responses: OpenAI-style usage
+metrics:
+  extraction:
+    enabled: true
+    source: response_body
+    format: json
+    paths:
+      model: "$.model"
+      finish_reason: "$.choices[0].finish_reason"
+      input_tokens: "$.usage.prompt_tokens"
+      output_tokens: "$.usage.completion_tokens"
+      total_tokens: "$.usage.total_tokens"
+    calculations:
+      is_complete: 'len(finish_reason) > 0'

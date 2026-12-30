@@ -25,9 +25,11 @@ func IsPeerUnserved(resp *http.Response, endpoint *domain.Endpoint) bool {
 // maxRefusalBody is plenty for an error message.
 const maxRefusalBody = 64 << 10
 
-// PeerRefusalError is a peer's answer that it gave the request to no host. It is an
-// ErrPeerUnserved, and is what the client gets if nothing else can serve the request.
-type PeerRefusalError struct {
+// RefusalError is an endpoint's answer that it did not start the request. It is what the
+// client gets if nothing else can serve the request.
+type RefusalError struct {
+	// Cause is ErrUnavailable, or ErrPeerUnserved if nil.
+	Cause    error
 	Header   http.Header
 	Endpoint string
 	Body     []byte
@@ -35,8 +37,8 @@ type PeerRefusalError struct {
 }
 
 // NewPeerRefusal reads the answer, for which IsPeerUnserved must hold.
-func NewPeerRefusal(resp *http.Response, endpoint *domain.Endpoint) *PeerRefusalError {
-	refusal := &PeerRefusalError{Endpoint: endpoint.Name, Status: resp.StatusCode, Header: resp.Header}
+func NewPeerRefusal(resp *http.Response, endpoint *domain.Endpoint) *RefusalError {
+	refusal := &RefusalError{Endpoint: endpoint.Name, Status: resp.StatusCode, Header: resp.Header}
 	// Half a message is worse than none; the status says enough.
 	if body, err := io.ReadAll(io.LimitReader(resp.Body, maxRefusalBody+1)); err == nil && len(body) <= maxRefusalBody {
 		refusal.Body = body
@@ -44,16 +46,30 @@ func NewPeerRefusal(resp *http.Response, endpoint *domain.Endpoint) *PeerRefusal
 	return refusal
 }
 
-func (e *PeerRefusalError) Error() string {
-	return fmt.Sprintf("%v: %s answered %d", ErrPeerUnserved, e.Endpoint, e.Status)
+func (e *RefusalError) Error() string {
+	return fmt.Sprintf("%v: %s answered %d", e.Unwrap(), e.Endpoint, e.Status)
 }
 
-func (e *PeerRefusalError) Unwrap() error { return ErrPeerUnserved }
+func (e *RefusalError) Unwrap() error {
+	if e.Cause != nil {
+		return e.Cause
+	}
+	return ErrPeerUnserved
+}
 
-// moreUseful picks which of two failures to report when several peers refuse. One that is
-// only busy has the model, which says more than another's "no such model".
+// isRefusal reports whether err says that an endpoint did not start the request.
+func isRefusal(err error) bool {
+	return errors.Is(err, ErrPeerUnserved) || errors.Is(err, ErrUnavailable)
+}
+
+// moreUseful picks which of two failures to report when several endpoints refuse. One that
+// is only busy has the model, which says more than another's "no such model".
 func moreUseful(kept, latest error) error {
-	if refusal, ok := errors.AsType[*PeerRefusalError](kept); ok && refusal.Status == http.StatusTooManyRequests {
+	refusal, ok := errors.AsType[*RefusalError](kept)
+	if !ok {
+		return latest
+	}
+	if refusal.Status == http.StatusTooManyRequests || (errors.Is(kept, ErrUnavailable) && !errors.Is(latest, ErrUnavailable)) {
 		return kept
 	}
 	return latest
@@ -63,7 +79,7 @@ func moreUseful(kept, latest error) error {
 // than that another host could not be reached. Not when one may have run the request: the
 // answer would read as if it had not.
 func finalCause(lastErr, refusal error, stats *ports.RequestStats) error {
-	if refusal != nil && (stats == nil || !stats.Attempted || errors.Is(lastErr, ErrPeerUnserved)) {
+	if refusal != nil && (stats == nil || !stats.Attempted || isRefusal(lastErr)) {
 		return refusal
 	}
 	return lastErr
@@ -90,7 +106,7 @@ func hasIdempotencyKey(h http.Header) bool {
 
 // neverReachedBackend reports whether err proves that no backend got the request.
 func neverReachedBackend(err error) bool {
-	if errors.Is(err, ErrCircuitBreakerOpen) || errors.Is(err, ErrPeerUnserved) || errors.Is(err, common.ErrDialTimeout) {
+	if errors.Is(err, ErrCircuitBreakerOpen) || isRefusal(err) || errors.Is(err, common.ErrDialTimeout) {
 		return true
 	}
 	opErr, ok := errors.AsType[*net.OpError](err)

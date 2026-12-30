@@ -224,6 +224,16 @@ func (c *RankRoutingConfig) validate() error {
 	return nil
 }
 
+func (r *RetryConfig) validate() error {
+	if r.MaxAttempts < 0 {
+		return fmt.Errorf("proxy.retry.max_attempts must be >= 0 (0 = every eligible endpoint once), got %d", r.MaxAttempts)
+	}
+	if r.UnavailableWait < 0 {
+		return fmt.Errorf("proxy.retry.unavailable_wait must be >= 0, got %v", r.UnavailableWait)
+	}
+	return nil
+}
+
 // Validate checks for dangerous zero/empty values that would cause panics or
 // silent failures at runtime. It is called after all config sources (file, env
 // overrides) have been applied, so the final merged state is what's checked.
@@ -254,8 +264,8 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("endpoint %q: max_active must be >= 0 (0 = use proxy.priority_busy_threshold), got %d", ep.Name, ep.MaxActive)
 		}
 	}
-	if c.Proxy.Retry.MaxAttempts < 0 {
-		return fmt.Errorf("proxy.retry.max_attempts must be >= 0 (0 = every eligible endpoint once), got %d", c.Proxy.Retry.MaxAttempts)
+	if err := c.Proxy.Retry.validate(); err != nil {
+		return err
 	}
 	if c.Server.Port <= 0 || c.Server.Port > 65535 {
 		return fmt.Errorf("server.port must be between 1 and 65535, got %d", c.Server.Port)

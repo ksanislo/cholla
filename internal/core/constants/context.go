@@ -44,7 +44,9 @@ const (
 	ContextStickyKeyKey       = contextKey("sticky-key")        // computed affinity key for this request
 	ContextStickyKeySourceKey = contextKey("sticky-key-source") // which source produced the key
 	ContextStickyLookupKey    = contextKey("sticky-lookup")     // []string of keys an existing pin may be under
-	ContextStickyOutcomeKey   = contextKey("sticky-outcome")    // *StickyOutcome written by the wrapper
+	// ContextStickyAlsoKey holds the second key a pin is recorded under, and its source.
+	ContextStickyAlsoKey    = contextKey("sticky-also")
+	ContextStickyOutcomeKey = contextKey("sticky-outcome") // *StickyOutcome written by the wrapper
 
 	// ContextRequestRankKey carries the domain.RequestRank the balancer routes by. It is
 	// absent when rank routing is off.
@@ -117,16 +119,22 @@ func WithStickyAffinity(ctx context.Context, affinity domain.StickyAffinity) con
 	if affinity.Lookup != nil {
 		ctx = context.WithValue(ctx, ContextStickyLookupKey, affinity.Lookup)
 	}
+	if affinity.Also != "" {
+		ctx = context.WithValue(ctx, ContextStickyAlsoKey, [2]string{affinity.Also, affinity.AlsoSource})
+	}
 	return ctx
 }
 
 // GetStickyAffinity reads the affinity for this request; absent slots read as zero.
 func GetStickyAffinity(ctx context.Context) domain.StickyAffinity {
 	lookup, _ := ctx.Value(ContextStickyLookupKey).([]string)
+	also, _ := ctx.Value(ContextStickyAlsoKey).([2]string)
 	return domain.StickyAffinity{
-		Key:    GetStickyKey(ctx),
-		Source: GetStickyKeySource(ctx),
-		Lookup: lookup,
+		Key:        GetStickyKey(ctx),
+		Source:     GetStickyKeySource(ctx),
+		Lookup:     lookup,
+		Also:       also[0],
+		AlsoSource: also[1],
 	}
 }
 

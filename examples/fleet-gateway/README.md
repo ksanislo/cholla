@@ -70,6 +70,8 @@ curl -si http://127.0.0.1:40114/olla/proxy/v1/chat/completions \
 - **Caps are soft and per Olla.** A burst can briefly exceed `max_active`, and two gateways sharing a host do not see each other's requests, so split the cap between them. To share hosts with another Olla, make it a [peer](../olla-peers/README.md) instead of listing its hosts.
 - **llama-swap has its own limit.** Its `concurrencyLimit` (default 10 per model, including queued requests) answers 429 above it, and Olla passes that on. Keep it above `max_active` plus some overflow.
 - **Replies over 30 seconds are still cut** when llama-swap stops. Check for active requests first if that matters.
+- **To take a host out without stopping it**, give it `hold_files` and create one of the files: it gets no new requests until the file is gone. Keep them outside `/tmp`, or set `PrivateTmp=no` in `olla.service`; Olla warns at startup if it could not see them.
+- **Saguaro hosts** use `type: "saguaro"`, directly or behind llama-swap: see [Saguaro](../../docs/content/integrations/backend/saguaro.md).
 - **Restarting Olla forgets which host each chat was on.** Each open chat is routed afresh once.
 
 The behaviour above is covered by [`test/scripts/fleet`](../../test/scripts/fleet/README.md).

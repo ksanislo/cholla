@@ -79,6 +79,12 @@ func (p *PrioritySelector) activeLimit(endpoint *domain.Endpoint) int64 {
 	return p.busyThreshold
 }
 
+// activeRequests counts what endpoint is running: this Olla's own requests, and those that
+// the endpoint reports from elsewhere.
+func (p *PrioritySelector) activeRequests(endpoint *domain.Endpoint) int64 {
+	return p.statsCollector.GetConnectionCount(endpoint.URLString) + endpoint.Availability.Others()
+}
+
 // belowCapacity keeps strict priority among candidates below their busy
 // threshold. If every endpoint is busy it returns them all, preserving the usual
 // priority fallback rather than turning a routing preference into an admission limit.
@@ -88,7 +94,7 @@ func (p *PrioritySelector) belowCapacity(routable []*domain.Endpoint, lowRank bo
 	available := make([]*domain.Endpoint, 0, len(routable))
 	for _, endpoint := range routable {
 		limit := p.activeLimit(endpoint)
-		if limit <= 0 || p.statsCollector.GetConnectionCount(endpoint.URLString) < limit {
+		if limit <= 0 || p.activeRequests(endpoint) < limit {
 			available = append(available, endpoint)
 		}
 	}

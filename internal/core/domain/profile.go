@@ -17,6 +17,7 @@ const (
 	ProfileDockerMR         = "docker-model-runner"
 	ProfileOMLX             = "omlx"
 	ProfileRapidMLX         = "rapid-mlx"
+	ProfileSaguaro          = "saguaro"
 	ProfileAuto             = "auto"
 )
 

@@ -234,8 +234,8 @@ func TestNeedsFullBody(t *testing.T) {
 		t.Error("conversation source needs the body")
 	}
 	r.Header.Set(constants.HeaderXOllaSessionID, "s")
-	if NeedsFullBody(r, conversationConfig()) {
-		t.Error("an earlier source already answers")
+	if !NeedsFullBody(r, conversationConfig()) {
+		t.Error("a chat is recognised by its history as well as its session ID")
 	}
 	if NeedsFullBody(r, defaultStickyConfig()) {
 		t.Error("existing sources must not buffer the body")

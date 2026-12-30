@@ -154,6 +154,13 @@ func (s *llamaSwap) resetCounters() {
 // inference gates an inference handler on the requested model being resident.
 // Without --llama-swap it returns the handler untouched.
 func (srv *mockServer) inference(inner http.HandlerFunc) http.HandlerFunc {
+	if srv.saguaro != nil {
+		return func(w http.ResponseWriter, r *http.Request) {
+			body := readBody(r)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			srv.saguaroInference(w, r, body, inner)
+		}
+	}
 	if srv.swap == nil {
 		return inner
 	}

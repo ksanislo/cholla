@@ -37,10 +37,11 @@ type EndpointSummary struct {
 	// unchanged. Siblings that share a sanitised form get a positional
 	// disambiguator assigned by sorted (secret-independent) sibling order.
 	// See buildEndpointIDs and stableEndpointID.
-	ID           string `json:"id"`
-	Priority     int    `json:"priority"`
-	ModelCount   int    `json:"model_count"`
-	RequestCount int64  `json:"request_count"`
+	ID string `json:"id"`
+	PausedStatus
+	Priority     int   `json:"priority"`
+	ModelCount   int   `json:"model_count"`
+	RequestCount int64 `json:"request_count"`
 	// Additive dashboard fields, existing fields above are unchanged.
 	// min/max latency follow the same plain-zero convention as RequestCount
 	// for no-traffic endpoints; avg_latency_ms is a pointer so a no-traffic
@@ -87,6 +88,7 @@ func (a *Application) endpointsStatusHandler(w http.ResponseWriter, r *http.Requ
 
 	for _, endpoint := range allEndpoints {
 		summary := a.buildEndpointSummaryOptimised(endpoint, endpointStats, connectionStats, modelMap, endpointIDs[endpoint.URLString])
+		summary.PausedStatus = pausedStatus(ctx, endpoint)
 		summaries = append(summaries, summary)
 	}
 
@@ -355,6 +357,7 @@ func hashEndpointSummary(h hash.Hash, s *EndpointSummary) {
 	hashEtagString(h, s.SuccessRate)
 	hashEtagString(h, s.ResponseTime)
 	hashEtagString(h, s.Issues)
+	hashPausedStatus(h, &s.PausedStatus)
 	hashEtagInt64(h, int64(s.Priority))
 	hashEtagInt64(h, int64(s.ModelCount))
 	hashEtagInt64(h, s.RequestCount)

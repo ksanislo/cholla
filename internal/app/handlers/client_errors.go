@@ -2,9 +2,12 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tidwall/gjson"
 
@@ -47,27 +50,44 @@ func (a *Application) writeProxyFailure(w http.ResponseWriter, pr *proxyRequest,
 	writeAPIError(w, pr.targetPath, status, "", failureMessage(pr.stats.RequestID))
 }
 
-// writePeerRefusal passes on what a peer answered when nothing else could serve the
+// writeRefusal passes on what an endpoint answered when nothing else could serve the
 // request: it says more than a general failure, such as when to try again after a 429.
-func writePeerRefusal(w http.ResponseWriter, refusal *core.PeerRefusalError) {
+func writeRefusal(w http.ResponseWriter, refusal *core.RefusalError) {
 	copyRetryAfter(w, refusal)
+	if errors.Is(refusal, core.ErrUnavailable) {
+		// Olla's own host: its answer is relayed in full, as if it had been the first tried.
+		for name, values := range refusal.Header {
+			if name != "Content-Length" && name != "Transfer-Encoding" && name != "Connection" {
+				w.Header()[name] = values
+			}
+		}
+		w.Header().Set(constants.HeaderXOllaEndpoint, refusal.Endpoint)
+	}
 	if contentType := refusal.Header.Get(constants.HeaderContentType); contentType != "" {
 		w.Header().Set(constants.HeaderContentType, contentType)
 	}
 	w.WriteHeader(refusal.Status)
 	// The status is already sent; a failed write means the client has gone.
-	_, _ = w.Write(refusal.Body) //nolint:gosec // relayed with its own Content-Type, like every backend response
+	_, _ = w.Write(refusal.Body)
 }
 
-func copyRetryAfter(w http.ResponseWriter, refusal *core.PeerRefusalError) {
+func copyRetryAfter(w http.ResponseWriter, refusal *core.RefusalError) {
 	if after := refusal.Header.Get("Retry-After"); after != "" {
 		w.Header().Set("Retry-After", after)
 	}
 }
 
+// pausedError is the answer when only paused endpoints could have served a request.
+const pausedError = "every host for this request is paused, try again later"
+
+// setPausedRetryAfter says when to try again. Nobody knows, so it is just a polite pace.
+func setPausedRetryAfter(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", strconv.Itoa(int(domain.PausedRetryAfter/time.Second)))
+}
+
 // refusalMessage takes the text out of a peer's answer, for a client that needs it in
 // another API's format.
-func refusalMessage(refusal *core.PeerRefusalError) string {
+func refusalMessage(refusal *core.RefusalError) string {
 	if field := gjson.GetBytes(refusal.Body, "error.message"); field.Type == gjson.String && field.Str != "" {
 		return field.Str
 	}

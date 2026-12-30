@@ -137,9 +137,9 @@ func (s *Service) proxyToSingleEndpoint(ctx context.Context, w http.ResponseWrit
 
 	rlog.Debug("round-trip success", "status", resp.StatusCode)
 
-	if core.IsPeerUnserved(resp, endpoint) {
+	if refusal := s.retryHandler.Declined(resp, endpoint); refusal != nil {
 		s.RecordUpstreamError(ctx, endpoint, resolvedModel, resp.StatusCode, time.Since(stats.StartTime), 0)
-		return core.NewPeerRefusal(resp, endpoint)
+		return refusal
 	}
 
 	core.SetResponseHeaders(w, stats, endpoint)

@@ -25,11 +25,14 @@ func ValidateEndpointURLs(cfg config.EndpointConfig) error {
 	if err := validateURLField(cfg.Name, "model_url", cfg.ModelURL, true); err != nil {
 		return err
 	}
+	if err := validateURLField(cfg.Name, "slots_url", cfg.SlotsURL, true); err != nil {
+		return err
+	}
 	return validateURLField(cfg.Name, "loaded_models_url", cfg.LoadedModelsURL, true)
 }
 
-// validateURLField checks one field. Overrides (health_check_url, model_url, loaded_models_url) are
-// optional and may also be a bare path, which is used as-is without parsing.
+// validateURLField checks one field. Overrides (health_check_url, model_url, loaded_models_url,
+// slots_url) are optional and may also be a bare path, which is used as-is without parsing.
 func validateURLField(name, field, v string, isOverride bool) error {
 	if v == "" && isOverride {
 		return nil

@@ -243,10 +243,16 @@ type ServerRateLimits struct {
 // and routes subsequent turns to the same backend, maximising KV-cache reuse.
 type StickySessionConfig struct {
 	// KeySources lists the ordered cascade of strategies used to identify a conversation.
-	// The first match wins: session_header, prefix_hash, auth_header, ip.
-	KeySources     []string `yaml:"key_sources"`
-	MaxSessions    uint64   `yaml:"max_sessions"`
-	IdleTTLSeconds int      `yaml:"idle_ttl_seconds"`
+	// The first match wins: session_header, prefix_hash, auth_header, ip. The exception is
+	// conversation together with session_header, where either finds the pin of the other.
+	KeySources []string `yaml:"key_sources"`
+	// SessionHeaders are the request headers session_header reads, the first one present
+	// winning. Empty means X-Olla-Session-ID.
+	SessionHeaders []string `yaml:"session_headers"`
+	// SessionBodyFields are JSON fields session_header reads when no header is present.
+	SessionBodyFields []string `yaml:"session_body_fields"`
+	MaxSessions       uint64   `yaml:"max_sessions"`
+	IdleTTLSeconds    int      `yaml:"idle_ttl_seconds"`
 	// PrefixHashBytes is how many leading bytes of the messages field to hash.
 	// Larger values increase hash uniqueness at the cost of slightly more CPU per request.
 	PrefixHashBytes int  `yaml:"prefix_hash_bytes"`
@@ -311,9 +317,14 @@ type ModelAffinityConfig struct {
 }
 
 // RetryConfig controls failover between endpoints for a single request. Only
-// connection failures fail over, including a connect that times out; timeouts
-// after connecting and HTTP error statuses do not.
+// connection failures fail over, including a connect that times out, and a 503 with a
+// Retry-After header, by which a backend declines a request it has not started. Timeouts
+// after connecting and other HTTP error statuses do not.
 type RetryConfig struct {
+	// UnavailableWait is how long a request may wait and try again when every endpoint
+	// declined it with a 503. 0 passes the 503 on at once.
+	UnavailableWait time.Duration `yaml:"unavailable_wait"`
+
 	MaxAttempts   int  `yaml:"max_attempts"`   // 0 = every eligible endpoint once
 	Enabled       bool `yaml:"enabled"`        // false = one attempt, no failover
 	NonIdempotent bool `yaml:"non_idempotent"` // allow POST/PATCH/DELETE to fail over after a connection failure
@@ -379,15 +390,31 @@ type EndpointConfig struct {
 	Type           string `yaml:"type"`
 	HealthCheckURL string `yaml:"health_check_url"`
 	ModelURL       string `yaml:"model_url"`
-	// LoadedModelsURL reports which models the backend holds in memory, in llama-swap's
-	// /running format. Optional; only the priority balancer uses it.
-	LoadedModelsURL string        `yaml:"loaded_models_url"`
-	CheckInterval   time.Duration `yaml:"check_interval"`
-	CheckTimeout    time.Duration `yaml:"check_timeout"`
+	// LoadedModelsURL reports which models the backend holds in memory. Optional.
+	LoadedModelsURL string `yaml:"loaded_models_url"`
+	// LoadedModelsFormat is the format of that report: "llama-swap" (GET /running, the
+	// default) or "saguaro" (GET /health).
+	LoadedModelsFormat string `yaml:"loaded_models_format"`
+	// SlotsURL lists the backend's slots in llama.cpp's format, which counts requests that
+	// reached it without Olla. Optional.
+	SlotsURL string `yaml:"slots_url"`
+	// HoldFiles pause the endpoint while any of them exists. A directory counts while it
+	// has a *.json file whose "until" time has not passed.
+	HoldFiles []string `yaml:"hold_files,omitempty"`
+	// IdleUnload is after how long without a request the backend unloads its model. With
+	// OnlyWhenLoaded the endpoint then stops counting as loaded a little earlier.
+	IdleUnload    time.Duration `yaml:"idle_unload"`
+	CheckInterval time.Duration `yaml:"check_interval"`
+	CheckTimeout  time.Duration `yaml:"check_timeout"`
 	// MaxActive overrides proxy.priority_busy_threshold for this endpoint, because
 	// backends in one fleet rarely have the same capacity. 0 inherits the global value.
-	MaxActive    int  `yaml:"max_active"`
-	PreservePath bool `yaml:"preserve_path"`
+	MaxActive int `yaml:"max_active"`
+	// OfflineAfter is how many health checks in a row must fail before a working endpoint
+	// counts as offline. 0 means 1.
+	OfflineAfter int `yaml:"offline_after"`
+	// OnlyWhenLoaded never sends a request that would make the backend load a model.
+	OnlyWhenLoaded bool `yaml:"only_when_loaded"`
+	PreservePath   bool `yaml:"preserve_path"`
 	// Peer marks an endpoint that is another Olla. Its health, models and free capacity
 	// then come from that Olla's own report.
 	Peer bool `yaml:"peer"`

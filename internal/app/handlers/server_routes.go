@@ -474,6 +474,13 @@ func getStaticProviders(a *Application) map[string]staticProvider {
 				{path: "", handler: a.providerProxyHandler, description: "Rapid-MLX proxy", isProxy: true},
 			},
 		},
+		constants.ProviderTypeSaguaro: {
+			prefixes: []string{constants.ProviderTypeSaguaro},
+			routes: []staticRoute{
+				{path: openAIModelsPath, handler: a.genericProviderModelsHandler(constants.ProviderTypeSaguaro, constants.ProviderTypeOpenAI), description: "Saguaro models (OpenAI format)", method: "GET"},
+				{path: "", handler: a.providerProxyHandler, description: "Saguaro proxy", isProxy: true},
+			},
+		},
 		constants.ProviderTypeDockerMR: {
 			prefixes: []string{constants.ProviderPrefixDockerMR},
 			routes: []staticRoute{

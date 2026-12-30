@@ -61,6 +61,7 @@ Olla's Anthropic API Translation enables Claude-compatible clients (Claude Code,
                 <li>llama.cpp (passthrough, b4847+)</li>
                 <li>Docker Model Runner (passthrough)</li>
                 <li>oMLX (passthrough, v0.4.2+)</li>
+                <li>Saguaro (passthrough)</li>
                 <li>Rapid-MLX (passthrough)</li>
                 <li>Lemonade SDK (translation)</li>
                 <li>LiteLLM (translation)</li>
@@ -338,6 +339,8 @@ proxy:
 
 Failover on a connection error follows the [`proxy.retry`](../../configuration/reference.md#retry-behaviour) policy, in passthrough and translation alike. A translated `POST` is replayed on the next backend by default; set `proxy.retry.non_idempotent: false` to stop that. Timeouts after connecting do not fail over.
 
+In a mixed fleet, passthrough uses the backends with native support first, whatever their priority. If none of them takes the request, it is translated for the others.
+
 ## Quick Start
 
 ### 1. Configure Endpoints
@@ -540,6 +543,7 @@ These backends natively support the Anthropic Messages API and benefit from pass
 | **Ollama** | v0.14.0+ | No | `api.anthropic_support` in `config/profiles/ollama.yaml` |
 | **Docker Model Runner** | -- | Yes | `api.anthropic_support` in `config/profiles/dmr.yaml` |
 | **oMLX** | v0.4.2+ | No | `api.anthropic_support` in `config/profiles/omlx.yaml` |
+| **Saguaro** | Any | No | `api.anthropic_support` in `config/profiles/saguaro.yaml` |
 | **Rapid-MLX** | Not specified | No | `api.anthropic_support` in `config/profiles/rapid-mlx.yaml` |
 | **SGLang** | v0.5.9+ | Yes | `api.anthropic_support` in `config/profiles/sglang.yaml` |
 | **LMDeploy** | v0.13.0+ | Yes | `api.anthropic_support` in `config/profiles/lmdeploy.yaml` |

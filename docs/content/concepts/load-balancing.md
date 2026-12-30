@@ -117,7 +117,8 @@ The default `0` disables this behaviour. The environment override is
 balancer strategies ignore this setting.
 
 Counts include only requests currently proxied by this Olla process, including
-open streams. They do not measure a backend's own queue, external clients or GPU
+open streams, plus the busy slots of others on endpoints with a `slots_url`
+(llama.cpp's `/slots` format). They do not measure a backend's own queue or GPU
 utilisation. Selection and connection accounting are separate,
 so simultaneous requests may exceed the threshold: this is a routing preference,
 not a concurrency limit. Existing sticky-session pins keep their endpoint; the
@@ -160,9 +161,50 @@ A model is in use while its endpoint has active requests, and for `swap_protect`
 
 If a backend keeps small helper models loaded next to the main one, for example a llama-swap group with `swap: false` and `exclusive: false`, list them in `model_affinity.alongside_models`. Otherwise a loaded helper makes the endpoint look occupied by another model, and new requests avoid it.
 
-`loaded_models_url` must answer in llama-swap's `/running` format. Olla reads it every 2 seconds with the endpoint's `auth` and `headers`. Endpoints without it count as step 2, and if no candidate has it these steps are skipped. The names must match the ones requests are routed with, so request models by their llama-swap ID (or an Olla [model alias](model-aliases.md) that maps to it) rather than by an alias defined inside llama-swap.
+`loaded_models_url` must answer in llama-swap's `/running` format, or with `loaded_models_format: saguaro` in that of Saguaro's `/health`. Olla reads it every 2 seconds with the endpoint's `auth` and `headers`. Endpoints without it count as step 2, and if no candidate has it these steps are skipped. The names must match the ones requests are routed with, so request models by their llama-swap ID (or an Olla [model alias](model-aliases.md) that maps to it) rather than by an alias defined inside llama-swap.
 
 Another Olla can be ranked by the same steps, one model at a time: see [Peers](peers.md).
+
+#### Pausing an endpoint {#pausing-an-endpoint}
+
+`hold_files` keeps new requests away from an endpoint while a file exists, for example during a game or a training run on that machine. It works with every balancer:
+
+```yaml
+      - url: "http://gpu-1:8080"
+        name: "gpu-1"
+        type: "openai-compatible"
+        hold_files:
+          - "/run/olla/gpu-1.hold"     # held while this file exists
+          - "/run/holds.d"             # held while this directory has a live *.json
+```
+
+- **Nothing new is sent there**, whether by a pin, a failover, overflow, a request without a model or a peer. Running requests finish. Olla notices a hold within half a second.
+- **Chats move and stay moved.** A chat that did not speak during the hold keeps its place.
+- **With no other host**, clients get a `503` with `Retry-After: 30`.
+- **A hold never ends by age.** A JSON file in a directory may have an `until` time (RFC 3339), after which it is over. Files starting with a dot are ignored.
+- **When in doubt, it is held:** a path that exists but cannot be read counts as a hold. Only a missing one does not.
+- **To find a forgotten hold**, look at `/internal/status/endpoints`: `paused` and `holds` with the path, age and first line of the file (or `who`, `reason` and `until` from JSON). Clients with a [key](../configuration/clients.md) see `paused` but not the holds. The log has a line for each change.
+
+Olla warns at startup about a directory that does not exist, and about paths in `/tmp` when systemd's `PrivateTmp` hides them.
+
+The paths are on the machine Olla runs on. A backend can also pause itself: see [Saguaro](../integrations/backend/saguaro.md).
+
+#### Only when loaded {#only-when-loaded}
+
+`only_when_loaded: true` never sends a request that would make the backend load a model, for a desktop whose GPU is also used for other things:
+
+```yaml
+      - url: "http://desktop:8080"
+        name: "desktop"
+        type: "openai-compatible"
+        loaded_models_url: "/running"
+        only_when_loaded: true
+        idle_unload: 10m
+```
+
+- The endpoint gets a request only if the wanted model was reported ready within the last 3 seconds. Unknown means no, pins included. Requests without a model never go there.
+- Set `idle_unload` to the backend's own idle timeout. The model could otherwise unload between Olla's check and the request, so the endpoint stops counting as loaded one minute early (halfway, if the timeout is under two minutes). After Olla restarts it is not used until Olla sees a request running or a model being loaded there.
+- With no other host, clients get a `503` with `Retry-After: 30`.
 
 #### Route by request rank
 

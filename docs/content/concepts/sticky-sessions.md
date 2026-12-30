@@ -58,7 +58,7 @@ The `key_sources` list is evaluated in order; the first source that produces a n
 
 | Source | How the key is derived | When to prefer it | Caveats |
 |---|---|---|---|
-| `session_header` | 64-bit FNV-1a hash of the `X-Olla-Session-ID` request header | Explicit client opt-in; most reliable | Client must send the header consistently |
+| `session_header` | 64-bit FNV-1a hash of the `X-Olla-Session-ID` request header, or of the [headers and body fields you name](#session-ids) | Explicit client opt-in; most reliable | Client must send the header consistently |
 | `conversation` | Hash of the message history that chat clients resend every turn (see [below](#conversation-source)) | Multi-turn chat and agents with no client changes | Reads the whole request body; only APIs that resend a message list |
 | `prefix_hash` | 64-bit FNV-1a hash of the first `prefix_hash_bytes` bytes of the `messages` JSON field | No client changes needed; best cache locality | Conversations with the same opening bytes share a session, so a long shared system prompt can pin every chat to one backend |
 | `auth_header` | 64-bit FNV-1a hash of the `Authorization` header value | Per-user affinity without client changes | Breaks if the token rotates mid-conversation; unreliable with shared tokens |
@@ -91,6 +91,21 @@ proxy:
       - "session_header"
       - "conversation"
 ```
+
+### Session IDs clients already send {#session-ids}
+
+Several coding tools send an ID of their own. Name where it is, and combine it with `conversation`:
+
+```yaml
+proxy:
+  sticky_sessions:
+    enabled: true
+    key_sources: ["conversation", "session_header"]
+    session_headers: ["X-Olla-Session-ID", "X-Session-Id", "X-Session-Affinity"]
+    session_body_fields: ["prompt_cache_key"]
+```
+
+With both sources configured, a chat is found by its history or its ID and recorded under both, so it stays put when the client compacts its history or leaves out the ID. The source listed first wins if they disagree. Keep `conversation` first: a title or a subagent request often carries the main chat's ID, and then it follows that chat but cannot move it. IDs are kept apart per client and model.
 
 ## Session lifecycle and eviction
 

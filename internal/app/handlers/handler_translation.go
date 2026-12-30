@@ -27,27 +27,30 @@ import (
 // executePassthroughRequest handles requests that can be forwarded directly to backends
 // without translation (e.g. Anthropic API requests to vLLM with native Anthropic support).
 // bodyBytes is the pre-buffered request body from the handler, passed through to avoid re-reading.
+// Endpoints without native support are left alone. When none of the others took the request,
+// it returns them as untried, with nothing sent to the client.
 func (a *Application) executePassthroughRequest(
 	ctx context.Context,
 	w http.ResponseWriter,
 	r *http.Request,
 	bodyBytes []byte,
 	endpoints []*domain.Endpoint,
+	all []*domain.Endpoint,
 	pr *proxyRequest,
 	trans translator.RequestTranslator,
-) {
+) (handled bool, untried []*domain.Endpoint) {
 	// Get passthrough request details
 	passthroughTrans, ok := trans.(translator.PassthroughCapable)
 	if !ok {
 		// This should never happen since we checked the interface before calling this function
 		a.writeTranslatorError(w, trans, pr, errors.New("translator does not support passthrough"), http.StatusInternalServerError)
-		return
+		return true, nil
 	}
 
 	passthroughReq, err := passthroughTrans.PreparePassthrough(bodyBytes, r, a.profileLookup)
 	if err != nil {
 		a.writeTranslatorError(w, trans, pr, err, http.StatusBadRequest)
-		return
+		return true, nil
 	}
 
 	// The proxy selector chooses the actual endpoint later. When capable backends
@@ -61,6 +64,7 @@ func (a *Application) executePassthroughRequest(
 	if len(filteredEndpoints) > 0 {
 		endpoints = filteredEndpoints
 	}
+	untried = slices.DeleteFunc(slices.Clone(all), func(e *domain.Endpoint) bool { return slices.Contains(endpoints, e) })
 
 	// Update proxy request details - capture streaming flag for accurate metrics
 	// (StreamingMs isn't populated in passthrough mode since we don't intercept the stream)
@@ -76,6 +80,7 @@ func (a *Application) executePassthroughRequest(
 		"endpoints", len(endpoints))
 
 	// Set request body and path
+	originalPath, originalLength := r.URL.Path, r.ContentLength
 	r.Body = io.NopCloser(bytes.NewReader(passthroughReq.Body))
 	r.ContentLength = int64(len(passthroughReq.Body))
 	r.URL.Path = passthroughReq.TargetPath
@@ -93,6 +98,13 @@ func (a *Application) executePassthroughRequest(
 	tracker := core.NewResponseStartedWriter(w)
 	err = a.proxyService.ProxyRequestToEndpoints(ctx, tracker, r, endpoints, pr.stats, pr.requestLogger)
 
+	if _, exhausted := errors.AsType[*core.ExhaustedError](err); exhausted && len(untried) > 0 && !tracker.Started() && ctx.Err() == nil {
+		pr.requestLogger.Info("No endpoint with native support took the request, translating it for the others", "error", err)
+		w.Header().Del(constants.HeaderXOllaMode)
+		r.URL.Path, r.ContentLength = originalPath, originalLength
+		return false, untried
+	}
+
 	// Error response first, through the tracker, so the logged status is what the client got.
 	if err != nil {
 		if !tracker.Started() {
@@ -108,6 +120,7 @@ func (a *Application) executePassthroughRequest(
 	a.logRequestResult(pr, err)
 
 	pr.stats.EndTime = time.Now()
+	return true, nil
 }
 
 // resolvePassthroughTargetPath resolves the native Anthropic messages path and
@@ -426,7 +439,8 @@ func (a *Application) scopeProfileToTranslation(ctx context.Context, pr *proxyRe
 }
 
 // tryPassthrough attempts to serve the request via passthrough mode if the translator
-// and at least one backend support it. Returns true if the request was handled.
+// and at least one backend support it. Returns true if the request was handled. If not,
+// remaining are the endpoints that are still worth a translated request.
 func (a *Application) tryPassthrough(
 	ctx context.Context,
 	w http.ResponseWriter,
@@ -435,10 +449,10 @@ func (a *Application) tryPassthrough(
 	endpoints []*domain.Endpoint,
 	pr *proxyRequest,
 	trans translator.RequestTranslator,
-) bool {
+) (handled bool, remaining []*domain.Endpoint) {
 	passthroughTrans, ok := trans.(translator.PassthroughCapable)
 	if !ok || a.profileLookup == nil {
-		return false
+		return false, endpoints
 	}
 
 	// Only pass endpoints whose backend natively supports the wire format.
@@ -468,12 +482,14 @@ func (a *Application) tryPassthrough(
 	}
 
 	if !passthroughTrans.CanPassthrough(passthroughEndpoints, a.profileLookup) {
-		return false
+		return false, endpoints
 	}
 
-	a.executePassthroughRequest(ctx, w, r, bodyBytes, passthroughEndpoints, pr, trans)
+	if handled, remaining = a.executePassthroughRequest(ctx, w, r, bodyBytes, passthroughEndpoints, endpoints, pr, trans); !handled {
+		return false, remaining
+	}
 	a.recordTranslatorMetrics(trans, pr, constants.TranslatorModePassthrough, constants.FallbackReasonNone)
-	return true
+	return true, nil
 }
 
 // resolveTranslationFallback determines why passthrough was not used.
@@ -526,6 +542,10 @@ func (a *Application) rejectUnroutableTranslation(w http.ResponseWriter, r *http
 	clientErr := qualityUnavailable(decision)
 	if clientErr == nil {
 		clientErr = errors.New(reason)
+	}
+	if pr.paused {
+		setPausedRetryAfter(w)
+		clientErr = errors.New(pausedError)
 	}
 	a.respondTranslatorError(w, trans, pr, clientErr, status, true)
 	a.recordTranslatorMetrics(trans, pr, constants.TranslatorModeTranslation, constants.FallbackReasonNoCompatibleEndpoints)
@@ -645,7 +665,8 @@ func (a *Application) translationHandler(trans translator.RequestTranslator) htt
 		// Attempt passthrough if the translator and backends support it.
 		// Returns true when passthrough was used and the request is complete.
 		// Sticky headers are written by the proxy engine before WriteHeader in this path.
-		if a.tryPassthrough(ctx, w, r, bodyBytes, endpoints, pr, trans) {
+		handled, endpoints := a.tryPassthrough(ctx, w, r, bodyBytes, endpoints, pr, trans)
+		if handled {
 			return
 		}
 
@@ -1176,12 +1197,28 @@ func (a *Application) writeTranslatorError(
 	a.respondTranslatorError(w, trans, pr, err, statusCode, false)
 }
 
-// writeTranslatedProxyError answers a request that failed before any response. A peer's
-// refusal keeps its status and text, like on the routes that do not translate.
+// writeTranslatedProxyError answers a request that failed before any response. An
+// endpoint's refusal keeps its status and text, like on the routes that do not translate.
 func (a *Application) writeTranslatedProxyError(w http.ResponseWriter, trans translator.RequestTranslator, pr *proxyRequest, err error) {
-	if refusal, ok := errors.AsType[*core.PeerRefusalError](err); ok {
+	if refusal, ok := errors.AsType[*core.RefusalError](err); ok {
+		if errors.Is(err, core.ErrUnavailable) {
+			if pr.translatorMode == constants.TranslatorModePassthrough {
+				pr.hadError = true
+				writeRefusal(w, refusal) // already in the client's format
+				return
+			}
+			copyRetryAfter(w, refusal)
+			w.Header().Set(constants.HeaderXOllaEndpoint, refusal.Endpoint)
+			a.respondTranslatorError(w, trans, pr, errors.New(refusalMessage(refusal)), refusal.Status, false)
+			return
+		}
 		copyRetryAfter(w, refusal)
 		a.writeTranslatorError(w, trans, pr, errors.New(refusalMessage(refusal)), refusal.Status)
+		return
+	}
+	if errors.Is(err, core.ErrEndpointsPaused) {
+		setPausedRetryAfter(w)
+		a.respondTranslatorError(w, trans, pr, errors.New(pausedError), http.StatusServiceUnavailable, true)
 		return
 	}
 	a.writeTranslatorError(w, trans, pr, fmt.Errorf("proxy error: %w", err), http.StatusBadGateway)

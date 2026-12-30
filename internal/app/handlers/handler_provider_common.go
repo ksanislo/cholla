@@ -127,6 +127,12 @@ func (a *Application) providerProxyHandler(w http.ResponseWriter, r *http.Reques
 // getProviderEndpoints returns only endpoints matching the requested provider type.
 // This ensures Ollama requests only go to Ollama backends, etc.
 func (a *Application) getProviderEndpoints(ctx context.Context, providerType string, pr *proxyRequest) ([]*domain.Endpoint, error) {
+	return a.acceptingEndpoints(ctx, pr, func(ctx context.Context) ([]*domain.Endpoint, error) {
+		return a.selectProviderEndpoints(ctx, providerType, pr)
+	})
+}
+
+func (a *Application) selectProviderEndpoints(ctx context.Context, providerType string, pr *proxyRequest) ([]*domain.Endpoint, error) {
 	endpoints, err := a.discoveryService.GetHealthyEndpoints(ctx)
 	if err != nil {
 		pr.requestLogger.Error("Failed to get healthy endpoints", "error", err)

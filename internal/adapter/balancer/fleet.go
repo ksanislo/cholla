@@ -57,7 +57,8 @@ func (p *PrioritySelector) Fleet(ctx context.Context, endpoints []*domain.Endpoi
 		model := domain.FleetModel{ID: offer.ID, Object: "model", OwnedBy: "olla", Kind: offer.Kind}
 		served := false
 		for _, endpoint := range endpoints {
-			if len(offer.Candidates[endpoint.URLString]) == 0 {
+			// The caller must not count on an endpoint that would refuse to load the model.
+			if len(endpoint.Availability.Loaded(offer.Candidates[endpoint.URLString])) == 0 {
 				continue
 			}
 			served = true
@@ -108,7 +109,7 @@ func (p *PrioritySelector) spare(endpoint *domain.Endpoint) int {
 	if limit <= 0 {
 		return noLimit
 	}
-	return int(limit - p.statsCollector.GetConnectionCount(endpoint.URLString))
+	return int(limit - p.activeRequests(endpoint))
 }
 
 // addSlots ignores an endpoint over its limit: it takes nothing from the others.

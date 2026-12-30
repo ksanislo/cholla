@@ -70,6 +70,7 @@ var staticSupportedProviders = []string{
 	constants.ProviderTypeOMLX,
 	constants.ProviderTypeRapidMLX,
 	constants.ProviderTypeDockerMR,
+	constants.ProviderTypeSaguaro,
 	constants.ProviderTypeTextEmbeddingsInference,
 }
 

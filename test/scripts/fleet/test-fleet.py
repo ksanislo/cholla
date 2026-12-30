@@ -123,6 +123,28 @@ class Mock:
         return get_json(self.port, "/_mock/last-request")[1]
 
 
+class Saguaro(Mock):
+    """A mock Saguaro. The first model is the real one, the others are aliases of it."""
+
+    def __init__(self, fleet, name, models, slots=2):
+        self.fleet, self.name, self.port = fleet, name, free_port()
+        self.args = [fleet.mock_bin, "--addr", f"127.0.0.1:{self.port}", "--name", name, "--saguaro", str(slots),
+                     "--models", ",".join(models), "--tps", "1", "--stream-chunks", "60"]
+        self.start()
+
+    def set(self, settle=True, **state):
+        """settle waits for Olla's next look at it."""
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("POST", "/_mock/saguaro", json.dumps(state))
+        assert conn.getresponse().status == 200, state
+        conn.close()
+        if settle:
+            time.sleep(2.5)
+
+    def stats(self):
+        return get_json(self.port, "/_mock/stats")[1]["saguaro"]
+
+
 class Fleet:
     """One Olla and its backends, owned by one scenario."""
 
@@ -230,6 +252,11 @@ def endpoint(mock, priority, max_active, models, **extra):
         "health_check_url": "/health", "loaded_models_url": "/running",
         "check_interval": "2s", "check_timeout": "1s", "_models": models, **extra,
     }
+
+
+def saguaro_endpoint(mock, priority, max_active, models, **extra):
+    return {"name": mock.name, "url": f"http://127.0.0.1:{mock.port}", "type": "saguaro", "priority": priority,
+            "max_active": max_active, "check_interval": "2s", "check_timeout": "1s", "_models": models, **extra}
 
 
 def trio(fleet, models=("m",), loaded="m", load_ms=0, caps=(8, 2, 2), priorities=(100, 90, 80), **kw):
@@ -967,6 +994,249 @@ def scenario_clients(f):
     f.check("the log names the client", '"client":"bob"' in log)
     got = [s for s in (*keys.values(), "alice-on-a", "bob-on-a", "bob-on-c", "olla-own") if s in log]
     f.check("no key is logged", not got, got)
+
+
+def host_and_status(r):
+    return r.endpoint, r.status
+
+
+def scenario_holds(f):
+    a, b = (Mock(f, n, ["m"], "m") for n in "ab")
+    files, cards = f.dir / "holds", f.dir / "cards"
+    files.mkdir()
+    cards.mkdir()
+    one, two = files / "a.hold", files / "b.hold"
+    f.start_olla([endpoint(a, 100, 8, ["m"], hold_files=[str(one), str(cards)]),
+                  endpoint(b, 90, 8, ["m"], hold_files=[str(two)])])
+
+    def ask(text, **kw):
+        time.sleep(0.6)  # a hold is noticed within half a second
+        return f.send([user(text)], **kw)
+
+    chat, quiet = Chat(f, "held chat"), Chat(f, "quiet chat")
+    f.check("chats start on a", [chat.say().endpoint, quiet.say().endpoint] == ["a", "a"])
+    running = f.send([user("long")], stream=True)
+    one.write_text("game night\x1b[31m until late\nsecond line")
+    time.sleep(0.6)
+    r = chat.say()
+    f.check("a held host's chat moves", (r.endpoint, r.status) == ("b", 200), (r.endpoint, r.status))
+    f.check("the running answer goes on", running.resp.read(1) != b"" and a.stats()["in_flight"] == 1, a.stats())
+    # b is full, and a would otherwise take the overflow.
+    fill = [f.send([user(f"fill {i}")], stream=True).endpoint for i in range(12)]
+    f.check("overflow does not reach a held host", set(fill) == {"b"}, fill)
+    f.close_streams()
+    r = ask("no model", model="")
+    f.check("nor does a request without a model", r.endpoint == "b", host_and_status(r))
+    r = ask("claude", path=ANTHROPIC)
+    f.check("nor does an Anthropic one", r.endpoint == "b", host_and_status(r))
+    shown = next(e for e in get_json(f.port, "/internal/status/endpoints")[1]["endpoints"] if e["name"] == "a")
+    hold = shown.get("holds", [{}])[0]
+    f.check("status shows the hold", (shown.get("paused"), shown["status"], hold.get("path")) == ("held", "healthy", str(one))
+            and hold.get("note") == "game night [31m until late", shown)
+    seen = a.last_request()
+    two.write_text("")
+    time.sleep(0.6)
+    for label, r in (("chat", chat.say()), ("new", ask("all held")), ("Anthropic", ask("all held", path=ANTHROPIC)),
+                     ("provider route", ask("x", path="/olla/openai/v1/chat/completions"))):
+        f.check(f"all held, {label}: 503 with Retry-After", (r.status, r.headers.get("Retry-After")) == (503, "30"),
+                (r.status, r.body))
+    status, _ = fleet_report(f)
+    f.check("the fleet report has nothing to offer", status == 503, status)
+    two.unlink()
+    r = f.send([user("retry")], "unknown-model")
+    f.check("an unknown model is no pause", r.headers.get("Retry-After") is None, (r.status, r.body))
+
+    time.sleep(0.6)
+    chat.say()
+    one.unlink()
+    time.sleep(0.6)
+    r = chat.say()
+    f.check("the moved chat stays where it is", r.endpoint == "b", r.endpoint)
+    r = quiet.say()
+    f.check("one that was silent is back on its host", r.endpoint == "a", r.endpoint)
+    f.check("a saw nothing meanwhile", seen["body"]["messages"][0]["content"] == "long", seen["body"]["messages"][:1])
+
+    card = cards / "t0k3n.json"
+    card.write_text(json.dumps({"who": "trainer", "reason": "tuning", "until": "2020-01-01T00:00:00Z", "token": "t0k3n"}))
+    r = ask("card")
+    f.check("a hold in a directory ends by itself", r.endpoint == "a", r.endpoint)
+    card.write_text(json.dumps({"who": "trainer", "reason": "tuning", "until": "2099-01-01T00:00:00Z", "token": "t0k3n"}))
+    r = ask("card")
+    f.check("and holds before that", r.endpoint == "b", r.endpoint)
+    wait_for(lambda: "trainer: tuning" in (f.dir / "olla.log").read_text(), 5, "the hold in the log")
+    log = (f.dir / "olla.log").read_text()
+    f.check("holds are logged without their token", 't0k3n' not in log and "game night" in log)
+
+
+def scenario_saguaro(f):
+    s = Saguaro(f, "s", ["m", "x/m", "default"])
+    b = Mock(f, "b", ["m"], "m")
+    f.start_olla(
+        [saguaro_endpoint(s, 100, 2, ["m"], model_filter={"exclude": ["*/*", "default"]}), endpoint(b, 90, 8, ["m"])],
+        model_aliases={"default": ["m"], "chat": ["m"]},
+        model_registry={"routing_strategy": {"type": "strict"}},
+        translators={"anthropic": {"enabled": True, "passthrough_enabled": True}})
+
+    names = listed(f)
+    f.check("names are filtered out", "x/m" not in names, names)
+    r = f.send([user("hi")], "default")
+    got = s.last_request()["body"]["model"]
+    f.check("olla's own default is rewritten", (r.endpoint, got) == ("s", "m"), (r.endpoint, got))
+    r = f.send([user("hi")], "x/m")
+    f.check("a filtered name goes nowhere", r.status == 404, r.status)
+    _, report = fleet_report(f)
+    f.check("nor is it offered to peers", "x/m" not in report and "m" in report, list(report))
+
+    identity = {"X-Session-Id": "s1", "X-Session-Affinity": "s1", "X-Parent-Session-Id": "p1", "X-Title": "t",
+                "User-Agent": "tool/1", "X-Saguaro-Max-Wait": "5"}
+    meta = {"user_id": "u1"}
+
+    def headers_of(mock):
+        got = mock.last_request()["headers"]
+        return {k: (got.get(http_name(k)) or [None])[0] for k in identity}
+
+    r = f.send([user("hi")], "chat", path=ANTHROPIC, headers=identity, metadata=meta)
+    got = s.last_request()
+    f.check("Anthropic requests pass through", (r.endpoint, got["path"], r.headers.get("X-Olla-Mode"), got["body"]["model"])
+            == ("s", "/v1/messages", "passthrough", "m"), (host_and_status(r), got["path"], got["body"]))
+    f.check("with the client's identity", headers_of(s) == identity and got["body"]["metadata"] == meta, got)
+    f.send([user("hi")], headers=identity, prompt_cache_key="k", user="u", metadata={"title": "t"})
+    body = s.last_request()["body"]
+    f.check("OpenAI ones too", headers_of(s) == identity
+            and (body["prompt_cache_key"], body["user"], body["metadata"]) == ("k", "u", {"title": "t"}), body)
+
+    s.set(settle=False, refuse="busy")
+    for path in (OPENAI, ANTHROPIC):
+        r = f.send([user("hi")], "chat", path=path, headers=identity, metadata=meta)
+        f.check(f"a refused {path.split('/')[2]} request goes to the next host", host_and_status(r) == ("b", 200), (host_and_status(r), r.body))
+    got = b.last_request()
+    f.check("translated on the way", got["path"] == "/v1/chat/completions" and got["body"].get("user") == "u1"
+            and headers_of(b) == identity and r.headers.get("X-Olla-Mode") is None, (got, dict(r.headers)))
+    f.check("and s stays healthy", "s" in f.healthy())
+    s.set(settle=False, refuse="wait_expired")
+    r = f.send([user("hi")])
+    f.check("wait_expired is passed on", host_and_status(r) == ("s", 503) and b"ERR-10" in r.body, (host_and_status(r), r.body))
+    s.set(settle=False, refuse="")
+
+    s.set(status="loading")
+    before = s.stats()["requests"]
+    r = f.send([user("hi")])
+    time.sleep(2.5)  # past a health check, which gets a 503
+    f.check("a loading host is left alone", r.endpoint == "b" and s.stats()["requests"] == before, r.endpoint)
+    f.check("but not offline", "s" in f.healthy())
+    s.set(status="ok")
+    r = f.send([user("hi")])
+    f.check("and used right after", r.endpoint == "s", r.endpoint)
+
+    s.set(busy=2)
+    r = f.send([user("hi")])
+    f.check("requests from elsewhere count as load", r.endpoint == "b", r.endpoint)
+    s.set(busy=0)
+    got = [f.send([user(f"n {i}")], stream=True).endpoint for i in range(2)]
+    time.sleep(2.5)
+    got += [f.send([user("n 3")], stream=True).endpoint]
+    f.check("its own are not counted twice", got == ["s", "s", "b"], got)
+
+
+def http_name(name):
+    return "-".join(part.capitalize() for part in name.split("-"))
+
+
+def scenario_saguaro_loaded_only(f):
+    s, b = Saguaro(f, "s", ["m"]), Mock(f, "b", ["m", "other"], "other")
+    s.set(settle=False, unloaded=True)
+    f.start_olla([saguaro_endpoint(s, 100, 2, ["m"], only_when_loaded=True), endpoint(b, 50, 8, ["m", "other"])])
+    r = f.send([user("hi")])
+    f.check("an unloaded host is not woken", r.endpoint == "b", r.endpoint)
+    s.set(unloaded=False)
+    chat = Chat(f, "pinned")
+    f.check("one with the model loaded is used", chat.say().endpoint == "s")
+    s.set(expires_in=30)
+    r = chat.say()
+    f.check("not when it is about to unload", r.endpoint == "b", r.endpoint)
+    s.set(expires_in=600)
+    r = f.send([user("again")])
+    f.check("but well before that", r.endpoint == "s", r.endpoint)
+    b.stop()
+    wait_for(lambda: "b" not in f.healthy(), 20, "b offline")
+    s.set(unloaded=True)
+    for path in (OPENAI, ANTHROPIC):
+        r = f.send([user("alone")], path=path)
+        f.check(f"alone and unloaded it is a 503, {path.split('/')[2]}", (r.status, r.headers.get("Retry-After")) == (503, "30"), (r.status, r.body))
+    f.check("nothing loaded a model", s.stats()["loads"] == 0, s.stats())
+
+
+def scenario_saguaro_clients(f):
+    # s is reached directly, w through a llama-swap in front of it.
+    s, w = Saguaro(f, "s", ["m"]), Mock(f, "w", ["m", "n"], "m")
+    hold = f.dir / "s.hold"
+    keys = {n: f"{n}-olla-key-0123456789" for n in ("alice", "bob")}
+    through_swap = {"loaded_models_url": "/running", "loaded_models_format": "llama-swap", "health_check_url": "/health"}
+    f.start_olla(
+        [saguaro_endpoint(s, 100, 2, ["m"], hold_files=[str(hold)], auth={"type": "bearer", "token": "olla-own"}),
+         saguaro_endpoint(w, 90, 8, ["m", "n"], **through_swap)],
+        proxy={"rank_routing": {"enabled": True, "rank_header": "X-Saguaro-Rank", "rank_field": "rank"}}, key=keys["alice"],
+        model_aliases={"chat": ["m"]},
+        translators={"anthropic": {"enabled": True, "passthrough_enabled": True}},
+        clients=[
+            {"name": "alice", "key": keys["alice"], "keychain": {"s": {"key": "alice-on-s"}, "w": {"key": "alice-on-w"}}},
+            {"name": "bob", "key": keys["bob"], "keychain": {"s": {"key": "bob-on-s"}}, "max_rank": 3},
+        ])
+    alice, bob = {"X-Api-Key": keys["alice"]}, {"X-Api-Key": keys["bob"]}
+
+    def key_seen(mock):
+        got = mock.last_request()["headers"]
+        return got.get("Authorization"), got.get("X-Api-Key")
+
+    for path in (ANTHROPIC, "/olla/saguaro/v1/messages"):
+        r = f.send([user("hi")], path=path, headers=alice, max_tokens=5)
+        f.check(f"{path} uses alice's key for the host", (host_and_status(r), key_seen(s), s.last_request()["path"])
+                == (("s", 200), (["Bearer alice-on-s"], None), "/v1/messages"), (host_and_status(r), key_seen(s), r.body))
+    r = f.send([user("hi")], "chat", path=ANTHROPIC, headers={**bob, "X-Saguaro-Rank": "9"}, rank=8)
+    got = s.last_request()
+    f.check("bob's rank is capped on the way through", got["headers"].get("X-Saguaro-Rank") == ["3"] and got["body"].get("rank") == 3
+            and got["body"]["model"] == "m", (got["headers"], got["body"]))
+    r = f.send([user("count me")], path="/olla/anthropic/v1/messages/count_tokens", headers=alice)
+    f.check("tokens are counted without a host", r.status == 200 and json.loads(r.body)["input_tokens"] > 0, (r.status, r.body))
+    r = f.send([user("hi")], "n", path=ANTHROPIC, headers=alice)
+    f.check("llama-swap passes /v1/messages on", (host_and_status(r), w.last_request()["path"], key_seen(w))
+            == (("w", 200), "/v1/messages", (["Bearer alice-on-w"], None)), (host_and_status(r), r.body))
+
+    chat = Chat(f, "claude", style="anthropic")
+    first = chat.say(headers=alice)
+    r = chat.say(headers=alice)
+    f.check("a passthrough chat is pinned", (first.endpoint, r.endpoint, r.sticky) == ("s", "s", "hit"), (first.endpoint, r.endpoint, r.sticky))
+    hold.write_text("private words")
+    time.sleep(0.6)
+    r = f.send([user("hi")], headers=bob)
+    f.check("bob's only host is held", (r.status, r.headers.get("Retry-After")) == (503, "30") and b"private" not in r.body, (r.status, r.body))
+    status, body = get_json(f.port, "/internal/status/endpoints", headers=bob)
+    f.check("he sees that it is paused but not why", [e.get("paused") for e in body["endpoints"]] == ["held"]
+            and "private" not in json.dumps(body) and "s.hold" not in json.dumps(body), body)
+
+
+def scenario_session_ids(f):
+    sticky = {"enabled": True, "idle_ttl_seconds": 600, "max_sessions": 1000,
+              "key_sources": ["conversation", "session_header"],
+              "session_headers": ["X-Olla-Session-ID", "X-Session-Id"], "session_body_fields": ["prompt_cache_key"]}
+    a, b = (Mock(f, n, ["m"], "m") for n in "ab")
+    f.start_olla([endpoint(a, 100, 1, ["m"]), endpoint(b, 90, 8, ["m"])], proxy={"sticky_sessions": sticky})
+    session = {"X-Session-Id": "one"}
+    fill = f.send([user("fill")], stream=True)
+    chat = Chat(f, "chat")
+    f.check("the chat starts on b", chat.say(headers=session).endpoint == "b")
+    fill.close()
+    wait_for(lambda: a.stats()["in_flight"] == 0, 10, "a to be free")
+    time.sleep(0.3)
+    r = f.send([user("make a title")], headers=session)
+    f.check("a title request follows its session", (r.endpoint, r.headers.get("X-Olla-Sticky-Key-Source")) == ("b", "session_header"),
+            (r.endpoint, dict(r.headers)))
+    r = f.send([user("compacted")], prompt_cache_key="one")
+    f.check("the ID may be in the body", r.endpoint == "b", r.endpoint)
+    r = chat.say()
+    f.check("without the ID the history finds it", (r.endpoint, r.sticky) == ("b", "hit"), (r.endpoint, r.sticky))
+    r = f.send([user("other")], headers={"X-Session-Id": "two"})
+    f.check("another session is free to go elsewhere", r.endpoint == "a", r.endpoint)
 
 
 SCENARIOS = {n.removeprefix("scenario_"): fn for n, fn in list(globals().items()) if n.startswith("scenario_")}

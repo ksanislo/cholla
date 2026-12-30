@@ -60,6 +60,8 @@ func NewStaticEndpointRepositoryWithFactory(factory *profile.Factory) *StaticEnd
 
 // GetAll, GetHealthy and GetRoutable return only what the client in ctx may use. Every
 // route, retry and status page gets its endpoints here, so none of them can forget to.
+// GetHealthy and GetRoutable leave out paused endpoints for the same reason, unless ctx
+// asks for them.
 func (r *StaticEndpointRepository) GetAll(ctx context.Context) ([]*domain.Endpoint, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -86,9 +88,10 @@ func (r *StaticEndpointRepository) GetHealthy(ctx context.Context) ([]*domain.En
 
 	// Pre-allocate with capacity of all endpoints (worst case)
 	client := domain.ClientFrom(ctx)
+	paused := domain.IncludesPaused(ctx)
 	healthy := make([]*domain.Endpoint, 0, len(r.endpoints))
 	for _, endpoint := range r.endpoints {
-		if endpoint.Status == domain.StatusHealthy && client.Allows(endpoint) {
+		if endpoint.Status == domain.StatusHealthy && client.Allows(endpoint) && (paused || endpoint.Availability.Paused() == "") {
 			healthyCopy := *endpoint
 			healthy = append(healthy, &healthyCopy)
 		}
@@ -103,9 +106,10 @@ func (r *StaticEndpointRepository) GetRoutable(ctx context.Context) ([]*domain.E
 
 	// Pre-allocate with capacity of all endpoints (worst case)
 	client := domain.ClientFrom(ctx)
+	paused := domain.IncludesPaused(ctx)
 	routable := make([]*domain.Endpoint, 0, len(r.endpoints))
 	for _, endpoint := range r.endpoints {
-		if endpoint.Status.IsRoutable() && client.Allows(endpoint) {
+		if endpoint.Status.IsRoutable() && client.Allows(endpoint) && (paused || endpoint.Availability.Paused() == "") {
 			routableCopy := *endpoint
 			routable = append(routable, &routableCopy)
 		}
@@ -142,6 +146,15 @@ func (r *StaticEndpointRepository) Exists(ctx context.Context, endpointURL *url.
 	key := endpointURL.String()
 	_, exists := r.endpoints[key]
 	return exists
+}
+
+func (r *StaticEndpointRepository) warnHoldPaths(cfg config.EndpointConfig) {
+	if r.logger == nil {
+		return
+	}
+	for _, warning := range holdPathWarnings(cfg.HoldFiles) {
+		r.logger.Warn("Hold file cannot work", "endpoint", cfg.Name, "reason", warning)
+	}
 }
 
 func (r *StaticEndpointRepository) LoadFromConfig(ctx context.Context, configs []config.EndpointConfig) error {
@@ -215,6 +228,10 @@ func (r *StaticEndpointRepository) LoadFromConfig(ctx context.Context, configs [
 			HealthCheckURLString:  healthCheckURLString,
 			ModelURLString:        userModelURL(cfg, modelURLString),
 			LoadedModelsURLString: resolveLoadedModelsURL(urlString, cfg.LoadedModelsURL),
+			LoadedModelsFormat:    cfg.LoadedModelsFormat,
+			SlotsURLString:        resolveLoadedModelsURL(urlString, cfg.SlotsURL),
+			Availability:          domain.NewAvailability(holdFinder(cfg.HoldFiles), cfg.OnlyWhenLoaded, cfg.IdleUnload),
+			OfflineAfter:          cfg.OfflineAfter,
 			BackoffMultiplier:     1,
 			NextCheckTime:         now,
 			PreservePath:          cfg.PreservePath,
@@ -242,6 +259,7 @@ func (r *StaticEndpointRepository) LoadFromConfig(ctx context.Context, configs [
 		// Endpoints are keyed by URL, so a repeat silently replaces the earlier entry. Existing
 		// configs must keep loading, so warn rather than reject.
 		r.noteURL(firstNameByURL, urlString, cfg.Name)
+		r.warnHoldPaths(cfg)
 		newEndpoints[urlString] = newEndpoint
 	}
 
@@ -350,6 +368,7 @@ func applyEndpointDefaults(cfg *config.EndpointConfig) {
 // completeEndpointConfig validates cfg and fills in what the operator left out.
 func (r *StaticEndpointRepository) completeEndpointConfig(cfg *config.EndpointConfig) error {
 	applyEndpointDefaults(cfg)
+	applySaguaroDefaults(cfg)
 	if err := r.validateEndpointConfig(*cfg); err != nil {
 		return err
 	}
@@ -391,6 +410,10 @@ func (r *StaticEndpointRepository) validateEndpointSettings(cfg config.EndpointC
 
 	if cfg.MaxActive < 0 {
 		return fmt.Errorf("max_active must be non-negative, got %d", cfg.MaxActive)
+	}
+
+	if err := validateAvailability(&cfg); err != nil {
+		return err
 	}
 
 	if cfg.Type != "" {

@@ -65,6 +65,11 @@ func (t *Translator) TransformRequest(ctx context.Context, r *http.Request) (*tr
 		openaiReq["stop"] = anthropicReq.StopSequences
 	}
 
+	// Both name the end user, by which backends recognise a client.
+	if user, ok := anthropicReq.Metadata["user_id"].(string); ok && user != "" {
+		openaiReq["user"] = user
+	}
+
 	// Convert messages (includes system prompt injection)
 	openaiMessages, err := t.convertMessages(anthropicReq.Messages, anthropicReq.System)
 	if err != nil {

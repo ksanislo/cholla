@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -124,6 +125,9 @@ func (s *StickySessionWrapper) Select(ctx context.Context, endpoints []*domain.E
 	}
 
 	item := s.findPin(affinity)
+	if item != nil && item.Key() == affinity.Also {
+		source = affinity.AlsoSource
+	}
 	if item != nil {
 		pinnedURL := item.Value()
 		for _, ep := range endpoints {
@@ -132,7 +136,7 @@ func (s *StickySessionWrapper) Select(ctx context.Context, endpoints []*domain.E
 				if affinity.Lookup != nil {
 					// The key grows with the history, so the next turn looks for
 					// this turn's key rather than the one just matched.
-					s.store.Set(key, pinnedURL, ttlcache.DefaultTTL)
+					s.pin(affinity, pinnedURL)
 				}
 				if s.observer != nil {
 					s.observer.ObservePinned(ctx, ep)
@@ -153,7 +157,7 @@ func (s *StickySessionWrapper) Select(ctx context.Context, endpoints []*domain.E
 	}
 
 	// Record the affinity mapping for future turns.
-	s.store.Set(key, chosen.URLString, ttlcache.DefaultTTL)
+	s.pin(affinity, chosen.URLString)
 
 	result := "miss"
 	if item != nil {
@@ -167,6 +171,14 @@ func (s *StickySessionWrapper) Select(ctx context.Context, endpoints []*domain.E
 	}
 
 	return chosen, nil
+}
+
+// pin records url under every key the conversation may be looked for next time.
+func (s *StickySessionWrapper) pin(affinity domain.StickyAffinity, url string) {
+	s.store.Set(affinity.Key, url, ttlcache.DefaultTTL)
+	if affinity.Also != "" {
+		s.store.Set(affinity.Also, url, ttlcache.DefaultTTL)
+	}
 }
 
 // findPin returns the most specific recorded pin for a request, or nil.
@@ -224,15 +236,27 @@ func ComputeStickyKey(r *http.Request, modelName string, cfg config.StickySessio
 // ComputeStickyAffinity is ComputeStickyKey plus the keys an existing pin may be
 // recorded under, for sources whose key changes as the conversation grows.
 func ComputeStickyAffinity(r *http.Request, modelName string, cfg config.StickySessionConfig, body []byte) domain.StickyAffinity {
+	combined := combinesSession(cfg)
 	for _, src := range cfg.KeySources {
 		var k, s string
 		switch src {
 		case StickySourceConversation:
-			if affinity, ok := conversationAffinity(r, body, modelName); ok {
+			affinity, ok := conversationAffinity(r, body, modelName)
+			if combined {
+				affinity, ok = withSession(affinity, ok, r, modelName, cfg, body)
+			}
+			if ok {
 				return affinity
 			}
 		case stickySourceSessionHeader:
-			k, s = stickyKeyFromSessionHeader(r, modelName)
+			if combined {
+				affinity, ok := conversationAffinity(r, body, modelName)
+				if affinity, ok = withSession(affinity, ok, r, modelName, cfg, body); ok {
+					return affinity
+				}
+				continue
+			}
+			k, s = stickyKeyFromSession(r, modelName, cfg, body)
 		case stickySourcePrefixHash:
 			k, s = stickyKeyFromPrefixHash(body, modelName, cfg.PrefixHashBytes)
 		case stickySourceAuthHeader:
@@ -248,6 +272,34 @@ func ComputeStickyAffinity(r *http.Request, modelName string, cfg config.StickyS
 	return domain.StickyAffinity{}
 }
 
+// combinesSession reports whether a chat is recognised by its history and its session ID
+// together, which is when both sources are configured.
+func combinesSession(cfg config.StickySessionConfig) bool {
+	return slices.Contains(cfg.KeySources, StickySourceConversation) && slices.Contains(cfg.KeySources, stickySourceSessionHeader)
+}
+
+// withSession adds the request's session ID, if it has one, to what its history gives. A
+// pin is then found by either and recorded under both, so a chat stays put although a
+// client compacts its history or leaves out the ID. The source configured first wins when
+// they disagree: a title or a subagent's request may carry the ID of the main chat, and
+// with the history first such a request follows that chat without being able to move it.
+func withSession(affinity domain.StickyAffinity, hasHistory bool, r *http.Request, modelName string, cfg config.StickySessionConfig, body []byte) (domain.StickyAffinity, bool) {
+	key, source := stickyKeyFromSession(r, modelName, cfg, body)
+	switch {
+	case key == "":
+		return affinity, hasHistory
+	case !hasHistory:
+		return domain.StickyAffinity{Key: key, Source: source}, true
+	}
+	if slices.Index(cfg.KeySources, stickySourceSessionHeader) < slices.Index(cfg.KeySources, StickySourceConversation) {
+		affinity.Lookup = append([]string{key}, affinity.Lookup...)
+	} else {
+		affinity.Lookup = append(affinity.Lookup, key)
+	}
+	affinity.Also, affinity.AlsoSource = key, source
+	return affinity, true
+}
+
 // NeedsFullBody reports whether deriving this request's affinity needs the whole
 // body. Reading it is skipped when an earlier source already answers.
 func NeedsFullBody(r *http.Request, cfg config.StickySessionConfig) bool {
@@ -256,8 +308,14 @@ func NeedsFullBody(r *http.Request, cfg config.StickySessionConfig) bool {
 		case StickySourceConversation:
 			return true
 		case stickySourceSessionHeader:
-			if r.Header.Get(constants.HeaderXOllaSessionID) != "" {
+			if combinesSession(cfg) {
+				return true
+			}
+			if sessionFromHeaders(r, cfg) != "" {
 				return false
+			}
+			if len(cfg.SessionBodyFields) > 0 {
+				return true
 			}
 		case stickySourceAuthHeader:
 			if r.Header.Get(constants.HeaderAuthorization) != "" {
@@ -286,10 +344,31 @@ func UnknownKeySources(cfg config.StickySessionConfig) []string {
 	return unknown
 }
 
-// stickyKeyFromSessionHeader hashes the session ID header with FNV-64a so that
-// unbounded client-supplied strings do not inflate cache key memory.
-func stickyKeyFromSessionHeader(r *http.Request, modelName string) (string, string) {
-	v := r.Header.Get(constants.HeaderXOllaSessionID)
+func sessionFromHeaders(r *http.Request, cfg config.StickySessionConfig) string {
+	if len(cfg.SessionHeaders) == 0 {
+		return r.Header.Get(constants.HeaderXOllaSessionID)
+	}
+	for _, name := range cfg.SessionHeaders {
+		if v := r.Header.Get(name); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// stickyKeyFromSession hashes the client's session ID with FNV-64a so that unbounded
+// client-supplied strings do not inflate cache key memory. Where it was found is not part
+// of the key: some clients send the same ID in several places, and not always in all.
+func stickyKeyFromSession(r *http.Request, modelName string, cfg config.StickySessionConfig, body []byte) (string, string) {
+	v := sessionFromHeaders(r, cfg)
+	for _, field := range cfg.SessionBodyFields {
+		if v != "" {
+			break
+		}
+		if found := gjson.GetBytes(body, field); found.Type == gjson.String {
+			v = found.Str
+		}
+	}
 	if v == "" {
 		return "", ""
 	}

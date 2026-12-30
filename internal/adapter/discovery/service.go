@@ -128,7 +128,9 @@ func (s *ModelDiscoveryService) LogErrorsWithContext(err error) {
 
 // DiscoverAll discovers models from all healthy endpoints
 func (s *ModelDiscoveryService) DiscoverAll(ctx context.Context) error {
-	endpoints, err := s.endpointRepo.GetHealthy(ctx)
+	// Paused endpoints too: a listing loads nothing, and without it their models would stay
+	// unknown for a whole interval after they return.
+	endpoints, err := s.endpointRepo.GetHealthy(domain.WithPausedEndpoints(ctx))
 	if err != nil {
 		return fmt.Errorf("failed to get healthy endpoints: %w", err)
 	}
@@ -182,8 +184,8 @@ func (s *ModelDiscoveryService) DiscoverEndpoint(ctx context.Context, endpoint *
 		filteredModels, err = s.applyModelFilter(ctx, models, filterConfig)
 		if err != nil {
 			s.logger.ErrorWithEndpoint("Failed to apply model filter", endpoint.Name, "error", err)
-			// Continue with unfiltered models rather than failing completely
-			filteredModels = models
+			// Better no models than ones that were to be kept away from this endpoint.
+			filteredModels = nil
 		} else if len(filteredModels) < len(models) {
 			s.logger.InfoWithEndpoint("Applied model filter", endpoint.Name,
 				"original_count", len(models),

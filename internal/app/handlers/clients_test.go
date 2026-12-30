@@ -540,7 +540,7 @@ func TestClients_ErrorsHideAddresses(t *testing.T) {
 	const address = "10.1.2.3:8080"
 	failure := errors.New("dial tcp " + address + ": connection refused")
 	refusal := func(status int) error {
-		return fmt.Errorf("all endpoints unavailable: %w", &core.PeerRefusalError{Endpoint: "peer", Status: status,
+		return fmt.Errorf("all endpoints unavailable: %w", &core.RefusalError{Endpoint: "peer", Status: status,
 			Header: http.Header{"Retry-After": {"7"}, "Content-Type": {"application/json"}}, Body: []byte(`{"error":{"message":"slow down ` + address + `"}}`)})
 	}
 	f := newCtxKeysFleet(t, true, false)

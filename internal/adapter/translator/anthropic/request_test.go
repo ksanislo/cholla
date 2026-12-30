@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -1406,4 +1407,14 @@ func TestConvertUserMessage_IsError_Absent(t *testing.T) {
 	content, _ := toolMsg["content"].(string)
 	assert.Equal(t, "normal result", content,
 		"absent is_error must leave content unchanged")
+}
+
+func TestTransformRequest_UserID(t *testing.T) {
+	for metadata, want := range map[string]any{`{"user_id":"u1"}`: "u1", `{"user_id":""}`: nil, `{"user_id":7}`: nil, `{}`: nil} {
+		body := `{"model":"m","max_tokens":5,"messages":[{"role":"user","content":"hi"}],"metadata":` + metadata + `}`
+		req := &http.Request{Body: io.NopCloser(strings.NewReader(body))}
+		got, err := mustNewTranslator(createTestLogger(), createTestConfig()).TransformRequest(t.Context(), req)
+		require.NoError(t, err)
+		assert.Equal(t, want, got.OpenAIRequest["user"], metadata)
+	}
 }

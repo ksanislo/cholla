@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -34,7 +35,7 @@ type LoadedModelsSink interface {
 }
 
 // LoadedModelsPoller asks endpoints with a loaded_models_url which models they
-// currently hold in memory.
+// currently hold in memory, and watches what pauses endpoints.
 type LoadedModelsPoller struct {
 	repo   domain.EndpointRepository
 	sink   LoadedModelsSink
@@ -42,14 +43,26 @@ type LoadedModelsPoller struct {
 	client *http.Client
 	cancel context.CancelFunc
 	done   chan struct{}
+	// ownRequests counts what this Olla has running on an endpoint, to tell its own
+	// requests from other people's in a backend's report.
+	ownRequests func(endpointURL string) int64
+	// paused is why each endpoint was last seen paused, so a change logs once. Only the
+	// poll loop touches it.
+	paused map[string]string
 	// failing remembers which endpoints last failed, so an outage logs once rather
 	// than on every poll. Only the poll loop touches it.
 	failing map[string]bool
+	// aliases remembers the names of a Saguaro's model by endpoint URL.
+	aliases sync.Map
 	stop    sync.Once
 }
 
-// NewLoadedModelsPoller creates a poller; call Start to run it.
+// NewLoadedModelsPoller creates a poller; call Start to run it. sink is nil when the
+// balancer does not weigh loaded models.
 func NewLoadedModelsPoller(repo domain.EndpointRepository, sink LoadedModelsSink, log logger.StyledLogger) *LoadedModelsPoller {
+	if sink == nil {
+		sink = noSink{}
+	}
 	return &LoadedModelsPoller{
 		repo:   repo,
 		sink:   sink,
@@ -60,8 +73,22 @@ func NewLoadedModelsPoller(repo domain.EndpointRepository, sink LoadedModelsSink
 			MaxIdleConnsPerHost: 1,
 			IdleConnTimeout:     DefaultIdleConnTimeout,
 		}),
-		failing: make(map[string]bool),
+		failing:     make(map[string]bool),
+		paused:      make(map[string]string),
+		ownRequests: func(string) int64 { return 0 },
 	}
+}
+
+type noSink struct{}
+
+func (noSink) SetLoaded(string, []string, time.Time)           {}
+func (noSink) SetFleet(string, *domain.FleetReport, time.Time) {}
+func (noSink) Forget(string)                                   {}
+
+// CountOwnRequests sets how to look up what this Olla has running on an endpoint. Call it
+// before Start.
+func (p *LoadedModelsPoller) CountOwnRequests(count func(endpointURL string) int64) {
+	p.ownRequests = count
 }
 
 // Start polls in the background until Stop. It must be called at most once.
@@ -75,6 +102,7 @@ func (p *LoadedModelsPoller) Start() {
 		defer ticker.Stop()
 		for {
 			p.pollAll(ctx)
+			p.logPauses(ctx)
 			select {
 			case <-ctx.Done():
 				return
@@ -126,12 +154,19 @@ func (p *LoadedModelsPoller) pollAll(ctx context.Context) {
 				p.sink.SetFleet(endpoint.URLString, report, asOf)
 				return
 			}
-			models, pollErr := p.fetch(ctx, endpoint)
+			if endpoint.LoadedModelsFormat == domain.LoadedModelsSaguaro {
+				errs[i] = p.pollSaguaro(ctx, endpoint, asOf)
+				return
+			}
+			models, ready, pollErr := p.fetch(ctx, endpoint)
 			if pollErr != nil {
 				errs[i] = pollErr
 				return
 			}
 			p.sink.SetLoaded(endpoint.URLString, models, asOf)
+			endpoint.Availability.SetBackend(domain.BackendState{
+				At: time.Now(), Loaded: ready, Others: p.otherRequests(ctx, endpoint, asOf),
+			})
 		})
 	}
 	wg.Wait()
@@ -182,12 +217,28 @@ func (p *LoadedModelsPoller) fetchFleet(ctx context.Context, endpoint *domain.En
 
 // get reads the endpoint's loaded_models_url.
 func (p *LoadedModelsPoller) get(ctx context.Context, endpoint *domain.Endpoint) (body []byte, status int, err error) {
+	got, err := p.getURL(ctx, endpoint, endpoint.LoadedModelsURLString)
+	if err != nil {
+		return nil, 0, err
+	}
+	return got.body, got.status, nil
+}
+
+// pollReply is an answer that has been read to its end.
+type pollReply struct {
+	header http.Header
+	body   []byte
+	status int
+}
+
+// getURL reads one of the endpoint's own URLs with its credential.
+func (p *LoadedModelsPoller) getURL(ctx context.Context, endpoint *domain.Endpoint, url string) (*pollReply, error) {
 	ctx, cancel := context.WithTimeout(ctx, loadedModelsTimeout)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.LoadedModelsURLString, http.NoBody)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	for name, value := range endpoint.Headers {
 		req.Header.Set(name, value)
@@ -198,39 +249,47 @@ func (p *LoadedModelsPoller) get(ctx context.Context, endpoint *domain.Endpoint)
 
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	defer resp.Body.Close()
-	body, err = io.ReadAll(io.LimitReader(resp.Body, maxLoadedModelsBody))
-	return body, resp.StatusCode, err
-}
-
-func (p *LoadedModelsPoller) fetch(ctx context.Context, endpoint *domain.Endpoint) ([]string, error) {
-	body, status, err := p.get(ctx, endpoint)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxLoadedModelsBody))
 	if err != nil {
 		return nil, err
 	}
+	return &pollReply{header: resp.Header, body: body, status: resp.StatusCode}, nil
+}
+
+// fetch reads llama-swap's list. models are those that occupy the endpoint, ready the
+// ones among them that can answer now, in lower case.
+func (p *LoadedModelsPoller) fetch(ctx context.Context, endpoint *domain.Endpoint) (models, ready []string, err error) {
+	body, status, err := p.get(ctx, endpoint)
+	if err != nil {
+		return nil, nil, err
+	}
 	if status != http.StatusOK {
-		return nil, fmt.Errorf("unexpected status %d", status)
+		return nil, nil, fmt.Errorf("unexpected status %d", status)
 	}
 
 	var parsed loadedModelsResponse
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("invalid response: %w", err)
+		return nil, nil, fmt.Errorf("invalid response: %w", err)
 	}
 	if parsed.Running == nil {
 		// Some other JSON document; reading it as "nothing loaded" would be a guess.
-		return nil, errors.New("response has no running list")
+		return nil, nil, errors.New("response has no running list")
 	}
 
-	models := make([]string, 0, len(*parsed.Running))
+	models = make([]string, 0, len(*parsed.Running))
 	for _, m := range *parsed.Running {
 		switch m.State {
 		case "stopping", "stopped", "shutdown":
 			// Already on its way out, so it cannot serve or be evicted.
+		case "ready":
+			ready = append(ready, strings.ToLower(m.Model))
+			models = append(models, m.Model)
 		default:
 			models = append(models, m.Model)
 		}
 	}
-	return models, nil
+	return models, ready, nil
 }

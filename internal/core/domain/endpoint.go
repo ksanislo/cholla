@@ -8,6 +8,13 @@ import (
 )
 
 const (
+	// LoadedModelsLlamaSwap is llama-swap's GET /running.
+	LoadedModelsLlamaSwap = "llama-swap"
+	// LoadedModelsSaguaro is Saguaro's GET /health.
+	LoadedModelsSaguaro = "saguaro"
+)
+
+const (
 	StatusStringHealthy     = "healthy"
 	StatusStringBusy        = "busy"
 	StatusStringOffline     = "offline"
@@ -28,6 +35,8 @@ type Endpoint struct {
 	HealthCheckURL   *url.URL
 	ModelUrl         *url.URL
 	ModelFilter      *FilterConfig
+	// Availability says whether the endpoint may be given new requests at this moment.
+	Availability *Availability `json:"-"`
 	// Headers holds verbatim outbound headers copied from endpoint config at load time.
 	Headers               map[string]string `json:"-"`
 	Name                  string
@@ -40,6 +49,11 @@ type Endpoint struct {
 	// LoadedModelsURLString reports which models are in memory; empty if the backend
 	// cannot say.
 	LoadedModelsURLString string
+	// LoadedModelsFormat is how to read the answer from LoadedModelsURLString.
+	LoadedModelsFormat string
+	// SlotsURLString lists what the backend is running, whoever sent it; empty if it
+	// does not say.
+	SlotsURLString string
 	// AuthHeaderName is the resolved header name for outbound auth (e.g. "Authorization", "X-Api-Key").
 	// Precomputed at load time so the hot path pays no allocation cost.
 	// Never serialised: exposing the header name through status endpoints would reveal the
@@ -54,6 +68,9 @@ type Endpoint struct {
 	Priority            int
 	ConsecutiveFailures int
 	BackoffMultiplier   int
+	// OfflineAfter is how many health checks in a row must fail before a routable
+	// endpoint counts as offline.
+	OfflineAfter int
 	// MaxActive is the in-flight request count at which the priority balancer
 	// prefers another endpoint. 0 inherits proxy.priority_busy_threshold.
 	MaxActive int

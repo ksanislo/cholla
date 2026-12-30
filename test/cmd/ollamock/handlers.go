@@ -16,6 +16,9 @@ import (
 	"time"
 )
 
+// objectList is the object type of a listing in the OpenAI API.
+const objectList = "list"
+
 // errUnknownMode is returned when a PATCH body sets an unrecognised mode.
 var errUnknownMode = errors.New("unknown mode")
 
@@ -46,6 +49,8 @@ type serverConfig struct {
 	ttftMS       int
 	tps          int
 	streamChunks int
+	// saguaroSlots makes the instance behave like a Saguaro with that many slots.
+	saguaroSlots int
 	// tagsCapabilities makes /api/tags carry per-model capabilities, as Ollama 0.30+
 	// does. Off (the default) keeps the pre-existing listing for the main fleet.
 	tagsCapabilities bool
@@ -55,10 +60,11 @@ type serverConfig struct {
 
 // mockServer is the central state container wired into the HTTP mux.
 type mockServer struct {
-	bstate *behaviourState
-	swap   *llamaSwap // nil unless cfg.llamaSwap
-	stats  statsStore
-	cfg    serverConfig
+	bstate  *behaviourState
+	swap    *llamaSwap // nil unless cfg.llamaSwap
+	saguaro *saguaro   // nil unless cfg.saguaroSlots
+	stats   statsStore
+	cfg     serverConfig
 }
 
 func newServer(cfg serverConfig) *mockServer {
@@ -79,6 +85,9 @@ func newServer(cfg serverConfig) *mockServer {
 		}
 		srv.swap = newLlamaSwap(cfg.loadDelay, preloaded)
 	}
+	if cfg.saguaroSlots > 0 {
+		srv.saguaro = newSaguaro(cfg.saguaroSlots)
+	}
 	return srv
 }
 
@@ -90,14 +99,19 @@ func (srv *mockServer) handler() http.Handler {
 	srv.controlHandlers(mux)
 
 	// LLM protocol routes.
-	mux.HandleFunc("GET /health", srv.wrap(srv.handleHealth))
+	health, models, ps := srv.handleHealth, srv.handleOpenAIModels, srv.handleOllamaPS
+	if srv.saguaro != nil {
+		health, models, ps = srv.handleSaguaroHealth, srv.handleSaguaroModels, srv.handleSaguaroPS
+		srv.saguaroHandlers(mux)
+	}
+	mux.HandleFunc("GET /health", srv.wrap(health))
 	mux.HandleFunc("GET /", srv.wrap(srv.handleRoot))
 
 	// Model listing endpoints - one per protocol.
-	mux.HandleFunc("GET /v1/models", srv.wrap(srv.handleOpenAIModels))
+	mux.HandleFunc("GET /v1/models", srv.wrap(models))
 	mux.HandleFunc("GET /api/tags", srv.wrap(srv.handleOllamaTags))
 	mux.HandleFunc("GET /api/version", srv.wrap(srv.handleOllamaVersion))
-	mux.HandleFunc("GET /api/ps", srv.wrap(srv.handleOllamaPS))
+	mux.HandleFunc("GET /api/ps", srv.wrap(ps))
 	mux.HandleFunc("GET /api/v0/models", srv.wrap(srv.handleLMStudioModels))
 	mux.HandleFunc("GET /api/v1/models", srv.wrap(srv.handleLemonadeModels))
 
@@ -536,7 +550,7 @@ func (srv *mockServer) handleLMStudioModels(w http.ResponseWriter, _ *http.Reque
 			MaxContextLength: 4096,
 		}
 	}
-	writeJSON(w, http.StatusOK, response{Object: "list", Data: models})
+	writeJSON(w, http.StatusOK, response{Object: objectList, Data: models})
 }
 
 // --- OpenAI-compatible protocol ---
@@ -563,7 +577,7 @@ func (srv *mockServer) handleOpenAIModels(w http.ResponseWriter, _ *http.Request
 			OwnedBy: "ollamock",
 		}
 	}
-	writeJSON(w, http.StatusOK, response{Object: "list", Data: models})
+	writeJSON(w, http.StatusOK, response{Object: objectList, Data: models})
 }
 
 // --- Lemonade protocol ---
@@ -596,7 +610,7 @@ func (srv *mockServer) handleLemonadeModels(w http.ResponseWriter, _ *http.Reque
 			Downloaded: true,
 		}
 	}
-	writeJSON(w, http.StatusOK, response{Object: "list", Data: models})
+	writeJSON(w, http.StatusOK, response{Object: objectList, Data: models})
 }
 
 // --- Text Embeddings Inference (TEI) protocol ---
@@ -931,7 +945,7 @@ func (srv *mockServer) handleTEIEmbeddings(w http.ResponseWriter, r *http.Reques
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"object": "list",
+		"object": objectList,
 		"model":  served,
 		"data":   data,
 		"usage": map[string]int{

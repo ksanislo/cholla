@@ -30,6 +30,11 @@ to rejoin. The exit code is non-zero if any check fails, and logs are kept in th
 | `peers_clients` | The same with client keys: every host sees the right user's key, caps hold across both, visitors are never sent back, and a limit or refused key at the peer sends work elsewhere |
 | `client_keys` | With `forward_client_key`, a host gets each client's own key (OpenAI and Anthropic) and none when the client sent none; other hosts get Olla's |
 | `clients` | Each user needs a key and reaches only the hosts in their keychain, with the right credential at each, even on overflow and failover; lists and status show only their own; `max_rank` holds however a claim is written; only inference paths are open; a hidden model looks like none; errors name no addresses; request limits and pins are per user; no key is logged |
+| `holds` | A held host gets nothing new by any route, its running answer finishes, its chats move and stay moved; all held is a 503 with `Retry-After`; holds in a directory end at their `until`; status and log show the hold but not its token |
+| `saguaro` | Anthropic and OpenAI requests reach a Saguaro untranslated with the client's identity; a refused one goes elsewhere, translated if need be; loading pauses it without marking it offline; requests from elsewhere count as load; filtered names stay hidden |
+| `saguaro_loaded_only` | With `only_when_loaded`, an unloaded host or one about to unload is never sent anything |
+| `saguaro_clients` | The same with client keys, rank caps, token counting, a llama-swap in front, and what a client may see of a hold |
+| `session_ids` | Chats are found by a client's session ID in a header or the body, or by their history |
 | `rank` | With rank routing on, low-rank requests skip overflow and, when all hosts are full, go to the lowest-priority one with the model loaded; others go to the top. Body and header, OpenAI and Anthropic; forwarded unchanged; pins win |
 | `headers` | Priority headers and body fields reach the backend; endpoint headers override the client's |
 

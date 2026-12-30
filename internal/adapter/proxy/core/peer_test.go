@@ -85,7 +85,7 @@ func TestExecuteWithRetry_PeerUnserved(t *testing.T) {
 }
 
 func TestExecuteWithRetry_PeerRefusalIsPassedOn(t *testing.T) {
-	refusal := func(name string, status int) error { return &PeerRefusalError{Endpoint: name, Status: status} }
+	refusal := func(name string, status int) error { return &RefusalError{Endpoint: name, Status: status} }
 	refused := &net.OpError{Op: "dial", Err: errors.New("connection refused")}
 	reset := &net.OpError{Op: "read", Err: errors.New("connection reset")}
 	for _, tt := range []struct {
@@ -116,7 +116,7 @@ func TestExecuteWithRetry_PeerRefusalIsPassedOn(t *testing.T) {
 					return tt.errs[calls-1]
 				})
 			got := 0
-			if refusal, ok := errors.AsType[*PeerRefusalError](err); ok {
+			if refusal, ok := errors.AsType[*RefusalError](err); ok {
 				got = refusal.Status
 			}
 			if calls != 2 || got != tt.want || stats.Attempted != tt.wantAttempted {

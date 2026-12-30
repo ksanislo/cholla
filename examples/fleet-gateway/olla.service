@@ -17,6 +17,9 @@ RestartSec=2
 TimeoutStopSec=30
 
 NoNewPrivileges=yes
+# Hides the machine's /tmp from Olla. If hold_files names anything in /tmp, set this to no:
+# Olla could not see those files and would send work to a host that is held. Paths
+# elsewhere, such as /run, are not affected.
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectSystem=strict

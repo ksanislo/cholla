@@ -2,8 +2,8 @@
 # Replace the host names, ports and model names with your own.
 
 server:
-  # Olla has no client authentication: bind to one LAN or VPN address and
-  # firewall the port. Do not use 0.0.0.0 on a machine with a public interface.
+  # Unless clients need a key (see the clients guide), anyone who can reach this port can
+  # use every host: bind to one LAN or VPN address and firewall the port. Do not use 0.0.0.0 on a machine with a public interface.
   host: "127.0.0.1"
   port: 40114
   write_timeout: 0s              # never cut a stream
@@ -22,7 +22,10 @@ proxy:
     idle_ttl_seconds: 14400      # a chat keeps its host through a 4 hour pause
     max_sessions: 100000         # one small entry is stored per turn
     # conversation recognises a chat by its history, so clients need no changes.
-    key_sources: ["session_header", "conversation"]
+    key_sources: ["conversation", "session_header"]
+    # Also recognise the IDs some coding tools send, for chats that rewrite their history.
+    # session_headers: ["X-Olla-Session-ID", "X-Session-Id", "X-Session-Affinity"]
+    # session_body_fields: ["prompt_cache_key"]
   model_affinity:
     hot_overflow: 2              # requests over max_active before swapping a model elsewhere
     swap_protect: 10m            # a model used by a chat this recently is not swapped out
@@ -43,8 +46,9 @@ proxy:
 translators:
   anthropic:
     enabled: true
-    # With passthrough on, Anthropic requests go only to endpoint types with native
-    # support, whatever their priority. Off keeps a mixed fleet in priority order.
+    # With passthrough on, Anthropic requests go to endpoint types with native support
+    # first, whatever their priority. Off keeps a mixed fleet in priority order. Turn it
+    # on when every endpoint has native support, for example all of type "saguaro".
     passthrough_enabled: false
 
 discovery:
@@ -94,6 +98,30 @@ discovery:
         # auth:
         #   type: bearer
         #   token_file: "/etc/olla/remote-site.token"
+
+      # A host reached without llama-swap that runs Saguaro. Its state, loaded model and
+      # busy slots are read from /health and /slots without further settings.
+      # - name: laptop
+      #   url: "http://laptop.example:8080"
+      #   type: "saguaro"
+      #   priority: 70
+      #   max_active: 1
+      #   offline_after: 3       # one lost health check does not take it out
+      #   check_interval: 2s
+      #   check_timeout: 2s
+      #   model_filter:
+      #     exclude: ["*/*", "default"]   # names that only make sense on that host
+      #   hold_files: ["/run/olla/laptop.hold"]   # no new requests while this exists
+
+      # A desktop that is also used for games: only the model it already has loaded, and
+      # never one that would have to be loaded first.
+      # - name: gaming-pc
+      #   url: "http://gaming-pc.example:8080"
+      #   type: "saguaro"
+      #   priority: 50
+      #   max_active: 1
+      #   only_when_loaded: true
+      #   idle_unload: 10m       # the host's own idle timeout
 
 model_registry:
   type: "memory"

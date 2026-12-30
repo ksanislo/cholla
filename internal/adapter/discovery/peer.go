@@ -60,5 +60,9 @@ func ValidateEndpoint(cfg config.EndpointConfig) error {
 	if err := ValidateEndpointURLs(cfg); err != nil {
 		return err
 	}
+	applySaguaroDefaults(&cfg)
+	if err := validateAvailability(&cfg); err != nil {
+		return fmt.Errorf("endpoint %q: %w", cfg.Name, err)
+	}
 	return applyPeerDefaults(&cfg)
 }

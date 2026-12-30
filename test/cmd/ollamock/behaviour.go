@@ -286,5 +286,8 @@ func (srv *mockServer) handleStats(w http.ResponseWriter, _ *http.Request) {
 	if srv.swap != nil {
 		out["llama_swap"] = srv.swap.snapshot()
 	}
+	if srv.saguaro != nil {
+		out["saguaro"] = srv.saguaro.snapshot()
+	}
 	writeJSON(w, http.StatusOK, out)
 }

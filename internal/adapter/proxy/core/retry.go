@@ -216,25 +216,43 @@ func (h *RetryHandler) ExecuteWithRetry(
 	// and the final one was CB-open, lastErr alone would mislabel the whole
 	// exhaustion as "circuit breaker open" and hide the network failures.
 	var cbOpenCount, connErrCount int
-	var refusal error // from a peer
+	var refusal error // from an endpoint that did not take the request
+	declined := declinedEndpoints{deadline: time.Now().Add(h.policy.UnavailableWait)}
 
-	for attemptCount < maxRetries && len(availableEndpoints) > 0 {
-		if err := h.checkContextCancellation(ctx); err != nil {
+	for {
+		availableEndpoints = acceptingRequests(ctx, availableEndpoints, requestedModel(stats))
+		if len(availableEndpoints) == 0 && lastErr == nil {
+			return &ExhaustedError{err: ErrEndpointsPaused}
+		}
+		if attemptCount >= maxRetries || len(availableEndpoints) == 0 {
+			again := declined.retry(ctx)
+			if len(again) == 0 {
+				break
+			}
+			// Those attempts were turned away at the door, so they get a new budget.
+			availableEndpoints, maxRetries = again, attemptCount+h.maxAttempts(len(again))
+			continue
+		}
+		if err = h.checkContextCancellation(ctx); err != nil {
 			return err
 		}
 
 		h.resetRequestBodyForRetry(r, bodyBytes, iteration)
 		iteration++
 
-		endpoint, err := selector.Select(ctx, availableEndpoints)
-		if err != nil {
-			return fmt.Errorf("endpoint selection failed: %w", err)
+		endpoint, selectErr := selector.Select(ctx, availableEndpoints)
+		if selectErr != nil {
+			return fmt.Errorf("endpoint selection failed: %w", selectErr)
 		}
 
+		pickLoaded(ctx, endpoint)
+
 		attemptCount++
+		started := time.Now()
 		lastErr = h.executeProxyAttempt(ctx, tracker, r, endpoint, selector, stats, proxyFunc)
 
 		noteAttempt(stats, r, lastErr)
+		noteActivity(endpoint, r, tracker.Status(), started, lastErr)
 		if lastErr == nil {
 			return nil
 		}
@@ -279,10 +297,12 @@ func (h *RetryHandler) ExecuteWithRetry(
 			continue
 		}
 
-		// The peer itself is fine, so it keeps its health.
-		if errors.Is(lastErr, ErrPeerUnserved) {
+		// The endpoint itself is fine, so it keeps its health.
+		if isRefusal(lastErr) {
 			refusal = moreUseful(refusal, lastErr)
-			h.logger.Debug("peer had no host for the request, failing over",
+			declined.add(endpoint, lastErr)
+			h.logger.Debug("Endpoint did not take the request, failing over",
+				"error", lastErr,
 				"endpoint", endpoint.Name,
 				"remaining_endpoints", len(availableEndpoints)-1)
 			availableEndpoints = h.removeFailedEndpoint(availableEndpoints, endpoint)
@@ -295,47 +315,72 @@ func (h *RetryHandler) ExecuteWithRetry(
 		}
 		connErrCount++
 
-		// The connection genuinely failed, so the endpoint is still demoted, but
-		// the request may already have been read and acted on by that backend.
-		// With non_idempotent off, a POST/PATCH/DELETE is not replayed elsewhere.
-		// An EOF on a reused pooled connection is the keep-alive idle race, not a
-		// dead backend: fail over below but leave the endpoint's health alone.
-		stale := IsStaleConnError(lastErr)
-
-		if h.policy.NoNonIdempotent && !isIdempotent(r.Method) {
-			if stale {
-				h.logger.Debug("Reused connection closed by endpoint, not demoting",
-					"endpoint", endpoint.Name,
-					"error", lastErr,
-					"retry", "skipped: non-idempotent method and proxy.retry.non_idempotent is off",
-					"method", r.Method)
-				return lastErr
-			}
-			h.logger.Warn("Connection failed to endpoint, marking as unhealthy",
-				"endpoint", endpoint.Name,
-				"error", lastErr,
-				"attempt", attemptCount,
-				"retry", "skipped: non-idempotent method and proxy.retry.non_idempotent is off",
-				"method", r.Method)
-			h.markEndpointUnhealthy(ctx, endpoint)
+		var again bool
+		if availableEndpoints, again = h.afterConnectionFailure(ctx, r, endpoint, lastErr, attemptCount, availableEndpoints, maxRetries); !again {
 			return lastErr
 		}
-
-		if stale {
-			h.logger.Debug("Reused connection closed by endpoint, failing over without demotion",
-				"endpoint", endpoint.Name,
-				"error", lastErr,
-				"attempt", attemptCount)
-			availableEndpoints = h.removeFailedEndpoint(availableEndpoints, endpoint)
-			continue
-		}
-
-		// Handle connection error and retry logic
-		availableEndpoints = h.handleConnectionFailure(ctx, endpoint, lastErr, attemptCount, availableEndpoints, maxRetries)
 	}
 
 	lastErr = finalCause(lastErr, refusal, stats)
-	return h.buildFinalError(availableEndpoints, maxRetries, lastErr, cbOpenCount, connErrCount)
+	return h.exhausted(h.buildFinalError(availableEndpoints, maxRetries, lastErr, cbOpenCount, connErrCount), attemptCount)
+}
+
+// exhausted marks err as one after which other endpoints may still be tried, unless the
+// policy allows no more attempts.
+func (h *RetryHandler) exhausted(err error, attempts int) error {
+	if h.policy.Disabled || (h.policy.MaxAttempts > 0 && attempts >= h.policy.MaxAttempts) {
+		return err
+	}
+	return &ExhaustedError{err: err}
+}
+
+// afterConnectionFailure demotes the endpoint that could not be reached and returns those
+// left for the request, or false when the request must not be sent again.
+func (h *RetryHandler) afterConnectionFailure(ctx context.Context, r *http.Request, endpoint *domain.Endpoint, cause error,
+	attempt int, available []*domain.Endpoint, maxRetries int,
+) ([]*domain.Endpoint, bool) {
+	// The connection genuinely failed, so the endpoint is still demoted, but
+	// the request may already have been read and acted on by that backend.
+	// With non_idempotent off, a POST/PATCH/DELETE is not replayed elsewhere.
+	// An EOF on a reused pooled connection is the keep-alive idle race, not a
+	// dead backend: fail over below but leave the endpoint's health alone.
+	stale := IsStaleConnError(cause)
+
+	if h.policy.NoNonIdempotent && !isIdempotent(r.Method) {
+		if stale {
+			h.logger.Debug("Reused connection closed by endpoint, not demoting",
+				"endpoint", endpoint.Name,
+				"error", cause,
+				"retry", "skipped: non-idempotent method and proxy.retry.non_idempotent is off",
+				"method", r.Method)
+			return available, false
+		}
+		h.logger.Warn("Connection failed to endpoint, marking as unhealthy",
+			"endpoint", endpoint.Name,
+			"error", cause,
+			"attempt", attempt,
+			"retry", "skipped: non-idempotent method and proxy.retry.non_idempotent is off",
+			"method", r.Method)
+		h.markEndpointUnhealthy(ctx, endpoint)
+		return available, false
+	}
+
+	if stale {
+		h.logger.Debug("Reused connection closed by endpoint, failing over without demotion",
+			"endpoint", endpoint.Name,
+			"error", cause,
+			"attempt", attempt)
+		return h.removeFailedEndpoint(available, endpoint), true
+	}
+
+	return h.handleConnectionFailure(ctx, endpoint, cause, attempt, available, maxRetries), true
+}
+
+func requestedModel(stats *ports.RequestStats) string {
+	if stats == nil {
+		return ""
+	}
+	return stats.Model
 }
 
 // preserveRequestBody reads and preserves request body for potential retries
@@ -488,7 +533,7 @@ func (h *RetryHandler) removeFailedEndpoint(endpoints []*domain.Endpoint, failed
 func (h *RetryHandler) buildFinalError(availableEndpoints []*domain.Endpoint, maxRetries int, lastErr error, cbOpenCount, connErrCount int) error {
 	if len(availableEndpoints) == 0 {
 		switch {
-		case errors.Is(lastErr, ErrPeerUnserved):
+		case isRefusal(lastErr):
 			return fmt.Errorf("all endpoints unavailable: %w", lastErr)
 		case cbOpenCount > 0 && connErrCount > 0:
 			return fmt.Errorf("all endpoints unavailable (%d connection failure(s), %d circuit breaker open): %w",

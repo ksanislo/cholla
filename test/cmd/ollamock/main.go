@@ -41,6 +41,7 @@ func main() {
 	teiKind := flag.String("tei-kind", teiKindEmbedding, "kind of model a TEI instance reports in /info and serves: embedding, reranker or classifier")
 	llamaSwapMode := flag.Bool("llama-swap", false, "behave like llama-swap: one resident model at a time, GET /running, swaps wait for active requests")
 	loadDelayMS := flag.Int("load-delay-ms", 0, "how long a model load takes, in milliseconds (with --llama-swap)")
+	saguaroSlots := flag.Int("saguaro", 0, "behave like a Saguaro with this many slots: one model, the other --models being aliases of it (0 = off)")
 	flag.Parse()
 
 	if !slices.Contains([]string{teiKindEmbedding, teiKindReranker, teiKindClassifier}, *teiKind) {
@@ -60,6 +61,7 @@ func main() {
 		loaded:           parseLoaded(*loaded),
 		teiKind:          *teiKind,
 		llamaSwap:        *llamaSwapMode,
+		saguaroSlots:     *saguaroSlots,
 		loadDelay:        time.Duration(*loadDelayMS) * time.Millisecond,
 	}
 

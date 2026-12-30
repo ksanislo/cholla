@@ -41,6 +41,7 @@ var (
 		"lm_studio",
 		"omlx",
 		"rapid-mlx",
+		"saguaro",
 		"sglang",
 		"vllm",
 		"vllm-mlx",

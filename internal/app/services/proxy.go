@@ -131,8 +131,15 @@ func (s *ProxyServiceWrapper) Start(ctx context.Context) error {
 	}
 
 	// Last, so a failed start leaves no goroutine behind.
-	if loadedModels != nil {
-		s.loadedModelsPoller = discovery.NewLoadedModelsPoller(s.endpointRepo, loadedModels, s.logger)
+	if s.endpointRepo != nil {
+		var sink discovery.LoadedModelsSink
+		if loadedModels != nil { // a nil pointer in the interface would not be nil
+			sink = loadedModels
+		}
+		s.loadedModelsPoller = discovery.NewLoadedModelsPoller(s.endpointRepo, sink, s.logger)
+		if s.statsCollector != nil {
+			s.loadedModelsPoller.CountOwnRequests(s.statsCollector.GetConnectionCount)
+		}
 		s.loadedModelsPoller.Start()
 	}
 
@@ -164,7 +171,7 @@ func (s *ProxyServiceWrapper) newLoadedModels(ctx context.Context) (*balancer.Lo
 		return nil, nil //nolint:nilnil // nil means the feature is off
 	}
 	if s.config.LoadBalancer != balancer.DefaultBalancerPriority {
-		s.logger.Warn("loaded_models_url is only used by the priority load balancer, ignoring it",
+		s.logger.Warn("Only the priority load balancer avoids model swaps, loaded_models_url will not affect its choice",
 			"load_balancer", s.config.LoadBalancer)
 		return nil, nil //nolint:nilnil // nil means the feature is off
 	}
@@ -276,6 +283,7 @@ func (s *ProxyServiceWrapper) createProxyConfiguration() *proxy.Configuration {
 			Disabled:        !s.config.Retry.Enabled,
 			MaxAttempts:     s.config.Retry.MaxAttempts,
 			NoNonIdempotent: !s.config.Retry.NonIdempotent,
+			UnavailableWait: s.config.Retry.UnavailableWait,
 		},
 	}
 }

@@ -227,6 +227,7 @@ proxy:
     enabled: true
     max_attempts: 0
     non_idempotent: true
+    unavailable_wait: 0s
 ```
 
 | Field | Type | Default | Description |
@@ -246,16 +247,18 @@ proxy:
 | `priority_busy_threshold` | integer | `0` | Priority balancer only: prefer endpoints with fewer active requests than this threshold. `0` preserves strict priority; all-busy falls back to strict priority. Best-effort routing, not an admission limit; existing sticky pins remain on their endpoint. Negative values are rejected |
 | `retry.max_attempts` | integer | `0` | Attempts per request, counting the first. `0` tries every eligible endpoint once; `N` caps it at `N` (never more than the eligible endpoints). Negative values are rejected at startup and by `--validate-config` |
 | `retry.non_idempotent` | boolean | `true` | When `false`, a POST, PATCH or DELETE is not replayed on another endpoint after a connection failure; GET, HEAD and OPTIONS still are |
+| `retry.unavailable_wait` | duration | `0s` | When every endpoint declined a request with a `503` and `Retry-After`, how long it may wait for them and try again before the client gets the `503` |
 
 The defaults are Olla's behaviour with no `retry:` block. Each field also has an environment variable: `OLLA_PROXY_RETRY_ENABLED`, `OLLA_PROXY_RETRY_MAX_ATTEMPTS` and `OLLA_PROXY_RETRY_NON_IDEMPOTENT`.
 
 What does and does not fail over:
 
 - **Fails over:** a connection error before any response was received, including a host that does not answer within `connection_timeout` (asleep or powered off). Lower `connection_timeout` from its 60s default to make that quick. The failed endpoint is marked unhealthy even when the policy stops the request failing over, because the connection genuinely failed.  The exception is an EOF on a reused keep-alive connection (a backend closing an idle pooled connection as the request is sent): it fails over but the endpoint is not marked unhealthy.
+- **Fails over:** a `503` with a `Retry-After` header, by which a backend says "not now", for example while it loads a model. The endpoint keeps its health, and `non_idempotent: false` does not stop this because the request was not started. If no other endpoint takes it, the client gets that `503` with its `Retry-After`. Two are passed on at once: Saguaro's `wait_expired` (the client's own time limit) and its report of a crashed engine.
 - **Also skipped past:** an endpoint whose circuit breaker is open (Olla engine). It was never contacted, so `non_idempotent: false` does not stop this and it does not use up an attempt, even with `enabled: false`.
 - **Never retried:** a request once any part of the response has reached the client, whatever the method. The client would otherwise receive one backend's partial output followed by another's.
 - **Mid-stream failure:** if the backend dies after part of the response reached the client, Olla ends the response with an error event in the format the client is already reading, then drops the connection, so the client's read fails instead of finishing cleanly. OpenAI-style streams get a final `data: {"error":{...}}` event, Anthropic routes an `event: error` event, and Ollama NDJSON streams a `{"error":"..."}` line. Plain JSON bodies get no extra bytes, only the dropped connection, and a response that declares a `Content-Length` with too few bytes left for the event gets no event either. No `[DONE]` or `message_stop` follows. A client that disconnects itself is not treated as a failure.
-- **Does not fail over:** timeouts once connected (TLS handshake, response header or read) and HTTP error statuses such as 5xx and 429. The client receives the failure as is.
+- **Does not fail over:** timeouts once connected (TLS handshake, response header or read) and all other HTTP error statuses, including a `503` without `Retry-After` and a 429. The client receives the failure as is.
 - A setup with a single eligible endpoint never fails over.
 
 A POST that the backend read before the connection dropped (for example a backend that crashes after accepting a long prompt) is replayed on the next endpoint by default, so the prompt may run twice. Set `non_idempotent: false` if that matters more than availability.
@@ -308,7 +311,9 @@ KV-cache affinity routing for multi-turn LLM conversations. See [Sticky Sessions
 | `sticky_sessions.enabled` | bool | `false` | Enable affinity routing (opt-in) |
 | `sticky_sessions.idle_ttl_seconds` | int | `600` | Sliding TTL in seconds; 0 = no TTL expiry |
 | `sticky_sessions.max_sessions` | uint64 | `10000` | LRU capacity; oldest entry evicted when full |
-| `sticky_sessions.key_sources` | []string | `["session_header","prefix_hash","auth_header"]` | Ordered key source cascade; first match wins. Sources: `session_header`, [`conversation`](../concepts/sticky-sessions.md#conversation-source), `prefix_hash`, `auth_header`, `ip`. Unknown names are ignored with a startup warning |
+| `sticky_sessions.key_sources` | []string | `["session_header","prefix_hash","auth_header"]` | Ordered key source cascade; first match wins. Sources: `session_header`, [`conversation`](../concepts/sticky-sessions.md#conversation-source), `prefix_hash`, `auth_header`, `ip`. Unknown names are ignored with a startup warning. `conversation` and `session_header` together find a chat by either |
+| `sticky_sessions.session_headers` | []string | `["X-Olla-Session-ID"]` | Headers `session_header` reads, the first one present winning |
+| `sticky_sessions.session_body_fields` | []string | `[]` | JSON body fields it reads when no header is present, such as `prompt_cache_key`. Dots select nested fields |
 | `sticky_sessions.prefix_hash_bytes` | int | `512` | Bytes of the messages field to hash for `prefix_hash` |
 
 **Environment Variable**: `OLLA_PROXY_STICKY_SESSIONS_ENABLED` (only `enabled` is exposed as an env var)
@@ -355,13 +360,19 @@ discovery:
 |-------|------|----------|-------------|
 | `static.endpoints[].url` | string | Yes | Endpoint base URL: an absolute `http://` or `https://` URL with a host, no `@` or `%40` (credentials go in `auth`) |
 | `static.endpoints[].name` | string | Yes | Unique endpoint name |
-| `static.endpoints[].type` | string | Yes | Backend type (`ollama`, `lm-studio`, `llamacpp`, `vllm`, `vllm-mlx`, `sglang`, `lemonade`, `litellm`, `lmdeploy`, `docker-model-runner`, `omlx`, `rapid-mlx`, `text-embeddings-inference`, `openai-compatible`). `openai` is accepted as an alias for `openai-compatible`. |
+| `static.endpoints[].type` | string | Yes | Backend type (`ollama`, `lm-studio`, `llamacpp`, `vllm`, `vllm-mlx`, `sglang`, `lemonade`, `litellm`, `lmdeploy`, `docker-model-runner`, `omlx`, `rapid-mlx`, `saguaro`, `text-embeddings-inference`, `openai-compatible`). `openai` is accepted as an alias for `openai-compatible`. |
 | `static.endpoints[].priority` | int | No | Selection priority (higher=preferred, default: `100`) |
 | `static.endpoints[].max_active` | int | No | Priority balancer only: prefer other endpoints once this one has this many active requests. Overrides `proxy.priority_busy_threshold`; `0` (default) inherits it. A routing preference, not an admission limit |
 | `static.endpoints[].preserve_path` | bool | No | Preserve base path in URL when proxying (default: `false`) |
 | `static.endpoints[].health_check_url` | string | No | Health check path (optional, uses profile default if not specified); a path starting with exactly one leading `/` or an absolute `http(s)://` URL, no `@` or `%40` |
 | `static.endpoints[].model_url` | string | No | Model discovery path (optional, uses profile default if not specified); a path starting with exactly one leading `/` or an absolute `http(s)://` URL, no `@` or `%40` |
-| `static.endpoints[].loaded_models_url` | string | No | Where the backend lists the models it holds in memory, in llama-swap's `/running` format. Lets the priority balancer avoid evicting models in use; same URL rules as `model_url` |
+| `static.endpoints[].loaded_models_url` | string | No | Where the backend lists the models it holds in memory, in the format below. Lets the priority balancer avoid evicting models in use; same URL rules as `model_url`. Default for type `saguaro`: `/health` |
+| `static.endpoints[].loaded_models_format` | string | No | `llama-swap` (its `/running`, the default) or `saguaro` (its `/health`, which also [pauses](../concepts/load-balancing.md#pausing-an-endpoint) the endpoint while it loads) |
+| `static.endpoints[].slots_url` | string | No | A slot list in llama.cpp's `/slots` format, to count requests that did not come through Olla. Needs `loaded_models_url`. Default with the `saguaro` format: `/slots` |
+| `static.endpoints[].hold_files` | []string | No | Absolute paths that [pause the endpoint](../concepts/load-balancing.md#pausing-an-endpoint) while they exist |
+| `static.endpoints[].only_when_loaded` | bool | No | Only send requests whose model is [loaded there](../concepts/load-balancing.md#only-when-loaded) (default: `false`). Needs `loaded_models_url` |
+| `static.endpoints[].idle_unload` | duration | No | The backend's idle unload time, for `only_when_loaded` |
+| `static.endpoints[].offline_after` | int | No | Failed health checks in a row before a working endpoint counts as offline (default: `1`). A request that cannot connect still takes it out at once |
 | `static.endpoints[].peer` | bool | No | The endpoint is another Olla (default: `false`). `url` is its address; type, health check, model list and loaded models are filled in. See [Peers](../concepts/peers.md) |
 | `static.endpoints[].check_interval` | duration | No | Health check interval (default: `5s`) |
 | `static.endpoints[].check_timeout` | duration | No | Health check timeout (default: `2s`) |

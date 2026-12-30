@@ -16,6 +16,30 @@ names and config keys are the literal wire or YAML identifiers.
 
 ## v0.2.0
 
+### Added: Saguaro backends
+
+Type `saguaro` passes OpenAI and Anthropic requests through natively, follows the host's loaded model and state, and counts requests that did not come through Olla. See [Saguaro](../integrations/backend/saguaro.md).
+
+### Added: pausing endpoints, and hosts that must not load a model
+
+`hold_files` keeps new requests away from an endpoint while a file exists, and `only_when_loaded` restricts one to the model it already has loaded. See [Load Balancing](../concepts/load-balancing.md#pausing-an-endpoint). `offline_after` tolerates single failed health checks.
+
+### Added: pinning by the session IDs clients already send
+
+`sticky_sessions.session_headers` and `session_body_fields` name where to look. `key_sources` with both `conversation` and `session_header` now finds a chat by either. See [Sticky Sessions](../concepts/sticky-sessions.md#session-ids).
+
+### Changed: a 503 with Retry-After fails over
+
+A backend that answers `503` with a `Retry-After` header has declined the request, so Olla now tries another endpoint before passing the `503` on. `proxy.retry.enabled: false` restores the old behaviour. See [Retry Behaviour](../configuration/reference.md#retry-behaviour).
+
+### Changed: Anthropic passthrough falls back to translation
+
+When every endpoint with native support declines a request or cannot be reached, it is translated for the remaining endpoints instead of failing.
+
+### Fixed: a model filter that cannot be applied hides the endpoint's models
+
+They used to be listed unfiltered.
+
 ### Breaking: Go 1.27 is required to build from source
 
 `go.mod` now declares `go 1.27.0` with `toolchain go1.27.4`, so building needs Go 1.27 or later and a patched toolchain is fetched automatically when yours is older. The binaries and container images are unaffected apart from the macOS note below. Dependencies are updated, including `golang.org/x/*`, `expr-lang/expr`, `testify`, `gjson` and `pterm`. Contributors need golangci-lint v2.15.0 and betteralign v0.16.1 (`make install-deps`, which installs them into `.bin/`); the older pins fail on Go 1.27.

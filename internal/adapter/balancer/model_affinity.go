@@ -304,7 +304,7 @@ func (p *PrioritySelector) selectAvoidingSwaps(ctx context.Context, routable []*
 func (p *PrioritySelector) swapCandidate(ctx context.Context, l *LoadedModels, endpoint *domain.Endpoint, now time.Time) swapCandidate {
 	candidate := swapCandidate{
 		endpoint: endpoint,
-		active:   p.statsCollector.GetConnectionCount(endpoint.URLString),
+		active:   p.activeRequests(endpoint),
 		limit:    p.activeLimit(endpoint),
 	}
 	host := l.host(endpoint.URLString)
@@ -383,7 +383,7 @@ func (p *PrioritySelector) ObservePinned(ctx context.Context, endpoint *domain.E
 	if p.loadedModels == nil {
 		return
 	}
-	active := p.statsCollector.GetConnectionCount(endpoint.URLString)
+	active := p.activeRequests(endpoint)
 
 	l := p.loadedModels
 	l.mu.Lock()
