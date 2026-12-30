@@ -114,7 +114,10 @@ const (
 
 	// Quality floor headers
 	HeaderXOllaMinQuality = "X-Olla-Min-Quality" // request: lowest acceptable quality tier
-	HeaderXOllaDegraded   = "X-Olla-Degraded"    // response: "min=<tier> got=<tier>" when it was not met
+	// HeaderXOllaUnserved tells a calling Olla that no host was given the request, so it is
+	// safe to send elsewhere.
+	HeaderXOllaUnserved = "X-Olla-Unserved"
+	HeaderXOllaDegraded = "X-Olla-Degraded" // response: "min=<tier> got=<tier>" when it was not met
 
 	// Sticky session headers
 	HeaderXOllaSessionID       = "X-Olla-Session-ID"        // client-supplied or echoed session identifier

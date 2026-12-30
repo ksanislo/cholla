@@ -24,6 +24,9 @@ to rejoin. The exit code is non-zero if any check fails, and logs are kept in th
 | `default_model` | A model group is answered by whichever member is loaded, on both API styles; its chats stay; an empty host loads the first member |
 | `quality` | A minimum-quality request is answered by a loaded model of that tier or better, by name or header; below-floor answers carry `X-Olla-Degraded`; unknown tiers get a 400 |
 | `drain` | A stopping host finishes its active stream while new requests go elsewhere |
+| `peers` | Two Ollas listing each other: a model loaded on the peer is used rather than swapped in at home, own hosts win ties, a full peer is left alone, forwarded requests never go back, and reports cover only own hosts |
+| `peers_down` | A request the peer had no host for is retried at home; a peer without hosts goes down, and two such Ollas do not keep each other up |
+| `peers_sticky` | OpenAI and Anthropic chats stay on one host behind the peer |
 | `client_keys` | With `forward_client_key`, a host gets each client's own key (OpenAI and Anthropic) and none when the client sent none; other hosts get Olla's |
 | `rank` | With rank routing on, low-rank requests skip overflow and, when all hosts are full, go to the lowest-priority one with the model loaded; others go to the top. Body and header, OpenAI and Anthropic; forwarded unchanged; pins win |
 | `headers` | Priority headers and body fields reach the backend; endpoint headers override the client's |

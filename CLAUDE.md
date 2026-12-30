@@ -62,6 +62,8 @@ Hexagonal architecture - domain (`internal/core`) → infrastructure (`internal/
 ## API Endpoints
 **Internal** (`/internal/...`): `health`, `status`, `status/endpoints`, `status/models`, `stats/models`, `stats/translators`, `stats/sticky` (`{"enabled":false}` when off), `process`. Plus `/version`.
 
+**Peers**: `/olla/fleet` (GET) reports this Olla's own hosts (loaded models, free slots) to another Olla; 503 when nothing is usable.
+
 **Unified models**: `/olla/models` (listing with filtering), `/olla/models/{id}` (by ID or alias).
 
 **Proxy**: `/olla/proxy/` (POST), `/olla/proxy/v1/models` (GET, OpenAI-compatible).
@@ -77,6 +79,7 @@ Hexagonal architecture - domain (`internal/core`) → infrastructure (`internal/
 - **Translator layer** - API format translation (e.g. OpenAI ↔ Anthropic) with passthrough optimisation. **Passthrough mode**: when a backend natively supports the Anthropic Messages API (vLLM, vLLM-MLX, Rapid-MLX, SGLang, LMDeploy, llama.cpp, LM Studio, Ollama, oMLX, Docker Model Runner), requests bypass translation entirely.
 - **Translator metrics** - thread-safe per-translator stats (passthrough/translation rates, fallback reasons, latency, streaming breakdown) in `stats/translator_collector.go`.
 - **Sticky sessions** - optional decorator on the endpoint selector that pins multi-turn conversations to the backend that handled the first turn, maximising KV-cache reuse. 64-bit FNV-1a hashed keys, TTL + LRU bounded, purged on routable→non-routable health transitions (`balancer/sticky.go`).
+- **Peers** - an endpoint with `peer: true` is another Olla. It is ranked per model from its `/olla/fleet` report (`balancer/fleet.go`), never receives a request that already came through an Olla, and marks refusals no host saw with `X-Olla-Unserved` so the caller may retry.
 - **Capability routing** - only model-less requests are narrowed by capability (vision, tools, embeddings, TEI `rerank`/`classification` from the path); a request naming a model skips it. The capabilities must all sit on one model. TEI kinds (embedding, reranker, classifier) come from `/info` `model_type` and are never `text-generation`.
 - **Load balancing** - priority-based recommended for production. Optional `proxy.rank_routing` sends low-rank requests to the lowest-priority endpoint when all are full.
 - **Version management** - build-time injection via `internal/version`.

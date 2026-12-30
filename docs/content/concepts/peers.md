@@ -1,0 +1,64 @@
+---
+title: Peers - Sharing Hosts Between Two Ollas
+description: Let two Olla gateways use each other's hosts, with shared knowledge of loaded models and free capacity, no loops and automatic failover.
+keywords: olla peers, federation, multi-site llm gateway, olla to olla
+---
+
+# Peers
+
+Two people or sites can each run an Olla over their own hosts and lend each other capacity. Each lists the other as a single endpoint:
+
+```yaml
+discovery:
+  static:
+    endpoints:
+      - name: gpu-1                       # your own host
+        url: "http://gpu-1:8080"
+        type: "openai-compatible"
+        priority: 100
+        max_active: 4
+        loaded_models_url: "/running"
+
+      - name: other-site                  # the other Olla
+        url: "https://llm.other-site.example"
+        peer: true
+        priority: 50
+        max_active: 4                     # optional: the most you will send
+```
+
+The address is all a peer needs. Its type is always `openai-compatible`, requests go to `/olla/openai`, and `/olla/fleet` provides its health, models and free capacity. If the other Olla is served under a path, include it: `https://example.com/llm`. Use the `priority` load balancer: the others ignore what a peer reports about its capacity.
+
+## How a peer is ranked
+
+Every 2 seconds Olla reads the peer's [fleet report](../api-reference/fleet.md), which says for each model what serving it would take there: a free slot where it is loaded, a load, or evicting something. The peer then takes its place in the [same steps](load-balancing.md#avoid-swapping-models-that-are-in-use) as your own hosts, by `priority` within a step. With the peer at a lower priority:
+
+- A model loaded at both places runs on your host while that has a free slot.
+- A model loaded only on the peer runs there rather than being swapped in at home.
+- A peer with no free slot gets nothing that one of your hosts can take at the same step or a cheaper one.
+
+Between reports Olla subtracts what it has sent since, so a burst does not all go to the peer on old numbers. An [alias](model-aliases.md) or [quality class](quality-tiers.md) can be answered by whichever of its models is best placed on the peer.
+
+If the report cannot be read, the peer is treated like any endpoint that does not say what it has loaded.
+
+## What keeps two Ollas from going in circles
+
+- **A request is forwarded once.** Olla never sends a peer a request that already came through an Olla, whatever the configuration. It recognises them by the `Via` and `X-Proxied-By` headers. A proxy between the two must not remove both.
+- **Reports cover own hosts only.** Models do not echo back, and two Ollas whose hosts are all down do not keep each other looking healthy.
+
+## When the peer cannot serve
+
+A peer with nothing usable answers its report with `503` and is taken out of rotation at the next health check. If its hosts fail between checks, it answers with an error marked `X-Olla-Unserved`, meaning no host was given the request, and Olla tries your other endpoints. Errors without the mark are passed on: a host may already have run the request.
+
+## Conversations
+
+[Sticky sessions](sticky-sessions.md) with the `conversation` source work across both: your Olla keeps the chat on the peer, and the peer keeps it on one of its hosts. Enable it on both sides. Clients need no changes, on the OpenAI or the Anthropic API.
+
+## Things to know
+
+- **`X-Olla-Endpoint` names the peer,** not the host behind it. The same goes for the other `X-Olla-*` headers, which always describe your own Olla.
+- **New models on a running peer** can take up to `model_discovery.interval` to become routable. Models that disappear stop being chosen within seconds.
+- **`X-Olla-Min-Quality` is settled by the first Olla** and not forwarded.
+- **A peer that is too old to have `/olla/fleet`** needs explicit `health_check_url`, `model_url` and `loaded_models_url` values. It then counts as an endpoint that does not report, and can loop: do not let it point back.
+- **Use HTTPS between sites.** Prompts and keys cross the link.
+
+A configuration for each side is in [`examples/olla-peers`](https://github.com/thushan/olla/tree/main/examples/olla-peers).

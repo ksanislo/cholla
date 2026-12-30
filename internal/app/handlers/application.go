@@ -147,6 +147,7 @@ type Application struct {
 	// stickyStatsFn is non-nil when sticky sessions are enabled. Stored as a
 	// closure so the handler layer does not need to import the balancer package.
 	stickyStatsFn func() *balancer.StickyStats
+	fleetFn       FleetFn
 	aliasResolver *registry.AliasResolver
 	quality       *qualityRanking // nil when no tiers are configured
 	rejectLog     *rejectLogs
@@ -310,6 +311,11 @@ func (a *Application) GetProfileLookup() translator.ProfileLookup {
 // Called by HTTPService when sticky sessions are enabled.
 func (a *Application) SetStickyStatsFn(fn func() *balancer.StickyStats) {
 	a.stickyStatsFn = fn
+}
+
+// SetFleetFn wires in the balancer's view of the endpoints after construction.
+func (a *Application) SetFleetFn(fn FleetFn) {
+	a.fleetFn = fn
 }
 
 // SetSecurityAdapters wires the real security.Adapters into the handlers-layer

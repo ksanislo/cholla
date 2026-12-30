@@ -143,6 +143,7 @@ nav:
       - Overview: concepts/overview.md
       - Load Balancing: concepts/load-balancing.md
       - Sticky Sessions: concepts/sticky-sessions.md
+      - Peers: concepts/peers.md
       - Model Routing: concepts/model-routing.md
       - Model Aliases: concepts/model-aliases.md
       - Quality Tiers: concepts/quality-tiers.md
@@ -212,6 +213,7 @@ nav:
       - Overview: api-reference/overview.md
       - System Endpoints: api-reference/system.md
       - Unified Models: api-reference/models.md
+      - Fleet Report: api-reference/fleet.md
       - Provider APIs:
           - Ollama: api-reference/ollama.md
           - LM Studio: api-reference/lmstudio.md

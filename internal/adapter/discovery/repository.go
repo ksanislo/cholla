@@ -149,8 +149,7 @@ func (r *StaticEndpointRepository) LoadFromConfig(ctx context.Context, configs [
 	firstNameByURL := make(map[string]string, len(configs))
 
 	for _, cfg := range configs {
-		applyEndpointDefaults(&cfg)
-		if err := r.validateEndpointConfig(cfg); err != nil {
+		if err := r.completeEndpointConfig(&cfg); err != nil {
 			return err
 		}
 
@@ -212,6 +211,7 @@ func (r *StaticEndpointRepository) LoadFromConfig(ctx context.Context, configs [
 			NextCheckTime:         now,
 			PreservePath:          cfg.PreservePath,
 			MaxActive:             cfg.MaxActive,
+			Peer:                  cfg.Peer,
 		}
 
 		if cfg.Auth != nil {
@@ -337,6 +337,15 @@ func applyEndpointDefaults(cfg *config.EndpointConfig) {
 		p := DefaultPriority
 		cfg.Priority = &p
 	}
+}
+
+// completeEndpointConfig validates cfg and fills in what the operator left out.
+func (r *StaticEndpointRepository) completeEndpointConfig(cfg *config.EndpointConfig) error {
+	applyEndpointDefaults(cfg)
+	if err := r.validateEndpointConfig(*cfg); err != nil {
+		return err
+	}
+	return applyPeerDefaults(cfg)
 }
 
 // validateEndpointConfig returns URL errors as-is (they already name the endpoint and

@@ -1,0 +1,94 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/thushan/olla/internal/adapter/proxy/common"
+	"github.com/thushan/olla/internal/core/constants"
+	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/core/ports"
+	"github.com/thushan/olla/internal/logger"
+)
+
+func TestIsPeerUnserved(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		peer   bool
+		mark   string
+		status int
+		want   bool
+	}{
+		{"marked by a peer", true, "true", http.StatusServiceUnavailable, true},
+		{"unmarked may have run", true, "", http.StatusBadGateway, false},
+		{"an ordinary host cannot mark", false, "true", http.StatusBadGateway, false},
+		{"success", true, "true", http.StatusOK, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			resp := &http.Response{StatusCode: tt.status, Header: http.Header{}}
+			resp.Header.Set(constants.HeaderXOllaUnserved, tt.mark)
+			if got := IsPeerUnserved(resp, &domain.Endpoint{Peer: tt.peer}); got != tt.want {
+				t.Errorf("got %t", got)
+			}
+		})
+	}
+}
+
+func TestExecuteWithRetry_PeerUnserved(t *testing.T) {
+	unserved := fmt.Errorf("%w: peer answered 503", ErrPeerUnserved)
+	refused := &net.OpError{Op: "dial", Err: errors.New("connection refused")}
+	reset := &net.OpError{Op: "read", Err: errors.New("connection reset")}
+	tests := []struct {
+		name          string
+		errs          []error // by attempt
+		wantCalls     int
+		wantAttempted bool
+		wantErr       error
+	}{
+		{"retried elsewhere", []error{unserved, nil}, 2, true, nil},
+		{"every endpoint refused", []error{unserved, unserved}, 2, false, ErrPeerUnserved},
+		{"never connected", []error{refused, common.ErrDialTimeout}, 2, false, common.ErrDialTimeout},
+		{"one may have run", []error{reset, unserved}, 2, true, ErrPeerUnserved},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			endpoints := []*domain.Endpoint{
+				{Name: "p", Peer: true, Status: domain.StatusHealthy, URLString: "http://p"},
+				{Name: "h", Status: domain.StatusHealthy, URLString: "http://h"},
+			}
+			disc := &testDiscoveryService{}
+			h := NewRetryHandler(disc, logger.NewPlainStyledLogger(slog.New(slog.DiscardHandler)))
+			calls := 0
+			stats := &ports.RequestStats{}
+			r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("body"))
+			err := h.ExecuteWithRetry(t.Context(), httptest.NewRecorder(), r, endpoints, &firstSelector{}, stats,
+				func(_ context.Context, _ http.ResponseWriter, r *http.Request, _ *domain.Endpoint, _ *ports.RequestStats) error {
+					if body, _ := io.ReadAll(r.Body); string(body) != "body" {
+						t.Errorf("attempt %d got body %q", calls, body)
+					}
+					calls++
+					return tt.errs[calls-1]
+				})
+			if calls != tt.wantCalls || stats.Attempted != tt.wantAttempted || !errors.Is(err, tt.wantErr) {
+				t.Errorf("calls %d, attempted %t, err %v", calls, stats.Attempted, err)
+			}
+		})
+	}
+}
+
+type firstSelector struct{}
+
+func (*firstSelector) Select(_ context.Context, endpoints []*domain.Endpoint) (*domain.Endpoint, error) {
+	return endpoints[0], nil
+}
+func (*firstSelector) Name() string                          { return "first" }
+func (*firstSelector) IncrementConnections(*domain.Endpoint) {}
+func (*firstSelector) DecrementConnections(*domain.Endpoint) {}

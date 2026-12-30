@@ -204,7 +204,7 @@ func warnUnknownKeys(warn func(msg string, args ...any), keys []config.UnknownKe
 func endpointURLErrors(endpoints []config.EndpointConfig) error {
 	var msgs []string
 	for _, ep := range endpoints {
-		if err := discovery.ValidateEndpointURLs(ep); err != nil {
+		if err := discovery.ValidateEndpoint(ep); err != nil {
 			msgs = append(msgs, err.Error())
 		}
 	}

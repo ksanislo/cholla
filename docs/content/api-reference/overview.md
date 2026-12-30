@@ -43,6 +43,11 @@ Cross-provider model discovery and information.
 
 - `/olla/models` - List all available models across providers
 
+### [Fleet Report](fleet.md)
+What this Olla's own hosts can do right now, for another Olla that uses it as a peer.
+
+- `/olla/fleet` - Loaded models and free slots; `503` when nothing is usable
+
 ### [Ollama API](ollama.md)
 Proxy endpoints for Ollama instances.
 

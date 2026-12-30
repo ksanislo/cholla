@@ -59,6 +59,8 @@ type Endpoint struct {
 	MaxActive int
 	// ForwardClientKey replaces AuthHeaderValue with the client's own key on proxied
 	// requests, so the backend can tell clients apart.
+	// Peer marks another Olla, which stands for all the hosts behind it.
+	Peer             bool
 	ForwardClientKey bool `json:"-"`
 	PreservePath     bool
 }

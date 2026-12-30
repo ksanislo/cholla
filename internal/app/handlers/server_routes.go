@@ -60,6 +60,9 @@ func (a *Application) registerRoutes() {
 	a.routeRegistry.RegisterWithMethod("/olla/models", a.unifiedModelsHandler, "Unified models listing with filtering", "GET")
 	a.routeRegistry.RegisterWithMethod(constants.PathOllaModelsPrefix, a.unifiedModelByAliasHandler, "Get unified model by ID or alias", "GET")
 
+	// What this Olla's own hosts can do, for another Olla that lists this one as a peer
+	a.routeRegistry.RegisterWithMethod(domain.FleetPath, a.fleetHandler, "Fleet report for peer Ollas", "GET")
+
 	// Legacy proxy paths for backward compatibility
 	a.routeRegistry.RegisterProxyRoute("/olla/proxy/", a.proxyHandler, "Olla API proxy endpoint (sherpa)", "POST")
 	a.routeRegistry.RegisterWithMethod("/olla/proxy/v1/models", a.openaiModelsHandler, "OpenAI-compatible models", "GET")

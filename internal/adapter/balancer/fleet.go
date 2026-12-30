@@ -1,0 +1,271 @@
+package balancer
+
+import (
+	"context"
+	"math"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/thushan/olla/internal/core/constants"
+	"github.com/thushan/olla/internal/core/domain"
+)
+
+const (
+	// peerReportLag covers requests on their way while a peer wrote its report. They are
+	// counted twice at worst, which only makes a burst spread sooner.
+	peerReportLag = 250 * time.Millisecond
+
+	noLimit = math.MaxInt32
+)
+
+// FleetOffer is a name requests may use and the models that answer it on each endpoint,
+// by URL and most preferred first.
+type FleetOffer struct {
+	Candidates map[string][]string
+	ID         string
+	Kind       string
+}
+
+// Fleet reports what a request for each offer would meet on endpoints right now. It uses
+// the same view of them as Select, so an Olla ranking this one as a peer sees the choice
+// this one would make.
+func (p *PrioritySelector) Fleet(ctx context.Context, endpoints []*domain.Endpoint, offers []FleetOffer) domain.FleetReport {
+	report := domain.FleetReport{
+		Object:  "list",
+		Version: domain.FleetReportVersion,
+		Models:  make([]domain.FleetModel, 0, len(offers)),
+	}
+	l := p.loadedModels
+	if l == nil {
+		// Nothing reports its models, and every endpoint counts as unknown.
+		l = NewLoadedModels(0, 0)
+	}
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+
+	free := 0
+	for _, endpoint := range endpoints {
+		free = addSlots(free, p.spare(endpoint))
+	}
+	report.Free = reportedSlots(free)
+
+	for _, offer := range offers {
+		offerCtx := constants.WithModelChoice(ctx, domain.NewModelChoice(offer.Candidates, nil))
+		model := domain.FleetModel{ID: offer.ID, Object: "model", OwnedBy: "olla", Kind: offer.Kind}
+		served := false
+		for _, endpoint := range endpoints {
+			if len(offer.Candidates[endpoint.URLString]) == 0 {
+				continue
+			}
+			served = true
+			l.addEndpoint(&model, p.swapCandidate(offerCtx, l, endpoint, now), l.host(endpoint.URLString).known(now))
+		}
+		if !served {
+			continue
+		}
+		step, slots := walkFleet(&model, 0, false)
+		model.Step, model.Free = step, reportedSlots(slots)
+		for _, count := range []*int{&model.Slots.Loaded, &model.Slots.Empty, &model.Slots.Overflow, &model.Slots.IdleSwap, &model.Slots.BusySwap} {
+			*count = reportedSlots(*count)
+		}
+		report.Models = append(report.Models, model)
+	}
+	report.Available = len(report.Models) > 0
+	return report
+}
+
+// addEndpoint adds what one endpoint could take to model's slots.
+func (l *LoadedModels) addEndpoint(model *domain.FleetModel, c swapCandidate, known bool) {
+	if known {
+		loaded := c.hot || (model.Loaded != nil && *model.Loaded)
+		model.Loaded = &loaded
+	}
+	spare := noLimit
+	if c.limit > 0 {
+		spare = int(c.limit - c.active)
+	}
+	slots := &model.Slots
+	switch {
+	case c.hot:
+		slots.Loaded = addSlots(slots.Loaded, spare)
+		if spare < noLimit {
+			slots.Overflow = addSlots(slots.Overflow, int(l.hotOverflow)+min(spare, 0))
+		}
+	case !c.occupied:
+		slots.Empty = addSlots(slots.Empty, spare)
+	case !c.inUse:
+		slots.IdleSwap = addSlots(slots.IdleSwap, spare)
+	default:
+		slots.BusySwap = addSlots(slots.BusySwap, spare)
+	}
+}
+
+func (p *PrioritySelector) spare(endpoint *domain.Endpoint) int {
+	limit := p.activeLimit(endpoint)
+	if limit <= 0 {
+		return noLimit
+	}
+	return int(limit - p.statsCollector.GetConnectionCount(endpoint.URLString))
+}
+
+// addSlots ignores an endpoint over its limit: it takes nothing from the others.
+func addSlots(total, slots int) int {
+	return min(noLimit, total+max(0, slots))
+}
+
+func reportedSlots(slots int) int {
+	if slots >= noLimit {
+		return domain.FleetNoLimit
+	}
+	return slots
+}
+
+func slotsOf(reported int) int {
+	if reported < 0 {
+		return noLimit
+	}
+	return reported
+}
+
+// walkFleet returns the step the next request would land on after taken others, and the
+// slots left there. A low-rank request does not go over a limit, as in rankSwapCandidates.
+func walkFleet(model *domain.FleetModel, taken int, lowRank bool) (step string, slots int) {
+	loaded := model.Loaded != nil && *model.Loaded
+	overflow := model.Slots.Overflow
+	if lowRank {
+		overflow = 0
+	}
+	for _, s := range []struct {
+		step  string
+		slots int
+	}{
+		{domain.FleetStepLoaded, model.Slots.Loaded},
+		{domain.FleetStepEmpty, model.Slots.Empty},
+		{domain.FleetStepOverflow, overflow},
+		{domain.FleetStepIdleSwap, model.Slots.IdleSwap},
+		{domain.FleetStepShared, 0},
+		{domain.FleetStepBusySwap, model.Slots.BusySwap},
+	} {
+		if s.step == domain.FleetStepShared {
+			if loaded {
+				return s.step, 0
+			}
+			continue
+		}
+		available := slotsOf(s.slots)
+		if available == noLimit || taken < available {
+			if available < noLimit {
+				available -= taken
+			}
+			return s.step, available
+		}
+		taken -= available
+	}
+	return domain.FleetStepFull, 0
+}
+
+// peerState is what a peer last reported, and what it has been sent since.
+type peerState struct {
+	models map[string]*domain.FleetModel
+	// sent holds when each request it may not have counted yet was sent, oldest first.
+	sent []time.Time
+}
+
+// SetFleet records a peer's report. asOf is when it was requested.
+func (l *LoadedModels) SetFleet(endpointURL string, report *domain.FleetReport, asOf time.Time) {
+	models := make(map[string]*domain.FleetModel, len(report.Models))
+	for i := range report.Models {
+		models[normaliseModelName(report.Models[i].ID)] = &report.Models[i]
+	}
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	host := l.host(endpointURL)
+	host.reportedAt = time.Now()
+	host.peer.models = models
+	cutoff := asOf.Add(-peerReportLag)
+	host.peer.sent = slices.DeleteFunc(host.peer.sent, cutoff.After)
+}
+
+// finished notes that a request to a peer ended, which frees a slot there whether or not
+// the last report counted it.
+func (l *LoadedModels) finished(endpointURL string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if host, ok := l.hosts[endpointURL]; ok && len(host.peer.sent) > 0 {
+		host.peer.sent = slices.Delete(host.peer.sent, 0, 1)
+	}
+}
+
+func (s *peerState) model(name string) *domain.FleetModel {
+	name = normaliseModelName(name)
+	if model, ok := s.models[name]; ok {
+		return model
+	}
+	if !strings.Contains(name, ":") {
+		// Ollama models may be asked for without their default tag.
+		return s.models[name+":latest"]
+	}
+	return nil
+}
+
+var fleetSteps = []string{
+	domain.FleetStepLoaded, domain.FleetStepEmpty, domain.FleetStepOverflow, domain.FleetStepIdleSwap,
+	domain.FleetStepShared, domain.FleetStepBusySwap, domain.FleetStepFull,
+}
+
+// pick returns the candidate the peer can serve at the cheapest step, with that step. A
+// peer is many hosts, so unlike on one host the first loaded candidate is not always the
+// best: another may be loaded where there is still a free slot.
+func (s *peerState) pick(candidates []string, lowRank bool) (model, step string, slots int) {
+	model, step = candidates[0], domain.FleetStepFull
+	best := len(fleetSteps)
+	for _, name := range candidates {
+		offered := s.model(name)
+		if offered == nil {
+			continue
+		}
+		candidateStep, candidateSlots := walkFleet(offered, len(s.sent), lowRank)
+		if cost := slices.Index(fleetSteps, candidateStep); cost < best {
+			best, model, step, slots = cost, name, candidateStep, candidateSlots
+		}
+	}
+	return model, step, slots
+}
+
+// peerCandidate describes a peer to the ranking as the one host the request would get
+// there. Its own limit here still applies on top of what it reports.
+func (s *peerState) candidate(c swapCandidate, candidates []string, hotOverflow int64, lowRank bool) swapCandidate {
+	_, step, slots := s.pick(candidates, lowRank)
+	spare := int64(noLimit)
+	if c.limit > 0 {
+		spare = c.limit - c.active
+	}
+	switch step {
+	case domain.FleetStepLoaded:
+		c.hot = true
+		spare = min(spare, int64(slots))
+	case domain.FleetStepEmpty:
+		spare = min(spare, int64(slots))
+	case domain.FleetStepOverflow:
+		c.hot = true
+		spare = min(spare, 0)
+	case domain.FleetStepShared:
+		c.hot = true
+		spare = min(spare, -hotOverflow)
+	case domain.FleetStepIdleSwap:
+		c.occupied = true
+		spare = min(spare, int64(slots))
+	case domain.FleetStepBusySwap:
+		c.occupied, c.inUse = true, true
+		spare = min(spare, int64(slots))
+	default:
+		c.occupied, c.inUse = true, true
+		spare = min(spare, 0)
+	}
+	c.limit, c.active = 1, 1-spare
+	return c
+}

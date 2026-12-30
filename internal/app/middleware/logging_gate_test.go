@@ -315,3 +315,12 @@ func BenchmarkCombinedLogging_ProxyPath_InfoLevel(b *testing.B) {
 		mw.ServeHTTP(rr, req)
 	}
 }
+
+func TestFleetReportPollsAreQuiet(t *testing.T) {
+	if got := accessLogLevel(http.MethodGet, "/olla/fleet", http.StatusOK); got != slog.LevelDebug {
+		t.Errorf("successful poll logs at %v", got)
+	}
+	if got := accessLogLevel(http.MethodGet, "/olla/fleet", http.StatusUnauthorized); got != slog.LevelInfo {
+		t.Errorf("refused poll logs at %v, want it visible", got)
+	}
+}

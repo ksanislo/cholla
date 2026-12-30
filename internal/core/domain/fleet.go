@@ -1,0 +1,110 @@
+package domain
+
+import (
+	"context"
+	"net/http"
+	"strings"
+)
+
+const (
+	// FleetReportVersion changes when a reader of the old format would misread the new
+	// one. Added fields do not change it.
+	FleetReportVersion = 1
+
+	// FleetNoLimit is a slot count on hosts that have no limit.
+	FleetNoLimit = -1
+
+	// FleetPath is where an Olla reports what its own hosts can do.
+	FleetPath = "/olla/fleet"
+)
+
+// The steps a request can land on, from cheapest to most costly.
+const (
+	FleetStepLoaded   = "loaded"    // a free slot where the model is loaded
+	FleetStepEmpty    = "empty"     // a load that is not known to evict anything
+	FleetStepOverflow = "overflow"  // a loaded model, slightly over its host's limit
+	FleetStepIdleSwap = "idle_swap" // a load that evicts an idle model
+	FleetStepShared   = "shared"    // a loaded model, well over its host's limit
+	FleetStepBusySwap = "busy_swap" // a load that evicts a model in use
+	FleetStepFull     = "full"      // nothing has a slot and nothing has the model
+)
+
+// FleetReport is what an Olla tells another about its own hosts. It is also a valid
+// OpenAI model list, so one URL serves model discovery, health checks and routing.
+type FleetReport struct {
+	Object string `json:"object"`
+	// Models has one entry for each name a request may use.
+	Models  []FleetModel `json:"data"`
+	Version int          `json:"version"`
+	// Free is the free slots over all hosts, or FleetNoLimit.
+	Free      int  `json:"free"`
+	Available bool `json:"available"`
+}
+
+// FleetModel is how soon a request for one name could be served.
+type FleetModel struct {
+	// Loaded is absent when no host with the model says what it has loaded.
+	Loaded  *bool      `json:"loaded,omitempty"`
+	ID      string     `json:"id"`
+	Object  string     `json:"object"`
+	OwnedBy string     `json:"owned_by"`
+	Kind    string     `json:"kind"`
+	Step    string     `json:"step"`
+	Slots   FleetSlots `json:"slots"`
+	// Free is the slots at Step, or FleetNoLimit.
+	Free int `json:"free"`
+}
+
+// FleetSlots counts the requests each step can take. FleetStepShared has no bound and
+// FleetStepFull no slots, so neither is listed.
+type FleetSlots struct {
+	Loaded   int `json:"loaded"`
+	Empty    int `json:"empty"`
+	Overflow int `json:"overflow"`
+	IdleSwap int `json:"idle_swap"`
+	BusySwap int `json:"busy_swap"`
+}
+
+type viaOllaContextKey struct{}
+
+// WithViaOlla marks a request that another Olla forwarded. It must not be sent to a peer:
+// the peer may be where it came from.
+func WithViaOlla(ctx context.Context) context.Context {
+	return context.WithValue(ctx, viaOllaContextKey{}, true)
+}
+
+// IsViaOlla reports whether another Olla forwarded the request.
+func IsViaOlla(ctx context.Context) bool {
+	via, _ := ctx.Value(viaOllaContextKey{}).(bool)
+	return via
+}
+
+// ForwardedByOlla recognises the headers Olla adds to what it forwards. A client that
+// forges them only loses access to peers.
+func ForwardedByOlla(h http.Header) bool {
+	for _, value := range h.Values("X-Proxied-By") {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(value)), "olla/") {
+			return true
+		}
+	}
+	for _, value := range h.Values("Via") {
+		for hop := range strings.SplitSeq(value, ",") {
+			// "1.1 olla/v1.2.3": the protocol, then who received it.
+			if fields := strings.Fields(hop); len(fields) > 1 && strings.HasPrefix(strings.ToLower(fields[1]), "olla/") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// WithoutPeers returns the endpoints that are not another Olla.
+func WithoutPeers(endpoints []*Endpoint) []*Endpoint {
+	own := make([]*Endpoint, 0, len(endpoints))
+	for _, endpoint := range endpoints {
+		if !endpoint.Peer {
+			own = append(own, endpoint)
+		}
+	}
+	return own
+}

@@ -233,6 +233,7 @@ func (h *RetryHandler) ExecuteWithRetry(
 		attemptCount++
 		lastErr = h.executeProxyAttempt(ctx, tracker, r, endpoint, selector, stats, proxyFunc)
 
+		noteAttempt(stats, lastErr)
 		if lastErr == nil {
 			return nil
 		}
@@ -242,6 +243,17 @@ func (h *RetryHandler) ExecuteWithRetry(
 		// about the backend, so neither demote it nor fail over for a client
 		// that has gone.
 		if IsClientAbort(ctx, lastErr) {
+			return lastErr
+		}
+
+		// Once the response has started we cannot safely retry, whatever the
+		// method. The client would receive a partial response from this
+		// endpoint followed by a fresh one from the next, causing corruption or
+		// double-billing. Return the error and let the caller decide.
+		if tracker.started {
+			h.logger.Debug("skipping retry: response already started",
+				"method", r.Method,
+				"endpoint", endpoint.Name)
 			return lastErr
 		}
 
@@ -259,16 +271,16 @@ func (h *RetryHandler) ExecuteWithRetry(
 			// healthy peer must still be reachable. The loop still terminates
 			// because the endpoint leaves the candidate list below.
 			attemptCount--
-			// Once the response has started we cannot safely retry even on
-			// CB-open: the same partial-response hazard applies. The guard runs
-			// identically on every failover path.
-			if tracker.started {
-				h.logger.Debug("skipping retry: response already started",
-					"method", r.Method,
-					"endpoint", endpoint.Name)
-				return lastErr
-			}
 			h.logger.Debug("circuit breaker open, failing over to next endpoint",
+				"endpoint", endpoint.Name,
+				"remaining_endpoints", len(availableEndpoints)-1)
+			availableEndpoints = h.removeFailedEndpoint(availableEndpoints, endpoint)
+			continue
+		}
+
+		// The peer itself is fine, so it keeps its health.
+		if errors.Is(lastErr, ErrPeerUnserved) {
+			h.logger.Debug("peer had no host for the request, failing over",
 				"endpoint", endpoint.Name,
 				"remaining_endpoints", len(availableEndpoints)-1)
 			availableEndpoints = h.removeFailedEndpoint(availableEndpoints, endpoint)
@@ -280,17 +292,6 @@ func (h *RetryHandler) ExecuteWithRetry(
 			return lastErr
 		}
 		connErrCount++
-
-		// Once the response has started we cannot safely retry, whatever the
-		// method. The client would receive a partial response from this
-		// endpoint followed by a fresh one from the next, causing corruption or
-		// double-billing. Return the error and let the caller decide.
-		if tracker.started {
-			h.logger.Debug("skipping retry: response already started",
-				"method", r.Method,
-				"endpoint", endpoint.Name)
-			return lastErr
-		}
 
 		// The connection genuinely failed, so the endpoint is still demoted, but
 		// the request may already have been read and acted on by that backend.
@@ -484,6 +485,8 @@ func (h *RetryHandler) removeFailedEndpoint(endpoints []*domain.Endpoint, failed
 func (h *RetryHandler) buildFinalError(availableEndpoints []*domain.Endpoint, maxRetries int, lastErr error, cbOpenCount, connErrCount int) error {
 	if len(availableEndpoints) == 0 {
 		switch {
+		case errors.Is(lastErr, ErrPeerUnserved):
+			return fmt.Errorf("all endpoints unavailable: %w", lastErr)
 		case cbOpenCount > 0 && connErrCount > 0:
 			return fmt.Errorf("all endpoints unavailable (%d connection failure(s), %d circuit breaker open): %w",
 				connErrCount, cbOpenCount, lastErr)

@@ -119,6 +119,9 @@ func (a *Application) dispatchToEndpoints(ctx context.Context, w http.ResponseWr
 		if tracker.Started() {
 			pr.abortStream = a.failMidStream(tracker, r, pr, err, isAnthropicMessagesPath(r.URL.Path), false)
 		} else {
+			if !pr.stats.Attempted {
+				markUnserved(w, r)
+			}
 			a.handleProxyError(tracker, err)
 		}
 	}
@@ -177,6 +180,7 @@ func (a *Application) writeNoRoutableEndpoints(w http.ResponseWriter, r *http.Re
 	// Headers must be set before http.Error, which calls WriteHeader.
 	a.setStickyResponseHeadersFromRequest(w, r)
 	a.setRoutingDecisionHeaders(w, decision)
+	markUnserved(w, r)
 
 	if err := qualityUnavailable(decision); err != nil {
 		writeAPIError(w, pr.targetPath, status, reason, err.Error())
@@ -804,6 +808,11 @@ func (a *Application) handleProxyError(w *core.ResponseStartedWriter, err error)
 	// path caught the oversize body.
 	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 		http.Error(w, "Request body too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+
+	if errors.Is(err, core.ErrPeerUnserved) {
+		http.Error(w, fmt.Sprintf("Proxy error: %v", err), http.StatusServiceUnavailable)
 		return
 	}
 

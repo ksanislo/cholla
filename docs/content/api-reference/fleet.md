@@ -1,0 +1,62 @@
+---
+title: Fleet Report API
+description: Olla's /olla/fleet endpoint reports loaded models and free capacity on its own hosts to another Olla.
+keywords: olla fleet, peer, loaded models, capacity
+---
+
+# Fleet Report
+
+`GET /olla/fleet`
+
+What this Olla's own hosts can do for the caller right now. It exists for [peers](../concepts/peers.md), and is also a valid OpenAI model list. Hosts are not named, and other Ollas behind this one are left out.
+
+| Status | Meaning |
+|---|---|
+| `200` | At least one model can be served |
+| `503` | Nothing is usable. The body is still a valid report, with `available: false` |
+
+```json
+{
+  "object": "list",
+  "version": 1,
+  "available": true,
+  "free": 5,
+  "data": [
+    {
+      "id": "large-chat",
+      "object": "model",
+      "owned_by": "olla",
+      "kind": "model",
+      "loaded": true,
+      "step": "loaded",
+      "free": 2,
+      "slots": {"loaded": 2, "empty": 0, "overflow": 2, "idle_swap": 3, "busy_swap": 0}
+    }
+  ]
+}
+```
+
+| Field | Description |
+|---|---|
+| `version` | Format version. Readers must ignore a version they do not know; added fields do not change it |
+| `free` (top level) | Free slots over all hosts; `-1` when a host has no limit |
+| `data[].id` | A name requests may use |
+| `data[].kind` | `model`, `alias` ([model alias](../concepts/model-aliases.md)) or `quality` (`min:<tier>`, see [quality tiers](../concepts/quality-tiers.md)) |
+| `data[].loaded` | Whether a host has it loaded. Absent when no host with the model reports what it has loaded |
+| `data[].step` | The cheapest step the next request could take, see below |
+| `data[].free` | Slots at that step; `-1` for no limit |
+| `data[].slots` | Slots at each step |
+
+The steps, cheapest first:
+
+| Step | The next request would |
+|---|---|
+| `loaded` | Take a free slot where the model is loaded |
+| `empty` | Load it on a host with nothing loaded, or one that does not report |
+| `overflow` | Share the loaded model, up to `hot_overflow` over the limit |
+| `idle_swap` | Load it in place of an idle model |
+| `shared` | Share the loaded model further over the limit |
+| `busy_swap` | Load it in place of a model in use |
+| `full` | Find every host at its limit and the model loaded nowhere |
+
+Models on different hosts share those hosts' slots, so do not add up the slots of several models.
