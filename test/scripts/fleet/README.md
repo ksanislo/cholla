@@ -25,6 +25,7 @@ to rejoin. The exit code is non-zero if any check fails, and logs are kept in th
 | `quality` | A minimum-quality request is answered by a loaded model of that tier or better, by name or header; below-floor answers carry `X-Olla-Degraded`; unknown tiers get a 400 |
 | `drain` | A stopping host finishes its active stream while new requests go elsewhere |
 | `client_keys` | With `forward_client_key`, a host gets each client's own key (OpenAI and Anthropic) and none when the client sent none; other hosts get Olla's |
+| `clients` | Each user needs a key and reaches only the hosts in their keychain, with the right credential at each, even on overflow and failover; lists and status show only their own; `max_rank`, request limits and pins are per user; no key is logged |
 | `rank` | With rank routing on, low-rank requests skip overflow and, when all hosts are full, go to the lowest-priority one with the model loaded; others go to the top. Body and header, OpenAI and Anthropic; forwarded unchanged; pins win |
 | `headers` | Priority headers and body fields reach the backend; endpoint headers override the client's |
 

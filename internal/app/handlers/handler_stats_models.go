@@ -80,14 +80,12 @@ type modelStatsAccumulator struct {
 }
 
 func (a *Application) modelStatsHandler(w http.ResponseWriter, r *http.Request) {
-	statsCollector := a.statsCollector
-	if statsCollector == nil {
+	if a.statsCollector == nil {
 		http.Error(w, "Stats collector not initialized", http.StatusServiceUnavailable)
 		return
 	}
 
-	modelStats := statsCollector.GetModelStats()
-	modelEndpointStats := statsCollector.GetModelEndpointStats()
+	modelStats, modelEndpointStats := a.visibleModelStats(r.Context())
 
 	includeEndpoints := r.URL.Query().Get("include_endpoints") == queryValueTrue
 	includeSummary := r.URL.Query().Get("include_summary") == queryValueTrue

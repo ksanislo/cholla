@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/thushan/olla/internal/core/constants"
+	"github.com/thushan/olla/internal/core/domain"
 
 	"github.com/thushan/olla/internal/util"
 
@@ -344,9 +345,12 @@ func logCompletion(ctx context.Context, c completedRequest, aborted bool) {
 	start, path, requestID, requestSize := c.start, c.path, c.requestID, c.requestSize
 	// The status is what the client was sent before the connection was dropped
 	// (usually 200), so the abort is flagged separately to keep the record honest.
-	var abortAttr []any
+	var extraAttrs []any
 	if aborted {
-		abortAttr = []any{"aborted", true}
+		extraAttrs = []any{"aborted", true}
+	}
+	if client := domain.ClientFrom(c.r.Context()); client != nil {
+		extraAttrs = append(extraAttrs, "client", client.Name)
 	}
 	duration := time.Since(start)
 
@@ -366,7 +370,7 @@ func logCompletion(ctx context.Context, c completedRequest, aborted bool) {
 			"request_bytes", requestSize,
 			"response_bytes", wrapped.size,
 			"size_flow", fmt.Sprintf("%s -> %s", formatBytes(requestSize), formatBytes(wrapped.size)),
-		}, abortAttr...)...)
+		}, extraAttrs...)...)
 	}
 
 	// Access log uses a plain (non-.With'd) logger since request_id is
@@ -394,7 +398,7 @@ func logCompletion(ctx context.Context, c completedRequest, aborted bool) {
 			"referer", r.Referer(),
 			"content_type", r.Header.Get(constants.HeaderContentType),
 			"accept", r.Header.Get(constants.HeaderAccept),
-		}, abortAttr...)...)
+		}, extraAttrs...)...)
 	}
 }
 

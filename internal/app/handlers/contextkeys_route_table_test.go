@@ -68,6 +68,7 @@ const (
 
 // backendHit records what one backend observed.
 type backendHit struct {
+	header  http.Header
 	path    string
 	request map[string]any
 	rawBody string
@@ -92,7 +93,7 @@ func newRecordingBackend(t *testing.T, name string, sse bool) *recordingBackend 
 		_ = json.Unmarshal(raw, &req)
 
 		b.mu.Lock()
-		b.hits = append(b.hits, backendHit{path: r.URL.Path, request: req, rawBody: string(raw)})
+		b.hits = append(b.hits, backendHit{header: r.Header.Clone(), path: r.URL.Path, request: req, rawBody: string(raw)})
 		b.mu.Unlock()
 
 		switch {

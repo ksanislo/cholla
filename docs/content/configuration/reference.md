@@ -39,6 +39,7 @@ proxy:          # Proxy engine settings
 discovery:      # Endpoint discovery
 model_registry: # Model management
 translators:    # API translation (e.g., Anthropic ↔ OpenAI)
+clients:        # Olla users and their keys
 logging:        # Logging configuration
 engineering:    # Debug features
 ```
@@ -714,6 +715,30 @@ quality:
 ```
 
 Duplicate or empty tier names, a model listed twice, and an unknown `degrade` value are rejected at startup and by `--validate-config`.
+
+## Clients Configuration
+
+Require a key to use Olla, and decide which endpoints each user may reach. Empty (the default) means no key is needed. See [Clients and Keychains](clients.md).
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `clients[].name` | string | | Unique name, shown in logs |
+| `clients[].key` / `key_file` | string | | The client's Olla key, at least 16 characters. Set exactly one |
+| `clients[].keychain.<endpoint>.key` / `key_file` | string | | Key to present at that endpoint. Endpoints not listed are never used |
+| `clients[].keychain.<endpoint>.shared` | bool | `false` | Present the endpoint's own `auth` credential instead |
+| `clients[].max_rank` | int | none | Highest priority (0 to 9) the client may claim |
+| `clients[].requests_per_minute` | int | `0` | Limit on the client's inference requests. `0` means no limit |
+
+Example:
+
+```yaml
+clients:
+  - name: alice
+    key: "${ALICE_KEY}"
+    keychain:
+      big-server: {key_file: /etc/olla/keys/alice-big-server.key}
+      workstation: {shared: true}
+```
 
 ## Routing Response Headers
 

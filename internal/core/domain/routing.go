@@ -28,6 +28,7 @@ type RequestProfile struct {
 	ModelCapabilities    *ModelCapabilities    // What the request needs
 	ResourceRequirements *ResourceRequirements // Resources needed
 	RoutingDecision      *ModelRoutingDecision // Routing strategy decision
+	Client               *Client               // Who sent the request; nil without client keys
 	Path                 string
 	ModelName            string
 	SupportedBy          []string

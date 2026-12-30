@@ -135,7 +135,7 @@ func (a *Application) gatherStatusSnapshot(ctx context.Context) (*statusSnapshot
 		return nil, err
 	}
 
-	endpointModelsMap, emErr := a.modelRegistry.GetEndpointModelMap(ctx)
+	endpointModelsMap, emErr := a.visibleModelMap(ctx)
 	if emErr != nil {
 		a.logger.Warn("Failed to get model map", "error", emErr)
 		endpointModelsMap = make(map[string]*domain.EndpointModels)

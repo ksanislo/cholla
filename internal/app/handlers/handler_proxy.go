@@ -42,6 +42,7 @@ type proxyRequest struct {
 	rank          *domain.RequestRank
 	stickySource  string
 	sessionID     string
+	client        string // the client's name; empty without client keys
 	contentLength int64
 	// upstreamStatus is the HTTP status the client received for a request that reached the
 	// proxy engine; 0 when unknown. Logged so a backend's own 4xx/5xx is visible per request.
@@ -214,7 +215,13 @@ func (a *Application) initializeProxyRequest(r *http.Request) *proxyRequest {
 		StartTime: time.Now(),
 	}
 
+	var client string
+	if c := domain.ClientFrom(r.Context()); c != nil {
+		client = c.Name
+	}
+
 	return &proxyRequest{
+		client:        client,
 		stats:         stats,
 		requestLogger: a.logger.WithRequestID(stats.RequestID),
 		contentType:   r.Header.Get(constants.HeaderContentType),
@@ -303,6 +310,9 @@ func (a *Application) analyzeRequest(ctx context.Context, r *http.Request, pr *p
 	profile, err := a.inspectorChain.Inspect(ctx, r, pr.targetPath)
 	if err != nil {
 		pr.requestLogger.Warn("Request inspection failed, continuing with all endpoints", "error", err)
+	}
+	if profile != nil {
+		profile.Client = domain.ClientFrom(ctx)
 	}
 	pr.profile = profile
 
@@ -428,6 +438,11 @@ func (b *failedBody) WriteTo(w io.Writer) (int64, error) {
 // avoids a second read/restore cycle on the same reader.
 func (a *Application) injectStickyKeyWithBody(ctx context.Context, r *http.Request, modelName string, body []byte) (context.Context, *http.Request, *balancer.StickyOutcome) {
 	cfg := a.Config.Proxy.StickySessions
+	if client := domain.ClientFrom(ctx); client != nil {
+		// Pins are per client: two users must not share or steer each other's, whether by
+		// sending the same text or the same session ID. A name cannot contain a space.
+		modelName = client.Name + " " + modelName
+	}
 	outcome := &balancer.StickyOutcome{}
 	ctx = constants.WithStickyAffinity(ctx, balancer.ComputeStickyAffinity(r, modelName, cfg, body))
 	ctx = constants.WithStickyOutcome(ctx, outcome)
@@ -470,10 +485,12 @@ func (a *Application) getCompatibleEndpoints(ctx context.Context, pr *proxyReque
 		pr.requestLogger.Error("Failed to get healthy endpoints", "error", err)
 		return nil, fmt.Errorf("no healthy endpoints available: %w", err)
 	}
+	endpoints = domain.AllowedEndpoints(ctx, endpoints)
 
 	compatibleEndpoints := a.filterEndpointsByProfile(endpoints, pr.profile, pr.requestLogger)
 
-	return compatibleEndpoints, nil
+	// Again: a routing strategy may refresh discovery and return endpoints of its own.
+	return domain.AllowedEndpoints(ctx, compatibleEndpoints), nil
 }
 
 func (a *Application) executeProxyRequest(ctx context.Context, w http.ResponseWriter, r *http.Request, endpoints []*domain.Endpoint, pr *proxyRequest) error {
@@ -505,6 +522,8 @@ func (a *Application) logRequestStart(pr *proxyRequest, endpointCount int) {
 	if pr.contentLength > 0 {
 		logFields = append(logFields, "content_length", pr.contentLength)
 	}
+
+	logFields = appendClientField(logFields, pr)
 
 	// translator_mode is only set on translation handler requests
 	if pr.translatorMode != "" {
@@ -553,6 +572,7 @@ func (a *Application) logRequestRejected(pr *proxyRequest, status int, reason st
 		logFields = append(logFields, "model", pr.model)
 	}
 	logFields = appendRankFields(logFields, pr)
+	logFields = appendClientField(logFields, pr)
 
 	// routing fields explain why nothing was routable (strategy/action/reason)
 	if rd := pr.stats.RoutingDecision; rd != nil {
@@ -655,6 +675,7 @@ func (a *Application) logRequestCompleted(pr *proxyRequest, duration time.Durati
 	}
 
 	infoFields = appendRankFields(infoFields, pr)
+	infoFields = appendClientField(infoFields, pr)
 
 	// the client-supplied session id, logged alongside the outcome so affinity
 	// routing can be traced without enabling DEBUG
@@ -736,6 +757,7 @@ func (a *Application) buildLogFields(pr *proxyRequest, duration time.Duration) [
 		fields = append(fields, "sticky_source", pr.stickySource)
 	}
 	fields = appendRankFields(fields, pr)
+	fields = appendClientField(fields, pr)
 	// also carried here so failed requests and the detailed metrics line keep
 	// the session id (the success path logs it at INFO)
 	if pr.sessionID != "" {
@@ -899,7 +921,7 @@ func (a *Application) filterEndpointsByProfile(endpoints []*domain.Endpoint, pro
 
 	// stage 3: specific model filtering using routing strategy
 	if profile != nil && profile.ModelName != "" && a.modelRegistry != nil {
-		ctx := context.Background()
+		ctx := profileContext(profile)
 
 		// a minimum quality widens or replaces the named model, alias or not
 		if floor := qualityFloorOf(profile); floor != nil {
@@ -1097,7 +1119,7 @@ func (a *Application) capabilityRefusalFor(candidates []*domain.Endpoint, capabl
 		return nil
 	}
 	servable := a.servableCapableHosts(capableModels, profile)
-	if len(servable) == 0 || !a.allCapableHostsUnhealthy(servable) {
+	if len(servable) == 0 || !a.allCapableHostsUnhealthy(profileContext(profile), servable) {
 		return nil
 	}
 	// Debug, not Warn: the "Request rejected" line already records routing_reason=capability_unavailable,
@@ -1135,13 +1157,13 @@ func (a *Application) servableCapableHosts(capableModels map[string]bool, profil
 	if a.discoveryService == nil || profile == nil {
 		return servable
 	}
-	all, err := a.discoveryService.GetEndpoints(context.Background())
+	all, err := a.discoveryService.GetEndpoints(profileContext(profile))
 	if err != nil {
 		return servable
 	}
 	// provider routes confine candidates to the provider's types, so judge the same set
 	scope := &domain.RequestProfile{SupportedBy: profile.ProviderScope}
-	for _, ep := range all {
+	for _, ep := range domain.AllowedEndpoints(profileContext(profile), all) {
 		if capableModels[ep.GetURLString()] && profile.IsCompatibleWith(NormaliseProviderType(ep.Type)) && scope.IsCompatibleWith(NormaliseProviderType(ep.Type)) {
 			servable[ep.GetURLString()] = true
 		}
@@ -1165,15 +1187,15 @@ func anyCapableHost(endpoints []*domain.Endpoint, capableModels map[string]bool)
 // come from (Busy hosts are excluded and never receive proxied traffic), so a Busy capable
 // host counts as down. When health cannot be read the answer is no, which keeps the old
 // fallback rather than refusing on a guess.
-func (a *Application) allCapableHostsUnhealthy(capableModels map[string]bool) bool {
+func (a *Application) allCapableHostsUnhealthy(ctx context.Context, capableModels map[string]bool) bool {
 	if a.discoveryService == nil {
 		return false
 	}
-	healthy, err := a.discoveryService.GetHealthyEndpoints(context.Background())
+	healthy, err := a.discoveryService.GetHealthyEndpoints(ctx)
 	if err != nil {
 		return false
 	}
-	return !anyCapableHost(healthy, capableModels)
+	return !anyCapableHost(domain.AllowedEndpoints(ctx, healthy), capableModels)
 }
 
 func (a *Application) extractRequiredCapabilities(caps *domain.ModelCapabilities) []string {

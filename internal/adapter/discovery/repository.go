@@ -58,6 +58,8 @@ func NewStaticEndpointRepositoryWithFactory(factory *profile.Factory) *StaticEnd
 	}
 }
 
+// GetAll, GetHealthy and GetRoutable return only what the client in ctx may use. Every
+// route, retry and status page gets its endpoints here, so none of them can forget to.
 func (r *StaticEndpointRepository) GetAll(ctx context.Context) ([]*domain.Endpoint, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -66,8 +68,12 @@ func (r *StaticEndpointRepository) GetAll(ctx context.Context) ([]*domain.Endpoi
 		return []*domain.Endpoint{}, nil
 	}
 
+	client := domain.ClientFrom(ctx)
 	endpoints := make([]*domain.Endpoint, 0, len(r.endpoints))
 	for _, endpoint := range r.endpoints {
+		if !client.Allows(endpoint) {
+			continue
+		}
 		endpointCopy := *endpoint
 		endpoints = append(endpoints, &endpointCopy)
 	}
@@ -79,9 +85,10 @@ func (r *StaticEndpointRepository) GetHealthy(ctx context.Context) ([]*domain.En
 	defer r.mu.RUnlock()
 
 	// Pre-allocate with capacity of all endpoints (worst case)
+	client := domain.ClientFrom(ctx)
 	healthy := make([]*domain.Endpoint, 0, len(r.endpoints))
 	for _, endpoint := range r.endpoints {
-		if endpoint.Status == domain.StatusHealthy {
+		if endpoint.Status == domain.StatusHealthy && client.Allows(endpoint) {
 			healthyCopy := *endpoint
 			healthy = append(healthy, &healthyCopy)
 		}
@@ -95,9 +102,10 @@ func (r *StaticEndpointRepository) GetRoutable(ctx context.Context) ([]*domain.E
 	defer r.mu.RUnlock()
 
 	// Pre-allocate with capacity of all endpoints (worst case)
+	client := domain.ClientFrom(ctx)
 	routable := make([]*domain.Endpoint, 0, len(r.endpoints))
 	for _, endpoint := range r.endpoints {
-		if endpoint.Status.IsRoutable() {
+		if endpoint.Status.IsRoutable() && client.Allows(endpoint) {
 			routableCopy := *endpoint
 			routable = append(routable, &routableCopy)
 		}

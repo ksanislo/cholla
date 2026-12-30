@@ -80,7 +80,7 @@ func (a *Application) modelsStatusHandler(w http.ResponseWriter, r *http.Request
 	detailed := r.URL.Query().Get("detailed") == queryValueTrue
 	groupBy := r.URL.Query().Get("group")
 
-	modelMap, err := a.modelRegistry.GetEndpointModelMap(ctx)
+	modelMap, err := a.visibleModelMap(ctx)
 	if err != nil {
 		http.Error(w, "Failed to get models", http.StatusInternalServerError)
 		return
@@ -315,7 +315,7 @@ func (a *Application) buildAliasLookup(ctx context.Context) map[string][]string 
 	if !ok {
 		return nil
 	}
-	unified, err := getter.GetUnifiedModels(ctx)
+	unified, err := a.visibleUnifiedModels(ctx, getter)
 	if err != nil {
 		return nil
 	}

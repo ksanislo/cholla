@@ -19,6 +19,8 @@ type rejectLogs struct {
 	// psFailure samples the per-endpoint /api/ps failure WARN, keyed by endpoint name
 	// (a finite, operator-configured set).
 	psFailure *logger.Throttle
+	// client samples refused client keys, keyed like request.
+	client *logger.Throttle
 }
 
 // newRejectLogs registers the throttle in set (nil is allowed) so Application can flush it at shutdown.
@@ -26,6 +28,7 @@ func newRejectLogs(log logger.StyledLogger, set *logger.ThrottleSet) *rejectLogs
 	return &rejectLogs{
 		request:   set.Track(logger.NewRejectThrottle(log, "Request rejected", "proxy", "client_status", nil)),
 		psFailure: set.Track(logger.NewRejectThrottle(log, "Ollama /api/ps failed", "ollama_ps", "endpoint", nil)),
+		client:    set.Track(logger.NewRejectThrottle(log, "Client rejected", "client_keys", "client_status", nil)),
 	}
 }
 
@@ -33,6 +36,11 @@ func newRejectLogs(log logger.StyledLogger, set *logger.ThrottleSet) *rejectLogs
 // (an Application built without NewApplication, as in tests) logs everything.
 func (r *rejectLogs) allowRequest(clientIP string, status int) bool {
 	return r == nil || r.request.Allow(strconv.Itoa(status)+"|"+clientIP)
+}
+
+// allowClient is allowRequest for requests refused because of their client key.
+func (r *rejectLogs) allowClient(clientIP string, status int) bool {
+	return r == nil || r.client.Allow(strconv.Itoa(status)+"|"+clientIP)
 }
 
 // allowPSFailure is true when this endpoint's /api/ps failure should be logged at WARN. A

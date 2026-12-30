@@ -77,7 +77,7 @@ func (a *Application) endpointsStatusHandler(w http.ResponseWriter, r *http.Requ
 
 	endpointStats := a.statsCollector.GetEndpointStats()
 	connectionStats := a.statsCollector.GetConnectionStats()
-	modelMap, _ := a.modelRegistry.GetEndpointModelMap(ctx)
+	modelMap, _ := a.visibleModelMap(ctx)
 	// IDs are derived once from the full endpoint set so siblings that share
 	// a sanitised URL get deterministic positional disambiguators, and every
 	// payload (status/endpoints, status, status/models) sees the same ID for

@@ -125,6 +125,7 @@ func (a *Application) getProviderEndpoints(ctx context.Context, providerType str
 		pr.requestLogger.Error("Failed to get healthy endpoints", "error", err)
 		return nil, fmt.Errorf("no healthy endpoints available: %w", err)
 	}
+	endpoints = domain.AllowedEndpoints(ctx, endpoints)
 
 	// We reuse the existing RequestProfile filtering logic by creating a profile
 	// that only accepts the requested provider type
@@ -165,7 +166,7 @@ func (a *Application) getProviderEndpoints(ctx context.Context, providerType str
 		providerEndpoints = a.filterEndpointsByProfile(providerEndpoints, pr.profile, pr.requestLogger)
 	}
 
-	return providerEndpoints, nil
+	return domain.AllowedEndpoints(ctx, providerEndpoints), nil
 }
 
 // filterModelsByProvider ensures model listings only show what's actually available

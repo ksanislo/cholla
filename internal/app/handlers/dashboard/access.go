@@ -23,6 +23,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -101,6 +102,18 @@ func accessMiddleware(cfg config.DashboardConfig, log logger.StyledLogger, next 
 		}
 
 		next.ServeHTTP(w, r)
+	})
+}
+
+// Permits reports whether the access policy would let r open the dashboard. cfg must
+// already be validated.
+func Permits(cfg config.DashboardConfig, r *http.Request) bool {
+	if !ipInAnyCIDR(util.GetClientIP(r, false, nil), cfg.ParsedCIDRs()) {
+		return false
+	}
+	host := normaliseHost(r.Host)
+	return net.ParseIP(host) != nil || slices.ContainsFunc(cfg.AccessPolicy.AllowedHosts, func(allowed string) bool {
+		return strings.EqualFold(normaliseHost(allowed), host)
 	})
 }
 

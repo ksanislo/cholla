@@ -116,7 +116,8 @@ func (s *DiscoveryService) Start(ctx context.Context) error {
 		if fn == nil {
 			return
 		}
-		routable, err := s.endpointRepo.GetRoutable(ctx)
+		// Without the client: its view would read as every other endpoint being down.
+		routable, err := s.endpointRepo.GetRoutable(domain.WithClient(ctx, nil))
 		if err != nil {
 			s.logger.Warn("Failed to fetch routable endpoints for sticky session purge", "error", err)
 			return

@@ -7,6 +7,7 @@ import (
 
 	"github.com/thushan/olla/internal/adapter/discovery"
 	"github.com/thushan/olla/internal/adapter/registry/profile"
+	"github.com/thushan/olla/internal/adapter/security"
 	"github.com/thushan/olla/internal/adapter/unifier"
 	"github.com/thushan/olla/internal/config"
 )
@@ -99,7 +100,7 @@ func runValidateConfig(configFile string) (string, int) {
 		} else {
 			source = "loaded from " + source
 		}
-		items = append(items, validationItem{Name: "config.yaml", Detail: source, IgnoredIn: cfg.Filename, Ignored: append(unknownKeyStrings(cfg.UnknownKeys), deprecatedProxyRetryKeys(cfg)...), Warnings: discovery.DuplicateEndpointURLWarnings(cfg.Discovery.Static.Endpoints), Err: endpointURLErrors(cfg.Discovery.Static.Endpoints)})
+		items = append(items, validationItem{Name: "config.yaml", Detail: source, IgnoredIn: cfg.Filename, Ignored: append(unknownKeyStrings(cfg.UnknownKeys), deprecatedProxyRetryKeys(cfg)...), Warnings: discovery.DuplicateEndpointURLWarnings(cfg.Discovery.Static.Endpoints), Err: errors.Join(endpointURLErrors(cfg.Discovery.Static.Endpoints), clientErrors(cfg))})
 	}
 
 	_, modelErr := unifier.LoadModelConfig()
@@ -197,6 +198,12 @@ func warnUnknownKeys(warn func(msg string, args ...any), keys []config.UnknownKe
 	}
 	warn("Ignoring unknown keys in config (not read by Olla, check for typos)",
 		"count", len(keys), "keys", list)
+}
+
+// clientErrors reports what would stop Olla starting with the configured clients.
+func clientErrors(cfg *config.Config) error {
+	_, err := security.NewClientRegistry(cfg)
+	return err
 }
 
 // endpointURLErrors reports every configured endpoint whose URLs fail the same

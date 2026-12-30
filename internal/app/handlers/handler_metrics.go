@@ -25,8 +25,7 @@ func (a *Application) metricsHandler(w http.ResponseWriter, r *http.Request) {
 	modelStats := make(map[string]ports.ModelStats)
 	modelEndpointStats := make(map[string]map[string]ports.EndpointModelStats)
 	if a.statsCollector != nil {
-		modelStats = a.statsCollector.GetModelStats()
-		modelEndpointStats = a.statsCollector.GetModelEndpointStats()
+		modelStats, modelEndpointStats = a.visibleModelStats(r.Context())
 	}
 	if modelStats == nil {
 		modelStats = make(map[string]ports.ModelStats)

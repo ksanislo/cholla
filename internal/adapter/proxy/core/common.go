@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
 	"github.com/thushan/olla/internal/core/ports"
+	"github.com/thushan/olla/internal/util"
 	"github.com/thushan/olla/internal/version"
 )
 
@@ -107,26 +109,50 @@ func CopyHeaders(proxyReq, originalReq *http.Request, endpoint *domain.Endpoint)
 		}
 
 		// Auth wins over anything in the headers: map and over anything the client sent.
-		// The strip loop above already removed client credentials; Set() here is
+		// The strip loop above already removed client credentials; setting the header is
 		// defensive so future strip-list gaps can't leak client creds to the upstream.
-		if endpoint.AuthHeaderName != "" {
-			if endpoint.ForwardClientKey {
-				setClientKey(proxyReq.Header, originalReq.Header, endpoint.AuthHeaderName)
-			} else {
-				proxyReq.Header.Set(endpoint.AuthHeaderName, endpoint.AuthHeaderValue)
-			}
-		}
+		SetEndpointAuth(originalReq.Context(), proxyReq.Header, originalReq.Header, endpoint)
 	}
 }
 
-// setClientKey sends the client's own key in the header the backend reads. Clients of
-// the Anthropic API send X-Api-Key where an OpenAI-style backend expects a bearer token,
-// so the key is moved rather than the header copied.
+// SetEndpointAuth sets the credential a request carries to endpoint: the client's
+// keychain entry when clients are configured, else the endpoint's own or, with
+// forward_client_key, the one the client sent.
+func SetEndpointAuth(ctx context.Context, out, client http.Header, endpoint *domain.Endpoint) {
+	name := endpoint.AuthHeaderName
+	if user := domain.ClientFrom(ctx); user != nil {
+		if name == "" {
+			name = constants.HeaderAuthorization
+		}
+		credential, ok := user.Keychain[endpoint.Name]
+		switch {
+		case ok && credential.Shared:
+			if endpoint.AuthHeaderName != "" {
+				out.Set(name, endpoint.AuthHeaderValue)
+			}
+		default:
+			// Routing never picks an endpoint missing from the keychain. If it did, the
+			// empty key sent here makes the endpoint refuse the request.
+			setKey(out, name, credential.Key)
+		}
+		return
+	}
+	switch {
+	case name == "":
+	case endpoint.ForwardClientKey:
+		setKey(out, name, util.ClientKey(client))
+	default:
+		out.Set(name, endpoint.AuthHeaderValue)
+	}
+}
+
+// setKey sends key in the header the backend reads. Clients of the Anthropic API send
+// X-Api-Key where an OpenAI-style backend expects a bearer token, so a client's key is
+// moved rather than its header copied.
 //
-// A client without a key gets none: falling back to Olla's own credential would let
+// An empty key removes the header: falling back to Olla's own credential would let
 // anyone who can reach Olla use the backend.
-func setClientKey(out, client http.Header, headerName string) {
-	key := clientKey(client)
+func setKey(out http.Header, headerName, key string) {
 	switch {
 	case key == "":
 		out.Del(headerName)
@@ -135,17 +161,6 @@ func setClientKey(out, client http.Header, headerName string) {
 	default:
 		out.Set(headerName, key)
 	}
-}
-
-// clientKey returns the key a client sent as a bearer token or, failing that, X-Api-Key.
-func clientKey(h http.Header) string {
-	auth := strings.TrimSpace(h.Get(constants.HeaderAuthorization))
-	if scheme, token, ok := strings.Cut(auth, " "); ok && strings.EqualFold(scheme, "bearer") {
-		if token = strings.TrimSpace(token); token != "" {
-			return token
-		}
-	}
-	return strings.TrimSpace(h.Get(constants.HeaderXAPIKey))
 }
 
 // SHERPA-81: Update X-Forwarded-* headers in request

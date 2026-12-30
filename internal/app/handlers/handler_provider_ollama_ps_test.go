@@ -343,7 +343,7 @@ func TestOllamaRunningModels_NoGoroutineLeak(t *testing.T) {
 	// mask an unclosed body, so the error path is driven directly with a context
 	// that outlives the request.
 	for range 5 {
-		_, err := fetchOllamaPS(t.Context(), psEndpoint("b", "ollama", bad, domain.StatusHealthy))
+		_, err := fetchOllamaPS(t.Context(), nil, psEndpoint("b", "ollama", bad, domain.StatusHealthy))
 		require.ErrorIs(t, err, errOllamaPSStatus)
 	}
 	for range 5 {
@@ -382,7 +382,7 @@ func TestOllamaPSClient_PooledAndNeverProxied(t *testing.T) {
 
 	ep := &domain.Endpoint{Name: "a", URL: mustParseURL(t, srv.URL), URLString: srv.URL}
 	for range 3 {
-		_, err := fetchOllamaPS(t.Context(), ep)
+		_, err := fetchOllamaPS(t.Context(), nil, ep)
 		require.NoError(t, err)
 	}
 	assert.EqualValues(t, 1, conns.Load(), "sequential fetches should reuse one keep-alive connection")
@@ -459,12 +459,12 @@ func TestFetchOllamaPS_BodyCap(t *testing.T) {
 
 	pad := strings.Repeat("x", ollamaPSMaxBody)
 	big := psBackend(t, 200, `{"models":[{"name":"m","pad":"`+pad+`"}]}`)
-	_, err := fetchOllamaPS(t.Context(), psEndpoint("big", "ollama", big, domain.StatusHealthy))
+	_, err := fetchOllamaPS(t.Context(), nil, psEndpoint("big", "ollama", big, domain.StatusHealthy))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "exceeds")
 
 	small := psBackend(t, 200, `{"models":[{"name":"m","pad":"`+strings.Repeat("x", 1<<20)+`"}]}`)
-	got, err := fetchOllamaPS(t.Context(), psEndpoint("small", "ollama", small, domain.StatusHealthy))
+	got, err := fetchOllamaPS(t.Context(), nil, psEndpoint("small", "ollama", small, domain.StatusHealthy))
 	require.NoError(t, err)
 	assert.Len(t, got, 1)
 }
@@ -489,7 +489,7 @@ func TestFetchOllamaPS_HonoursPreservePath(t *testing.T) {
 		ep.URL = mustParseURL(t, srv.URL+"/ollama")
 		ep.URLString = srv.URL + "/ollama"
 		ep.PreservePath = preserve
-		_, err := fetchOllamaPS(t.Context(), ep)
+		_, err := fetchOllamaPS(t.Context(), nil, ep)
 		require.NoError(t, err)
 	}
 	assert.Equal(t, []string{"/ollama/api/ps", "/api/ps"}, paths)

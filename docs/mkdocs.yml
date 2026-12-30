@@ -158,6 +158,7 @@ nav:
   - Configuration:
       - Overview: configuration/overview.md
       - Admin Dashboard: configuration/dashboard.md
+      - Clients and Keychains: configuration/clients.md
       - Endpoint Auth: configuration/endpoint-auth.md
       - Remote Backends (Experimental): configuration/endpoint-auth-remote.md
       - Filters: configuration/filters.md

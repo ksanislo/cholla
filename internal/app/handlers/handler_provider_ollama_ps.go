@@ -13,6 +13,7 @@ import (
 
 	"github.com/thushan/olla/internal/adapter/factory"
 	"github.com/thushan/olla/internal/adapter/proxy/common"
+	"github.com/thushan/olla/internal/adapter/proxy/core"
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
 )
@@ -66,7 +67,7 @@ func (a *Application) ollamaRunningModelsHandler(w http.ResponseWriter, r *http.
 	}
 
 	var targets []*domain.Endpoint
-	for _, ep := range healthy {
+	for _, ep := range domain.AllowedEndpoints(ctx, healthy) {
 		if NormaliseProviderType(ep.Type) == constants.ProviderTypeOllama {
 			targets = append(targets, ep)
 		}
@@ -86,7 +87,7 @@ func (a *Application) ollamaRunningModelsHandler(w http.ResponseWriter, r *http.
 						results[i].err = fmt.Errorf("panic reading /api/ps: %v", rec)
 					}
 				}()
-				results[i].models, results[i].err = fetchOllamaPS(ctx, ep)
+				results[i].models, results[i].err = fetchOllamaPS(ctx, r.Header, ep)
 			})
 		}
 		wg.Wait()
@@ -141,7 +142,7 @@ var ollamaPSClient = factory.NewBackendHTTPClient(factory.BackendClientOptions{
 	ResponseHeaderTimeout: ollamaPSTimeout,
 })
 
-func fetchOllamaPS(ctx context.Context, ep *domain.Endpoint) ([]json.RawMessage, error) {
+func fetchOllamaPS(ctx context.Context, clientHeader http.Header, ep *domain.Endpoint) ([]json.RawMessage, error) {
 	// The proxy's own builder, so an endpoint URL with a base path honours
 	// preserve_path exactly as proxied requests do.
 	if ep.URL == nil {
@@ -156,9 +157,7 @@ func fetchOllamaPS(ctx context.Context, ep *domain.Endpoint) ([]json.RawMessage,
 	for name, value := range ep.Headers {
 		req.Header.Set(name, value)
 	}
-	if ep.AuthHeaderName != "" {
-		req.Header.Set(ep.AuthHeaderName, ep.AuthHeaderValue)
-	}
+	core.SetEndpointAuth(ctx, req.Header, clientHeader, ep)
 
 	resp, err := ollamaPSClient.Do(req)
 	if err != nil {

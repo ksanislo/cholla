@@ -66,7 +66,7 @@ curl -si http://127.0.0.1:40114/olla/proxy/v1/chat/completions \
 
 ## Things to know
 
-- **No client authentication.** Anyone who can reach the port can use every backend, with the credentials Olla holds. Bind to a private address and firewall it. The dashboard at `/internal/ui/` is loopback-only by default, but the other `/internal/` routes are not restricted.
+- **No client authentication until you list `clients`.** Without them, anyone who can reach the port can use every backend with the credentials Olla holds, so bind to a private address and firewall it. With them, each user needs a key and reaches only the hosts in their keychain; see [Clients and Keychains](../../docs/content/configuration/clients.md) before putting Olla behind a public name. The dashboard at `/internal/ui/` is loopback-only by default, but without `clients` the other `/internal/` routes are not restricted.
 - **Caps are soft and per Olla.** A burst can briefly exceed `max_active`, and two gateways sharing a host do not see each other's requests, so split the cap between them. Olla has no loop protection: never list one Olla as an endpoint of another that points back.
 - **llama-swap has its own limit.** Its `concurrencyLimit` (default 10 per model, including queued requests) answers 429 above it, and Olla passes that on. Keep it above `max_active` plus some overflow.
 - **Replies over 30 seconds are still cut** when llama-swap stops. Check for active requests first if that matters.

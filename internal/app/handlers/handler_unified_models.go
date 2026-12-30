@@ -91,6 +91,11 @@ func (a *Application) unifiedModelsHandler(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	if unifiedModels, err = a.visibleModels(ctx, unifiedModels); err != nil {
+		http.Error(w, "Failed to filter models by client", http.StatusInternalServerError)
+		return
+	}
+
 	// Filter models based on endpoint health if needed
 	if !includeUnavailable {
 		unifiedModels, err = a.filterModelsByHealth(ctx, unifiedModels)
@@ -190,6 +195,10 @@ func (a *Application) filterModelsByHealth(ctx context.Context, models []*domain
 	// Get healthy endpoints
 	healthyEndpoints, err := a.repository.GetHealthy(ctx)
 	if err != nil {
+		return nil, err
+	}
+
+	if models, err = a.visibleModels(ctx, models); err != nil {
 		return nil, err
 	}
 
@@ -293,6 +302,13 @@ func (a *Application) unifiedModelByAliasHandler(w http.ResponseWriter, r *http.
 		http.Error(w, "Model not found", http.StatusNotFound)
 		return
 	}
+
+	visible, err := a.visibleModels(ctx, []*domain.UnifiedModel{model})
+	if err != nil || len(visible) == 0 {
+		http.Error(w, "Model not found", http.StatusNotFound)
+		return
+	}
+	model = visible[0]
 
 	// Get endpoint names
 	endpoints, _ := a.repository.GetAll(ctx)

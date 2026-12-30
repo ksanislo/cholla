@@ -304,6 +304,12 @@ func writeAPIError(w http.ResponseWriter, path string, status int, code, message
 	if status >= http.StatusInternalServerError {
 		detail.Type = "api_error"
 	}
+	switch status {
+	case http.StatusUnauthorized:
+		detail.Type = "authentication_error"
+	case http.StatusTooManyRequests:
+		detail.Type = "rate_limit_error"
+	}
 
 	body := apiErrorBody{Error: &detail}
 	switch {

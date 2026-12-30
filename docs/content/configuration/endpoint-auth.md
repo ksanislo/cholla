@@ -7,7 +7,7 @@ keywords: olla auth, endpoint authentication, bearer token, api key, basic auth,
 # Endpoint Authentication
 
 Olla can attach outbound authentication headers to requests forwarded to a backend endpoint. This is
-for authenticating **Olla to the backend**. It has no bearing on how clients authenticate to Olla.
+for authenticating **Olla to the backend**. To make clients authenticate to Olla, see [Clients and Keychains](clients.md).
 
 !!! warning "Credentials in URLs are rejected at startup"
     `url`, `health_check_url` and `model_url` must not contain an `@` (or its escaped form
@@ -202,7 +202,7 @@ auth:
 
 ## Client Keys
 
-By default Olla removes the key a client sends and uses its own, so a backend sees every client as Olla. If your backends issue a key per client, for example to set limits per key, forward them instead:
+By default Olla removes the key a client sends and uses its own, so a backend sees every client as Olla. If your backends issue a key per client, for example to set limits per key, forward them instead. To give Olla its own keys, and choose what each user may reach, use [Clients and Keychains](clients.md); this option then has no effect.
 
 ```yaml
         auth:
@@ -241,7 +241,7 @@ When a forwarded request is assembled, headers are applied in this order:
 
 1. **Client request headers** are stripped of hop-by-hop headers
 2. **`headers:` map** values are set verbatim
-3. **`auth:`** sets the credential header (overrides any `headers:` entry for the same name), with the client's key when `forward_client_key` is on
+3. **`auth:`** sets the credential header (overrides any `headers:` entry for the same name), with the client's key when `forward_client_key` is on, or the one from its [keychain](clients.md)
 
 The `auth:` block intentionally wins over `headers:` for the credential header. This prevents
 an operator from accidentally overriding a resolved secret with a static `headers:` entry.

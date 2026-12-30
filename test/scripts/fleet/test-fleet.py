@@ -47,10 +47,14 @@ def free_port():
                 return port
 
 
-def get_json(port, path, timeout=5):
+def bearer(key):
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
+def get_json(port, path, timeout=5, headers=None):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
-        conn.request("GET", path)
+        conn.request("GET", path, headers=headers or {})
         resp = conn.getresponse()
         return resp.status, json.loads(resp.read())
     finally:
@@ -134,7 +138,8 @@ class Fleet:
         self.procs.append(proc)
         return proc
 
-    def start_olla(self, endpoints, proxy=None, **extra):
+    def start_olla(self, endpoints, proxy=None, key=None, **extra):
+        """key is that of a client who may use every endpoint, when clients are configured."""
         self.port = free_port()
         config = {
             "server": {
@@ -168,7 +173,7 @@ class Fleet:
         models = {m for e in endpoints for m in e.pop("_models", [])}
 
         def listed():
-            data = get_json(self.port, "/olla/proxy/v1/models")[1]["data"]
+            data = get_json(self.port, "/olla/proxy/v1/models", headers=bearer(key))[1]["data"]
             return {m["id"] for m in data} >= models
 
         wait_for(listed, 20, "model discovery")
@@ -582,6 +587,115 @@ def scenario_rank(f):
     r = chat.say(headers=low)
     f.check("a pin wins over a low rank", (first, r.endpoint, r.sticky, r.rank) == ("a", "a", "hit", "2"),
             (first, r.endpoint, r.sticky, r.rank))
+
+
+def scenario_clients(f):
+    # a and b hold the same model, but bob may not use b. c is bob's alone.
+    a, b, c = Mock(f, "a", ["m"], "m"), Mock(f, "b", ["m", "only-b"], "m"), Mock(f, "c", ["n"], "n")
+    keys = {n: f"{n}-olla-key-0123456789" for n in ("admin", "alice", "bob", "guest")}
+    own = {"type": "bearer", "token": "olla-own"}
+
+    def client(name, hosts, **extra):
+        return {"name": name, "key": keys[name], "keychain": hosts, **extra}
+
+    f.start_olla(
+        [endpoint(a, 100, 1, ["m"], auth=own), endpoint(b, 90, 1, ["m", "only-b"], auth=own),
+         endpoint(c, 80, 1, ["n"])],
+        proxy={"rank_routing": {"enabled": True}}, key=keys["admin"],
+        clients=[
+            client("admin", {h: {"shared": True} for h in "abc"}),
+            client("alice", {"a": {"key": "alice-on-a"}, "b": {"shared": True}}),
+            client("bob", {"a": {"key": "bob-on-a"}, "c": {"key": "bob-on-c"}}, max_rank=3),
+            client("guest", {}, requests_per_minute=2),
+        ])
+    alice, bob, guest = (bearer(keys[n]) for n in ("alice", "bob", "guest"))
+
+    def get(path, headers):
+        """Returns (status, body text) of a page that need not be JSON."""
+        conn = http.client.HTTPConnection("127.0.0.1", f.port, timeout=5)
+        try:
+            conn.request("GET", path, headers=headers)
+            resp = conn.getresponse()
+            return resp.status, resp.read().decode()
+        finally:
+            conn.close()
+
+    def seen(mock):
+        h = mock.last_request()["headers"]
+        return h.get("Authorization"), h.get("X-Api-Key")
+
+    for label, headers, kw, mock, want in [
+        ("alice", alice, {}, a, "alice-on-a"),
+        ("bob", bob, {}, a, "bob-on-a"),
+        ("bob, Anthropic", {"X-Api-Key": keys["bob"]}, {"path": ANTHROPIC}, a, "bob-on-a"),
+        ("bob, host without auth", bob, {"model": "n"}, c, "bob-on-c"),
+    ]:
+        r = f.send([user(label)], headers=headers, **kw)
+        got = r.status, r.endpoint, seen(mock)
+        f.check(f"{label}: the host sees {want}", got == (200, mock.name, ([f"Bearer {want}"], None)), got)
+
+    lists = ["/olla/models", "/olla/models?include_unavailable=true", "/olla/proxy/v1/models",
+             "/olla/openai/v1/models", "/olla/anthropic/v1/models"]
+    status = ["/internal/status", "/internal/status/endpoints", "/internal/status/models?detailed=true",
+              "/internal/stats/models?include_endpoints=true"]
+    for path in lists + status:
+        texts = {n: get(path, h)[1] for n, h in (("alice", alice), ("bob", bob))}
+        # The endpoint pages name hosts, the others models.
+        mine = '"c"' if path in status[:2] else '"n"'
+        ok = "only-b" not in texts["bob"] and '"b"' not in texts["bob"] and mine not in texts["alice"]
+        f.check(f"{path}: each user sees only their own", ok and mine in texts["bob"], texts)
+    got = [get(f"/olla/models/{m}", bob)[0] for m in ("n", "only-b")]
+    f.check("another user's model cannot be looked up", got == [200, 404], got)
+
+    proxied = {"X-Forwarded-For": "203.0.113.9"}
+    for label, headers in (("no key", {}), ("a wrong key", bearer("not-a-key")), ("a host's key", bearer("olla-own"))):
+        got = {p: f.send([user("x")], path=p, headers=headers).status for p in (OPENAI, ANTHROPIC)}
+        got |= {p: get(p, {**headers, **proxied})[0] for p in [*lists, *status, "/internal/metrics", "/version"]}
+        f.check(f"{label}: 401 everywhere", set(got.values()) == {401}, got)
+    got = get("/internal/health", proxied)[0], get("/internal/status", {})[0]
+    f.check("health needs no key, nor does status on the dashboard's own machine", got == (200, 200), got)
+
+    def forwarded(mock):
+        req = mock.last_request()
+        return req["headers"].get("X-Saguaro-Priority"), req["body"].get("priority")
+
+    high = {"X-Saguaro-Priority": "high"}
+    r = f.send([user("claims")], headers={**bob, **high}, priority=9)
+    got = r.rank, *forwarded(a)
+    f.check("max_rank caps the rank used and forwarded", got == ("3", ["low"], 3), got)
+    r = f.send([user("claims")], headers={**alice, **high}, priority=9)
+    got = r.rank, *forwarded(a)
+    f.check("other users are not capped", got == ("9", ["high"], 9), got)
+
+    # Same words and the same session ID.
+    session = {"X-Olla-Session-ID": "same"}
+    got = [f.send([user("pin")], headers={**h, **session}).sticky for h in (alice, bob, alice)]
+    f.check("pins are per user", got == ["miss", "miss", "hit"], got)
+
+    f.send([user("hold a")], headers=alice, stream=True)
+    got = [f.send([user(f"full {i}")], headers=bob, stream=True).endpoint for i in range(6)]
+    f.check("overflow never uses a host missing from the keychain", set(got) == {"a"}, got)
+    got = f.send([user("full")], headers=alice).endpoint, seen(b)
+    f.check("but does for a user who shares it, with Olla's own key", got == ("b", (["Bearer olla-own"], None)), got)
+    f.close_streams()
+
+    b_before = b.last_request()
+    a.stop()
+    got = [(r.status, r.endpoint) for r in (f.send([user(f"down {i}")], headers=bob) for i in range(3))]
+    f.check("nor does failover", all(s in (404, 502, 503) and e != "b" for s, e in got), got)
+    f.check("and that host saw nothing", b.last_request() == b_before)
+    r = f.send([user("down")], headers=alice)
+    f.check("a user who has it fails over", (r.status, r.endpoint) == (200, "b"), (r.status, r.endpoint))
+
+    got = [f.send([user("limit")], headers=guest).status for _ in range(3)]
+    f.check("no usable host is an error, then the limit a 429", got[2] == 429 and set(got[:2]) <= {404, 503}, got)
+    got = f.send([user("limit")], headers=alice).status
+    f.check("limits are per user", got == 200, got)
+
+    log = (f.dir / "olla.log").read_text()
+    f.check("the log names the client", '"client":"bob"' in log)
+    got = [s for s in (*keys.values(), "alice-on-a", "bob-on-a", "bob-on-c", "olla-own") if s in log]
+    f.check("no key is logged", not got, got)
 
 
 SCENARIOS = {n.removeprefix("scenario_"): fn for n, fn in list(globals().items()) if n.startswith("scenario_")}

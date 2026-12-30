@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thushan/olla/internal/adapter/security"
 	"github.com/thushan/olla/internal/app/handlers"
 	"github.com/thushan/olla/internal/app/handlers/dashboard"
 	"github.com/thushan/olla/internal/app/middleware"
@@ -127,6 +128,11 @@ func (s *HTTPService) Start(ctx context.Context) error {
 	writeTimeout := s.config.WriteTimeout
 	idleTimeout := s.config.IdleTimeout
 
+	clients, err := security.NewClientRegistry(s.fullConfig)
+	if err != nil {
+		return fmt.Errorf("invalid clients config: %w", err)
+	}
+
 	app, err := handlers.NewApplication(
 		ctx,
 		s.fullConfig,
@@ -165,7 +171,7 @@ func (s *HTTPService) Start(ctx context.Context) error {
 	securityAdapters := s.application.GetSecurityAdapters()
 	routeRegistry.WireUpWithSecurityChain(mux, securityAdapters)
 
-	var root http.Handler = mux
+	root := s.application.RequireClientKey(mux, clients)
 	root = applyCORS(root, s.fullConfig.Server.Cors)
 
 	if s.fullConfig.Server.Cors.Enabled {

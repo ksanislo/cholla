@@ -7,7 +7,9 @@ import "context"
 type Client struct {
 	// Keychain holds the credential to present to each endpoint, by endpoint name.
 	Keychain map[string]ClientCredential `json:"-"`
-	Name     string
+	// MaxRank caps the rank the client's requests may claim; nil means no cap.
+	MaxRank *int
+	Name    string
 }
 
 // ClientCredential is what a client's requests carry to one endpoint.
@@ -26,6 +28,21 @@ func (c *Client) Allows(endpoint *Endpoint) bool {
 	}
 	_, ok := c.Keychain[endpoint.Name]
 	return ok
+}
+
+// AllowedEndpoints returns the endpoints the request's client may use.
+func AllowedEndpoints(ctx context.Context, endpoints []*Endpoint) []*Endpoint {
+	client := ClientFrom(ctx)
+	if client == nil {
+		return endpoints
+	}
+	allowed := make([]*Endpoint, 0, len(endpoints))
+	for _, endpoint := range endpoints {
+		if client.Allows(endpoint) {
+			allowed = append(allowed, endpoint)
+		}
+	}
+	return allowed
 }
 
 type clientContextKey struct{}

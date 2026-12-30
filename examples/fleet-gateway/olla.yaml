@@ -113,6 +113,21 @@ model_registry:
 # quality:
 #   degrade: marker              # below the floor: answer, but set X-Olla-Degraded
 
+# Users of this gateway. Once any is listed, every request needs a key, and a user only
+# ever reaches the hosts in their keychain. Make a key with: openssl rand -hex 32
+# clients:
+#   - name: alice
+#     key_file: "/etc/olla/clients/alice.key"      # what Alice sends to Olla
+#     keychain:
+#       big-server: {key_file: "/etc/olla/keys/alice-big-server.key"}  # what the host sees
+#       workstation: {shared: true}                # the endpoint's own auth, if any
+#   - name: batch-jobs
+#     key_file: "/etc/olla/clients/batch-jobs.key"
+#     keychain:
+#       big-server: {key_file: "/etc/olla/keys/batch-big-server.key"}
+#     max_rank: 3                                  # cannot claim normal or high priority
+#     requests_per_minute: 60
+
 logging:
   level: "info"
   format: "json"

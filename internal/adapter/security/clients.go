@@ -1,0 +1,194 @@
+package security
+
+import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"golang.org/x/time/rate"
+
+	"github.com/thushan/olla/internal/config"
+	"github.com/thushan/olla/internal/core/constants"
+	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/util"
+	"github.com/thushan/olla/pkg/envresolver"
+)
+
+// minClientKeyLength keeps guessable keys out. Failed attempts are not limited per
+// address, so a key's length is what stands between it and a guess.
+const minClientKeyLength = 16
+
+// ClientRegistry recognises clients by their Olla key. It is read-only once built.
+type ClientRegistry struct {
+	// clients is keyed by the SHA-256 of the key: a lookup then takes no longer for a
+	// nearly right key than for a wrong one, and the keys are not held in memory.
+	clients map[[sha256.Size]byte]*AuthenticatedClient
+}
+
+// AuthenticatedClient is a recognised client and its request allowance.
+type AuthenticatedClient struct {
+	Client  *domain.Client
+	limiter *rate.Limiter // nil when unlimited
+}
+
+// NewClientRegistry resolves the configured clients, or returns nil when there are none.
+// Errors name the client and endpoint but never a secret.
+func NewClientRegistry(cfg *config.Config) (*ClientRegistry, error) {
+	if len(cfg.Clients) == 0 {
+		return nil, nil //nolint:nilnil // nil means client keys are not required
+	}
+
+	endpoints := make(map[string]*config.EndpointConfig, len(cfg.Discovery.Static.Endpoints))
+	for i := range cfg.Discovery.Static.Endpoints {
+		ep := &cfg.Discovery.Static.Endpoints[i]
+		if ep.Name == "" {
+			return nil, fmt.Errorf("discovery.static.endpoints[%d]: name is required when clients are configured", i)
+		}
+		if _, dup := endpoints[ep.Name]; dup {
+			return nil, fmt.Errorf("endpoint name %q is used twice; names must be unique when clients are configured", ep.Name)
+		}
+		endpoints[ep.Name] = ep
+	}
+
+	r := &ClientRegistry{clients: make(map[[sha256.Size]byte]*AuthenticatedClient, len(cfg.Clients))}
+	names := make(map[string]struct{}, len(cfg.Clients))
+	for i := range cfg.Clients {
+		c := &cfg.Clients[i]
+		if c.Name == "" || !isPrintable(c.Name) {
+			return nil, fmt.Errorf("clients[%d]: name must be printable ASCII without spaces, and not empty", i)
+		}
+		if _, dup := names[strings.ToLower(c.Name)]; dup {
+			return nil, fmt.Errorf("client %q: name is used twice", c.Name)
+		}
+		names[strings.ToLower(c.Name)] = struct{}{}
+
+		if err := r.add(c, endpoints, cfg.Server.RateLimits.BurstSize); err != nil {
+			return nil, fmt.Errorf("client %q: %w", c.Name, err)
+		}
+	}
+	return r, nil
+}
+
+func (r *ClientRegistry) add(c *config.ClientConfig, endpoints map[string]*config.EndpointConfig, burst int) error {
+	key, err := resolveClientSecret(c.Key, c.KeyFile)
+	if err != nil {
+		return err
+	}
+	if len(key) < minClientKeyLength {
+		return fmt.Errorf("key must be at least %d characters", minClientKeyLength)
+	}
+	hash := sha256.Sum256([]byte(key))
+	if other, dup := r.clients[hash]; dup {
+		return fmt.Errorf("key is the same as client %q's", other.Client.Name)
+	}
+	if c.MaxRank != nil && (*c.MaxRank < 0 || *c.MaxRank > domain.MaxRank) {
+		return fmt.Errorf("max_rank must be between 0 and %d, got %d", domain.MaxRank, *c.MaxRank)
+	}
+	if c.RequestsPerMinute < 0 {
+		return fmt.Errorf("requests_per_minute must be >= 0, got %d", c.RequestsPerMinute)
+	}
+
+	client := &domain.Client{
+		Name:     c.Name,
+		MaxRank:  c.MaxRank,
+		Keychain: make(map[string]domain.ClientCredential, len(c.Keychain)),
+	}
+	for name, entry := range c.Keychain {
+		credential, err := resolveKeychainEntry(entry, endpoints[name])
+		if err != nil {
+			return fmt.Errorf("keychain endpoint %q: %w", name, err)
+		}
+		client.Keychain[name] = credential
+	}
+
+	authenticated := &AuthenticatedClient{Client: client}
+	if c.RequestsPerMinute > 0 {
+		// A burst above the allowance would let a client exceed it in its first minute.
+		authenticated.limiter = rate.NewLimiter(rate.Limit(float64(c.RequestsPerMinute)/60), max(1, min(burst, c.RequestsPerMinute)))
+	}
+	r.clients[hash] = authenticated
+	return nil
+}
+
+func resolveKeychainEntry(entry config.KeychainEntry, endpoint *config.EndpointConfig) (domain.ClientCredential, error) {
+	var none domain.ClientCredential
+	hasKey := entry.Key != "" || entry.KeyFile != ""
+	switch {
+	case endpoint == nil:
+		return none, errors.New("no endpoint has this name")
+	case hasKey == entry.Shared:
+		return none, errors.New("set either a key or key_file, or shared: true")
+	case entry.Shared && endpoint.Auth != nil && endpoint.Auth.ForwardClientKey:
+		return none, errors.New("shared cannot be used with the endpoint's forward_client_key")
+	case entry.Shared:
+		return domain.ClientCredential{Shared: true}, nil
+	case endpoint.Auth != nil && endpoint.Auth.Type == constants.AuthTypeBasic:
+		return none, errors.New("a key cannot be used with basic auth; use shared: true")
+	}
+	key, err := resolveClientSecret(entry.Key, entry.KeyFile)
+	if err != nil {
+		return none, err
+	}
+	return domain.ClientCredential{Key: key}, nil
+}
+
+func resolveClientSecret(value, file string) (string, error) {
+	var secret string
+	var err error
+	switch {
+	case value != "" && file != "":
+		return "", errors.New("key and key_file are both set; use exactly one")
+	case file != "":
+		secret, err = envresolver.ExpandWithFile("", file)
+	case value != "":
+		secret, err = envresolver.ExpandStrict(value)
+	default:
+		return "", errors.New("key or key_file is required")
+	}
+	if err != nil {
+		return "", err
+	}
+	if !isPrintable(secret) {
+		// Also what an HTTP header can carry.
+		return "", errors.New("key must be printable ASCII without spaces")
+	}
+	if secret == "" {
+		return "", errors.New("key resolved to an empty string")
+	}
+	return secret, nil
+}
+
+func isPrintable(s string) bool {
+	for i := range len(s) {
+		if s[i] <= ' ' || s[i] > '~' {
+			return false
+		}
+	}
+	return true
+}
+
+// Len returns the number of clients.
+func (r *ClientRegistry) Len() int {
+	return len(r.clients)
+}
+
+// Authenticate returns the client whose key the headers carry, or nil.
+func (r *ClientRegistry) Authenticate(h http.Header) *AuthenticatedClient {
+	key := util.ClientKey(h)
+	if key == "" {
+		return nil
+	}
+	return r.clients[sha256.Sum256([]byte(key))]
+}
+
+// Allow takes one request from the client's allowance. When none is left it returns
+// false and how many seconds to wait.
+func (c *AuthenticatedClient) Allow() (retryAfter int, ok bool) {
+	if c.limiter == nil || c.limiter.Allow() {
+		return 0, true
+	}
+	missing := max(0, 1-c.limiter.Tokens())
+	return int(missing/float64(c.limiter.Limit())) + 1, false
+}

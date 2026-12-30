@@ -198,7 +198,9 @@ A failed check returns a body naming what failed and what Olla saw, with a match
 - **The gate covers `/internal/ui/` only.** The JSON endpoints the dashboard reads
   (`/internal/status*`, `/internal/health`, `/internal/metrics`, `/version`) stay as
   reachable as they already were; gating the UI does not gate the data it renders.
-  `gate_internal_api` is reserved to close that gap in a future release.
+  `gate_internal_api` is reserved to close that gap in a future release. With
+  [clients](clients.md#which-routes-need-a-key) configured, they need a key or this
+  same access policy.
 - **Anyone inside `allowed_cidrs` with an accepted Host can read the dashboard.**
   Widening the CIDR is a deliberate trade of exposure for convenience.
 - **The container image ships that trade already made.** Its `allowed_cidrs` covers

@@ -579,6 +579,9 @@ func (a *Application) translationHandler(trans translator.RequestTranslator) htt
 			return
 		}
 
+		// Before anything keeps a copy: passthrough forwards these bytes.
+		bodyBytes = a.capRank(ctx, r, bodyBytes)
+
 		// Lightweight model extraction via gjson -- avoids a full TransformRequest
 		// parse on the passthrough path where the body would be parsed twice
 		// (once here for the model name, once in PreparePassthrough for validation).
