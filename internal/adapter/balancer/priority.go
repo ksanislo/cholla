@@ -109,13 +109,11 @@ func (p *PrioritySelector) configuredLimit(endpoint *domain.Endpoint) int64 {
 }
 
 // surelyFull reports whether endpoint has no free place for any request, whatever it asks
-// for. A peer has its own ways to say so, and is never surely full here.
+// for. A peer may also be so by its own report, which only counts for requests that weighsModels
+// is true for.
 func (p *PrioritySelector) surelyFull(endpoint *domain.Endpoint) bool {
-	if endpoint.Peer {
-		return false
-	}
 	most := endpoint.Availability.MostPlaces(p.configuredLimit(endpoint))
-	return most > 0 && p.activeRequests(endpoint) >= most
+	return most > 0 && p.activeRequests(endpoint) >= most || endpoint.Peer && p.reportsFull(endpoint)
 }
 
 // activeRequests counts what endpoint is running: this Olla's own requests, and those that

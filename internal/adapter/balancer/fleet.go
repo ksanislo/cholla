@@ -350,6 +350,28 @@ func (p *PrioritySelector) linePlaces(ctx context.Context, endpoint *domain.Endp
 	return max(1, places)
 }
 
+// reportsFull reports whether a peer has no free place for any model by its last report. It may
+// still let a request overtake or wait.
+func (p *PrioritySelector) reportsFull(peer *domain.Endpoint) bool {
+	l := p.loadedModels
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	host, ok := l.hosts[peer.URLString]
+	if !ok || !host.known(time.Now()) {
+		return false
+	}
+	for _, model := range host.peer.models {
+		slots := &model.Slots
+		if most := max(slotsOf(slots.Loaded), slotsOf(slots.Empty), slotsOf(slots.IdleSwap), slotsOf(slots.BusySwap)); most > 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // PeerFree returns the places that a peer last reported free for us, without those taken
 // since. ok is false if it has not said lately, or has no limit.
 func (p *PrioritySelector) PeerFree(endpoint *domain.Endpoint) (free int, ok bool) {

@@ -95,7 +95,7 @@ type Admission struct {
 	// waitedFor holds, by URL, the endpoints where a request waits that has its turn before
 	// the one being dispatched, and the highest rank that one of them came with.
 	waitedFor map[string]int
-	// full holds, by URL, the endpoints that were surely full when the dispatch began, or are
+	// full holds, by URL, the endpoints that were surelyFull when the dispatch began, or are
 	// since it gave their last place away. A place that is freed meanwhile wakes the next one.
 	full map[string]bool
 	// late remembers when requests that ran out of time first arrived.
@@ -759,7 +759,7 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 	}
 	var endpoint *domain.Endpoint
 	// With many waiting, most find everything full. Weighing up the models takes long then.
-	if slices.ContainsFunc(candidates, func(e *domain.Endpoint) bool { return !a.full[e.URLString] }) {
+	if a.mayHavePlace(w, candidates) {
 		endpoint = a.priority.selectPlace(w.ctx, candidates, placeOptions{
 			live: live, look: look, arriving: w.modelArrives(), blocked: blocked, filed: w.home.filed,
 			// Another Olla has done its own waiting before it sent this.
@@ -774,6 +774,15 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 		endpoint = a.waitElsewhere(w, candidates, barred, now)
 	}
 	return endpoint
+}
+
+// mayHavePlace reports whether it is worth looking for a place among candidates. The caller
+// holds the lock.
+func (a *Admission) mayHavePlace(w *waiter, candidates []*domain.Endpoint) bool {
+	if slices.ContainsFunc(candidates, func(e *domain.Endpoint) bool { return !a.full[e.URLString] }) {
+		return true
+	}
+	return slices.ContainsFunc(candidates, func(e *domain.Endpoint) bool { return e.Peer }) && !a.priority.weighsModels(w.ctx, candidates)
 }
 
 // candidatesFor returns the endpoints of live that can serve w, those of them, by URL, that it
