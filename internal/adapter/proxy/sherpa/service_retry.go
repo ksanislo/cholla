@@ -109,7 +109,7 @@ func (s *Service) proxyToSingleEndpoint(ctx context.Context, w http.ResponseWrit
 
 	rlog.Debug("making round-trip request", "target", targetURL.String())
 	backendStart := time.Now()
-	proxyReq, reuse := core.TraceConnReuse(proxyReq)
+	proxyReq, reuse := core.TraceConnReuse(proxyReq, endpoint.Peer)
 	transport := s.transport
 	if core.WaitsAtPeer(ctx, endpoint) && s.waitTransport != nil {
 		transport = s.waitTransport

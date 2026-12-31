@@ -126,7 +126,7 @@ func (s *Service) proxyToSingleEndpoint(ctx context.Context, w http.ResponseWrit
 		return fmt.Errorf("failed to create proxy request: %w", err)
 	}
 
-	proxyReq, reuse := core.TraceConnReuse(proxyReq)
+	proxyReq, reuse := core.TraceConnReuse(proxyReq, endpoint.Peer)
 
 	rlog.Debug("making round-trip request", "target", targetURL.String())
 	backendStart := time.Now()

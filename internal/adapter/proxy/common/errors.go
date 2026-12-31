@@ -21,6 +21,19 @@ var (
 	ErrDialTimeout = errors.New("connection timed out")
 )
 
+// NotSentError means that a request certainly did not reach the endpoint in full, so that no
+// host can have begun it.
+type NotSentError struct {
+	Err error
+	// Midway is set when the connection was there and broke while the request was being sent.
+	// An endpoint that refuses a request before it has read all of it looks like that, so it
+	// says nothing against its health.
+	Midway bool
+}
+
+func (e *NotSentError) Error() string { return e.Err.Error() }
+func (e *NotSentError) Unwrap() error { return e.Err }
+
 // MakeUserFriendlyError converts technical errors into user-friendly messages with actionable guidance
 // all implementations should use this function to ensure consistent error handling with detailed context
 // for TUI output and logging.
@@ -32,6 +45,10 @@ var (
 func MakeUserFriendlyError(err error, duration time.Duration, errorContext string, responseTimeout time.Duration) error {
 	if err == nil {
 		return nil
+	}
+
+	if notSent, ok := errors.AsType[*NotSentError](err); ok {
+		return &NotSentError{Err: MakeUserFriendlyError(notSent.Err, duration, errorContext, responseTimeout), Midway: notSent.Midway}
 	}
 
 	// Checked first: Go reports a dial timeout as matching context.DeadlineExceeded,

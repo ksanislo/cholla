@@ -187,6 +187,9 @@ func neverReachedBackend(err error) bool {
 	if errors.Is(err, ErrCircuitBreakerOpen) || isRefusal(err) || errors.Is(err, common.ErrDialTimeout) {
 		return true
 	}
+	if _, ok := errors.AsType[*common.NotSentError](err); ok {
+		return true
+	}
 	opErr, ok := errors.AsType[*net.OpError](err)
 	return ok && opErr.Op == "dial"
 }

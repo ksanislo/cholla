@@ -59,7 +59,7 @@ func TestTraceConnReuse_ObservesPoolReuse(t *testing.T) {
 	do := func() *ConnReuseTrace {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
 		require.NoError(t, err)
-		req, trace := TraceConnReuse(req)
+		req, trace := TraceConnReuse(req, false)
 		resp, err := tr.RoundTrip(req)
 		require.NoError(t, err)
 		_, _ = io.Copy(io.Discard, resp.Body)

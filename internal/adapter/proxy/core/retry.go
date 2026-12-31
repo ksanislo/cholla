@@ -700,6 +700,11 @@ func IsConnectionError(err error) bool {
 		return false
 	}
 
+	// Only certain connection errors get this mark, and their text may hide what they were.
+	if _, ok := errors.AsType[*common.NotSentError](err); ok {
+		return true
+	}
+
 	// A stale-connection error must still fail over (without demotion, which
 	// the retry handler decides separately); its text may not be an EOF.
 	if IsStaleConnError(err) {
