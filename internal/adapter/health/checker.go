@@ -241,7 +241,26 @@ func (c *HTTPHealthChecker) checkWithSlot(ctx context.Context, endpoint *domain.
 		return
 	}
 
-	c.checkEndpointSafely(ctx, endpoint)
+	// While this waited, a request may have found the host dead. Judged by the old copy, that
+	// would be undone as a first missed check.
+	if endpoint = c.currentState(ctx, key); endpoint != nil {
+		c.checkEndpointSafely(ctx, endpoint)
+	}
+}
+
+// currentState reads an endpoint again, or returns nil if there is none with that URL.
+func (c *HTTPHealthChecker) currentState(ctx context.Context, endpointURL string) *domain.Endpoint {
+	endpoints, err := c.repository.GetAll(ctx)
+	if err != nil {
+		c.logger.Error("Failed to read an endpoint for its health check", "url", endpointURL, "error", err)
+		return nil
+	}
+	for _, endpoint := range endpoints {
+		if endpoint.GetURLString() == endpointURL {
+			return endpoint
+		}
+	}
+	return nil
 }
 
 func (c *HTTPHealthChecker) checkEndpointSafely(ctx context.Context, endpoint *domain.Endpoint) {

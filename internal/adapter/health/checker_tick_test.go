@@ -250,3 +250,32 @@ func TestHealthTick_OutageAndReturn(t *testing.T) {
 		}
 	}
 }
+
+// A request finds a host dead while its check waits behind others. The check, which may be the
+// first to miss, must not put it back into use.
+func TestHealthTick_DemotedWhileWaitingForASlot(t *testing.T) {
+	log := newHealthTestLogger(t)
+	synctest.Test(t, func(t *testing.T) {
+		fleet, repo := newFakeFleet(), copyingRepository{newMockRepository()}
+		repo.add(t, "host", 4*time.Second, 3*time.Second)
+		repo.endpoints["http://host"].OfflineAfter = 3
+		fleet.blackHole("host")
+		checker := NewHTTPHealthChecker(repo, log, fleet)
+
+		slots := make(chan struct{}, 1)
+		slots <- struct{}{} // another host's check
+		before, err := repo.GetAll(t.Context())
+		require.NoError(t, err)
+		go checker.checkWithSlot(t.Context(), before[0], slots)
+		synctest.Wait()
+
+		demoted := *before[0]
+		demoted.Status, demoted.ConsecutiveFailures, demoted.LastChecked = domain.StatusOffline, 1, time.Now()
+		require.NoError(t, repo.UpdateEndpoint(t.Context(), &demoted))
+		time.Sleep(time.Second)
+		<-slots
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		assert.Equal(t, domain.StatusOffline, repo.status("host"))
+	})
+}
