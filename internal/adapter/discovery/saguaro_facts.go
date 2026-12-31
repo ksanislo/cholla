@@ -162,6 +162,7 @@ type reportedHost struct {
 		RAMTotal     float64 `json:"ram_total"`
 		RAMAvailable float64 `json:"ram_available"`
 	}] `json:"hardware"`
+	Version       optional[string]  `json:"version"`
 	StartedAt     optional[float64] `json:"started_at"`
 	PriorityRange optional[[]int]   `json:"priority_range"`
 	// ChatsRev changes with the list of kept chats.

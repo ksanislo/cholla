@@ -64,6 +64,35 @@ describe('FleetCards', () => {
     expect(anchors.every((a) => a.rel.includes('noopener'))).toBe(true);
   });
 
+  it('shows versions, and warns of linked gateways from another release', async () => {
+    const peer = { ...base, id: 'p', type: 'openai-compatible' };
+    await show(
+      {
+        endpoints: [
+          { ...base, host: { program: 'Saguaro', version: '1.4.5' } },
+          { ...peer, name: 'site-b', host: { program: 'Cholla', version: `0.8.1${EVIL}`, version_differs: true } },
+          { ...peer, id: 'q', name: 'site-c', host: { program: 'Cholla', version: '0.9.2' } },
+          { ...peer, id: 'r', name: 'site-d' },
+        ],
+      },
+      { enabled: false, clients: [], endpoints: [], waiting: 0 }, { links: [] }
+    );
+    const cards = [...document.querySelectorAll('article')].map((c) => c.textContent!.replace(/\s+/g, ' '));
+    expect(cards[0]).toContain('Saguaro 1.4.5');
+    expect(cards[1]).toContain(`Cholla 0.8.1${EVIL}`);
+    expect(cards[3]).not.toContain('Cholla');
+    const warning = document.querySelector('[data-testid="version-warning"]')!.textContent;
+    expect(warning).toContain(`site-b has 0.8.1${EVIL}`);
+    expect(warning).not.toContain('site-c');
+    expect(document.querySelector('img[onerror]')).toBeNull();
+  });
+
+  it('does not warn when all are from the same release', async () => {
+    await show({ endpoints: [{ ...base, host: { program: 'Cholla', version: '0.9.2' } }] }, { enabled: false, clients: [], endpoints: [], waiting: 0 }, { links: [] });
+    expect(part('hosts')!.textContent).toContain('Cholla 0.9.2');
+    expect(document.querySelector('[data-testid="version-warning"]')).toBeNull();
+  });
+
   it('shows nothing for features that are off', async () => {
     await show({ endpoints: [base] }, { enabled: false, clients: [], endpoints: [], waiting: 0 }, { links: [] });
     expect(['hosts', 'clients', 'ranking'].map(part)).toEqual([null, null, null]);

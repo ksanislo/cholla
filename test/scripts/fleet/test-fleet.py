@@ -650,6 +650,9 @@ def scenario_peers(f):
 
     _, report = fleet_report(y)
     f.check("the report covers only its own hosts", set(report) == {"m1", "m2", "y-only"}, set(report))
+    runs = get_json(y.port, "/version")[1]["version"]
+    seen_as = {e["name"]: e.get("host", {}) for e in get_json(f.port, "/internal/status/endpoints")[1]["endpoints"]}
+    f.check("each shows the version of the other", seen_as["peer"] == {"program": "Cholla", "version": runs}, (runs, seen_as))
     m2 = report["m2"]
     f.check("the report gives slots per step", (m2["loaded"], m2["free"], m2["slots"]["overflow"]) == (True, 2, 2), m2)
 

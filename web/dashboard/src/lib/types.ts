@@ -132,6 +132,11 @@ export interface LoadError {
 
 // What the backend says about itself and its machine. Sizes are in bytes.
 export interface HostReport {
+  // What runs there, "Cholla" for a linked gateway, and its version.
+  program?: string;
+  version?: string;
+  // Set for a linked gateway from another release than this one.
+  version_differs?: boolean;
   started_at?: string;
   error?: LoadError;
   load?: { since?: string; eta_s?: number; share?: number };

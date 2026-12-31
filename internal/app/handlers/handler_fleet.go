@@ -12,6 +12,7 @@ import (
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/version"
 )
 
 const (
@@ -66,6 +67,7 @@ func (a *Application) fleetReport(ctx context.Context) *domain.FleetReport {
 	} else {
 		report = balancer.NewPrioritySelector(a.statsCollector).Fleet(ctx, own, offers)
 	}
+	report.Cholla = version.Version // nothing new to anyone who may ask: /version says it to the same keys
 	report.Revision = revisionOf(&report)
 	return &report
 }

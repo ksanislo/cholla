@@ -5,6 +5,7 @@ import (
 	"log"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"strings"
 
 	"github.com/thushan/olla/internal/util"
@@ -104,6 +105,27 @@ func unstamped() string {
 		return unknownVersion
 	}
 	return unknownVersion + commit + dirty
+}
+
+// Differs reports whether two versions of Cholla differ in their first two numbers, which
+// change with new features. A version that is not known differs from none.
+func Differs(a, b string) bool {
+	first, second := release(a), release(b)
+	return first != "" && second != "" && first != second
+}
+
+// release returns "0.9" for "0.9.1+5.g1a2b3c4", and "" for a build that has no number.
+func release(version string) string {
+	parts := strings.SplitN(version, ".", 3)
+	if len(parts) < 3 || strings.HasPrefix(version, unknownVersion) {
+		return ""
+	}
+	for _, number := range parts[:2] {
+		if _, err := strconv.ParseUint(number, 10, 32); err != nil {
+			return ""
+		}
+	}
+	return parts[0] + "." + parts[1]
 }
 
 func PrintVersionInfo(extendedInfo bool, vlog *log.Logger) {

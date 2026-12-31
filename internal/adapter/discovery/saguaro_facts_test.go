@@ -31,6 +31,7 @@ func TestPollSaguaro_HostReport(t *testing.T) {
 		"hardware":{"cards":[{"name":"T4","vram_total":16000,"vram_used":9000,"vram_other":100},{"name":"T5"}],"ram_total":64000,"ram_available":32000}}`,
 		now.Add(-time.Hour).Unix(), now.Add(-time.Minute).Unix()), config.EndpointConfig{})
 	a := endpoint.Availability
+	assert.Equal(t, "1.4.5", a.Version())
 	report := a.Report()
 	require.NotNil(t, report)
 	assert.WithinDuration(t, now.Add(-time.Hour), report.StartedAt, 3*time.Second)
@@ -53,9 +54,10 @@ func TestPollSaguaro_HostReport(t *testing.T) {
 
 func TestPollSaguaro_OddFieldsCostNothingElse(t *testing.T) {
 	endpoint, _ := polledSaguaro(t, `{"format":1,"state":"ready","model":"M","slots":{"total":3},"error":"text","abilities":[1],"load":7,
-		"hardware":"none","read_tps":"fast","bytes_per_token":4000,"priority_range":["a"],"started_at":"yesterday","family":5}`, config.EndpointConfig{})
+		"hardware":"none","read_tps":"fast","bytes_per_token":4000,"priority_range":["a"],"started_at":"yesterday","version":1.5,"family":5}`, config.EndpointConfig{})
 	a := endpoint.Availability
 	assert.EqualValues(t, 3, a.Limit(0, "M"))
+	assert.Empty(t, a.Version())
 	assert.Nil(t, a.Report().Error)
 	assert.Zero(t, a.BytesPerToken("M"))
 	assert.False(t, a.RanksRunning())

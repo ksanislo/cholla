@@ -72,9 +72,16 @@ export function hostCards(endpoints: EndpointSummary[], queue: QueueStats | null
     };
   });
   const known = cards.some(
-    (c) => c.endpoint.loaded_models || c.endpoint.paused || c.links.length > 0 || (c.load && c.load.max_active > 0)
+    (c) => c.endpoint.loaded_models || c.endpoint.host?.version || c.endpoint.paused || c.links.length > 0 || (c.load && c.load.max_active > 0)
   );
   return known ? cards : [];
+}
+
+/** Which linked gateways are from another release than this one, in words, or "". */
+export function versionWarning(endpoints: EndpointSummary[], own: string | undefined): string {
+  const others = endpoints.filter((e) => e.host?.version_differs).map((e) => `${e.name} has ${e.host?.version}`);
+  if (others.length === 0) return '';
+  return `Linked gateways run another release than this one${own ? ` (${own})` : ''}: ${others.join(', ')}. They keep working together, but new features need the same release on both sides.`;
 }
 
 /** Links that no card shows, so that a host's page stays reachable without its card. */

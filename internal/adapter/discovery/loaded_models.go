@@ -189,7 +189,7 @@ func (p *LoadedModelsPoller) poll(ctx context.Context, endpoint *domain.Endpoint
 		if err != nil {
 			return err
 		}
-		p.sink.SetFleet(endpoint.URLString, report, asOf)
+		p.noteFleet(endpoint, report, asOf)
 		p.revisions.Store(endpoint.URLString, report.Revision)
 		return nil
 	case endpoint.LoadedModelsURLString == "":
@@ -220,6 +220,11 @@ func (p *LoadedModelsPoller) poll(ctx context.Context, endpoint *domain.Endpoint
 	return nil
 }
 
+func (p *LoadedModelsPoller) noteFleet(endpoint *domain.Endpoint, report *domain.FleetReport, asOf time.Time) (unsettled bool) {
+	endpoint.Availability.SetVersion(cleanNote(report.Cholla))
+	return p.sink.SetFleet(endpoint.URLString, report, asOf)
+}
+
 func (p *LoadedModelsPoller) pollAll(ctx context.Context) {
 	endpoints, err := p.repo.GetAll(ctx)
 	if err != nil {
@@ -237,6 +242,7 @@ func (p *LoadedModelsPoller) pollAll(ctx context.Context) {
 		if !endpoint.Status.IsRoutable() {
 			p.endWatch(endpoint.URLString)
 			p.sink.Forget(endpoint.URLString)
+			endpoint.Availability.SetVersion("") // it may come back as another one
 			continue
 		}
 		if p.watching(endpoint.URLString) {

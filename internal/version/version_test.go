@@ -42,6 +42,25 @@ func TestUnstamped(t *testing.T) {
 	assert.NotEmpty(t, Version, "a build without the script has a version too")
 }
 
+func TestDiffers(t *testing.T) {
+	for _, tt := range []struct {
+		a, b string
+		want bool
+	}{
+		{"0.9.0", "0.9.0", false},
+		{"0.9.0", "0.9.7+5.g1a2b3c4-dirty", false},
+		{"0.9.0", "0.10.0", true},
+		{"0.9.0", "1.9.0", true},
+		{"0.9.0", "", false},
+		{"0.9.0", "0.0.0-dev+1a2b3c4", false},
+		{"0.9.0", "nonsense", false},
+		{"0.9.0", "a.b.c", false},
+	} {
+		assert.Equal(t, tt.want, Differs(tt.a, tt.b), "%s and %s", tt.a, tt.b)
+		assert.Equal(t, tt.want, Differs(tt.b, tt.a), "%s and %s", tt.b, tt.a)
+	}
+}
+
 // Linked gateways of any age look for these names to not send a request back.
 func TestNamesForOtherGatewaysStay(t *testing.T) {
 	assert.True(t, domain.ForwardedByOlla(http.Header{"X-Proxied-By": {WireName + "/" + Version}}))

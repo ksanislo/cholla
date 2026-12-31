@@ -41,6 +41,8 @@ type FleetReport struct {
 	// Revision names what the report says. It is another one after every change, and after a
 	// restart. Peers that cannot wait for changes leave it out.
 	Revision string `json:"revision,omitempty"`
+	// Cholla is the version of the program that reports. Older ones leave it out.
+	Cholla string `json:"cholla_version,omitempty"`
 	// Models has one entry for each name a request may use.
 	Models  []FleetModel `json:"data"`
 	Version int          `json:"version"`

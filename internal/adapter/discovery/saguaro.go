@@ -70,11 +70,14 @@ func (p *LoadedModelsPoller) pollSaguaro(ctx context.Context, endpoint *domain.E
 	}
 
 	state := domain.BackendState{At: time.Now(), Paused: report.paused, Coming: report.coming}
+	version := ""
 	if capacity != nil {
+		version = cleanNote(capacity.Version.or(""))
 		capacity.describe(&state)
 		noteNewError(endpoint, state.Error)
 		p.pollChats(ctx, endpoint, capacity, asOf)
 	}
+	endpoint.Availability.SetVersion(version)
 	cardsTaken := p.cardsTaken(endpoint, state.Hardware, asOf)
 	if state.Paused != "" {
 		// Loading, switching or failed: requests get a 503 until it is over.
