@@ -62,7 +62,7 @@ func (e *RefusalError) FromHost() bool { return !errors.Is(e, ErrPeerUnserved) }
 
 // isRefusal reports whether err says that an endpoint did not start the request.
 func isRefusal(err error) bool {
-	for _, cause := range []error{ErrPeerUnserved, ErrUnavailable, ErrNotStarted, ErrNoSuchModel, ErrTooLong} {
+	for _, cause := range []error{ErrPeerUnserved, ErrUnavailable, ErrNotStarted, ErrNoSuchModel, ErrWontSwitch, ErrTooLong} {
 		if errors.Is(err, cause) {
 			return true
 		}

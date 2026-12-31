@@ -79,6 +79,61 @@ func TestDeclined_Saguaro(t *testing.T) {
 	}
 }
 
+// A Saguaro that does not switch for a request says so with a 409. Another host may have the
+// model, and waiting for this one does not help.
+func TestSaguaroWontSwitch(t *testing.T) {
+	const pinned = `{"error":{"message":"big is installed, but this server is pinned to small","type":"invalid_request_error","saguaro_code":"ERR-6"}}`
+	host := &domain.Endpoint{Name: "s", URLString: "http://s", Type: domain.ProfileSaguaro, Availability: domain.NewAvailability(nil, false, 0)}
+	declined := func(path, body string, endpoint *domain.Endpoint) error {
+		resp := answer(http.StatusConflict, "", body)
+		defer func() { _ = resp.Body.Close() }()
+		resp.Request = httptest.NewRequest(http.MethodPost, path, http.NoBody)
+		return retryHandlerWith(proxyconfig.RetryPolicy{}).Declined(resp, endpoint)
+	}
+	for _, tt := range []struct {
+		name, path, body string
+		want             error
+	}{
+		{"chat", "/v1/chat/completions", pinned, ErrWontSwitch},
+		{"Ollama's API, as 1.4.4 says it", "/api/chat", `{"error":"big is installed, but this server is pinned to small"}`, ErrWontSwitch},
+		{"an answer of its own to continue", "/v1/responses", `{"error":{"message":"previous response is not a completed or incomplete generation"}}`, nil},
+		{"unloading by hand", "/models/unload", `{"error":{"message":"a request is running or waiting; unload when idle"}}`, nil},
+	} {
+		if err := declined(tt.path, tt.body, host); !errors.Is(err, tt.want) {
+			t.Errorf("%s: %v, want %v", tt.name, err, tt.want)
+		}
+	}
+	if err := declined("/v1/messages", pinned, &domain.Endpoint{Name: "v", Type: "vllm"}); err != nil {
+		t.Errorf("other backends mean something else: %v", err)
+	}
+
+	run := func(endpoints ...*domain.Endpoint) (tried []string, err error) {
+		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader("{}"))
+		policy := proxyconfig.RetryPolicy{UnavailableWait: time.Minute}
+		err = retryHandlerWith(policy).ExecuteWithRetry(t.Context(), httptest.NewRecorder(), r, endpoints, &firstSelector{}, &ports.RequestStats{Model: "big"},
+			func(_ context.Context, _ http.ResponseWriter, _ *http.Request, e *domain.Endpoint, _ *ports.RequestStats) error {
+				tried = append(tried, e.Name)
+				if e == host {
+					return declined("/v1/chat/completions", pinned, e)
+				}
+				return nil
+			})
+		return tried, err
+	}
+	if tried, err := run(host, &domain.Endpoint{Name: "off", URLString: "http://off", Status: domain.StatusOffline},
+		&domain.Endpoint{Name: "b", URLString: "http://b", Status: domain.StatusHealthy}); err != nil || strings.Join(tried, " ") != "s b" {
+		t.Errorf("tried %v: %v", tried, err)
+	}
+	tried, err := run(host)
+	refusal, ok := errors.AsType[*RefusalError](err)
+	if !ok || refusal.Status != http.StatusConflict || string(refusal.Body) != pinned || len(tried) != 1 {
+		t.Errorf("tried %v: %v", tried, err)
+	}
+	if host.Availability.Swapping() {
+		t.Error("it is not loading the model")
+	}
+}
+
 func TestExecuteWithRetry_TooLong(t *testing.T) {
 	endpoints := make([]*domain.Endpoint, 0, 4)
 	for name, size := range map[string]int64{"b-small": 1000, "c-snug": 1050, "d-large": 4000, "e-unknown": 0} {

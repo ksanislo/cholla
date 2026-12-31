@@ -2015,6 +2015,32 @@ def scenario_installed_models(f):
     f.check("with one try each", swaps() == (1, 2), swaps())
 
 
+def scenario_saguaro_no_switch(f):
+    """A host that has a model, but does not load it for a request."""
+    s, b = Saguaro(f, "s", ["big"]), Mock(f, "b", ["mid", "other"], "other")
+    s.set(settle=False, capacity=True, unloaded=True, refuse="switch",
+          installed={m: {"slots": 2, "context": 131072, "load_ms": 500} for m in ("big", "mid")})
+    f.start_olla([saguaro_endpoint(s, 100, 0, ["big", "mid"]), endpoint(b, 50, 2, ["mid"])], proxy={"queue": QUEUE})
+
+    def asked(model):
+        before, start = s.stats()["requests"], time.monotonic()
+        r = f.send([user(f"no switch {start}")], model)
+        return host_and_status(r), s.stats()["requests"] - before, time.monotonic() - start, r
+
+    def host():
+        return next(e for e in get_json(f.port, "/internal/status/endpoints")[1]["endpoints"] if e["name"] == "s")
+
+    got = asked("mid")
+    f.check("another host loads the model", got[:2] == (("b", 200), 1), got[:3])
+    f.check("the first one is neither offline nor thought to load", "s" in f.healthy() and not host().get("paused") and not host().get("coming_model"), host())
+    b.stop()
+    wait_for(lambda: "b" not in f.healthy(), 20, "b offline")
+    got = asked("mid")
+    f.check("without another host the client is told at once", got[:2] == (("s", 409), 1) and got[2] < 2 and b"does not switch" in got[3].body, (got[:3], got[3].body))
+    got = asked("big")
+    f.check("the loaded model still answers", got[:2] == (("s", 200), 1) and s.stats()["swaps"] == 0, (got[:3], s.stats()))
+
+
 def scenario_saguaro_chats(f):
     """Hosts that say which chats they keep: a restart of Olla does not scatter them."""
     a, b, other = Saguaro(f, "a", ["m"], 4), Saguaro(f, "b", ["m"], 4), Mock(f, "other", ["x"], "x")

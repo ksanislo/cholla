@@ -149,6 +149,7 @@ Older versions do not say it, and send the same `503` with `Retry-After` when a 
 Olla also tries another host when
 
 - the host does not have the model after all (`404` `model_not_found`). Its list is then read again, and it stays healthy.
+- the host has the model but does not switch to it for a request (`409`), for example because its model is pinned. It stays healthy. If no other host can take the request, the client gets the `409` at once. To keep Olla from asking for such models, hide them with `model_filter` or set [`only_when_loaded`](#a-desktop-that-must-not-be-woken).
 - the request is too long (`400` `context_length_exceeded`) and another host is known to have room for it. Otherwise the client gets the `400`.
 
 Two are passed on instead: `wait_expired`, because the client's own `X-Saguaro-Max-Wait` ran out, and an engine that stopped unexpectedly, because the same request might stop the next one. See [Retry Behaviour](../../configuration/reference.md#retry-behaviour).

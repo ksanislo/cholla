@@ -23,6 +23,9 @@ var (
 	// ErrNoSuchModel means a host does not have a model that it had listed.
 	ErrNoSuchModel = errors.New("host does not have the model")
 
+	// ErrWontSwitch means a host has the model, but does not load it for a request.
+	ErrWontSwitch = errors.New("host does not switch to the model")
+
 	// ErrTooLong means a request does not fit into a host's context.
 	ErrTooLong = errors.New("request is too long for the host")
 )
@@ -38,6 +41,10 @@ const (
 
 	// The rest of the refusal "card 0 has 900 MiB free and the load needs 20000 MiB of it".
 	saguaroCard, saguaroCardNeeds = "card ", " MiB free and the load needs "
+
+	// saguaroPreviousResponse begins the only 409 to a model request that is about the request
+	// itself: it continues an answer that this host keeps, and that is not complete.
+	saguaroPreviousResponse = "previous response "
 
 	// maxSaguaroClient is the longest name that a Saguaro shows.
 	maxSaguaroClient = 32
@@ -66,7 +73,7 @@ func begunUnlessSaid(message string) bool {
 // the answer is to be passed on.
 func saguaroRefusal(resp *http.Response, endpoint *domain.Endpoint) (refusal error, known bool) {
 	status := resp.StatusCode
-	if status != http.StatusBadRequest && status != http.StatusNotFound && status < http.StatusInternalServerError {
+	if status != http.StatusBadRequest && status != http.StatusNotFound && status != http.StatusConflict && status < http.StatusInternalServerError {
 		return nil, false
 	}
 	body, ok := peekError(resp)
@@ -84,6 +91,8 @@ func saguaroRefusal(resp *http.Response, endpoint *domain.Endpoint) (refusal err
 		}
 	}
 	switch {
+	case status == http.StatusConflict && wontSwitch(resp, fields[2].String()):
+		return hostRefusal(ErrWontSwitch, resp, endpoint, body), true
 	case status == http.StatusBadRequest && code == saguaroTooLong:
 		return hostRefusal(ErrTooLong, resp, endpoint, body), true
 	case status == http.StatusNotFound && code == saguaroNoSuchModel:
@@ -97,6 +106,21 @@ func saguaroRefusal(resp *http.Response, endpoint *domain.Endpoint) (refusal err
 		return hostRefusal(ErrUnavailable, resp, endpoint, body), true
 	}
 	return hostRefusal(ErrNotStarted, resp, endpoint, body), true
+}
+
+// wontSwitch reports whether a 409 says that the host stays with the model it has, which it
+// decides before anything else. There is no code for that. On other paths, such as for
+// loading or removing a model, a 409 is an answer to the caller.
+func wontSwitch(resp *http.Response, message string) bool {
+	return resp.Request != nil && Generates(resp.Request.Method, resp.Request.URL.Path) && !strings.HasPrefix(message, saguaroPreviousResponse)
+}
+
+// upNow leaves out hosts that are down or held. The queue would wait for them in case they
+// come back, but the client is better off with the clear answer that there is already.
+func upNow(endpoints []*domain.Endpoint) []*domain.Endpoint {
+	return slices.DeleteFunc(slices.Clone(endpoints), func(e *domain.Endpoint) bool {
+		return !e.Status.IsRoutable() || len(e.Availability.Holds()) > 0
+	})
 }
 
 // roomier keeps the endpoints that have room for a request which err says was too long for
