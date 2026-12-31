@@ -1465,7 +1465,8 @@ def scenario_peers_wait(f):
     agents = [Later(y, [user(f"behind {i}")], headers=RANK[2]) for i in range(2)]
     wait_for(lambda: waiting() == (0, 2), 5, "agents to wait")
     four = [Later(f, [user(f"four {i}")], headers=RANK[5]) for i in range(4)]
-    wait_for(lambda: waiting() == (4, 6), 5, "four to wait")
+    wait_for(lambda: waiting() == (4, 4), 5, "four to wait")
+    f.check("one waits there for each of its places, the others here", queue_stats(y)["waiting"] == 4)
     for r in held:
         r.close()
     wait_for(lambda: waiting() == (2, 4), 5, "two to begin")
@@ -1501,19 +1502,78 @@ def scenario_peers_wait(f):
     wait_for(lambda: all(r.reply for r in agents), 5, "the agents to begin")
     back = Later(f, [user("own host is back")], headers=RANK[5])
     wait_for(lambda: waiting() == (1, 1), 5, "it to wait")
+    time.sleep(1)
     hold.unlink()
+    returned = time.monotonic()
     got = back.result(25)
-    f.check("a free host here takes it when its wait there ends", got == ("a", 200) and 15 < back.took < 23, got)
+    f.check("a free host here takes it back at once", got == ("a", 200) and time.monotonic() - returned < 2, (got, time.monotonic() - returned))
     f.send([user("fill a")], stream=True, headers=RANK[5])
-    first, second = (Later(f, [user(f"own host is full {i}")], headers=RANK[5]) for i in range(2))
-    wait_for(lambda: waiting() == (2, 1), 5, "one to wait here and one there")
+    first = Later(f, [user("own host is full")], headers=RANK[5])
+    wait_for(lambda: waiting() == (1, 1), 5, "the first to wait there")
+    second = Later(f, [user("own host is still full")], headers=RANK[5])
+    wait_for(lambda: waiting() == (2, 2), 5, "both to wait there")
     back.reply.close()
-    f.check("when the own host is full, one stays for its next place", wait_for(lambda: first.reply or second.reply, 3, "it") < 2
-            and "a" in [r.reply.endpoint for r in (first, second) if r.reply])
+    f.check("when the own host is full, its next place is for the first of them", wait_for(lambda: first.reply or second.reply, 3, "it") < 2
+            and (first.result(0), second.reply) == (("a", 200), None), (first.result(0), second.result(0)))
     recent = [r for r in get_json(f.port, "/internal/stats/requests")[1]["recent"]]
     ys = [r for r in get_json(y.port, "/internal/stats/requests")[1]["recent"]]
     f.check("each Olla records a request once, however often it was handed over", len({r["id"] for r in recent}) == len(recent) and len({r["id"] for r in ys}) == len(ys)
-            and all((r["attempts"], r["wait_s"] > 15) == (1, True) for r in recent if r["host"] == "a" and r["total_s"] > 15), recent)
+            and [(r["attempts"], r["wait_s"] > 1) for r in recent if r["host"] == "a"] == [(1, True)], recent)
+
+
+def scenario_peers_wait_return(f):
+    """The big host here is held for a while, with a small peer that is soon full, and comes back."""
+    olds = {"new": None, "older": f.old_peer}
+    for name, y_bin in olds.items():
+        if name == "older" and not y_bin:
+            f.check("with an older peer (--old-peer)", None)
+            continue
+        g = f.sibling(name)
+        a, c = (Mock(g, host, ["m"], "m", tps=10, chunks=20) for host in "ac")  # two seconds each
+        hold = g.dir / "a.hold"
+        queue = {"proxy": {"queue": {**QUEUE, "max_wait": "60s"}}}
+        y = pair(g, [endpoint(a, 100, 6, ["m"], hold_files=[str(hold)])], [endpoint(c, 100, 2, ["m"])], x_side=queue, y_side=queue, y_bin=y_bin)
+        served = lambda: sum(n for m in (a, c) for path, n in get_json(m.port, "/_mock/stats")[1]["by_path"].items() if "completions" in path)
+        chats, line, idle, back = [], [], 0, None
+        begun = time.monotonic()
+        while (now := time.monotonic() - begun) < 40:
+            if len(chats) < 45 and now >= 0.4 * len(chats):
+                n = len(chats)
+                chats.append(Later(g, [user(f"chat {n}")], headers=RANK[5 if n % 15 == 14 else 2], timeout=70))
+                chats[-1].rank = 5 if n % 15 == 14 else 2
+            if back is None and now >= 2 and not hold.exists():
+                hold.touch()
+            if back is None and now >= 14:
+                hold.unlink()
+                back = time.monotonic()
+                left = [r for r in chats if r.thread.is_alive()]
+            waiting = [r for r in chats if r.thread.is_alive()]
+            if hold.exists():
+                line.append(queue_stats(y)["waiting"])
+            elif back and time.monotonic() - back > 1 and len(waiting) > 1:
+                idle += max(0, 6 - a.stats()["in_flight"]) * 0.1
+            if back and not waiting and len(chats) == 45:
+                break
+            time.sleep(0.1)
+        got = [r.result(1) for r in chats]
+        f.check(f"{name} peer: every chat is answered", all(status == 200 for _, status in got), got)
+        for r in chats:
+            r.reply and r.reply.drain()
+        f.check(f"{name} peer: and by one host only", served() == 45, served())
+        begins = lambda r: r.start + r.took
+        after = sorted(begins(r) - back for r in left)
+        print(f"      {name} peer: {len(left)} waited when the host came back, the last began {after[-1]:.1f} s later; "
+              f"longest wait {max(r.took for r in chats):.1f} s, mean {sum(r.took for r in chats) / len(chats):.1f} s; "
+              f"places left idle for {idle:.1f} s in all; at most {max(line)} in line at the peer")
+        f.check(f"{name} peer: no more stand in line there than it has places for soon", max(line) <= (3 if name == "new" else 4), line)
+        soon = 1.5 if name == "new" else 6.5
+        f.check(f"{name} peer: the places of the host that is back are taken", after[5] < soon and idle < (3 if name == "new" else 9), (after, idle))
+        same = sorted((r for r in left if r.rank == 2), key=lambda r: r.start)
+        late = [i for i, r in enumerate(same) if any(begins(later) < begins(r) - (1 if name == "new" else 6) for later in same[i + 1:])]
+        f.check(f"{name} peer: those of a rank begin in the order that they came", not late, [round(begins(r) - back, 1) for r in same])
+        first = [r for r in left if r.rank == 5]
+        f.check(f"{name} peer: and a higher rank goes first", all(begins(r) - max(back, r.start) < soon for r in first), [r.took for r in first])
+        g.shutdown()
 
 
 def scenario_peers_wait_limits(f):
@@ -1676,6 +1736,9 @@ def scenario_peers_wait_older(f):
             g.olla_bin = f.old_peer
         other = pair(g, [endpoint(x, 100, 1, ["m"], hold_files=[str(hold)])], [endpoint(y, 100, 1, ["m"])], x_side=queue, y_side=queue,
                      y_bin=f.old_peer if side == "second" else f.olla_bin)
+        if get_json((g if side == "first" else other).port, "/olla/fleet")[1].get("waits"):
+            f.check(f"an older {side} Olla that does not know of the wait (--old-peer)", None)
+            continue
         hold.touch()
         time.sleep(2.5)
         held = other.send([user("agent")], stream=True, headers=RANK[2])
