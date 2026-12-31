@@ -125,7 +125,7 @@
 
           {#if e.hosts?.length}
             <div class="card-dim">
-              gateway to {e.hosts.map((h) => h.name).join(', ')}{#if load && load.max_active > 0}. The places above are what you may use there, over all of them together{/if}
+              its hosts: {e.hosts.map((h) => h.name).join(', ')}{#if load && load.max_active > 0}. The places above are what you may use there, over all of them together{/if}
             </div>
           {/if}
 

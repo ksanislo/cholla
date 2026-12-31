@@ -110,7 +110,7 @@ describe('FleetCards', () => {
     const gateways = [...part('peers')!.querySelectorAll('article')];
     expect(gateways.map((c) => c.getAttribute('aria-label'))).toEqual([site.name]);
     expect(cards.map((c) => c.getAttribute('aria-label'))).toEqual(['gpu', `gpu (via peer ${site.name})`, `other (via peer ${site.name})`]);
-    for (const want of ['1 / 3 places busy', `gateway to gpu, other. The places above are what you may use there`, 'on hold', '50% full', 'Cholla 0.11.0']) expect(gateways[0].textContent!.replace(/\s+/g, ' ')).toContain(want);
+    for (const want of ['1 / 3 places busy', `its hosts: gpu, other. The places above are what you may use there`, 'on hold', '50% full', 'Cholla 0.11.0']) expect(gateways[0].textContent!.replace(/\s+/g, ' ')).toContain(want);
     for (const want of [`via peer ${site.name} (on hold here)`, '2 / 4 places busy', `Big-${EVIL}`, 'level 1 of 1 · in use', 'can load Small', `last load failed: ${EVIL}`, 'memory 32.00 GB of 64.00 GB', 'Saguaro 1.4.5']) expect(texts[1]).toContain(want);
     expect(texts[0]).not.toContain('via');
     expect(texts[2]).toContain('loading Mid');
