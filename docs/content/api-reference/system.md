@@ -452,14 +452,14 @@ Query parameters:
 
 | Field | Description |
 |-------|-------------|
-| `hosts[].lists` | What the endpoint's list of models covers: `installed`, everything it can run; `loaded`, only what it has in memory, as with a Saguaro before 1.4.5; `offered`, what a [linked Olla](../concepts/peers.md) can do with all of its hosts. Omitted if it has not sent a list |
+| `hosts[].lists` | What the endpoint's list of models covers: `installed`, everything it can run; `loaded`, only the model that it runs, as with a Saguaro before 1.4.5; `offered`, what a [linked Olla](../concepts/peers.md) can do with all of its hosts. Omitted if it has not sent a list |
 | `hosts[].status`, `paused`, `only_when_loaded`, `model_filter`, `peer` | Health, why it takes no new requests, and its settings |
 | `hosts[].clients` | Names of the clients that may use it. Omitted without client keys |
 | `models[]` | As in `recent_models[]`, best level first. A model has one row, whatever other names endpoints have for it; names of tasks have none |
 | `models[].marks[]` | One for each of `hosts`, in that order |
 | `marks[].state` | `loaded`, `installed`, `loading`, `offline`, `available` (listed, and the endpoint does not say whether it is loaded), `absent`, or `unknown`, where the endpoint does not list what it has |
 | `marks[].free` | How many requests a loaded model could take now. Omitted without a limit, and while the endpoint is paused |
-| `marks[].kept_away` | Why requests do not get the model there: `model_filter`, with the part of the filter in `rule`; `only_when_loaded`; or `load_failed`, for a while after a failed load |
+| `marks[].kept_away` | Why requests do not get the model there: `model_filter`, with the part of the filter in `rule`; `own_name`, for a name of a linked Olla that [means something else here](../concepts/peers.md#names); `only_when_loaded`; or `load_failed`, for a while after a failed load |
 
 A [client](../configuration/clients.md) sees only its own endpoints, without `images`, `level`, `tasks` and `hosts`, and `params`, `quant` and `size` only from discovery or the name. Its `catalogue` has no `clients`, `model_filter` and `rule`, and none of the models that it cannot use on any endpoint. What a filter keeps away counts for it as not there, also a filtered name of a model that it may use.
 

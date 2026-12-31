@@ -291,7 +291,7 @@ export interface CatalogueModel extends ModelSummary {
 export interface ModelMark {
   state: 'loaded' | 'installed' | 'loading' | 'offline' | 'available' | 'absent' | 'unknown';
   free?: number;
-  kept_away?: 'model_filter' | 'only_when_loaded' | 'load_failed';
+  kept_away?: 'model_filter' | 'own_name' | 'only_when_loaded' | 'load_failed';
   rule?: string;
 }
 

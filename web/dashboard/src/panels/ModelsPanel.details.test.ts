@@ -68,7 +68,7 @@ describe('ModelsPanel', () => {
     const rows = [...document.querySelectorAll('table.model-hosts tbody tr')].map((r) => [...r.querySelectorAll('td')].map(clean));
     expect(rows).toEqual([
       ['new', 'ready', 'all that it has', 'not *-uncut', 'agents, <i>voice</i>'],
-      ['old', 'on hold', 'only what is loaded, not what else is installed', '—', 'none'],
+      ['old', 'on hold', 'only the model it runs, not what else is installed', '—', 'none'],
       ['far', 'offline', 'what the linked gateway offers over all its hosts', '—', 'agents'],
     ]);
   });

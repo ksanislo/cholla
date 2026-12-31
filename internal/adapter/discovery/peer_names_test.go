@@ -127,8 +127,17 @@ func TestPeerNames(t *testing.T) {
 		}
 	}
 
+	leftOut := func() []string {
+		return slices.Sorted(slices.Values(namesOf(endpoints["north"].Availability.LeftOut())))
+	}
+	if got := leftOut(); !slices.Equal(got, []string{"Big", "chat", "default", "far"}) {
+		t.Errorf("known as left out: %v", got)
+	}
 	service.SetOwnNames(t.Context(), tasks())
 	check("given up here", "north", "chat", "default", "min:big", "small")
+	if got := leftOut(); !slices.Equal(got, []string{"Big", "far"}) {
+		t.Errorf("still known as left out: %v", got)
+	}
 
 	many := make([]string, 0, 2*maxHeldNames)
 	for i := range 2 * maxHeldNames {

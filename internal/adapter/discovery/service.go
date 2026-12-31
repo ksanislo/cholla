@@ -212,7 +212,8 @@ func (s *ModelDiscoveryService) DiscoverEndpoint(ctx context.Context, endpoint *
 		return contextErr
 	}
 
-	models = keepWhileAway(endpoint, s.lastListed(endpoint), models)
+	// What the filter kept away before is part of the list, and is kept away again below.
+	models = keepWhileAway(endpoint, slices.Concat(s.lastListed(endpoint), endpoint.Availability.KeptAway()), models)
 
 	// Apply model filtering if configured for this endpoint
 	filteredModels := models

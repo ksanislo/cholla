@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -292,4 +293,62 @@ func TestModelCatalogue_CostGrowsWithTheModels(t *testing.T) {
 	small, large := cost(250), cost(2000)
 	t.Logf("%v for 250 models, %v for 2000", small, large)
 	assert.Less(t, large, 24*small)
+}
+
+// Names of a peer that mean something else here are not asked for there, and the page says so.
+func TestModelCatalogue_NamesLeftOut(t *testing.T) {
+	info := func(names ...string) *domain.EndpointModels {
+		models := &domain.EndpointModels{}
+		for _, name := range names {
+			models.Models = append(models.Models, &domain.ModelInfo{Name: name})
+		}
+		return models
+	}
+	own := &domain.Endpoint{Name: "own", URLString: "http://own", Status: domain.StatusHealthy, Availability: domain.NewAvailability(nil, false, 0)}
+	peer := &domain.Endpoint{Name: "peer", URLString: "http://peer", Status: domain.StatusHealthy, Peer: true, Availability: domain.NewAvailability(nil, false, 0)}
+	peer.Availability.SetTaskNames([]string{"long-name", "their-task"})
+	peer.Availability.SetLeftOut([]*domain.ModelInfo{{Name: "claude-x"}, {Name: "shared"}, {Name: "long-name", NameOnly: true}, {Name: "their-task", NameOnly: true}})
+	app := &Application{Config: config.DefaultConfig(), logger: &mockStyledLogger{}}
+	app.liveNaming.Store(&modelNaming{})
+	marks := func(ctx context.Context) map[string]ModelMark {
+		listed := map[string]*domain.EndpointModels{own.URLString: info("long-name", "shared", "small"), peer.URLString: info("plain")}
+		got := map[string]ModelMark{}
+		for _, model := range app.modelCatalogue(ctx, listed, []*domain.Endpoint{own, peer}, nil, nil).Models {
+			got[model.Name] = model.Marks[1]
+		}
+		return got
+	}
+	assert.Equal(t, map[string]ModelMark{
+		"claude-x": {State: modelAvailable, KeptAway: keptByName}, "shared": {State: modelAvailable, KeptAway: keptByName},
+		"long-name": {State: modelUnknown, KeptAway: keptByName}, "small": {State: modelAbsent}, "plain": {State: modelAvailable},
+	}, marks(t.Context()))
+	client := &domain.Client{Name: "c", Keychain: map[string]domain.ClientCredential{"own": {}, "peer": {}}}
+	assert.Equal(t, map[string]ModelMark{
+		"shared": {State: modelAbsent}, "long-name": {State: modelUnknown}, "small": {State: modelAbsent}, "plain": {State: modelAvailable},
+	}, marks(domain.WithClient(t.Context(), client)), "a client learns no name that it cannot use, nor why")
+}
+
+// An older Saguaro names its model also while that is unloaded or the host is held.
+func TestModelCatalogue_OlderSaguaro(t *testing.T) {
+	host := &domain.Endpoint{
+		Name: "old", URLString: "http://old", Status: domain.StatusHealthy, LoadedModelsFormat: domain.LoadedModelsSaguaro,
+		Availability: domain.NewAvailability(nil, false, 0),
+	}
+	loaded := []balancer.ModelStatus{}
+	app := &Application{Config: config.DefaultConfig(), logger: &mockStyledLogger{}, modelsOnFn: func(*domain.Endpoint) []balancer.ModelStatus { return loaded }}
+	app.liveNaming.Store(&modelNaming{})
+	listed := map[string]*domain.EndpointModels{host.URLString: {Models: []*domain.ModelInfo{{Name: "m"}}}}
+	see := func() (CatalogueHost, []ModelMark) {
+		catalogue := app.modelCatalogue(t.Context(), listed, []*domain.Endpoint{host}, nil, nil)
+		require.Len(t, catalogue.Models, 1)
+		return catalogue.Hosts[0], catalogue.Models[0].Marks
+	}
+	on, marks := see()
+	assert.Equal(t, []ModelMark{{State: modelInstalled}}, marks, "known, and not loaded")
+	assert.Equal(t, listsLoaded, on.Lists, "it may have others that it does not name")
+
+	host.Availability = domain.NewAvailability(func() []domain.Hold { return []domain.Hold{{Note: "maintenance"}} }, false, 0)
+	on, marks = see()
+	assert.Equal(t, "held", on.Paused)
+	assert.Equal(t, []ModelMark{{State: modelInstalled}}, marks)
 }

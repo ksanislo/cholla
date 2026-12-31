@@ -46,12 +46,13 @@ describe('what a host has', () => {
     expect(brief({ state: 'absent' }, on)).toBe('no');
     expect(brief({ state: 'installed', kept_away: 'only_when_loaded' }, on)).toBe('installed, not loaded for requests');
     expect(brief({ state: 'installed', kept_away: 'load_failed' }, on)).toBe('load failed');
+    expect(brief({ state: 'unknown', kept_away: 'own_name' }, on)).toBe('left out, name used here');
     expect(markText({ state: 'loaded', kept_away: 'model_filter', rule: 'exclude: x*' }, on)).toMatchObject({ text: 'kept away', title: "The endpoint's model_filter keeps it from requests (exclude: x*)" });
   });
 
   it('does not take what is not known for a no', () => {
     for (const mark of [{ state: 'unknown' } as const, undefined]) expect(markText(mark, { ...on, lists: 'loaded' })).toMatchObject({ text: '?', order: undefined });
-    expect(markText({ state: 'unknown' }, { ...on, lists: 'loaded' }).title).toContain('only what it has loaded');
+    expect(markText({ state: 'unknown' }, { ...on, lists: 'loaded' }).title).toContain('only the model that it runs');
     expect(markText({ state: 'absent' }, { ...on, peer: true }).title).toBe('The linked gateway does not offer it');
   });
 

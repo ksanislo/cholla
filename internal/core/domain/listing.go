@@ -24,6 +24,25 @@ func (a *Availability) KeptAway() []*ModelInfo {
 	return nil
 }
 
+// SetLeftOut records what a peer lists under names that mean something else here, so that it
+// is not asked for them.
+func (a *Availability) SetLeftOut(models []*ModelInfo) {
+	if a != nil {
+		a.leftOut.Store(&models)
+	}
+}
+
+// LeftOut returns what SetLeftOut was last given.
+func (a *Availability) LeftOut() []*ModelInfo {
+	if a == nil {
+		return nil
+	}
+	if models := a.leftOut.Load(); models != nil {
+		return *models
+	}
+	return nil
+}
+
 // SetTaskNames records which of the names that a peer lists stand for a task or a class of
 // models, and are no models themselves.
 func (a *Availability) SetTaskNames(names []string) {

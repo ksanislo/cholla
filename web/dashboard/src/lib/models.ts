@@ -51,6 +51,8 @@ export function markText(mark: ModelMark | undefined, on: CatalogueHost, host?: 
   switch (mark?.kept_away) {
     case 'model_filter':
       return cell('kept away', 'model filter', `The endpoint's model_filter keeps it from requests${mark.rule ? ` (${mark.rule})` : ''}`, 1);
+    case 'own_name':
+      return cell('left out', 'name used here', 'The linked gateway uses this name, but it means something of your own here, so it is not asked for it. model_aliases can name its model', 1);
     case 'only_when_loaded':
       return cell('installed', 'not loaded for requests', 'The endpoint has only_when_loaded, so that no request makes it load this', 2);
     case 'load_failed':
@@ -73,7 +75,7 @@ export function markText(mark: ModelMark | undefined, on: CatalogueHost, host?: 
     case 'absent':
       return cell('no', '', on.peer ? 'The linked gateway does not offer it' : 'Not on this host', 0);
   }
-  return cell('?', '', on.lists === 'loaded' ? 'Not known: this host lists only what it has loaded' : 'Not known: the host has not listed its models', undefined);
+  return cell('?', '', on.lists === 'loaded' ? 'Not known: this host lists only the model that it runs' : 'Not known: the host has not listed its models', undefined);
 }
 
 /** Why a host takes no requests at the moment, or "". */
@@ -84,7 +86,7 @@ export function hostNote(h: CatalogueHost): string {
 
 const COVERS = {
   installed: 'all that it has',
-  loaded: 'only what is loaded, not what else is installed',
+  loaded: 'only the model it runs, not what else is installed',
   offered: 'what the linked gateway offers over all its hosts',
 };
 export const coversText = (h: CatalogueHost): string => (h.lists && COVERS[h.lists]) || 'nothing so far';

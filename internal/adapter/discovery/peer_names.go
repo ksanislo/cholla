@@ -138,6 +138,7 @@ func (s *ModelDiscoveryService) usable(l *listing, owners map[string]owner) []*d
 		return l.models
 	}
 	var held, renamed []string
+	var leftOut []*domain.ModelInfo
 	kept := make([]*domain.ModelInfo, 0, len(l.models))
 	for _, model := range l.models {
 		use := domain.NameUnused
@@ -162,11 +163,12 @@ func (s *ModelDiscoveryService) usable(l *listing, owners map[string]owner) []*d
 			kept = append(kept, model)
 			continue
 		}
-		held = append(held, model.Name)
+		held, leftOut = append(held, model.Name), append(leftOut, model)
 		if isModel && model.NameOnly {
 			renamed = append(renamed, model.Name)
 		}
 	}
+	l.endpoint.Availability.SetLeftOut(leftOut)
 	s.warnHeld(l.endpoint, held, renamed)
 	return kept
 }

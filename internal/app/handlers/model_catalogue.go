@@ -21,6 +21,7 @@ const (
 // Why requests do not get a model on a host that has it.
 const (
 	keptByFilter     = "model_filter"
+	keptByName       = "own_name" // a peer's, whose name means something else here
 	keptUntilLoaded  = "only_when_loaded"
 	keptByFailedLoad = "load_failed"
 )
@@ -28,7 +29,7 @@ const (
 // What a host's list of models covers.
 const (
 	listsInstalled = "installed" // everything that it could run
-	listsLoaded    = "loaded"    // only what it has in memory
+	listsLoaded    = "loaded"    // only the model that it runs
 	listsOffered   = "offered"   // what another Olla's hosts can do for this one
 )
 
@@ -84,9 +85,10 @@ type catalogueEntry struct {
 	endpoint *domain.Endpoint
 	loaded   loadedOn
 	// names holds the endpoint's own name for each model, by config.QualityModelKey, and
-	// filtered those of them that model_filter keeps away.
-	names    map[string]string
-	filtered map[string]struct{}
+	// kept why requests do not get some of them. That may also have a name that the endpoint
+	// lists and that is no model there.
+	names map[string]string
+	kept  map[string]string
 	// hidden holds, in lower case, all names that model_filter keeps away, if the viewer is
 	// not to learn of them.
 	hidden map[string]struct{}
@@ -182,7 +184,7 @@ func (a *Application) catalogueEntries(modelMap map[string]*domain.EndpointModel
 	spelling := make(map[string]string)
 	for _, endpoint := range endpoints {
 		said, listed := endpoint.Availability, modelMap[endpoint.URLString]
-		entry := catalogueEntry{endpoint: endpoint, loaded: a.loadedOn(endpoint), names: make(map[string]string), filtered: make(map[string]struct{}), known: said.ModelNames()}
+		entry := catalogueEntry{endpoint: endpoint, loaded: a.loadedOn(endpoint), names: make(map[string]string), kept: make(map[string]string), known: said.ModelNames()}
 		if !unrestricted {
 			entry.hidden = make(map[string]struct{})
 			for _, model := range said.KeptAway() {
@@ -197,37 +199,46 @@ func (a *Application) catalogueEntries(modelMap map[string]*domain.EndpointModel
 		}
 		if unrestricted {
 			for _, model := range said.KeptAway() {
-				key := config.QualityModelKey(entry.nameOf(model.Name))
-				if _, usable := entry.names[key]; usable {
-					continue // under another name
+				entry.addKept(models, model, entries, spelling, keptByFilter)
+			}
+			for _, model := range said.LeftOut() {
+				if model.NameOnly {
+					entry.kept[config.QualityModelKey(model.Name)] = keptByName
+					continue
 				}
-				entry.filtered[key] = struct{}{}
-				entry.add(models, model, entries, spelling)
+				entry.addKept(models, model, entries, spelling, keptByName)
 			}
 			if coming := said.Coming(); coming != "" {
 				entry.add(models, &domain.ModelInfo{Name: coming}, entries, spelling)
 			}
 		}
-		entry.lists = coverage(endpoint, listed == nil && len(entry.filtered) == 0)
+		entry.lists = coverage(endpoint, listed == nil && len(entry.kept) == 0)
 		merged[endpoint.URLString] = models
 		entries = append(entries, entry)
 	}
 	return entries, merged
 }
 
-// add puts model into models once, in the spelling that it was first seen with. entries are
-// the endpoints before this one.
-func (e *catalogueEntry) add(models *domain.EndpointModels, model *domain.ModelInfo, entries []catalogueEntry, spelling map[string]string) {
+// addKept adds a model that requests do not get, unless they get it under another name.
+func (e *catalogueEntry) addKept(models *domain.EndpointModels, model *domain.ModelInfo, entries []catalogueEntry, spelling map[string]string, why string) {
+	if key, added := e.add(models, model, entries, spelling); added {
+		e.kept[key] = why
+	}
+}
+
+// add puts model into models once, in the spelling that it was first seen with, and returns
+// its key in names. entries are the endpoints before this one.
+func (e *catalogueEntry) add(models *domain.EndpointModels, model *domain.ModelInfo, entries []catalogueEntry, spelling map[string]string) (key string, added bool) {
 	if model.Name == "" || e.endpoint.Availability.IsTaskName(model.Name) {
-		return
+		return "", false
 	}
 	shown := e.nameOf(model.Name)
 	if e.endpoint.Peer {
 		shown = nameOnOwnHosts(entries, shown)
 	}
-	key := config.QualityModelKey(shown)
+	key = config.QualityModelKey(shown)
 	if _, done := e.names[key]; done {
-		return
+		return key, false
 	}
 	e.names[key] = e.known.Of(model.Name)
 	if _, known := spelling[key]; !known {
@@ -236,6 +247,7 @@ func (e *catalogueEntry) add(models *domain.EndpointModels, model *domain.ModelI
 	named := *model
 	named.Name = spelling[key]
 	models.Models = append(models.Models, &named)
+	return key, true
 }
 
 // coverage says what endpoint's list of models covers. silent is set if it has sent none.
@@ -243,7 +255,7 @@ func coverage(endpoint *domain.Endpoint, silent bool) string {
 	installed := endpoint.Availability.ListsInstalled()
 	switch {
 	case endpoint.LoadedModelsFormat == domain.LoadedModelsSaguaro && !installed:
-		// An older version, which lists nothing while it is unloaded.
+		// An older version, which lists only the model that it runs.
 		if silent && endpoint.Status != domain.StatusHealthy {
 			return ""
 		}
@@ -326,10 +338,10 @@ func (a *Application) markOf(entry *catalogueEntry, model string) ModelMark {
 		key = config.QualityModelKey(entry.nameOf(model))
 		own, has = entry.names[key]
 	}
-	_, filtered := entry.filtered[key]
+	kept := entry.kept[key]
 	switch {
-	case !has && (entry.lists == "" || entry.lists == listsLoaded || said.IsTaskName(model)):
-		return ModelMark{State: modelUnknown}
+	case !has && (entry.lists == "" || entry.lists == listsLoaded || kept != "" || said.IsTaskName(model)):
+		return ModelMark{State: modelUnknown, KeptAway: kept}
 	case !has:
 		return ModelMark{State: modelAbsent}
 	}
@@ -346,8 +358,10 @@ func (a *Application) markOf(entry *catalogueEntry, model string) ModelMark {
 		}
 	}
 	switch {
-	case filtered:
-		mark.KeptAway, mark.Rule = keptByFilter, filterRule(endpoint.ModelFilter, own)
+	case kept == keptByFilter:
+		mark.KeptAway, mark.Rule = kept, filterRule(endpoint.ModelFilter, own)
+	case kept != "":
+		mark.KeptAway = kept
 	case mark.State == modelLoaded:
 		if said.Paused() == "" {
 			mark.Free = room.Free

@@ -91,6 +91,30 @@ func TestDiscoverEndpoint_KeepsModelsOfAStartingSaguaro(t *testing.T) {
 	}
 }
 
+// The Models page goes on showing what the filter keeps away.
+func TestDiscoverEndpoint_StartingSaguaroWithFilter(t *testing.T) {
+	list := `{"id":"m"},{"id":"m-uncut","alias_of":"m"}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"object":"list","data":[` + list + `]}`))
+	}))
+	defer srv.Close()
+	factory, err := profile.NewFactory("../../../config/profiles")
+	require.NoError(t, err)
+	repo := newRealProfileRepo(t)
+	require.NoError(t, repo.LoadFromConfig(t.Context(), []config.EndpointConfig{{Name: "s", URL: srv.URL, Type: "saguaro", ModelFilter: &domain.FilterConfig{Exclude: []string{"*-uncut"}}}}))
+	all, err := repo.GetAll(t.Context())
+	require.NoError(t, err)
+	registry := &listRegistry{mockModelRegistry: &mockModelRegistry{}, names: map[string][]string{}}
+	service := NewModelDiscoveryService(NewHTTPModelDiscoveryClient(factory, createTestLogger(), http.DefaultClient), repo, registry, DiscoveryConfig{Timeout: DefaultTimeout}, createTestLogger())
+	for range 3 {
+		require.NoError(t, service.DiscoverEndpoint(t.Context(), all[0]))
+		assert.Equal(t, []string{"m"}, registry.names[all[0].URLString])
+		assert.Equal(t, []string{"m-uncut"}, namesOf(all[0].Availability.KeptAway()))
+		list = ""
+		all[0].Availability.SetBackend(domain.BackendState{At: time.Now(), Paused: "loading"})
+	}
+}
+
 func TestKeepWhileAway_LoadingFromTheStart(t *testing.T) {
 	host := &domain.Endpoint{LoadedModelsFormat: domain.LoadedModelsSaguaro, Availability: domain.NewAvailability(nil, false, 0)}
 	assert.Empty(t, keepWhileAway(host, nil, nil), "nothing is known yet")
