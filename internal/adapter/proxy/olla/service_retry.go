@@ -279,7 +279,7 @@ func (s *Service) ProxyRequestWithRetry(ctx context.Context, w http.ResponseWrit
 func stillAllowed(ctx context.Context, endpoint *domain.Endpoint, cb *circuitBreaker, attempt int64) error {
 	err := core.StillAllowed(ctx, endpoint)
 	if err != nil && cb != nil && attempt != 0 {
-		cb.RecordFailure(attempt)
+		cb.Abandon(attempt)
 	}
 	return err
 }
