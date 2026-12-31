@@ -72,6 +72,13 @@ func (h *RetryHandler) loadAhead(ctx context.Context, r *http.Request, selector 
 
 	selector.IncrementConnections(endpoint)
 	go func() {
+		// Outside the HTTP server a panic would end the whole process. The deferred calls below
+		// have given the place back by then, and let the endpoint rest as after a failed load.
+		defer func() {
+			if r := recover(); r != nil {
+				h.logger.Error("Loading a model ahead panicked and was given up", "endpoint", endpoint.Name, "model", model, "panic", r)
+			}
+		}()
 		defer cancel()
 		defer ahead.Done()
 		defer selector.DecrementConnections(endpoint)

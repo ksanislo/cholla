@@ -120,3 +120,22 @@ func TestLoadAhead(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadAhead_Panic(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &aheadSelector{busy: &domain.Endpoint{Name: "busy", URLString: "http://busy"}, empty: &domain.Endpoint{Name: "empty", URLString: "http://empty"}}
+		proxy := func(_ context.Context, w http.ResponseWriter, _ *http.Request, e *domain.Endpoint, _ *ports.RequestStats) error {
+			if e == s.empty {
+				panic("boom")
+			}
+			w.WriteHeader(http.StatusOK)
+			return nil
+		}
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"m"}`))
+		err := retryHandlerWith(proxyconfig.RetryPolicy{}).ExecuteWithRetry(t.Context(), httptest.NewRecorder(), r, []*domain.Endpoint{s.busy, s.empty}, s, &ports.RequestStats{Model: "m"}, proxy)
+		synctest.Wait()
+		if err != nil || s.active.Load() != 0 || !s.done.Load() {
+			t.Errorf("%v, left over: %d, done %t", err, s.active.Load(), s.done.Load())
+		}
+	})
+}
