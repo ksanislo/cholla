@@ -2,6 +2,7 @@ package balancer
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -444,12 +445,64 @@ func TestRecall_AsksAgainSoon(t *testing.T) {
 		away := g.inLine(modelCtx(t, "m"), &domain.Ticket{})
 		g.set("a", false)
 		<-away.Recall
-		for _, want := range []int64{50, 100, 200, 400, 800, 1000, 1000} {
+		for _, want := range []int64{50, 100, 200, 400, 800, 1600, 3200, 6400, 12800, 25600, 32000, 32000} {
 			began := time.Now()
 			away.Recalled(domain.RecallNotWaiting)
 			<-away.Recall
 			assert.Equal(t, want, time.Since(began).Milliseconds())
 		}
 		away.Release()
+	})
+}
+
+// Each question keeps the place here empty until the peer has answered. Requests that run there
+// for a long time must not take it from the queue here in that way.
+func TestRecall_RunningThereLeavesThePlaceHere(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		const running, roundTrip, turn = 8, 150 * time.Millisecond, 500 * time.Millisecond
+		g := lineGate(t, queueConfig(), false, "b")
+		defer g.Close()
+		g.endpoints[1].MaxActive = running
+		g.reports(g.endpoints[1], 0, running, true, true)
+		ctx, cancel := context.WithCancel(modelCtx(t, "m"))
+		runsThere := func(place *domain.Place) {
+			defer place.Release()
+			for {
+				select {
+				case <-place.Recall:
+					time.Sleep(roundTrip)
+					place.Recalled(domain.RecallNotWaiting)
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+		for range running {
+			go runsThere(g.inLine(ctx, &domain.Ticket{}).Place)
+		}
+		g.set("a", false) // which has one place
+		var here, there atomic.Int64
+		for range 120 {
+			go func() {
+				ticket := &domain.Ticket{}
+				defer g.Leave(ticket)
+				place, err := g.Admit(ctx, ticket, g.endpoints)
+				if err != nil {
+					return
+				}
+				if place.Endpoint.Peer {
+					there.Add(1)
+					runsThere(place)
+					return
+				}
+				here.Add(1)
+				time.Sleep(turn)
+				place.Release()
+			}()
+		}
+		time.Sleep(time.Minute)
+		t.Logf("served in a minute: %d here, %d there", here.Load(), there.Load())
+		assert.GreaterOrEqual(t, here.Load(), int64(90), "of 120")
+		cancel()
 	})
 }

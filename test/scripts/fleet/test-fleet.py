@@ -1658,7 +1658,7 @@ def scenario_peers_wait_return(f):
         same = sorted((r for r in left if r.rank == 2), key=lambda r: r.start)
         # The order is not strict. A place at the peer goes to whoever stands in its line already, and
         # a request that is asked back before it has got there is asked for again after 50 ms, then
-        # less and less often, up to once a second (longestRecallPause).
+        # less and less often, up to every 32 s (longestRecallPause).
         # At an older peer, which cannot be asked, it stands for 5 seconds (hostsPeerWait). After that
         # it is the first of its rank here, and gets a place within the two seconds that a chat takes.
         # The rest is for a tick of the queue (admissionTick), the way there and back, and a busy machine.
