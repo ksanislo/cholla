@@ -16,6 +16,7 @@ import (
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/util"
 )
 
 // What the level words "low" and "normal" stand for, as in Saguaro.
@@ -210,7 +211,7 @@ func (a *Application) capRank(ctx context.Context, r *http.Request, body []byte)
 		}
 	}
 	// Strictly JSON, so that every parser finds the same fields in it.
-	if !bytes.HasPrefix(bytes.TrimLeft(body, " \t\r\n"), []byte("{")) || !utf8.Valid(body) || !gjson.ValidBytes(body) {
+	if !bytes.HasPrefix(bytes.TrimLeft(body, " \t\r\n"), []byte("{")) || !utf8.Valid(body) || !util.ValidJSON(body) {
 		return nil, errRankBodyNotJSON
 	}
 	if cfg.RankField != "" {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/util"
 )
 
 const (
@@ -177,18 +178,18 @@ func (s textSize) tokens(perToken float64) int64 { return int64(float64(s.bytes)
 
 func (h *RetryHandler) measureText(body []byte) textSize {
 	var size textSize
-	size.add(gjson.ParseBytes(body), h.policy.ContextBytesPerToken)
+	size.add(gjson.ParseBytes(body), h.policy.ContextBytesPerToken, 0)
 	return size
 }
 
 // add counts the text in a JSON value, keys included because tool definitions are mostly
-// keys.
-func (s *textSize) add(value gjson.Result, perToken float64) {
+// keys. The body may be anything, so level keeps it from going down without end.
+func (s *textSize) add(value gjson.Result, perToken float64, level int) {
 	switch {
-	case value.IsObject() || value.IsArray():
+	case (value.IsObject() || value.IsArray()) && level < util.MaxJSONDepth:
 		value.ForEach(func(key, item gjson.Result) bool {
 			s.bytes += int64(len(key.Raw))
-			s.add(item, perToken)
+			s.add(item, perToken, level+1)
 			return true
 		})
 	case value.Type == gjson.String && isOpaque(value.Raw):

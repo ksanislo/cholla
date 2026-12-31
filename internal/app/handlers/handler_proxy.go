@@ -75,7 +75,7 @@ func (a *Application) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	a.analyzeRequest(ctx, r, pr)
-	if !a.admitQualityFloor(w, r, pr) {
+	if !a.admitDepth(w, r, pr) || !a.admitQualityFloor(w, r, pr) {
 		return
 	}
 
@@ -393,11 +393,17 @@ func (a *Application) injectStickyKey(ctx context.Context, r *http.Request, mode
 	// We cap at cfg.PrefixHashBytes+1 to handle the case where the body is exactly
 	// that length without allocating an oversized buffer.
 	var bodySnap []byte
-	if r.Body != nil && r.ContentLength != 0 {
-		limit := cfg.PrefixHashBytes
-		if limit <= 0 {
-			limit = 512
+	limit := cfg.PrefixHashBytes
+	if limit <= 0 {
+		limit = 512
+	}
+	if buffered, ok := r.Body.(*core.BufferedBody); ok {
+		// Wrapping it would hide the buffer from the retry handler, at the cost of a copy.
+		if body, unread := buffered.Unread(); unread {
+			return a.injectStickyKeyWithBody(ctx, r, modelName, body[:min(len(body), limit+1)])
 		}
+	}
+	if r.Body != nil && r.ContentLength != 0 {
 		snap, readErr := io.ReadAll(io.LimitReader(r.Body, int64(limit)+1))
 		// Restore any bytes already consumed, even on partial-read error, so the
 		// downstream proxy always sees a complete body.
@@ -410,6 +416,17 @@ func (a *Application) injectStickyKey(ctx context.Context, r *http.Request, mode
 	}
 
 	return a.injectStickyKeyWithBody(ctx, r, modelName, bodySnap)
+}
+
+// admitDepth refuses a body that is nested too deeply to look through. It answers the
+// request and returns false then.
+func (a *Application) admitDepth(w http.ResponseWriter, r *http.Request, pr *proxyRequest) bool {
+	if !util.JSONTooDeep(a.bufferBody(r)) {
+		return true
+	}
+	a.logRequestRejected(pr, http.StatusBadRequest, util.ErrJSONTooDeep.Error())
+	writeAPIError(w, pr.targetPath, http.StatusBadRequest, "", util.ErrJSONTooDeep.Error())
+	return false
 }
 
 // bufferBody reads the whole body for the conversation source or the request's rank and

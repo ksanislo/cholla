@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	proxyconfig "github.com/thushan/olla/internal/adapter/proxy/config"
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
 )
@@ -191,4 +192,26 @@ func TestSaguaroRequestID(t *testing.T) {
 	assert.Regexp(t, `^[A-Za-z0-9._-]{1,64}$`, send(saguaro, strings.Repeat("ä long id/", 50)), "what the host accepts")
 	assert.Empty(t, send(&domain.Endpoint{Name: "v", Type: "vllm"}, "x"), "other hosts get none, not even the client's")
 	assert.Empty(t, send(&domain.Endpoint{Name: "p", Peer: true}, "x"))
+}
+
+func TestWatchAnswer_NestedTooDeeply(t *testing.T) {
+	t.Parallel()
+	deep := strings.Repeat("[", maxAnswerBody-100)
+	for kind, body := range map[string]string{jsonAnswer: `{"usage":` + deep, sseAnswer: `data: {"usage":` + deep[:maxAnswerLine-100] + "\n\n"} {
+		progress := domain.NewRequestProgress(domain.RequestAbout{})
+		resp := &http.Response{Header: http.Header{"Content-Type": {kind}}, Body: io.NopCloser(strings.NewReader(body))}
+		WatchAnswer(domain.WithRequestProgress(t.Context(), progress), resp)
+		n, err := io.Copy(io.Discard, resp.Body)
+		require.NoError(t, err)
+		assert.EqualValues(t, len(body), n)
+		assert.Equal(t, domain.AnswerFacts{}, progress.Snapshot().Answer)
+	}
+}
+
+// A body that is no JSON reaches this too, and the levels in it are those that gjson sees.
+func TestMeasureText_BrokenJSON(t *testing.T) {
+	t.Parallel()
+	h := &RetryHandler{policy: proxyconfig.RetryPolicy{ContextBytesPerToken: 4}}
+	size := h.measureText([]byte(`[1",` + strings.Repeat("[", 20_000)))
+	assert.InDelta(t, 20_000, size.bytes, 1000)
 }

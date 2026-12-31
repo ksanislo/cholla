@@ -246,3 +246,13 @@ func TestNeedsFullBody(t *testing.T) {
 		t.Errorf("UnknownKeySources = %v", got)
 	}
 }
+
+func TestConversationAffinity_NestedTooDeeply(t *testing.T) {
+	t.Parallel()
+	deep := strings.Repeat("[", 9_000_000) + strings.Repeat("]", 9_000_000)
+	r := httptest.NewRequest("POST", "/v1/chat/completions", nil)
+	_, ok := conversationAffinity(r, []byte(`{"messages":[{"role":"user","content":"hi"}],"x":`+deep+`}`), "m")
+	if ok {
+		t.Error("a body that is nested too deeply was looked through")
+	}
+}

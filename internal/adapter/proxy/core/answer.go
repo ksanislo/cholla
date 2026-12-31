@@ -12,6 +12,7 @@ import (
 
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/util"
 )
 
 const (
@@ -80,7 +81,7 @@ func (a *answerReader) finish() {
 		if !a.skipping {
 			a.readLine(a.held)
 		}
-	} else if !a.lost && gjson.ValidBytes(a.held) {
+	} else if !a.lost && util.ValidJSON(a.held) {
 		a.readObject(a.held)
 	}
 	a.held = nil
@@ -110,7 +111,7 @@ func (a *answerReader) readLines() {
 func (a *answerReader) readLine(line []byte) {
 	line = bytes.TrimSpace(line)
 	line = bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:")))
-	if len(line) > 0 && line[0] == '{' && gjson.ValidBytes(line) {
+	if len(line) > 0 && line[0] == '{' && util.ValidJSON(line) {
 		a.readObject(line)
 	}
 }

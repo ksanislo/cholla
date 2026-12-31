@@ -13,6 +13,7 @@ import (
 
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/util"
 )
 
 var (
@@ -168,7 +169,7 @@ func WithoutRank(body []byte) []byte {
 		}
 		return true
 	})
-	if !found || !gjson.ValidBytes(body) {
+	if !found || !util.ValidJSON(body) {
 		return body
 	}
 	return slices.Concat(body[:begin], bytes.Join(kept, []byte(",")), body[end:])

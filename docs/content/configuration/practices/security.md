@@ -169,6 +169,7 @@ Olla validates:
 - Header size limits
 - URL format and structure
 - HTTP method restrictions
+- Nesting: a JSON body with more than 512 levels of arrays and objects gets a `400`
 
 ## Access Control
 

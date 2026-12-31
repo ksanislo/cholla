@@ -99,7 +99,7 @@ func (a *Application) providerProxyHandler(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	a.analyzeRequest(ctx, r, pr)
-	if !a.admitQualityFloor(w, r, pr) {
+	if !a.admitDepth(w, r, pr) || !a.admitQualityFloor(w, r, pr) {
 		return
 	}
 

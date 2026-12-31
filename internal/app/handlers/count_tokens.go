@@ -88,7 +88,7 @@ func (a *Application) countOnHost(r *http.Request) (count int64, ok bool) {
 	}
 	body := a.bufferBody(r)
 	name := gjson.GetBytes(body, "model").String()
-	if name == "" || !gjson.ValidBytes(body) {
+	if name == "" || !util.ValidJSON(body) {
 		return 0, false
 	}
 	slices.SortStableFunc(endpoints, func(x, y *domain.Endpoint) int { return cmp.Compare(y.Priority, x.Priority) })

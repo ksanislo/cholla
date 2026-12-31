@@ -612,6 +612,13 @@ func (a *Application) translationHandler(trans translator.RequestTranslator) htt
 			return
 		}
 
+		if util.JSONTooDeep(bodyBytes) {
+			a.logRequestRejected(pr, http.StatusBadRequest, util.ErrJSONTooDeep.Error())
+			a.respondTranslatorError(w, trans, pr, util.ErrJSONTooDeep, http.StatusBadRequest, true)
+			a.recordTranslatorMetrics(trans, pr, constants.TranslatorModeTranslation, constants.FallbackReasonNone)
+			return
+		}
+
 		// Before anything keeps a copy: passthrough forwards these bytes.
 		bodyBytes, err = a.capRank(ctx, r, bodyBytes)
 		if err != nil {
@@ -1296,6 +1303,14 @@ func (a *Application) respondTranslatorError(
 func (a *Application) tokenCountHandler(trans translator.RequestTranslator) http.HandlerFunc {
 	estimate := a.tokenEstimateHandler(trans)
 	return func(w http.ResponseWriter, r *http.Request) {
+		if util.JSONTooDeep(a.bufferBody(r)) {
+			if reject := translatorRejectWriter(trans); reject != nil {
+				reject(w, http.StatusBadRequest, util.ErrJSONTooDeep.Error())
+			} else {
+				http.Error(w, util.ErrJSONTooDeep.Error(), http.StatusBadRequest)
+			}
+			return
+		}
 		// A host that has the model knows better than an estimate.
 		if !a.writeHostCount(w, r) {
 			estimate(w, r)

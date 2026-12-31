@@ -13,6 +13,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/util"
 )
 
 const (
@@ -68,7 +69,7 @@ type conversationHasher struct {
 // assistant message is a new conversation and has nothing to look up, which is
 // what lets new chats that share a system prompt spread across backends.
 func conversationAffinity(r *http.Request, body []byte, modelName string) (domain.StickyAffinity, bool) {
-	if len(body) == 0 || !gjson.ValidBytes(body) {
+	if len(body) == 0 || !util.ValidJSON(body) {
 		return domain.StickyAffinity{}, false
 	}
 	fields := gjson.GetManyBytes(body, "messages", "input", "previous_response_id")

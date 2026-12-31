@@ -10,6 +10,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/util"
 )
 
 const (
@@ -40,7 +41,7 @@ func addRequestFields(body []byte, path, model string, fields *domain.RequestFie
 	if !anthropic && !strings.HasSuffix(path, "/chat/completions") {
 		return body
 	}
-	if !bytes.HasPrefix(bytes.TrimLeft(body, " \t\r\n"), []byte("{")) || !gjson.ValidBytes(body) {
+	if !bytes.HasPrefix(bytes.TrimLeft(body, " \t\r\n"), []byte("{")) || !util.ValidJSON(body) {
 		return body
 	}
 

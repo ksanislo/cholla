@@ -19,6 +19,7 @@ import (
 	"github.com/thushan/olla/internal/core/domain"
 	"github.com/thushan/olla/internal/core/ports"
 	"github.com/thushan/olla/internal/logger"
+	"github.com/thushan/olla/internal/util"
 )
 
 // ModelsOnFn reports what an endpoint has loaded.
@@ -128,8 +129,9 @@ func hasImage(body []byte) bool {
 		return false
 	}
 	found := false
-	var look func(value gjson.Result) bool
-	look = func(value gjson.Result) bool {
+	// The body may be anything, so level keeps it from going down without end.
+	var look func(value gjson.Result, level int) bool
+	look = func(value gjson.Result, level int) bool {
 		if value.IsObject() {
 			switch value.Get("type").String() {
 			case "image", "image_url", "input_image":
@@ -138,14 +140,14 @@ func hasImage(body []byte) bool {
 			// Ollama's own API lists them beside the text.
 			found = found || value.Get("images.#").Int() > 0
 		}
-		if !found && (value.IsObject() || value.IsArray()) {
-			value.ForEach(func(_, item gjson.Result) bool { return look(item) })
+		if !found && level < util.MaxJSONDepth && (value.IsObject() || value.IsArray()) {
+			value.ForEach(func(_, item gjson.Result) bool { return look(item, level+1) })
 		}
 		return !found
 	}
 	for _, messages := range gjson.GetManyBytes(body, "messages", "input", "images") {
 		if messages.IsArray() {
-			look(messages)
+			look(messages, 0)
 		}
 	}
 	return found || gjson.GetBytes(body, "images.#").Int() > 0

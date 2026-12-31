@@ -14,6 +14,7 @@ import (
 	"github.com/thushan/olla/internal/adapter/proxy/core"
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/util"
 )
 
 const (
@@ -105,7 +106,7 @@ func (pr *proxyRequest) setModel(name string) {
 // whether it did.
 func (a *Application) withAnyModel(ctx context.Context, body []byte) ([]byte, bool) {
 	task := a.naming().wildcardTask(ctx, "")
-	if task == "" || !gjson.ValidBytes(body) || !gjson.ParseBytes(body).IsObject() {
+	if task == "" || !util.ValidJSON(body) || !gjson.ParseBytes(body).IsObject() {
 		return body, false
 	}
 	model := gjson.GetBytes(body, "model")
