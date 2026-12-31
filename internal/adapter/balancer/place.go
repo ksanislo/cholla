@@ -29,7 +29,8 @@ type placeOptions struct {
 	// arriving means that an endpoint is loading a model for this request, or for others like
 	// it. No other one is to load it too.
 	arriving bool
-	// loadedOnly considers only endpoints that can answer without a load.
+	// loadedOnly considers only endpoints that can answer without a load, by their own reports:
+	// a load that is only expected may take minutes, or never come.
 	loadedOnly bool
 }
 
@@ -76,7 +77,9 @@ func (p *PrioritySelector) selectPlace(ctx context.Context, endpoints []*domain.
 	l.markLastOfTask(candidates, opts.live, now)
 	var picked []*domain.Endpoint
 	if opts.arriving || opts.loadedOnly {
-		picked = cheapest(candidates, func(c *swapCandidate) bool { return c.hot && c.under(0) && (opts.suits == nil || opts.suits(c.model)) })
+		picked = cheapest(candidates, func(c *swapCandidate) bool {
+			return c.hot && c.under(0) && (c.reported || !opts.loadedOnly) && (opts.suits == nil || opts.suits(c.model))
+		})
 	} else {
 		picked = rankPlaces(candidates, opts.spares(constants.GetModelChoice(ctx).Levels() != nil))
 	}

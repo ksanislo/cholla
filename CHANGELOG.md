@@ -2,6 +2,10 @@
 
 What is new in each version of Cholla. The numbers are explained in [Versions and releases](docs/content/about/versions.md). For Olla, which Cholla is based on, see its [release notes](docs/content/about/release-notes.md).
 
+## 0.10.3 - unreleased
+
+- A chat whose host is busy no longer moves to a host that is only about to load the model. It moves once that host says that it has the model loaded. Until now such chats tried a host that could not load it every few seconds, and lost their turn meanwhile.
+
 ## 0.10.2 - 2026-12-31
 
 - When a Saguaro has no room to load a model, the status, the dashboard and the log say why in a sentence, also with newer versions that send a code such as `cards_in_use`. The log only said `blocked` until now.

@@ -258,6 +258,14 @@ func (h *hostModels) models() map[string]struct{} {
 	return models
 }
 
+// reports is whether the endpoint itself has said that it has model loaded.
+func (h *hostModels) reports(model string) bool {
+	name := normaliseModelName(model)
+	_, loaded := h.loaded[name]
+	_, alongside := h.alongside[name]
+	return loaded || alongside
+}
+
 // answerable returns every model that can answer without a load: models plus those
 // kept alongside them, which a swap does not touch.
 func (h *hostModels) answerable() map[string]struct{} {
@@ -285,6 +293,7 @@ type swapCandidate struct {
 	limit    int64 // 0 = no limit
 	kept     int64 // places under the limit that are not for this request
 	hot      bool  // holds a model that can answer the request
+	reported bool  // hot by the endpoint's own report, not only because a load is expected
 	holds    bool  // the same, but also said of a peer that has no place for it
 	occupied bool  // known to hold only other models
 	inUse    bool  // what it holds would be missed
@@ -546,12 +555,15 @@ func (p *PrioritySelector) swapCandidate(ctx context.Context, l *LoadedModels, e
 		return candidate
 	}
 	if endpoint.Peer {
-		return host.peer.candidate(candidate, constants.GetModelChoice(ctx), modelCandidates(ctx, endpoint), l.hotOverflow, isLowRank(ctx))
+		candidate = host.peer.candidate(candidate, constants.GetModelChoice(ctx), modelCandidates(ctx, endpoint), l.hotOverflow, isLowRank(ctx))
+		candidate.reported = candidate.hot
+		return candidate
 	}
 
 	models := host.models()
 	candidate.model, candidate.hot, candidate.cost = pickModel(ctx, endpoint, host.answerable())
 	candidate.holds = candidate.hot
+	candidate.reported = candidate.hot && host.reports(candidate.model)
 	candidate.loadTime = endpoint.Availability.LoadTime(candidate.model)
 	candidate.unfit = unfit(ctx, candidate.model)
 	p.setLimit(ctx, &candidate, candidate.model)
