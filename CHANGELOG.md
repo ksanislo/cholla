@@ -2,7 +2,7 @@
 
 What is new in each version of Cholla. The numbers are explained in [Versions and releases](docs/content/about/versions.md). For Olla, which Cholla is based on, see its [release notes](docs/content/about/release-notes.md).
 
-## 0.10.1 - unreleased
+## 0.10.1 - 2026-12-31
 
 - **Hosts that go down or come back are noticed sooner:**
   - A host whose port is closed gets no more requests after the first health check that finds it so, even with `offline_after`. A host that is only slow to answer still has as many tries as before. Windows also refuses connections when it is too busy, so a host with it may be out for a moment then.
