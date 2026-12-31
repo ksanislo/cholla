@@ -5,7 +5,7 @@
   import SortableTable, { type Column, type SortState } from '../components/SortableTable.svelte';
   import StatusBanner from '../components/StatusBanner.svelte';
   import { requests } from '../lib/stores/requests.svelte';
-  import { classesText, countText, DASH, endsText, endText, leftOutText, promptText, secondsText, speedText, timesText } from '../lib/requests';
+  import { classesText, countText, DASH, endsText, endText, leftOutText, promptText, secondsText, speedText, timesText, timesTitle } from '../lib/requests';
   import { fmtAgo, fmtInt } from '../lib/format';
   import { getNow } from '../lib/clock.svelte';
   import type { RequestSummary } from '../lib/types';
@@ -158,7 +158,7 @@
                     <td>{r.client || DASH}</td>
                     <td>{r.end === 'unknown' ? 'unknown' : endText(r.end)}</td>
                     <td class="num align-right">{secondsText(r.total_s)}</td>
-                    <td class="num align-right hide-narrow" title={r.read_may_wait ? 'At most this long for reading: the host does not say how long the request waited there' : undefined}>{timesText(r)}{#if r.paused_s}<div class="request-dim">paused {secondsText(r.paused_s)}</div>{/if}</td>
+                    <td class="num align-right hide-narrow" title={timesTitle(r)}>{timesText(r)}{#if r.paused_s}<div class="request-dim">paused {secondsText(r.paused_s)}</div>{/if}</td>
                     <td class="num align-right hide-narrow">{promptText(r)}</td>
                     <td class="num align-right">{countText(r.output_tokens)}{#if r.thinking_tokens}<div class="request-dim">{fmtInt(r.thinking_tokens)} thinking</div>{/if}</td>
                   </tr>

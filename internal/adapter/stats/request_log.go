@@ -228,6 +228,7 @@ func newRecord(at *domain.RequestSnapshot, now time.Time, outcome domain.Request
 			record.ReadMayWait = true
 		}
 		record.ReadS, record.WriteS = domain.Known(read), domain.Known(now.Sub(at.FirstToken).Seconds())
+		record.WriteMayPause = at.MayPause
 	case answer.ReadS.Known && answer.WriteS.Known && waited+answer.ReadS.Value+answer.WriteS.Value <= record.TotalS:
 		record.ReadS, record.WriteS = answer.ReadS, answer.WriteS
 		record.WaitS = domain.Known(record.TotalS - answer.ReadS.Value - answer.WriteS.Value)
@@ -236,11 +237,14 @@ func newRecord(at *domain.RequestSnapshot, now time.Time, outcome domain.Request
 	return record
 }
 
-// writeSpeed prefers the host's own measurement, which a slow client does not lengthen.
+// writeSpeed prefers the host's own measurement, which a slow client does not lengthen. A
+// time that may include pauses says nothing about the speed.
 func writeSpeed(record *domain.RequestRecord, own domain.Maybe[float64]) domain.Maybe[float64] {
 	seconds := record.WriteS
 	if own.Known && own.Value > 0 {
 		seconds = own
+	} else if record.WriteMayPause {
+		return domain.Maybe[float64]{}
 	}
 	if !record.OutputTokens.Known || record.OutputTokens.Value <= 0 || !seconds.Known || seconds.Value < minWriteTime.Seconds() {
 		return domain.Maybe[float64]{}

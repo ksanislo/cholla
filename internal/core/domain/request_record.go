@@ -35,7 +35,10 @@ type RequestRecord struct {
 	// ReadMayWait is set when the host did not say how long it read. ReadS is then the time
 	// from sending to the first token, in which the request may have waited there as well.
 	ReadMayWait bool `json:"read_may_wait,omitempty"`
-	Stream      bool `json:"stream"`
+	// WriteMayPause is set when the host may have paused the answer and did not say so. WriteS
+	// is then the time from the first token to the end, pauses included.
+	WriteMayPause bool `json:"write_may_pause,omitempty"`
+	Stream        bool `json:"stream"`
 }
 
 // UncachedTokens is the part of the prompt that the host had to read.

@@ -93,6 +93,7 @@ type RequestProgress struct {
 	answer     AnswerFacts
 	attempts   int
 	stream     bool
+	mayPause   bool
 	mu         sync.Mutex
 }
 
@@ -107,6 +108,8 @@ type RequestSnapshot struct {
 	Answer   AnswerFacts
 	Attempts int
 	Stream   bool
+	// MayPause is set when the host may let the answer wait for a more important request.
+	MayPause bool
 }
 
 // NewRequestProgress begins to follow a request.
@@ -137,9 +140,12 @@ func (p *RequestProgress) Attempt(endpoint *Endpoint, model string) {
 	if endpoint.IsSaguaro() {
 		hostID = attemptID(p.about.ID)
 	}
+	// What a peer sends the request to is not known here.
+	mayPause := endpoint.Peer || endpoint.Availability.RanksRunning()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.attempts++
+	p.mayPause = mayPause
 	p.sent, p.firstToken = time.Now(), time.Time{}
 	p.host, p.model, p.hostID = endpoint.Name, model, hostID
 	p.answer, p.stream = AnswerFacts{}, false
@@ -216,6 +222,6 @@ func (p *RequestProgress) Snapshot() RequestSnapshot {
 	about.Model = p.model
 	return RequestSnapshot{
 		RequestAbout: about, Sent: p.sent, FirstToken: p.firstToken, Host: p.host, HostID: p.hostID,
-		Answer: p.answer, Attempts: p.attempts, Stream: p.stream,
+		Answer: p.answer, Attempts: p.attempts, Stream: p.stream, MayPause: p.mayPause,
 	}
 }

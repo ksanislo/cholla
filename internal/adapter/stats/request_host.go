@@ -120,6 +120,9 @@ func withHostReport(record *domain.RequestRecord, row *domain.HostRequest) *doma
 		better.ReadS, better.WriteS, better.WriteTPS = domain.Maybe[float64]{}, domain.Maybe[float64]{}, domain.Maybe[float64]{}
 		better.PausedS, better.ReadMayWait = row.PausedS, false
 	}
+	if row.PausedS.Known {
+		better.WriteMayPause = false
+	}
 	read, write := row.ReadS, row.WriteS
 	if !read.Known {
 		read = better.ReadS
@@ -131,10 +134,11 @@ func withHostReport(record *domain.RequestRecord, row *domain.HostRequest) *doma
 		// Whatever is left was spent waiting, here or there.
 		better.WaitS, better.ReadS, better.WriteS, better.PausedS = domain.Known(rest), read, write, row.PausedS
 		better.ReadMayWait = better.ReadMayWait && !row.ReadS.Known
+		better.WriteMayPause = better.WriteMayPause && !row.WriteS.Known
 	}
 	if row.TPS.Known && row.TPS.Value > 0 {
 		better.WriteTPS = row.TPS
-	} else if !better.WriteTPS.Known {
+	} else if row.WriteS.Known || !better.WriteTPS.Known {
 		better.WriteTPS = writeSpeed(&better, row.WriteS)
 	}
 	return &better

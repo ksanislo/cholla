@@ -572,7 +572,7 @@ A number that is not known is left out.
 | `models[]`, `tasks[]` | One entry per model and host, and per task. `turn_s` and the rest leave out requests that ended with `error`, `client_gone` or `unknown` |
 | `models[].estimate` | A turn with the model's usual prompt. `seconds` is missing with fewer than five samples |
 | `classes[]` | The same measures by how much of the prompt had to be read: `<8k`, `8-64k`, `>64k`, `unknown` |
-| `recent[]` | Newest first: the fields of a live request, and `ended`, `end`, `stream`, `read_s`, `write_s`, `paused_s`, `thinking_tokens`. `read_may_wait` is set when the host did not report `read_s`, which may then include waiting there. `read_s` and `write_s` do not include `paused_s`. From a Saguaro also `cached_from` (`card`, `ram` or `file`) and `others_running` |
+| `recent[]` | Newest first: the fields of a live request, and `ended`, `end`, `stream`, `read_s`, `write_s`, `paused_s`, `thinking_tokens`. `read_may_wait` is set when the host did not report `read_s`, which may then include waiting there. `write_may_pause` is set when `write_s` may include pauses that the host did not report; otherwise `read_s` and `write_s` do not include `paused_s`. From a Saguaro also `cached_from` (`card`, `ram` or `file`) and `others_running` |
 
 ---
 

@@ -124,6 +124,7 @@ func TestRequestLog_Times(t *testing.T) {
 	}{
 		{name: "streamed", at: domain.RequestSnapshot{Sent: at(1), FirstToken: at(4), Answer: facts}, wait: known(1), read: known(3), write: known(4), tps: known(10), end: domain.EndAnswer},
 		{name: "streamed, and the host waited", at: domain.RequestSnapshot{Sent: at(1), FirstToken: at(4), Answer: measured}, wait: known(3), read: known(1), write: known(4), tps: known(20), end: domain.EndAnswer},
+		{name: "streamed, and may have paused", at: domain.RequestSnapshot{Sent: at(1), FirstToken: at(4), Answer: measured, MayPause: true}, wait: known(3), read: known(1), write: known(4), tps: known(20), end: domain.EndAnswer},
 		{name: "in one piece", at: domain.RequestSnapshot{Sent: at(1), Answer: facts}, wait: known(1), read: unknown, write: unknown, tps: unknown, end: domain.EndAnswer},
 		{name: "in one piece, measured", at: domain.RequestSnapshot{Sent: at(1), Answer: measured}, wait: known(5), read: known(1), write: known(2), tps: known(20), end: domain.EndAnswer},
 		{name: "gone while waiting", at: domain.RequestSnapshot{}, outcome: domain.RequestOutcome{ClientGone: true}, wait: known(8), end: domain.EndClientGone},
@@ -140,6 +141,7 @@ func TestRequestLog_Times(t *testing.T) {
 			assert.Equal(t, tt.end, got.End)
 			assert.InDelta(t, 8, got.TotalS, 1e-9)
 			assert.Equal(t, tt.name == "streamed", got.ReadMayWait)
+			assert.Equal(t, tt.at.MayPause, got.WriteMayPause)
 			for name, pair := range map[string][2]domain.Maybe[float64]{
 				"wait": {tt.wait, got.WaitS}, "read": {tt.read, got.ReadS}, "write": {tt.write, got.WriteS}, "tps": {tt.tps, got.WriteTPS},
 			} {
