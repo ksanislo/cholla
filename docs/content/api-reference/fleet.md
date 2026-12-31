@@ -126,5 +126,6 @@ X-Olla-Host: gpu-1, gpu-2
 
 - One header with 1 to 64 names from its keychain, separated by commas. Write a comma, a space, `%` or anything but printable ASCII in a name as `%2C` and so on.
 - Names that it may not use are ignored as long as one is left. The request stands in the queue once, and the first of the hosts that has a place for it takes it.
-- If none is left, the answer is a `404` with `X-Olla-Unserved: no-host`, the same for a host that does not exist and one that is outside the keychain. A list that cannot be read is a `400`. A linked Olla is never one of these hosts.
+- If none is left, the answer is a `404`, the same for a host that does not exist and one that is outside the keychain. If the request came through another Olla, it has `X-Olla-Unserved: no-host`. A list that cannot be read is a `400`. A linked Olla is never one of these hosts.
+- The header counts for everything that the client asks for with its key, not only for requests to a model: the lists of models, `/olla/places` and `/olla/fleet` then cover only the named hosts, and even `/version` is a `404` if none is left.
 - For any other client, and without `clients`, the header is dropped and changes nothing. It is never passed on to a host or another Olla.
