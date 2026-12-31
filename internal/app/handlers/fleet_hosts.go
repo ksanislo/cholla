@@ -122,11 +122,13 @@ func hiddenModels(endpoint *domain.Endpoint) func(name string) bool {
 // hiddenNames lists, in lower case, the names that a host's own words must not mention either.
 func hiddenNames(endpoint *domain.Endpoint, loaded []domain.LoadedModelStatus, hides func(name string) bool) []string {
 	said := endpoint.Availability
-	known := []string{said.Coming()}
-	for _, model := range said.KeptAway() {
+	kept, notLoaded := said.KeptAway(), said.NotLoaded()
+	known := make([]string, 0, 1+len(kept)+len(notLoaded)+len(loaded))
+	known = append(known, said.Coming())
+	for _, model := range kept {
 		known = append(known, model.Name)
 	}
-	for _, model := range said.NotLoaded() {
+	for _, model := range notLoaded {
 		known = append(known, model.Name)
 	}
 	for i := range loaded {

@@ -56,7 +56,9 @@ func hasAddress(word string) bool {
 	if strings.Count(word, ":") < 2 {
 		return false
 	}
-	for piece := range strings.FieldsFuncSeq(word, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune(":.%", r) }) {
+	for piece := range strings.FieldsFuncSeq(word, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune(":.%", r)
+	}) {
 		for _, address := range []string{piece, strings.TrimRight(piece, ":.")} {
 			if _, err := netip.ParseAddr(address); err == nil {
 				return true

@@ -64,8 +64,8 @@ func TestFleetHosts_CleansErrors(t *testing.T) {
 			return &domain.LoadError{Code: "failed", Message: "cannot open /srv/" + folder + "/" + file, At: time.Date(2026, 5, 4, 3, 2, 1, 0, time.UTC)}
 		}
 		said.SetInstalled([]domain.InstalledModel{
-			{Name: "Big", Loaded: true}, {Name: "Small", ModelTraits: domain.ModelTraits{Error: failed("small.gguf")}},
-			{Name: "Other", ModelTraits: domain.ModelTraits{Error: failed("filter-secret.gguf")}},
+			{Name: "Big", Loaded: true}, {Name: "Small", Error: failed("small.gguf")},
+			{Name: "Other", Error: failed("filter-secret.gguf")},
 		})
 		said.SetBackend(domain.BackendState{
 			At: time.Now(), Loaded: []string{"big"}, Error: failed("x.gguf"), Blocked: &domain.Blocked{Reason: "gpu-box:8080 has the card"},
