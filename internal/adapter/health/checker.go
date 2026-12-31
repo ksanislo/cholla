@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/pterm/pterm"
@@ -41,11 +42,8 @@ type HTTPHealthChecker struct {
 }
 
 func NewHTTPHealthChecker(repository domain.EndpointRepository, logger logger.StyledLogger, client HTTPClient) *HTTPHealthChecker {
-	circuitBreaker := NewCircuitBreaker()
-	healthClient := NewHealthClient(client, circuitBreaker)
-
 	return &HTTPHealthChecker{
-		healthClient:     healthClient,
+		healthClient:     NewHealthClient(client),
 		repository:       repository,
 		logger:           logger,
 		stopCh:           make(chan struct{}),
@@ -286,7 +284,7 @@ func (c *HTTPHealthChecker) checkEndpoint(ctx context.Context, endpoint *domain.
 		endpointCopy.RateLimitedUntil = time.Time{} // clear on non-429 responses
 	}
 
-	if toleratesMiss(endpoint, result.Status) {
+	if toleratesMiss(endpoint, &result) {
 		c.logger.Debug("Health check missed, endpoint stays in use",
 			"endpoint", endpoint.Name, "missed", endpoint.ConsecutiveFailures+1, "offline_after", endpoint.OfflineAfter, "error", err)
 		endpointCopy.Status = oldStatus
@@ -300,6 +298,9 @@ func (c *HTTPHealthChecker) checkEndpoint(ctx context.Context, endpoint *domain.
 	}
 
 	isSuccess := result.Status == domain.StatusHealthy
+	if isSuccess && oldStatus != domain.StatusUnknown && (endpoint.ConsecutiveFailures > 0 || !oldStatus.IsRoutable()) {
+		endpoint.Availability.NoteRecovered(now)
+	}
 	nextInterval, newMultiplier := calculateBackoff(&endpointCopy, keepsPace(endpoint, &result))
 
 	if !isSuccess {
@@ -377,11 +378,14 @@ func (c *HTTPHealthChecker) checkEndpoint(ctx context.Context, endpoint *domain.
 
 // toleratesMiss reports whether a failed check still leaves the endpoint in use, because
 // fewer than offline_after have failed in a row, or because it is loading a model that Olla
-// asked it for. A refused credential is not a miss.
-func toleratesMiss(endpoint *domain.Endpoint, result domain.EndpointStatus) bool {
-	return (result == domain.StatusOffline || result == domain.StatusUnhealthy) &&
-		endpoint.Status.IsRoutable() &&
-		(endpoint.ConsecutiveFailures+1 < endpoint.OfflineAfter || endpoint.Availability.Swapping())
+// asked it for. A refused credential is not a miss. Neither is a refused connection: a host
+// that is only busy or hard to reach does not answer that its port is closed.
+func toleratesMiss(endpoint *domain.Endpoint, result *domain.HealthCheckResult) bool {
+	if (result.Status != domain.StatusOffline && result.Status != domain.StatusUnhealthy) || !endpoint.Status.IsRoutable() {
+		return false
+	}
+	return endpoint.Availability.Swapping() ||
+		endpoint.ConsecutiveFailures+1 < endpoint.OfflineAfter && !errors.Is(result.Error, syscall.ECONNREFUSED)
 }
 
 func (c *HTTPHealthChecker) logHealthCheckResult(

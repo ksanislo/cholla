@@ -32,7 +32,7 @@ Load balancing ensures optimal resource utilisation and failover capability.
 Automatic endpoint monitoring and failure detection:
 
 - Periodic health checks with configurable intervals
-- Automatic endpoint recovery with exponential backoff
+- Automatic endpoint recovery
 - Circuit breaker pattern to prevent cascade failures
 
 Health checking maintains service reliability by routing around failures.

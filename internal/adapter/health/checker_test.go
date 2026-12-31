@@ -227,50 +227,6 @@ func TestHTTPHealthChecker_Check_SlowResponse(t *testing.T) {
 	}
 }
 
-func TestCircuitBreaker_BasicOperation(t *testing.T) {
-	cb := NewCircuitBreaker()
-	url := "http://localhost:11434"
-
-	if open, _ := cb.IsOpen(url, 0); open {
-		t.Error("Circuit breaker should be closed initially")
-	}
-
-	// Record failures until it opens
-	for range DefaultCircuitBreakerThreshold {
-		cb.RecordFailure(url, 0)
-	}
-
-	if open, _ := cb.IsOpen(url, 0); !open {
-		t.Error("Circuit breaker should be open after threshold failures")
-	}
-
-	// Record success should close it
-	cb.RecordSuccess(url, 0)
-	if open, _ := cb.IsOpen(url, 0); open {
-		t.Error("Circuit breaker should be closed after success")
-	}
-}
-
-func TestCircuitBreaker_Cleanup(t *testing.T) {
-	cb := NewCircuitBreaker()
-	url1 := "http://localhost:11434"
-	url2 := "http://localhost:11435"
-
-	cb.RecordFailure(url1, 0)
-	cb.RecordFailure(url2, 0)
-
-	active := cb.GetActiveEndpoints()
-	if len(active) != 2 {
-		t.Errorf("Expected 2 active endpoints, got %d", len(active))
-	}
-
-	cb.CleanupEndpoint(url1)
-	active = cb.GetActiveEndpoints()
-	if len(active) != 1 {
-		t.Errorf("Expected 1 active endpoint after cleanup, got %d", len(active))
-	}
-}
-
 func TestHealthChecker_StartStop(t *testing.T) {
 	mockRepo := newMockRepository()
 

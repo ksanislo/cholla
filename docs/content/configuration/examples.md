@@ -799,7 +799,7 @@ logging:
 # 3. Quick health checks for fast recovery detection
 # 4. Automatic model discovery on endpoint recovery
 # 5. Priority routing with automatic failover
-# 6. Exponential backoff for failing endpoints
+# 6. Failing endpoints are checked at every second interval
 ```
 
 ## Filtering Examples

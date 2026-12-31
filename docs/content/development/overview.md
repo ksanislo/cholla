@@ -131,8 +131,8 @@ Three strategies available:
 Automatic health monitoring with circuit breakers:
 
 - Configurable check intervals
-- Exponential backoff on failures
-- Circuit breaker pattern (3 transport failures = open in health checker; 5 in Olla proxy)
+- Fewer checks of endpoints that are down
+- Circuit breaker pattern (5 transport failures = open, in the Olla proxy)
 
 ## Development Workflow
 

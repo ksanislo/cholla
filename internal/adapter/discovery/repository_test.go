@@ -12,6 +12,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/thushan/olla/internal/config"
+	"github.com/thushan/olla/internal/core/domain"
 	"github.com/thushan/olla/internal/logger"
 )
 
@@ -932,4 +933,29 @@ func TestJoinsUnseen(t *testing.T) {
 			t.Errorf("%s: warned about %v, want %v", tt.name, got, tt.want)
 		}
 	}
+}
+
+// A check of a host that does not answer takes seconds. If a request proves meanwhile that the
+// host is gone, the check must not put it back into use when it ends as a tolerated miss.
+func TestUpdateEndpoint_OlderCheckDoesNotUndoAnOutage(t *testing.T) {
+	t.Parallel()
+	repo := NewStaticEndpointRepository()
+	require.NoError(t, repo.LoadFromConfig(t.Context(), []config.EndpointConfig{{
+		Name: "host", URL: "http://localhost:11434", Type: "ollama", Priority: new(100),
+		CheckInterval: 4 * time.Second, CheckTimeout: 3 * time.Second,
+	}}))
+	update := func(status domain.EndpointStatus, at time.Time) domain.EndpointStatus {
+		endpoints, err := repo.GetAll(t.Context())
+		require.NoError(t, err)
+		endpoints[0].Status, endpoints[0].LastChecked = status, at
+		require.NoError(t, repo.UpdateEndpoint(t.Context(), endpoints[0]))
+		endpoints, err = repo.GetAll(t.Context())
+		require.NoError(t, err)
+		return endpoints[0].Status
+	}
+	start := time.Now()
+	require.Equal(t, domain.StatusHealthy, update(domain.StatusHealthy, start))
+	require.Equal(t, domain.StatusOffline, update(domain.StatusOffline, start.Add(2*time.Second)))
+	require.Equal(t, domain.StatusOffline, update(domain.StatusHealthy, start.Add(time.Second)))
+	require.Equal(t, domain.StatusHealthy, update(domain.StatusHealthy, start.Add(6*time.Second)))
 }

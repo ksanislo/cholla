@@ -68,39 +68,9 @@ func (s *ModelStats) GetAverageLatency() time.Duration {
 
 ### Circuit Breaker State Machine
 
-There are two circuit breaker implementations. Neither uses `atomic.Int64` wrapper types; both use raw `int64` fields with `sync/atomic` package calls.
+`resilience.Breaker` (`internal/adapter/resilience/circuit_breaker.go`) is a closed, open and half-open state machine on atomics. The Olla proxy (`internal/adapter/proxy/olla/service.go`) keeps one per endpoint in an `xsync.Map`, with a threshold of 5.
 
-**Health-checker CB** (`internal/adapter/health/circuit_breaker.go`): keyed by endpoint URL in an `xsync.Map`; threshold = 3; state encoded as `int32` (`isOpen`).
-
-```go
-// internal/adapter/health/circuit_breaker.go
-type CircuitBreaker struct {
-    endpoints        *xsync.Map[string, *circuitState]
-    failureThreshold int
-    timeout          time.Duration
-}
-
-type circuitState struct {
-    failures    int64 // atomic
-    lastFailure int64 // atomic nanoseconds
-    lastAttempt int64 // atomic nanoseconds (half-open sentinel)
-    isOpen      int32 // atomic: 0=closed, 1=open
-}
-```
-
-**Olla-proxy CB** (`internal/adapter/proxy/olla/service.go`): one `circuitBreaker` per endpoint, stored in `xsync.Map`; threshold = 5; three-state (`int64`: 0=closed, 1=open, 2=half-open).
-
-```go
-// internal/adapter/proxy/olla/service.go
-type circuitBreaker struct {
-    failures    int64 // atomic
-    lastFailure int64 // atomic nanoseconds
-    state       int64 // atomic: 0=closed, 1=open, 2=half-open
-    threshold   int64
-}
-```
-
-One success closes the circuit in both implementations. HTTP 5xx responses do NOT trip either circuit breaker; only transport errors do (issue #144).
+One success closes the circuit. HTTP 5xx responses do NOT trip it; only transport errors do (issue #144).
 
 ### Worker Pool Pattern
 

@@ -39,7 +39,7 @@ Hexagonal architecture - domain (`internal/core`) → infrastructure (`internal/
 - `config/profiles/*.yaml` - one profile per backend type (ollama, vllm, vllm-mlx, rapid-mlx, saguaro, sglang, llamacpp, lemonade, litellm, lmdeploy, dmr, text-embeddings-inference, openai-compatible). `type: "openai"` aliases `openai-compatible`.
 - `config/models.yaml` - model configuration
 - `internal/core/` - domain layer: `domain/` (entities), `ports/` (interfaces), `constants/`
-- `internal/adapter/` - infrastructure: `balancer/`, `health/` (+ circuit breakers), `proxy/` (`sherpa/`, `olla/`, shared `core/`), `registry/`, `translator/` (OpenAI ↔ provider), `unifier/`, `stats/`, `security/`, `discovery/`, `inspector/`, `metrics/`, `converter/`, `filter/`
+- `internal/adapter/` - infrastructure: `balancer/`, `health/`, `resilience/` (circuit breaker), `proxy/` (`sherpa/`, `olla/`, shared `core/`), `registry/`, `translator/` (OpenAI ↔ provider), `unifier/`, `stats/`, `security/`, `discovery/`, `inspector/`, `metrics/`, `converter/`, `filter/`
 - `internal/app/` - `handlers/` (HTTP), `middleware/`, `services/`
 - `internal/` (other) - `config/`, `router/`, `logger/`, `version/`, `integration/`, `env/`, `util/`
 - `pkg/` - reusable: `container/` (DI), `eventbus/` (pub/sub), `pool/` (object pooling), `format/`, `nerdstats/`, `profiler/`

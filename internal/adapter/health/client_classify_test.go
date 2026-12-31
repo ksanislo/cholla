@@ -42,7 +42,7 @@ func TestDetermineStatus_401_IsConfigError(t *testing.T) {
 	srv := statusBackend(t, http.StatusUnauthorized)
 	ep := probeEndpoint(t, srv.URL)
 
-	hc := NewHealthClient(http.DefaultClient, NewCircuitBreaker())
+	hc := NewHealthClient(http.DefaultClient)
 	result, err := hc.Check(t.Context(), ep)
 
 	require.NoError(t, err, "401 is a valid HTTP response, not a transport error")
@@ -56,33 +56,12 @@ func TestDetermineStatus_403_IsConfigError(t *testing.T) {
 	srv := statusBackend(t, http.StatusForbidden)
 	ep := probeEndpoint(t, srv.URL)
 
-	hc := NewHealthClient(http.DefaultClient, NewCircuitBreaker())
+	hc := NewHealthClient(http.DefaultClient)
 	result, err := hc.Check(t.Context(), ep)
 
 	require.NoError(t, err)
 	assert.Equal(t, domain.StatusConfigError, result.Status)
 	assert.Equal(t, http.StatusForbidden, result.StatusCode)
-}
-
-// TestConfigError_DoesNotTripCircuitBreaker verifies that many 401 responses never
-// open the circuit breaker. Auth failures are a config problem; the CB is for
-// service availability problems.
-func TestConfigError_DoesNotTripCircuitBreaker(t *testing.T) {
-	t.Parallel()
-
-	srv := statusBackend(t, http.StatusUnauthorized)
-	ep := probeEndpoint(t, srv.URL)
-
-	cb := NewCircuitBreaker()
-	hc := NewHealthClient(http.DefaultClient, cb)
-
-	// Fire well past the CB threshold.
-	for range DefaultCircuitBreakerThreshold * 3 {
-		_, _ = hc.Check(t.Context(), ep)
-	}
-
-	open, _ := cb.IsOpen(ep.HealthCheckURLString, ep.CheckTimeout)
-	assert.False(t, open, "circuit breaker must not open on repeated auth failures")
 }
 
 // TestConfigError_IsNotRoutable ensures the new status doesn't accidentally

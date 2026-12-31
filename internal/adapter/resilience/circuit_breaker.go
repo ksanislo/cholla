@@ -1,17 +1,6 @@
-// Package resilience holds the shared per-endpoint circuit breaker state
-// machine used by both proxy/olla (proxied inference requests) and
-// adapter/health (health-check probes). The two call sites hand-rolled
-// functionally identical breakers - closed/open/half-open, single-flight
-// half-open probe gating, stale-handover CAS, ABA-safe attempt tokens - and
-// converged on the same bug fixes independently, with one lagging the other
-// until a fourth review caught the gap. Keeping ONE implementation means a
-// correctness fix only has to land once.
-//
-// This package deliberately knows nothing about endpoints, URLs, maps,
-// cleanup sweeps or event emission - those are call-site concerns and stay in
-// proxy/olla and adapter/health respectively. Neither of those two packages
-// may import the other, so the shared type lives here instead, one level up,
-// with no dependency on either.
+// Package resilience holds the per-endpoint circuit breaker state machine used by
+// proxy/olla. It deliberately knows nothing about endpoints, URLs, maps, cleanup
+// sweeps or event emission - those are call-site concerns.
 package resilience
 
 import (
@@ -23,14 +12,7 @@ import (
 //
 // The half-open single-flight staleness window (how long an in-flight probe
 // is trusted before a replacement is admitted) is deliberately NOT part of
-// Config - it is supplied per IsOpen call instead. The two adapters derive it
-// differently: adapter/health computes it per endpoint from that endpoint's
-// own CheckTimeout (one CircuitBreaker instance is shared across every
-// endpoint, keyed by health-check URL, so the window has to vary per call),
-// while proxy/olla uses one fixed constant sized to inference response
-// budgets, applied uniformly (one Breaker instance per endpoint, so the
-// constant could live on the Config there too, but taking it as a call
-// parameter keeps both adapters' derivation logic entirely their own).
+// Config - it is supplied per IsOpen call instead.
 type Config struct {
 	FailureThreshold int
 	OpenDuration     time.Duration
@@ -184,6 +166,12 @@ func (b *Breaker) RecordFailure(attempt int64) {
 	// Below threshold: leave the state as-is (not currently reachable via the
 	// public API in a non-closed state - see the half-open persistence note
 	// on IsOpen).
+}
+
+// EndWait lets an open breaker admit its next probe at once, because there is news from the
+// backend since it opened.
+func (b *Breaker) EndWait() {
+	b.state.CompareAndSwap(stateOpen, stateHalfOpen)
 }
 
 // Abandon releases a half-open probe that ended without learning anything

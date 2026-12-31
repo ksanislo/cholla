@@ -2,11 +2,14 @@ package core
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/core/ports"
 	"github.com/thushan/olla/internal/logger"
 )
 
@@ -53,29 +56,8 @@ func TestMarkEndpointUnhealthyBackoffProgression(t *testing.T) {
 			name:                       "second_failure",
 			initialBackoffMultiplier:   2,
 			initialConsecutiveFailures: 1,
-			expectedBackoffMultiplier:  4,
+			expectedBackoffMultiplier:  2,                // capped
 			expectedBackoffInterval:    10 * time.Second, // 5s * 2
-		},
-		{
-			name:                       "third_failure",
-			initialBackoffMultiplier:   4,
-			initialConsecutiveFailures: 2,
-			expectedBackoffMultiplier:  8,
-			expectedBackoffInterval:    20 * time.Second, // 5s * 4
-		},
-		{
-			name:                       "fourth_failure_capped",
-			initialBackoffMultiplier:   8,
-			initialConsecutiveFailures: 3,
-			expectedBackoffMultiplier:  12,               // capped at 12
-			expectedBackoffInterval:    40 * time.Second, // 5s * 8
-		},
-		{
-			name:                       "already_at_max",
-			initialBackoffMultiplier:   12,
-			initialConsecutiveFailures: 4,
-			expectedBackoffMultiplier:  12,               // stays at 12
-			expectedBackoffInterval:    60 * time.Second, // stays at 60s
 		},
 	}
 
@@ -139,4 +121,33 @@ func TestMarkEndpointUnhealthyNilEndpoint(t *testing.T) {
 
 	// Verify no update was made
 	assert.Nil(t, testDiscovery.updatedEndpoint, "Should not update nil endpoint")
+}
+
+// A request that hung in an outage may fail long after the host is back, which is no reason to
+// take the host out again.
+func TestExecuteWithRetry_FailureFromBeforeARecoveryDoesNotDemote(t *testing.T) {
+	t.Parallel()
+	for _, recovers := range []bool{true, false} {
+		discovery := &testDiscoveryService{}
+		handler := newCapturingRetryHandler(t, discovery)
+		host, other := namedEndpoint("host"), namedEndpoint("other")
+		host.Availability = domain.NewAvailability(nil, false, 0)
+		host.Availability.NoteRecovered(time.Now().Add(-time.Minute))
+		var asked []string
+		err := handler.ExecuteWithRetry(t.Context(), httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/chat/completions", http.NoBody),
+			[]*domain.Endpoint{host, other}, &roundRobinSelector{}, &ports.RequestStats{},
+			func(_ context.Context, _ http.ResponseWriter, _ *http.Request, endpoint *domain.Endpoint, _ *ports.RequestStats) error {
+				asked = append(asked, endpoint.Name)
+				if endpoint != host {
+					return nil
+				}
+				if recovers {
+					host.Availability.NoteRecovered(time.Now().Add(time.Millisecond))
+				}
+				return &connectionResetError{}
+			})
+		assert.NoError(t, err)
+		assert.Equal(t, []string{"host", "other"}, asked)
+		assert.Equal(t, recovers, discovery.updatedEndpoint == nil, "recovers: %v", recovers)
+	}
 }

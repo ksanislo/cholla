@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/thushan/olla/internal/adapter/health"
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
 	"github.com/thushan/olla/internal/core/ports"
@@ -550,77 +549,6 @@ func BenchmarkConnectionPooling(b *testing.B) {
 			})
 		})
 	}
-}
-
-// BenchmarkCircuitBreaker tests circuit breaker performance
-func BenchmarkCircuitBreaker(b *testing.B) {
-	b.Run("CircuitBreakerCheck", func(b *testing.B) {
-		cb := health.NewCircuitBreaker()
-		endpoint := "http://test-endpoint:8080"
-
-		b.ResetTimer()
-		b.ReportAllocs()
-
-		for i := range b.N {
-			// Alternate between checking state and recording success/failure
-			if i%3 == 0 {
-				cb.IsOpen(endpoint, 2*time.Second)
-			} else if i%3 == 1 {
-				cb.RecordSuccess(endpoint, 0)
-			} else {
-				cb.RecordFailure(endpoint, 0)
-			}
-		}
-	})
-
-	b.Run("CircuitBreakerFailureThreshold", func(b *testing.B) {
-		cb := health.NewCircuitBreaker()
-		endpoint := "http://test-endpoint:8080"
-
-		b.ResetTimer()
-		b.ReportAllocs()
-
-		for range b.N {
-			// Simulate failure scenarios
-			for range 5 {
-				cb.RecordFailure(endpoint, 0)
-			}
-			cb.IsOpen(endpoint, 2*time.Second)
-			// Reset by recording success
-			cb.RecordSuccess(endpoint, 0)
-		}
-	})
-
-	b.Run("CircuitBreakerConcurrent", func(b *testing.B) {
-		cb := health.NewCircuitBreaker()
-		endpoints := []string{
-			"http://endpoint1:8080",
-			"http://endpoint2:8080",
-			"http://endpoint3:8080",
-		}
-
-		b.ResetTimer()
-		b.ReportAllocs()
-
-		b.RunParallel(func(pb *testing.PB) {
-			i := 0
-			for pb.Next() {
-				endpoint := endpoints[i%len(endpoints)]
-				if i%4 == 0 {
-					cb.IsOpen(endpoint, 2*time.Second)
-				} else if i%4 == 1 {
-					cb.RecordSuccess(endpoint, 0)
-				} else if i%4 == 2 {
-					cb.RecordFailure(endpoint, 0)
-				} else {
-					// Check if should try (inverse of IsOpen)
-					open, _ := cb.IsOpen(endpoint, 2*time.Second)
-					_ = !open
-				}
-				i++
-			}
-		})
-	})
 }
 
 // BenchmarkObjectPools tests object pool performance

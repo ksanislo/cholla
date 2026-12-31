@@ -53,7 +53,7 @@ func TestHealthProbe_BearerAuth(t *testing.T) {
 	ep.AuthHeaderName = "Authorization"
 	ep.AuthHeaderValue = token
 
-	hc := NewHealthClient(http.DefaultClient, NewCircuitBreaker())
+	hc := NewHealthClient(http.DefaultClient)
 	result, err := hc.Check(t.Context(), ep)
 
 	require.NoError(t, err)
@@ -72,7 +72,7 @@ func TestHealthProbe_MissingAuth(t *testing.T) {
 	// Endpoint has no auth configured; backend will reject with 401.
 	ep := makeEndpoint(t, srv.URL)
 
-	hc := NewHealthClient(http.DefaultClient, NewCircuitBreaker())
+	hc := NewHealthClient(http.DefaultClient)
 	result, err := hc.Check(t.Context(), ep)
 
 	// No transport error; just an HTTP 401.
@@ -98,7 +98,7 @@ func TestHealthProbe_CustomHeaders(t *testing.T) {
 		headerName: headerValue,
 	}
 
-	hc := NewHealthClient(http.DefaultClient, NewCircuitBreaker())
+	hc := NewHealthClient(http.DefaultClient)
 	result, err := hc.Check(t.Context(), ep)
 
 	require.NoError(t, err)

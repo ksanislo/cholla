@@ -325,7 +325,7 @@ func (h *RetryHandler) ExecuteWithRetry(
 		connErrCount++
 
 		var refunded int
-		availableEndpoints, refunded, err = h.afterConnectionFailure(ctx, r, &turn, endpoint, lastErr, attemptCount, availableEndpoints, maxRetries)
+		availableEndpoints, refunded, err = h.afterConnectionFailure(ctx, r, &turn, endpoint, started, lastErr, attemptCount, availableEndpoints, maxRetries)
 		if err != nil {
 			return err
 		}
@@ -348,7 +348,7 @@ func (h *RetryHandler) exhausted(err error, attempts int) error {
 // afterConnectionFailure demotes the endpoint that could not be reached and returns those
 // left for the request and the attempts that did not count, or what to answer when the
 // request must not be sent again.
-func (h *RetryHandler) afterConnectionFailure(ctx context.Context, r *http.Request, turn *turn, endpoint *domain.Endpoint, cause error,
+func (h *RetryHandler) afterConnectionFailure(ctx context.Context, r *http.Request, turn *turn, endpoint *domain.Endpoint, began time.Time, cause error,
 	attempt int, available []*domain.Endpoint, maxRetries int,
 ) (left []*domain.Endpoint, refunded int, final error) {
 	// The connection genuinely failed, so the endpoint is still demoted, but
@@ -356,8 +356,9 @@ func (h *RetryHandler) afterConnectionFailure(ctx context.Context, r *http.Reque
 	// With non_idempotent off, a POST/PATCH/DELETE is not replayed elsewhere.
 	// An EOF on a reused pooled connection is the keep-alive idle race, not a
 	// dead backend: fail over below but leave the endpoint's health alone. So
-	// is a port that is closed while the backend loads a model for Olla.
-	stale := IsStaleConnError(cause) || endpoint.Availability.Swapping()
+	// is a port that is closed while the backend loads a model for Olla, and a request that
+	// was lost in an outage which is over.
+	stale := IsStaleConnError(cause) || endpoint.Availability.Swapping() || endpoint.Availability.RecoveredSince(began)
 
 	if turn.line != nil && !neverReachedBackend(cause) {
 		// Whether a host there had begun cannot be told, and the longer the wait the likelier
@@ -371,7 +372,7 @@ func (h *RetryHandler) afterConnectionFailure(ctx context.Context, r *http.Reque
 
 	if h.policy.NoNonIdempotent && !isIdempotent(r.Method) {
 		if stale {
-			h.logger.Debug("Reused connection closed by endpoint, not demoting",
+			h.logger.Debug("Connection lost for a reason that is no longer true, not demoting",
 				"endpoint", endpoint.Name,
 				"error", cause,
 				"retry", "skipped: non-idempotent method and proxy.retry.non_idempotent is off",
@@ -393,7 +394,7 @@ func (h *RetryHandler) afterConnectionFailure(ctx context.Context, r *http.Reque
 		return available, 1, nil
 	}
 	if stale {
-		h.logger.Debug("Reused connection closed by endpoint, failing over without demotion",
+		h.logger.Debug("Connection lost for a reason that is no longer true, failing over without demotion",
 			"endpoint", endpoint.Name,
 			"error", cause,
 			"attempt", attempt)

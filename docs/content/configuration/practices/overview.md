@@ -412,7 +412,7 @@ The automatic retry mechanism intelligently:
 - Only retries connection failures (not application errors)
 - Automatically tries different endpoints
 - Marks failed endpoints as unhealthy
-- Uses exponential backoff for health checks
+- Checks endpoints that are down at every second interval
 
 ### Model Discovery
 

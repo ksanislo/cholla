@@ -2,9 +2,12 @@ package health
 
 import (
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -30,13 +33,18 @@ func TestToleratesMiss(t *testing.T) {
 		{domain.StatusHealthy, domain.StatusHealthy, 0, 3, false},
 	} {
 		endpoint := &domain.Endpoint{Status: tt.status, ConsecutiveFailures: tt.failed, OfflineAfter: tt.after}
-		assert.Equal(t, tt.want, toleratesMiss(endpoint, tt.result), "%+v", tt)
+		result := &domain.HealthCheckResult{Status: tt.result}
+		assert.Equal(t, tt.want, toleratesMiss(endpoint, result), "%+v", tt)
+
+		refused := &domain.HealthCheckResult{Status: tt.result, Error: &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}}
+		assert.False(t, toleratesMiss(endpoint, refused), "a closed port is no miss: %+v", tt)
 
 		endpoint.Availability = domain.NewAvailability(nil, false, 0)
 		endpoint.Availability.SetInstalled([]domain.InstalledModel{{Name: "m"}})
 		endpoint.Availability.ExpectLoad("m")
 		failed := tt.result == domain.StatusOffline || tt.result == domain.StatusUnhealthy
-		assert.Equal(t, failed && tt.status.IsRoutable(), toleratesMiss(endpoint, tt.result), "while it loads a model: %+v", tt)
+		assert.Equal(t, failed && tt.status.IsRoutable(), toleratesMiss(endpoint, result), "while it loads a model: %+v", tt)
+		assert.Equal(t, failed && tt.status.IsRoutable(), toleratesMiss(endpoint, refused), "its port is closed while it loads a model: %+v", tt)
 	}
 }
 
@@ -57,7 +65,7 @@ func TestCheck_LoadingSaguaroIsPausedNotDown(t *testing.T) {
 		}))
 		endpoint := rlEndpoint(t, srv.URL)
 		endpoint.LoadedModelsFormat, endpoint.Availability = tt.format, domain.NewAvailability(nil, false, 0)
-		result, err := NewHealthClient(http.DefaultClient, NewCircuitBreaker()).Check(t.Context(), endpoint)
+		result, err := NewHealthClient(http.DefaultClient).Check(t.Context(), endpoint)
 		srv.Close()
 		require.NoError(t, err)
 		assert.Equal(t, tt.status, result.Status, tt.body)
@@ -88,7 +96,7 @@ func TestCheck_PeerWithoutHostsIsAskedAsOften(t *testing.T) {
 		require.NoError(t, err)
 		wait := endpoints[0].NextCheckTime.Sub(endpoints[0].LastChecked)
 		assert.Equal(t, peer, wait == 2*time.Second, "peer %v waits %v", peer, wait)
-		assert.Equal(t, peer, asked.Load() == 5, "the circuit breaker stays closed for a peer only")
+		assert.Equal(t, int64(5), asked.Load(), "every check asks")
 		assert.Equal(t, 5, endpoints[0].ConsecutiveFailures)
 	}
 }

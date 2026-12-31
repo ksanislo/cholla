@@ -4,8 +4,9 @@ import "time"
 
 // Retry and backoff constants
 const (
-	// Maximum backoff multiplier for exponential backoff (1, 2, 4, 8, 12)
-	DefaultMaxBackoffMultiplier = 12
+	// An endpoint that is down is looked at every second check interval, so that it is used
+	// again soon after it is back. One small request in that time is no burden to anybody.
+	DefaultMaxBackoffMultiplier = 2
 
 	// Maximum backoff duration for health checks and retries
 	DefaultMaxBackoff = 60 * time.Second

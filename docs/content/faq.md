@@ -107,11 +107,11 @@ Also ensure your client supports streaming. For curl, use the `-N` flag.
 
 ### Circuit breaker keeps opening
 
-The circuit breaker opens after 3 consecutive failures. Common causes:
+The circuit breaker opens after 5 requests in a row that got no answer. Common causes:
 
 1. **Backend is actually down**: Check if the backend is running
 2. **Network issues**: Verify connectivity to the backend
-3. **Timeout too short**: Increase `check_timeout` in endpoint configuration
+3. **Timeout too short**: Increase `response_header_timeout` in the `proxy` section
 4. **Backend overloaded**: The backend might be too slow to respond
 
 ### High memory usage
@@ -324,7 +324,7 @@ This means all backends are failing health checks. Check:
 
 ### "Circuit breaker open"
 
-The circuit breaker has tripped after multiple failures. It will automatically retry after 30 seconds. To manually reset, restart Olla.
+The circuit breaker has tripped after multiple failures. It will automatically retry after 30 seconds, or sooner if a health check finds that the endpoint is back after an outage. To manually reset, restart Olla.
 
 ### Response headers missing
 

@@ -47,7 +47,7 @@ func TestRateLimit_RetryAfterSeconds(t *testing.T) {
 	srv := rateLimitBackend(t, "60")
 	ep := rlEndpoint(t, srv.URL)
 
-	hc := NewHealthClient(http.DefaultClient, NewCircuitBreaker())
+	hc := NewHealthClient(http.DefaultClient)
 	before := time.Now()
 	result, err := hc.Check(t.Context(), ep)
 	after := time.Now()
@@ -74,7 +74,7 @@ func TestRateLimit_RetryAfterHTTPDate(t *testing.T) {
 	srv := rateLimitBackend(t, httpDate)
 	ep := rlEndpoint(t, srv.URL)
 
-	hc := NewHealthClient(http.DefaultClient, NewCircuitBreaker())
+	hc := NewHealthClient(http.DefaultClient)
 	result, err := hc.Check(t.Context(), ep)
 
 	require.NoError(t, err)
@@ -92,7 +92,7 @@ func TestRateLimit_NoRetryAfterUsesDefault(t *testing.T) {
 	srv := rateLimitBackend(t, "")
 	ep := rlEndpoint(t, srv.URL)
 
-	hc := NewHealthClient(http.DefaultClient, NewCircuitBreaker())
+	hc := NewHealthClient(http.DefaultClient)
 	before := time.Now()
 	result, err := hc.Check(t.Context(), ep)
 	after := time.Now()
@@ -104,24 +104,6 @@ func TestRateLimit_NoRetryAfterUsesDefault(t *testing.T) {
 	hi := after.Add(DefaultRateLimitBackoff + time.Second)
 	assert.True(t, result.RateLimitedUntil.After(lo) && result.RateLimitedUntil.Before(hi),
 		"default backoff should be ~%v", DefaultRateLimitBackoff)
-}
-
-// TestRateLimit_DoesNotTripCircuitBreaker checks that 429 responses never open the CB.
-func TestRateLimit_DoesNotTripCircuitBreaker(t *testing.T) {
-	t.Parallel()
-
-	srv := rateLimitBackend(t, "1")
-	ep := rlEndpoint(t, srv.URL)
-
-	cb := NewCircuitBreaker()
-	hc := NewHealthClient(http.DefaultClient, cb)
-
-	for range DefaultCircuitBreakerThreshold * 3 {
-		_, _ = hc.Check(t.Context(), ep)
-	}
-
-	open, _ := cb.IsOpen(ep.HealthCheckURLString, ep.CheckTimeout)
-	assert.False(t, open, "circuit breaker must not open on rate-limit responses")
 }
 
 // TestScheduler_SkipsRateLimitedEndpoints verifies the comparison logic that the

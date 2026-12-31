@@ -37,7 +37,6 @@ import (
 
 	"github.com/puzpuzpuz/xsync/v4"
 
-	"github.com/thushan/olla/internal/adapter/health"
 	proxyconfig "github.com/thushan/olla/internal/adapter/proxy/config"
 	"github.com/thushan/olla/internal/adapter/proxy/core"
 	"github.com/thushan/olla/internal/adapter/resilience"
@@ -54,20 +53,19 @@ const (
 	ClientDisconnectionBytesThreshold = 1024
 	ClientDisconnectionTimeThreshold  = 5 * time.Second
 
-	// Circuit breaker threshold higher than health checker for tolerance
-	circuitBreakerThreshold = 5 // vs health.DefaultCircuitBreakerThreshold (3)
+	circuitBreakerThreshold = 5
+	circuitBreakerTimeout   = 30 * time.Second
 
 	// HalfOpenStaleness bounds how long a single in-flight half-open probe can
 	// gate out further probes before the slot is handed to a replacement caller.
 	// This governs proxied inference requests, not health probes: TTFT alone
 	// routinely exceeds a second on a cold or busy backend, and engine-side
-	// timeouts run to minutes, so a sub-second window (as used by the health
-	// checker's own sub-second /health probes) would misclassify a healthy
+	// timeouts run to minutes, so a sub-second window (as would do for
+	// a /health probe) would misclassify a healthy
 	// streaming probe as hung. 30s is sized to the same order of magnitude as
 	// ResponseHeaderTimeout - long enough that a normal inference response
 	// header arrives well within it, short enough that a truly hung probe
-	// doesn't wedge the endpoint for long. Deliberately not copied from
-	// health.CircuitBreaker, whose constant answers a different question.
+	// doesn't wedge the endpoint for long.
 	HalfOpenStaleness = 30 * time.Second
 )
 
@@ -236,7 +234,7 @@ func (s *Service) GetCircuitBreaker(endpoint string) *circuitBreaker {
 	cb, _ := s.circuitBreakers.LoadOrCompute(endpoint, func() (*circuitBreaker, bool) {
 		return resilience.New(resilience.Config{
 			FailureThreshold: circuitBreakerThreshold,
-			OpenDuration:     health.DefaultCircuitBreakerTimeout,
+			OpenDuration:     circuitBreakerTimeout,
 		}), false
 	})
 	return cb
@@ -259,12 +257,9 @@ func (s *Service) GetCircuitBreaker(endpoint string) *circuitBreaker {
 //
 // The state machine itself (closed/open/half-open, single-flight probe
 // gating, stale-handover, ABA-safe attempt tokens) lives in
-// resilience.Breaker, shared with adapter/health's circuit breaker - see
-// that package for the mechanics. Call sites here pass HalfOpenStaleness
-// (see its doc comment above) as the probe-staleness window on every
-// IsOpen call, since that value is fixed per endpoint in this package
-// rather than derived per call the way adapter/health derives it from
-// CheckTimeout.
+// resilience.Breaker - see that package for the mechanics. Call sites here
+// pass HalfOpenStaleness (see its doc comment above) as the probe-staleness
+// window on every IsOpen call.
 
 // ProxyRequest handles incoming HTTP requests
 func (s *Service) ProxyRequest(ctx context.Context, w http.ResponseWriter, r *http.Request, stats *ports.RequestStats, rlog logger.StyledLogger) error {

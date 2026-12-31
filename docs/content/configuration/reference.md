@@ -397,7 +397,7 @@ discovery:
 | `static.endpoints[].only_when_loaded` | bool | No | Only send requests whose model is [loaded there](../concepts/load-balancing.md#only-when-loaded) (default: `false`). Needs `loaded_models_url` |
 | `static.endpoints[].pause_when_vram_other_gb` | float | No | Pause a Saguaro while other programs hold [more than this many GiB](../integrations/backend/saguaro.md#shared-cards) of one of its cards (default: `0`, never) |
 | `static.endpoints[].idle_unload` | duration | No | The backend's idle unload time, for `only_when_loaded` |
-| `static.endpoints[].offline_after` | int | No | Failed health checks in a row before a working endpoint counts as offline (default: `1`). A request that cannot connect still takes it out at once |
+| `static.endpoints[].offline_after` | int | No | Failed health checks in a row before a working endpoint counts as offline (default: `1`). A closed port (connection refused) or a request that cannot connect still takes it out at once |
 | `static.endpoints[].peer` | bool | No | The endpoint is another Olla (default: `false`). `url` is its address; type, health check, model list and loaded models are filled in. See [Peers](../concepts/peers.md) |
 | `static.endpoints[].check_interval` | duration | No | Health check interval (default: `5s`) |
 | `static.endpoints[].check_timeout` | duration | No | Health check timeout (default: `2s`) |

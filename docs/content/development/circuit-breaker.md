@@ -11,29 +11,27 @@ The circuit breaker pattern protects your LLM infrastructure by automatically is
 > :memo: **Default Configuration**
 > ```yaml
 > # Circuit breaker settings (hardcoded for reliability)
-> # Health checker failure threshold:  3 consecutive failures
-> # Olla proxy failure threshold:      5 consecutive failures
+> # Failure threshold: 5 consecutive failures
 > # Timeout: 30 seconds
 > # Half-open test: 1 request
 > ```
 > **Key Settings**:
 >
-> - Health checker circuit breaker opens after 3 consecutive transport failures
-> - Olla proxy circuit breaker opens after 5 consecutive transport failures (higher tolerance)
-> - Both wait 30 seconds before testing recovery
+> - Opens after 5 consecutive transport failures
+> - Waits 30 seconds before testing recovery, or until a health check finds the endpoint back after an outage
 > - One successful request in half-open state closes the circuit
 >
 > **Note**: These values are currently hardcoded and not configurable via YAML or environment variables.
 
 ## How It Works
 
-Olla implements a circuit breaker for each endpoint to prevent cascading failures:
+The Olla proxy engine has a circuit breaker for each endpoint to prevent cascading failures:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Closed
     Closed --> Open: Failure threshold reached
-    Open --> HalfOpen: Timeout expires
+    Open --> HalfOpen: Timeout expires or endpoint recovers
     HalfOpen --> Closed: Success
     HalfOpen --> Open: Failure
     Closed --> Closed: Success
@@ -61,35 +59,7 @@ stateDiagram-v2
 
 ## Implementation Details
 
-There are two separate circuit breaker implementations: one in the health checker and one embedded in the Olla proxy engine:
-
-**Health-checker circuit breaker** (`internal/adapter/health/circuit_breaker.go`):
-
-```go
-type CircuitBreaker struct {
-    endpoints        *xsync.Map[string, *circuitState]
-    failureThreshold int    // DefaultCircuitBreakerThreshold = 3
-    timeout          time.Duration // DefaultCircuitBreakerTimeout = 30s
-}
-
-type circuitState struct {
-    failures    int64 // atomic
-    lastFailure int64 // atomic nanoseconds
-    lastAttempt int64 // atomic nanoseconds (half-open sentinel)
-    isOpen      int32 // atomic: 0=closed, 1=open
-}
-```
-
-**Olla-proxy circuit breaker** (`internal/adapter/proxy/olla/service.go`): a separate unexported type with a three-state model:
-
-```go
-type circuitBreaker struct {
-    failures    int64 // atomic
-    lastFailure int64 // atomic nanoseconds
-    state       int64 // atomic: 0=closed, 1=open, 2=half-open
-    threshold   int64 // circuitBreakerThreshold = 5
-}
-```
+The state machine is in `internal/adapter/resilience/circuit_breaker.go`. The proxy engine (`internal/adapter/proxy/olla/service.go`) keeps one breaker per endpoint.
 
 ### Configuration
 
@@ -97,8 +67,7 @@ Circuit breaker parameters are currently hardcoded in the implementation:
 
 | Parameter | Value | Description |
 |-----------|-------|-------------|
-| **Failure Threshold (health checker)** | 3 consecutive failures | Trips the health-checker circuit |
-| **Failure Threshold (Olla proxy)** | 5 consecutive failures | Trips the proxy-layer circuit |
+| **Failure Threshold** | 5 consecutive failures | Trips the circuit |
 | **Timeout** | 30 seconds | Time before testing recovery |
 | **Half-Open Tests** | 1 successful request | Required to close circuit |
 
@@ -114,35 +83,18 @@ The circuit breaker tracks these failure conditions:
 - Other transport-layer errors
 
 !!! note "HTTP 5xx responses"
-    The two circuit breakers handle HTTP 5xx responses differently.
-
-    The **proxy-layer CB** (`internal/adapter/proxy/olla/service.go`) records a failure only on transport errors (connection refused, timeout, DNS failure). When `RoundTrip` succeeds it calls `RecordSuccess` regardless of `resp.StatusCode`, so a backend returning HTTP 5xx does **not** trip the proxy CB. This is the gap tracked in [issue #144](https://github.com/thushan/olla/issues/144).
-
-    The **health-checker CB** (`internal/adapter/health/client.go`) does trip on a 5xx from the health endpoint. An unhealthy or unknown status from the health check calls `RecordFailure`; only `StatusHealthy` and `StatusBusy` call `RecordSuccess`. So a backend that returns 5xx on its health path **will** trip the health-checker CB after three consecutive failures.
+    The breaker records a failure only on transport errors (connection refused, timeout, DNS failure). When `RoundTrip` succeeds it calls `RecordSuccess` regardless of `resp.StatusCode`, so a backend returning HTTP 5xx does **not** trip it. This is the gap tracked in [issue #144](https://github.com/thushan/olla/issues/144).
 
 ### Recovery Process
 
-1. After 30 seconds in Open state, transitions to Half-Open
+1. After 30 seconds in Open state, or once a health check finds the endpoint back after an outage, transitions to Half-Open
 2. One request is allowed through as a test
 3. If that request succeeds, the circuit closes immediately
 4. Any failure returns to Open state
 
 ## Integration with Health Checking
 
-The circuit breaker works alongside health checking:
-
-```mermaid
-graph LR
-    HC[Health Checker] --> CB[Circuit Breaker]
-    CB --> EP[Endpoint]
-    CB --> Status[Update Status]
-    Status --> LB[Load Balancer]
-```
-
-- Health checks respect circuit breaker state
-- Open circuits mark endpoints as unhealthy
-- Load balancer avoids unhealthy endpoints
-- Closed circuits allow normal health checking
+Health checks do not go through the breaker, so they always ask the endpoint itself. A request that cannot connect takes its endpoint out of use at once, and a health check brings it back. The breaker is for the rest: endpoints that pass their health checks while requests to them fail.
 
 ## Observability
 
@@ -150,25 +102,8 @@ graph LR
 
 Circuit breaker state is tracked internally and affects:
 
-- Endpoint health status in `/internal/status`
 - Request routing decisions
 - Structured logging
-
-### Status Endpoint
-
-The `/internal/status` endpoint shows endpoint health which reflects circuit breaker state:
-
-```json
-{
-  "endpoints": [
-    {
-      "name": "local-ollama",
-      "status": "unhealthy",
-      "issues": "circuit breaker open"
-    }
-  ]
-}
-```
 
 ## Best Practices
 
@@ -235,8 +170,7 @@ Planned improvements:
 
 For implementation details, see:
 
-- `internal/adapter/health/circuit_breaker.go` - Health-checker circuit breaker (threshold 3)
-- `internal/adapter/health/checker.go` - Integration with health checking
+- `internal/adapter/resilience/circuit_breaker.go` - The state machine
+- `internal/adapter/health/checker.go` - Health checking
 - `internal/adapter/proxy/olla/service.go` - Olla proxy circuit breaker (threshold 5)
-- `internal/adapter/health/types.go` - Shared constants (`DefaultCircuitBreakerThreshold`, `DefaultCircuitBreakerTimeout`)
 - `internal/adapter/balancer/` - Load balancer integration

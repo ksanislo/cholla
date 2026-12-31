@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/thushan/olla/internal/adapter/health"
 	"github.com/thushan/olla/internal/adapter/resilience"
 )
 
@@ -16,8 +15,8 @@ import (
 func openCircuitBreaker(threshold int64) *circuitBreaker {
 	return resilience.NewTripped(resilience.Config{
 		FailureThreshold: int(threshold),
-		OpenDuration:     health.DefaultCircuitBreakerTimeout,
-	}, health.DefaultCircuitBreakerTimeout+time.Second)
+		OpenDuration:     circuitBreakerTimeout,
+	}, circuitBreakerTimeout+time.Second)
 }
 
 // TestCircuitBreaker_HalfOpen_SingleFlight is the regression test for the burst

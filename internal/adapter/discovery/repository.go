@@ -128,6 +128,11 @@ func (r *StaticEndpointRepository) UpdateEndpoint(ctx context.Context, endpoint 
 	if !exists {
 		return &domain.EndpointNotFoundError{URL: key}
 	}
+	if endpoint.LastChecked.Before(existing.LastChecked) {
+		// A check of a dead host may take seconds. Meanwhile a request can find out that the
+		// host is gone, and the check, which knows only that it missed, would put it back.
+		return nil
+	}
 
 	existing.Status = endpoint.Status
 	existing.LastChecked = endpoint.LastChecked

@@ -1,6 +1,6 @@
 ---
 title: "Olla Health Checking - Automated Endpoint Monitoring"
-description: "Learn how Olla automatically monitors LLM endpoint health with configurable intervals, adaptive backoff, and circuit breaker integration for reliable request routing."
+description: "Learn how Olla automatically monitors LLM endpoint health with configurable intervals and quick removal and return of endpoints for reliable request routing."
 keywords: ["health checking", "endpoint monitoring", "circuit breaker", "olla health", "availability detection", "automatic recovery", "health status"]
 ---
 
@@ -64,8 +64,8 @@ Endpoints can be in one of these states:
 | **Offline** | Network/connection errors | ❌ No | Awaiting recovery |
 | **Unhealthy** | Failing health checks | ❌ No | No traffic routed |
 | **Unknown** | Not yet checked | ❌ No | Awaiting first check |
-| **ConfigError** | Reachable but credentials rejected (401/403) | ❌ No | Operator must fix auth config; circuit breaker not tripped |
-| **RateLimited** | Endpoint returned 429 | ❌ No | Scheduler honours Retry-After before next probe; circuit breaker not tripped |
+| **ConfigError** | Reachable but credentials rejected (401/403) | ❌ No | Operator must fix auth config |
+| **RateLimited** | Endpoint returned 429 | ❌ No | Scheduler honours Retry-After before next probe |
 
 ## Configuration
 
@@ -141,9 +141,9 @@ endpoints:
 ```
 
 !!! note "Effective check frequency"
-    The health checker runs a background poller every `discovery.health_tick_interval` (default 30 seconds). An endpoint becomes eligible for a check once its `check_interval` has elapsed since the last check, but the poller only picks it up on its next tick, so with the default the effective minimum check granularity is approximately 30 seconds. The `check_interval` value still controls backoff calculation during failures and determines when the endpoint is next scheduled.
+    The health checker runs a background poller every `discovery.health_tick_interval` (default 30 seconds). An endpoint becomes eligible for a check once its `check_interval` has elapsed since the last check, but the poller only picks it up on its next tick, so with the default the effective minimum check granularity is approximately 30 seconds. The `check_interval` value determines when the endpoint is next scheduled.
 
-By default one failed check takes an endpoint out. On a busy or wireless host, `offline_after: 3` on the endpoint keeps it in use until three checks in a row have failed, at the normal interval. A request that cannot connect still takes it out at once.
+By default one failed check takes an endpoint out. On a busy or wireless host, `offline_after: 3` on the endpoint keeps it in use until three checks in a row have failed, at the normal interval. Two things still take it out at once: a check that finds the port closed (connection refused), and a request that cannot connect. A host that is only busy does neither.
 
 To notice an idle host going away within a few seconds, lower the tick as well as the
 endpoint's own interval:
@@ -160,8 +160,9 @@ discovery:
 
 Worst-case detection is roughly the tick, plus `check_interval`, plus `check_timeout`:
 about 4 seconds here. A single failed check takes the endpoint out of rotation, so allow
-a longer `check_timeout` on links that are slow or lossy. Recovery takes longer than
-removal because of the backoff and circuit breaker described below.
+a longer `check_timeout` on links that are slow or lossy. With `offline_after: 3`, a host that
+does not answer at all is out after three times `check_interval` and tick, plus `check_timeout`.
+It is used again at most about two intervals after it is back.
 
 **Recommendations**:
 
@@ -185,29 +186,17 @@ endpoints:
 
 ## Adaptive Health Checking
 
-### Backoff Strategy
+### Checks of an Endpoint That Is Down
 
-When an endpoint fails, Olla widens the gap between successive health checks rather than hammering a broken backend. The multiplier doubles on each consecutive failure (`2 → 4 → 8 → ...`), capped at `12`. The resulting wait is also clamped to 60 seconds, whichever bound is hit first.
+An endpoint that has failed is checked again after its normal `check_interval`, and after that at every second interval (at most 60 seconds) until it answers. So a host that is back is found within two intervals, however long it was gone.
 
-| Consecutive failures | Multiplier applied to `check_interval` | Wait (for `check_interval: 5s`) |
-|---|---|---|
-| 1 (first failure) | 1 (normal interval) | 5s |
-| 2 | 2 | 10s |
-| 3 | 4 | 20s |
-| 4 | 8 | 40s |
-| 5+ | 12 (max) | 60s _(capped)_ |
-
-> The first failure deliberately retries at the normal interval. Most transient errors clear on the very next check, so adding backoff there would slow recovery for the common case. The cap means even a long-dead endpoint is probed at least once per minute.
-
-The HTTP client also has its own attempt-level retry loop (max 2 retries per probe, base delay 100 ms, capped at 2 s, with ±25 % jitter); this fires before any per-endpoint backoff kicks in.
+The HTTP client also has its own attempt-level retry loop (max 2 retries per probe, base delay 100 ms, capped at 2 s, with ±25 % jitter). Together they count as one check.
 
 ### Recovery
 
-A single successful health check resets the backoff multiplier to `1` and returns the endpoint to its normal `check_interval`. There is no half-open phase: as soon as one probe succeeds, the endpoint is eligible to receive full traffic again. On the same transition, Olla triggers a model-discovery refresh so the unified catalogue reflects what the recovered backend now serves.
+A single successful health check returns the endpoint to its normal `check_interval`. There is no half-open phase: as soon as one probe succeeds, the endpoint is eligible to receive full traffic again. On the same transition, Olla triggers a model-discovery refresh so the unified catalogue reflects what the recovered backend now serves.
 
-### HTTP Circuit Breaker (separate from endpoint state)
-
-The HTTP transport carries its own circuit breaker that trips after `3` consecutive failures (per upstream URL) and stays open for `30 s` before allowing another attempt. This is independent of the per-endpoint adaptive interval above and only affects the in-process HTTP client; it is not configurable from YAML.
+Requests that were lost while the endpoint was down do not count against it once it is back, even if they only fail then.
 
 ### Automatic Model Discovery on Recovery
 
@@ -266,7 +255,7 @@ When a request fails due to connection issues, Olla automatically:
 1. **Detects Failure**: Identifies connection refused, reset, or timeout errors
 2. **Marks Unhealthy**: Immediately updates endpoint status to unhealthy
 3. **Retries Request**: Automatically tries the next available healthy endpoint
-4. **Updates Health**: Triggers exponential backoff for failed endpoint
+4. **Updates Health**: The next health check decides whether the endpoint is back
 
 This happens transparently without dropping the user request. The retry behaviour is automatic and built-in as of v0.0.16.
 
@@ -283,7 +272,7 @@ An EOF on a reused keep-alive connection is the exception to the "Marks Unhealth
 
 ## Circuit Breaker Integration
 
-Health checks work with the circuit breaker to prevent cascade failures:
+The Olla proxy engine has a circuit breaker for each endpoint, which governs live request traffic. Sherpa has none, and health checks are never held back by one:
 
 ### Circuit States
 
@@ -303,13 +292,11 @@ Health checks work with the circuit breaker to prevent cascade failures:
 
 ### Circuit Breaker Behaviour
 
-There are two independent circuit breakers. The health-checker circuit breaker governs health probes; the Olla proxy engine has a separate per-endpoint circuit breaker that governs live request traffic (Sherpa has none).
-
-1. **Failure Threshold**: 3 consecutive failures (health checker) or 5 consecutive transport failures (Olla proxy engine)
-2. **Open Duration**: Circuit stays open for 30 seconds
+1. **Failure Threshold**: 5 consecutive transport failures
+2. **Open Duration**: Circuit stays open for 30 seconds, or until a health check finds that the endpoint is back after an outage
 3. **Half-Open Test**: Allows one test request through
 4. **Recovery**: First successful request closes the circuit
-5. **What counts as a failure differs by breaker**: the Olla proxy circuit breaker counts only transport-level errors (connection refused, reset, timeout) and ignores backend HTTP 5xx responses; the health-checker circuit breaker counts an unhealthy health-probe response (including a 5xx health check) as a failure in addition to transport errors. Neither counts 401/403 (ConfigError) or 429 (RateLimited). The Olla proxy circuit breaker also ignores client cancels and client deadlines: a request the client abandons says nothing about the backend, and a cancelled half-open probe frees its slot for the next request without closing or re-opening the circuit. Backend timeouts (such as the response-header timeout) still count.
+5. **What counts as a failure**: only transport-level errors (connection refused, reset, timeout), not backend HTTP 5xx responses. Client cancels and client deadlines do not count either: a request the client abandons says nothing about the backend, and a cancelled half-open probe frees its slot for the next request without closing or re-opening the circuit. Backend timeouts (such as the response-header timeout) do count.
 
 ## Monitoring Health Status
 

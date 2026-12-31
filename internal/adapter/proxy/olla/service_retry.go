@@ -70,6 +70,10 @@ func (s *Service) proxyToSingleEndpoint(ctx context.Context, w http.ResponseWrit
 	cb := s.GetCircuitBreaker(endpoint.Name)
 	var attempt int64
 	if cb != nil {
+		if endpoint.Availability.RecoveredSince(time.Unix(0, cb.LastFailureNanos())) {
+			// The outage that opened it is over, so it need not wait to try the endpoint.
+			cb.EndWait()
+		}
 		var open bool
 		open, attempt = cb.IsOpen(HalfOpenStaleness)
 		if open {
@@ -139,7 +143,7 @@ func (s *Service) proxyToSingleEndpoint(ctx context.Context, w http.ResponseWrit
 			// Idle connections to a host that has just been lost are most likely dead too.
 			transport.CloseIdleConnections()
 		}
-		return s.handleRoundTripError(ctx, cb, attempt, endpoint, resolvedModel, stats, cfg, rlog, err)
+		return s.handleRoundTripError(ctx, cb, attempt, backendStart, endpoint, resolvedModel, stats, cfg, rlog, err)
 	}
 	defer resp.Body.Close()
 
@@ -274,7 +278,7 @@ func (s *Service) ProxyRequestWithRetry(ctx context.Context, w http.ResponseWrit
 // and returns the user-facing error. A client cancel says nothing about the
 // backend: it releases any half-open probe slot and records no failure.
 // Classification happens before MakeUserFriendlyError wraps err.
-func (s *Service) handleRoundTripError(ctx context.Context, cb *circuitBreaker, attempt int64, endpoint *domain.Endpoint, resolvedModel string, stats *ports.RequestStats, cfg *Configuration, rlog logger.StyledLogger, err error) error {
+func (s *Service) handleRoundTripError(ctx context.Context, cb *circuitBreaker, attempt int64, began time.Time, endpoint *domain.Endpoint, resolvedModel string, stats *ports.RequestStats, cfg *Configuration, rlog logger.StyledLogger, err error) error {
 	if core.IsClientAbort(ctx, err) {
 		if cb != nil {
 			cb.Abandon(attempt)
@@ -285,8 +289,9 @@ func (s *Service) handleRoundTripError(ctx context.Context, cb *circuitBreaker, 
 	if cb != nil {
 		// An EOF on a reused connection is the backend's idle-timeout race, not
 		// a fault: like a client abort it must not count toward opening the
-		// breaker, only release any half-open probe slot.
-		if core.IsStaleConnError(err) {
+		// breaker, only release any half-open probe slot. The same goes for what an
+		// outage cost that has ended since.
+		if core.IsStaleConnError(err) || endpoint.Availability.RecoveredSince(began) {
 			cb.Abandon(attempt)
 		} else {
 			cb.RecordFailure(attempt)

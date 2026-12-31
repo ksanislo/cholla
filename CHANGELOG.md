@@ -2,6 +2,14 @@
 
 What is new in each version of Cholla. The numbers are explained in [Versions and releases](docs/content/about/versions.md). For Olla, which Cholla is based on, see its [release notes](docs/content/about/release-notes.md).
 
+## 0.10.1 - unreleased
+
+- **Hosts that go down or come back are noticed sooner:**
+  - A host whose port is closed gets no more requests after the first health check that finds it so, even with `offline_after`. A host that is only slow to answer still has as many tries as before.
+  - A host that is back is used again within about two check intervals. Until now it could take up to a minute.
+  - A host that had died without a word, such as a machine without power, was put back into use for a moment after a request had found it dead. That is over.
+  - Requests that were lost in an outage no longer count against the host once it is back.
+
 ## 0.10.0 - 2026-12-31
 
 **Before you upgrade:**

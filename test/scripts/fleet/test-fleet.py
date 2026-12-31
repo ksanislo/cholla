@@ -427,7 +427,7 @@ def scenario_failover(f):
     a.args[a.args.index("--loaded") + 1] = ""  # a real host comes back with nothing loaded
     a.start()
     took = wait_for(lambda: "a" in f.healthy(), 90, "restarted host to rejoin")
-    f.check("restarted host rejoins within 60s", took <= 60, f"{took:.1f}s")
+    f.check("restarted host rejoins within 10s", took <= 10, f"{took:.1f}s")
     hosts, sticky, _ = run_turns(chat, 2)
     f.check("chat does not jump back", set(hosts) == {"b"} and set(sticky) == {"hit"}, f"{hosts} {sticky}")
     # The restarted host has nothing loaded, so b (model loaded) is filled to its cap of 2

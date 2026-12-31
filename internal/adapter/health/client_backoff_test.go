@@ -47,59 +47,26 @@ func TestCalculateBackoff(t *testing.T) {
 			description:        "First failure should keep normal interval but set multiplier to 2",
 		},
 		{
-			name: "second_failure_doubles_interval",
-			endpoint: &domain.Endpoint{
-				CheckInterval:     5 * time.Second,
-				BackoffMultiplier: 2,
-			},
-			success:            false,
-			expectedInterval:   10 * time.Second, // Uses current multiplier (2)
-			expectedMultiplier: 4,
-			description:        "Second failure should double the interval (using multiplier 2)",
-		},
-		{
-			name: "third_failure_exponential_growth",
-			endpoint: &domain.Endpoint{
-				CheckInterval:     5 * time.Second,
-				BackoffMultiplier: 4,
-			},
-			success:            false,
-			expectedInterval:   20 * time.Second, // Uses current multiplier (4)
-			expectedMultiplier: 8,
-			description:        "Third failure uses multiplier 4 (20s interval)",
-		},
-		{
-			name: "backoff_capped_at_max_multiplier",
-			endpoint: &domain.Endpoint{
-				CheckInterval:     5 * time.Second,
-				BackoffMultiplier: 8,
-			},
-			success:            false,
-			expectedInterval:   40 * time.Second,     // Uses current multiplier (8)
-			expectedMultiplier: maxBackoffMultiplier, // Next multiplier capped at max
-			description:        "Fourth failure uses multiplier 8, next capped at max",
-		},
-		{
-			name: "backoff_capped_at_max_seconds",
-			endpoint: &domain.Endpoint{
-				CheckInterval:     10 * time.Second,
-				BackoffMultiplier: 6,
-			},
-			success:            false,
-			expectedInterval:   maxBackoff, // 10s * 6 = 60s
-			expectedMultiplier: maxBackoffMultiplier,
-			description:        "Interval should be capped at MaxBackoff",
-		},
-		{
-			name: "already_at_max_multiplier_stays_at_max",
+			name: "later_failures_double_interval",
 			endpoint: &domain.Endpoint{
 				CheckInterval:     5 * time.Second,
 				BackoffMultiplier: maxBackoffMultiplier,
 			},
 			success:            false,
+			expectedInterval:   10 * time.Second,
+			expectedMultiplier: maxBackoffMultiplier,
+			description:        "A host that is back is noticed within two intervals, however long it was gone",
+		},
+		{
+			name: "backoff_capped_at_max_seconds",
+			endpoint: &domain.Endpoint{
+				CheckInterval:     40 * time.Second,
+				BackoffMultiplier: 2,
+			},
+			success:            false,
 			expectedInterval:   maxBackoff,
 			expectedMultiplier: maxBackoffMultiplier,
-			description:        "Once at max multiplier, should stay at max",
+			description:        "Interval should be capped at MaxBackoff",
 		},
 	}
 
@@ -113,45 +80,6 @@ func TestCalculateBackoff(t *testing.T) {
 				"Multiplier mismatch: %s", tt.description)
 		})
 	}
-}
-
-// TestBackoffProgressionSequence verifies the complete exponential backoff sequence
-func TestBackoffProgressionSequence(t *testing.T) {
-	endpoint := &domain.Endpoint{
-		CheckInterval:       5 * time.Second,
-		BackoffMultiplier:   1,
-		ConsecutiveFailures: 0,
-	}
-
-	// Expected exponential progression
-	expectedSequence := []struct {
-		interval   time.Duration
-		multiplier int
-	}{
-		{5 * time.Second, 2},                     // First failure - normal interval
-		{10 * time.Second, 4},                    // Second failure - 2x interval
-		{20 * time.Second, 8},                    // Third failure - 4x interval
-		{40 * time.Second, maxBackoffMultiplier}, // Fourth failure - 8x interval (next multiplier capped)
-		{maxBackoff, maxBackoffMultiplier},       // Fifth failure - capped at max
-	}
-
-	for i, expected := range expectedSequence {
-		interval, multiplier := calculateBackoff(endpoint, false)
-
-		assert.Equal(t, expected.interval, interval,
-			"Failure %d: Expected interval %v, got %v", i+1, expected.interval, interval)
-		assert.Equal(t, expected.multiplier, multiplier,
-			"Failure %d: Expected multiplier %d, got %d", i+1, expected.multiplier, multiplier)
-
-		// Update endpoint for next iteration
-		endpoint.BackoffMultiplier = multiplier
-		endpoint.ConsecutiveFailures++
-	}
-
-	// Verify recovery resets backoff
-	interval, multiplier := calculateBackoff(endpoint, true)
-	assert.Equal(t, 5*time.Second, interval, "Success should reset to original interval")
-	assert.Equal(t, 1, multiplier, "Success should reset multiplier to 1")
 }
 
 // TestBackoffDoesNotUseConsecutiveFailures ensures we don't accidentally use ConsecutiveFailures
@@ -168,11 +96,11 @@ func TestBackoffDoesNotUseConsecutiveFailures(t *testing.T) {
 
 	interval, multiplier := calculateBackoff(endpoint, false)
 
-	// With BackoffMultiplier=2, we use current multiplier for interval, next will be 4
+	// With BackoffMultiplier=2, we use current multiplier for interval, which is the most there is
 	assert.Equal(t, 10*time.Second, interval,
 		"Backoff should use current BackoffMultiplier (2), not ConsecutiveFailures (10)")
-	assert.Equal(t, 4, multiplier,
-		"Multiplier should double from 2 to 4, not be affected by ConsecutiveFailures")
+	assert.Equal(t, 2, multiplier,
+		"Multiplier should not be affected by ConsecutiveFailures")
 
 	// If we were incorrectly using ConsecutiveFailures, we'd get:
 	// interval = 5s * (10 * 2) = 100s (wrong!)

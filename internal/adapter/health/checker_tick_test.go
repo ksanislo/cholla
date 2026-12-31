@@ -2,9 +2,12 @@ package health
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -20,6 +23,7 @@ import (
 type fakeFleet struct {
 	delay      map[string]time.Duration
 	blackHoled map[string]bool
+	refused    map[string]bool
 	running    map[string]int
 	maxRunning map[string]int
 	mu         sync.Mutex
@@ -29,6 +33,7 @@ func newFakeFleet() *fakeFleet {
 	return &fakeFleet{
 		delay:      map[string]time.Duration{},
 		blackHoled: map[string]bool{},
+		refused:    map[string]bool{},
 		running:    map[string]int{},
 		maxRunning: map[string]int{},
 	}
@@ -40,12 +45,25 @@ func (f *fakeFleet) blackHole(host string) {
 	f.blackHoled[host] = true
 }
 
+func (f *fakeFleet) refuse(host string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.refused[host] = true
+}
+
+func (f *fakeFleet) revive(host string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.blackHoled, host)
+	delete(f.refused, host)
+}
+
 func (f *fakeFleet) Do(req *http.Request) (*http.Response, error) {
 	host := req.URL.Host
 	f.mu.Lock()
 	f.running[host]++
 	f.maxRunning[host] = max(f.maxRunning[host], f.running[host])
-	dead, delay := f.blackHoled[host], f.delay[host]
+	dead, refused, delay := f.blackHoled[host], f.refused[host], f.delay[host]
 	f.mu.Unlock()
 	defer func() {
 		f.mu.Lock()
@@ -53,6 +71,9 @@ func (f *fakeFleet) Do(req *http.Request) (*http.Response, error) {
 		f.mu.Unlock()
 	}()
 
+	if refused {
+		return nil, &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
+	}
 	if dead {
 		<-req.Context().Done()
 		return nil, req.Context().Err()
@@ -179,4 +200,53 @@ func TestHealthTick_StopDoesNotMarkOffline(t *testing.T) {
 		synctest.Wait()
 		assert.Equal(t, domain.StatusHealthy, repo.status("busy"))
 	})
+}
+
+// How long a host is used after it has died, and how soon after it is back, whatever killed it.
+func TestHealthTick_OutageAndReturn(t *testing.T) {
+	log := newHealthTestLogger(t)
+	const interval, timeout, tick = 4 * time.Second, 3 * time.Second, time.Second
+	for _, tt := range []struct {
+		name  string
+		kill  func(*fakeFleet, string)
+		stays time.Duration // it is still used so long after it died
+		gone  time.Duration
+	}{
+		{"port closed", (*fakeFleet).refuse, 0, interval + 2*tick},
+		{"no answer", (*fakeFleet).blackHole, 2 * interval, 3*(interval+tick) + timeout},
+	} {
+		for _, outage := range []time.Duration{25 * time.Second, 40 * time.Second, 10 * time.Minute} {
+			t.Run(tt.name+" for "+outage.String(), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					fleet, repo := newFakeFleet(), copyingRepository{newMockRepository()}
+					repo.add(t, "host", interval, timeout)
+					endpoint := repo.endpoints["http://host"]
+					endpoint.OfflineAfter, endpoint.Availability = 3, domain.NewAvailability(nil, false, 0)
+					checker := NewHTTPHealthChecker(repo, log, fleet)
+					checker.SetTickInterval(tick)
+					require.NoError(t, checker.StartChecking(t.Context()))
+					defer func() { _ = checker.StopChecking(t.Context()) }()
+					time.Sleep(21500 * time.Millisecond)
+
+					died := time.Now()
+					tt.kill(fleet, "host")
+					time.Sleep(tt.stays)
+					if tt.stays > 0 {
+						assert.Equal(t, domain.StatusHealthy, repo.status("host"), "one missed check is no outage")
+					}
+					time.Sleep(tt.gone - tt.stays)
+					synctest.Wait()
+					assert.Equal(t, domain.StatusOffline, repo.status("host"))
+
+					time.Sleep(outage - time.Since(died))
+					fleet.revive("host")
+					assert.False(t, endpoint.Availability.RecoveredSince(died))
+					time.Sleep(2*interval + timeout + tick)
+					synctest.Wait()
+					assert.Equal(t, domain.StatusHealthy, repo.status("host"))
+					assert.True(t, endpoint.Availability.RecoveredSince(died))
+				})
+			})
+		}
+	}
 }

@@ -23,7 +23,6 @@ const (
 	ErrorTypeNetwork
 	ErrorTypeTimeout
 	ErrorTypeHTTPError
-	ErrorTypeCircuitOpen
 )
 
 type HealthChecker interface {

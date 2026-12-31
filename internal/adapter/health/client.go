@@ -25,16 +25,17 @@ const (
 	MaxBackoffDelay   = 2 * time.Second
 )
 
-type HealthClient struct {
-	client         HTTPClient
-	circuitBreaker *CircuitBreaker
+// HTTPClient interface for better testability
+type HTTPClient interface {
+	Do(req *http.Request) (*http.Response, error)
 }
 
-func NewHealthClient(client HTTPClient, circuitBreaker *CircuitBreaker) *HealthClient {
-	return &HealthClient{
-		client:         client,
-		circuitBreaker: circuitBreaker,
-	}
+type HealthClient struct {
+	client HTTPClient
+}
+
+func NewHealthClient(client HTTPClient) *HealthClient {
+	return &HealthClient{client: client}
 }
 
 // Check performs a single health check against an endpoint with retry logic and panic recovery
@@ -54,21 +55,6 @@ func (hc *HealthClient) Check(ctx context.Context, endpoint *domain.Endpoint) (r
 	}()
 
 	healthCheckURL := endpoint.GetHealthCheckURLString()
-
-	// Check circuit breaker first. attempt correlates this specific admitted
-	// probe (half-open case) with the RecordSuccess/RecordFailure call below -
-	// see CircuitBreaker.RecordSuccess for why that matters.
-	circuitOpen, attempt := hc.circuitBreaker.IsOpen(healthCheckURL, endpoint.CheckTimeout)
-	if circuitOpen {
-		result = domain.HealthCheckResult{
-			Status:     domain.StatusOffline,
-			Error:      ErrCircuitBreakerOpen,
-			ErrorType:  domain.ErrorTypeCircuitOpen,
-			Latency:    0,
-			StatusCode: 0, // No HTTP response when circuit breaker is open
-		}
-		return result, domain.NewHealthCheckError(endpoint, "circuit_breaker", 0, 0, ErrCircuitBreakerOpen)
-	}
 
 	// Perform check with retry logic
 	var lastErr error
@@ -104,26 +90,6 @@ func (hc *HealthClient) Check(ctx context.Context, endpoint *domain.Endpoint) (r
 
 	// Record overall latency including retries
 	result.Latency = time.Since(overallStart)
-
-	// Record result in circuit breaker.
-	// ConfigError and RateLimited are not service failures. The backend is up and
-	// responding; counting them as failures would trip the CB on misconfigured
-	// credentials or a throttled endpoint, hiding the real cause from the operator.
-	switch {
-	case lastErr != nil:
-		hc.circuitBreaker.RecordFailure(healthCheckURL, attempt)
-	case peerWithoutHosts(endpoint, &result):
-		hc.circuitBreaker.RecordSuccess(healthCheckURL, attempt)
-	default:
-		switch result.Status {
-		case domain.StatusConfigError, domain.StatusRateLimited:
-			// Do not trip the circuit breaker; this is an operator or rate error, not downtime.
-		case domain.StatusHealthy, domain.StatusBusy:
-			hc.circuitBreaker.RecordSuccess(healthCheckURL, attempt)
-		default:
-			hc.circuitBreaker.RecordFailure(healthCheckURL, attempt)
-		}
-	}
 
 	if lastErr != nil {
 		return result, domain.NewHealthCheckError(endpoint, "health_check", result.StatusCode, result.Latency, lastErr)
@@ -292,11 +258,6 @@ func calculateBackoffDelay(attempt int) time.Duration {
 }
 
 func shouldRetry(err error, errorType domain.HealthCheckErrorType) bool {
-	// Don't retry circuit breaker errors
-	if errors.Is(err, ErrCircuitBreakerOpen) {
-		return false
-	}
-
 	// Don't retry context cancellation
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
@@ -319,10 +280,6 @@ func shouldRetry(err error, errorType domain.HealthCheckErrorType) bool {
 
 // classifyError determines the type of error that occurred during health checking
 func classifyError(err error) domain.HealthCheckErrorType {
-	if errors.Is(err, ErrCircuitBreakerOpen) {
-		return domain.ErrorTypeCircuitOpen
-	}
-
 	if netErr, ok := errors.AsType[net.Error](err); ok {
 		if netErr.Timeout() {
 			return domain.ErrorTypeTimeout
@@ -345,7 +302,7 @@ func classifyError(err error) domain.HealthCheckErrorType {
 //
 // Classification priorities:
 //   - Network/transport errors → Offline
-//   - 401/403 → ConfigError (operator must fix credentials; no circuit-breaker trip)
+//   - 401/403 → ConfigError (operator must fix credentials; not a failure of the service)
 //   - 429 → RateLimited (transient; scheduler will honour Retry-After before next probe)
 //   - 2xx with high latency → Busy (still routable, just slow)
 //   - 2xx → Healthy
@@ -353,7 +310,7 @@ func classifyError(err error) domain.HealthCheckErrorType {
 func determineStatus(statusCode int, latency time.Duration, err error, errorType domain.HealthCheckErrorType) domain.EndpointStatus {
 	if err != nil {
 		switch errorType {
-		case domain.ErrorTypeNetwork, domain.ErrorTypeTimeout, domain.ErrorTypeCircuitOpen:
+		case domain.ErrorTypeNetwork, domain.ErrorTypeTimeout:
 			return domain.StatusOffline
 		default:
 			return domain.StatusUnhealthy
@@ -363,8 +320,8 @@ func determineStatus(statusCode int, latency time.Duration, err error, errorType
 	switch statusCode {
 	case http.StatusUnauthorized, http.StatusForbidden:
 		// The backend is up but rejecting our credentials. Retrying will never help
-		// until the operator updates the auth config. We don't trip the circuit breaker
-		// for this; it's a config problem, not a service availability problem.
+		// until the operator updates the auth config. It is a
+		// config problem, not a service availability problem.
 		return domain.StatusConfigError
 	case http.StatusTooManyRequests:
 		// The backend is healthy but throttling us. The scheduler honours Retry-After
