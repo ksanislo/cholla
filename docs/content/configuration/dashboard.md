@@ -77,11 +77,11 @@ The Overview starts with these parts. Each one only appears while its feature is
 | Part | What it shows | Backed by |
 |------|---------------|-----------|
 | Links | Your own [links](#title-and-links) to other pages | `GET /internal/ui/settings.json` |
-| Hosts | Per host: the loaded models with their level; busy and total places, with those reserved for higher ranks and those taken by requests that did not come through this Olla; whether it is on hold, why and since when, or loading or paused; links to its page | `/internal/status/endpoints`, `/internal/stats/queue` |
+| Hosts | Per host: the loaded models with their level; busy and total places, with those reserved for higher ranks and those taken by requests that did not come through this Olla; whether it is on hold, why and since when, or loading or paused; links to its page. The hosts behind a linked gateway that [shows them](../concepts/peers.md#hosts) follow its card, marked "via" and its name | `/internal/status/endpoints`, `/internal/stats/queue` |
 | Clients | Per client: running and waiting requests, its limits, and the longest wait. Above them the length of the [queue](../concepts/queueing.md) | `/internal/stats/queue` |
 | Model ranking | The [levels](../concepts/model-ranking.md), best first, where each model is loaded, and the task names that start at each level. A warning when the file could not be read again and an older version is in force | `/internal/status/endpoints` |
 
-On the Models page a value in italics is read from the model's name, because no host gave it. A size is never guessed. A `?` means that the host does not say whether it has the model: a Saguaro before 1.4.5 lists only the model that it runs, and an endpoint that was never reached lists nothing. A linked Olla is one column, since its report does not tell its hosts apart. A model that is not usable on an endpoint says why: `model filter` ([`model_filter`](filters.md)), `name used here` (a [linked Olla](../concepts/peers.md#names) offers something under a name that means something of your own here), `not loaded for requests` (`only_when_loaded`), or `load failed`. A client's key shows that client's endpoints and models only, without the ranking and without who else may use them. On a phone the details move under the name.
+On the Models page a value in italics is read from the model's name, because no host gave it. A size is never guessed. A `?` means that the host does not say whether it has the model: a Saguaro before 1.4.5 lists only the model that it runs, and an endpoint that was never reached lists nothing. A linked Olla is one column for all its hosts together, followed by one for each of them if it [shows them](../concepts/peers.md#hosts). A model that is not usable on an endpoint says why: `model filter` ([`model_filter`](filters.md)), `name used here` (a [linked Olla](../concepts/peers.md#names) offers something under a name that means something of your own here), `not loaded for requests` (`only_when_loaded`), or `load failed`. A client's key shows that client's endpoints and models only, without the ranking and without who else may use them. On a phone the details move under the name.
 
 Places are only known with the `priority` balancer, and loaded models for endpoints that report them.
 
@@ -98,7 +98,7 @@ dashboard:
       url: "https://docs.example.com/"
 ```
 
-Links must be `http://` or `https://` without a user name or password, and `endpoint` must be the name of a configured endpoint; anything else stops Olla at startup. Titles and names have at most 40 characters. Links open in a new tab. They are part of the dashboard only: clients with a key cannot read them.
+Links must be `http://` or `https://` without a user name or password, and `endpoint` must be the name of a configured endpoint, or `PEER/HOST` for a [host behind a linked gateway](../concepts/peers.md#hosts), of which only the first part is checked; anything else stops Olla at startup. Titles and names have at most 40 characters. Links open in a new tab. They are part of the dashboard only: clients with a key cannot read them.
 
 The frontend targets current evergreen browsers; older browsers are untested. Building
 the SPA is covered in [Development Setup](../development/setup.md#optional-bun-135-for-the-admin-dashboard).

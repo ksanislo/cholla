@@ -47,6 +47,7 @@ Clients send their key as `Authorization: Bearer <key>` or `X-Api-Key: <key>`, s
 | `or_better` | `true` lets a better model answer when the client names one from the [ranking](../concepts/model-ranking.md). Default: `false` |
 | `any_model` | The task that answers [unknown and missing model names](#any-model). Default: they get a `404` |
 | `swap_protect` | Replaces [`proxy.model_affinity.swap_protect`](../concepts/load-balancing.md#avoid-swapping-models-that-are-in-use) for this client's chats, for example longer for agents that pause between turns |
+| `show_hosts` | `true` lets a linked gateway that uses this key [show the hosts in this keychain](../concepts/peers.md#hosts), with their models, hardware and errors. Needs a key. Default: `false` |
 | `allow_all_paths` | `true` lifts the [restriction on paths](#what-a-client-can-call). Default: `false` |
 
 `${VAR}` and `_file` work as in [endpoint auth](endpoint-auth.md#environment-variable-interpolation). Keys are read at startup, so restart Olla after changing one.
@@ -74,7 +75,7 @@ clients:
 Everybody on these networks is this one client, with its keychain and limits. A valid key always wins, so others there keep their own accounts.
 
 - **Only the address of the connection counts**, never a header. A request that says it came through a proxy (`X-Forwarded-*`, `X-Real-IP`, `Forwarded`, `Via` and similar) needs a key, and so does one from a web page (`Origin`).
-- **Only private ranges are accepted**, the smaller the better. `0.0.0.0/0`, `::/0`, public ranges and overlaps between clients are errors, as are a key or `allow_all_paths` in the same entry.
+- **Only private ranges are accepted**, the smaller the better. `0.0.0.0/0`, `::/0`, public ranges and overlaps between clients are errors, as are a key, `show_hosts` or `allow_all_paths` in the same entry.
 - **Only inference and model lists are open.** `/internal/`, `/version` and `/olla/fleet` are not.
 - An unknown key gets a `401` unless `accept_wrong_key` is set. Then the first one is logged.
 - Olla warns at startup and names the networks.

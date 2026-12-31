@@ -80,10 +80,41 @@ Nothing has to change at the peer, and its version does not matter. An alias the
 
 Each side shows the other's version in the hosts section of its [dashboard](../configuration/dashboard.md), with a warning when the first two numbers differ. That is only a hint: two gateways never refuse to work together because of their versions, and one that is too old to tell its version simply shows none. See [Versions and Releases](../about/versions.md).
 
+## See the hosts behind a peer {#hosts}
+
+The dashboard can show each host behind a peer like one of your own: a card with its models, places, memory, version and errors, a column on the Models page, and its place in the ranking's list. A marker such as "via other-site" tells it apart. The operator of the other gateway has to allow it, for the client whose key your `peer` endpoint uses:
+
+```yaml
+clients:
+  - name: north-gateway
+    key_file: /etc/olla/clients/north-gateway.key
+    show_hosts: true          # default: false
+    keychain:
+      gpu-1: {key_file: /etc/olla/keys/north@gpu-1.key}
+```
+
+It is off by default, and without `clients` nothing is sent. Both sides need version 0.11.0. A version before that does not start with `show_hosts` in its config, so take it out before you go back to one.
+
+**What the other side sees**, of the hosts in that client's keychain and no others:
+
+- The name, type and state of the host: whether it is healthy, on hold, loading and what, or offline.
+- How many places it has, and how many are busy with requests of any client. With neither the [queue](queueing.md) nor a client's `max_concurrent` in use, places are not counted and not sent.
+- Its loaded models, since when, and whether they are in use.
+- The models it could load, with their other names, size, format, context, places, abilities, speed and load time.
+- What it says about itself: program, version, start time, memory and cards with their use, the progress of a load, why it cannot load, and its last errors in its own words. Those may name a file on that host.
+
+**What is never sent:** addresses, keys, headers, the files and notes of holds, names of clients, anything about single requests, when a model was last needed, and models that a [`model_filter`](../configuration/filters.md) keeps away. Whoever has the client's key can read all this, not only the other gateway's dashboard.
+
+- **Only one gateway deep.** A gateway passes on its own hosts, never those of its peers, so two that list each other do not get their own back.
+- **It is for display.** Requests still go to the peer as one endpoint, and the gateway there picks the host. What you set for the peer here, such as `max_active` or a hold, counts for all its hosts together and is on the gateway's own card.
+- **Names may be the same on both sides.** To put a link on such a host's card, write `endpoint: other-site/gpu-1` in [`dashboard.links`](../configuration/dashboard.md#title-and-links).
+- **On your side, clients do not see these hosts,** only those who may see the whole dashboard.
+- **If the peer is silent,** its hosts show as `unknown` within about 35 seconds, or sooner once it counts as down. A peer whose hosts are all held or loading gets no requests, but is still asked about them every 5 seconds.
+
 ## What keeps two Ollas from going in circles
 
 - **A request is forwarded once.** Olla never sends a peer a request that already came through an Olla, whatever the configuration. It recognises them by the `Via` and `X-Proxied-By` headers. A proxy between the two must not remove both.
-- **Reports cover own hosts only.** Models do not echo back, and two Ollas whose hosts are all down do not keep each other looking healthy.
+- **Reports cover own hosts only.** Models and hosts do not echo back, and two Ollas whose hosts are all down do not keep each other looking healthy.
 
 ## With client keys
 

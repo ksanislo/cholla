@@ -306,6 +306,8 @@ curl -X GET http://localhost:40114/internal/status/endpoints
 
 An endpoint that reports its loaded models also has `loaded_models`, which is empty when none is loaded, and with a ranking file the response has `model_ranking`: the ranking and tasks in force, and what is wrong with the file, if anything. See [Model Ranking and Tasks](../concepts/model-ranking.md#seeing-what-happens). A Saguaro that [lists its models](../integrations/backend/saguaro.md#installed-models) has `installed_models`: those it could load, with what is known of them. From 1.4.5 on it also has `host`: `started_at`, the last load `error`, a `load` under way, why it is `blocked`, its `hardware` (cards and memory in bytes, `vram_other` is what other programs use) and `priority_range`. `host` also has the `program` and `version` that a Saguaro or a [linked gateway](../concepts/peers.md) reports, and `version_differs` when a gateway's version differs from this one's in the first two numbers. Clients with a key see none of these.
 
+A linked gateway that [shows its hosts](../concepts/peers.md#hosts) has them in `hosts`, each with `id`, `name`, `type`, `status`, `places` and the same fields about its models and machine as an endpoint. They are not counted as endpoints, and a client does not see them. `join_at_percent` is there where it is set.
+
 ### Response Fields
 
 | Field | Type | Description |
@@ -460,6 +462,8 @@ Query parameters:
 | `marks[].state` | `loaded`, `installed`, `loading`, `offline`, `available` (listed, and the endpoint does not say whether it is loaded), `absent`, or `unknown`, where the endpoint does not list what it has |
 | `marks[].free` | How many requests a loaded model could take now. Omitted without a limit, and while the endpoint is paused |
 | `marks[].kept_away` | Why requests do not get the model there: `model_filter`, with the part of the filter in `rule`; `own_name`, for a name of a linked Olla that [means something else here](../concepts/peers.md#names); `only_when_loaded`; or `load_failed`, for a while after a failed load |
+
+A host behind a [linked gateway](../concepts/peers.md#hosts) comes after it in `hosts`, with the gateway's name in `via` and its `id` in `via_id`. A client does not get those.
 
 A [client](../configuration/clients.md) sees only its own endpoints, without `images`, `level`, `tasks` and `hosts`, and `params`, `quant` and `size` only from discovery or the name. Its `catalogue` has no `clients`, `model_filter` and `rule`, and none of the models that it cannot use on any endpoint. What a filter keeps away counts for it as not there, also a filtered name of a model that it may use.
 

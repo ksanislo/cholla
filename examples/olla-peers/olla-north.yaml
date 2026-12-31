@@ -100,6 +100,7 @@ clients:
   # they came from there.
   - name: south-main
     key_file: "/etc/olla/clients/south-main.key"
+    # show_hosts: true           # let the south dashboard show the hosts below
     max_rank: 5
     keychain:
       gpu-1: { key_file: "/etc/olla/hosts/south-main@gpu-1.key" }
