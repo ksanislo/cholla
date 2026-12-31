@@ -200,10 +200,13 @@ func (p *PrioritySelector) ModelsOn(endpoint *domain.Endpoint) []ModelStatus {
 	defer l.mu.Unlock()
 	host, ok := l.hosts[endpoint.URLString]
 	now := time.Now()
-	if !ok || !host.known(now) {
+	if !ok {
 		return nil
 	}
 	host.expire(now, active, endpoint.Availability)
+	if !host.known(now) {
+		return nil
+	}
 	models := make([]ModelStatus, 0, len(host.loaded))
 	for _, model := range slices.Sorted(maps.Keys(host.loaded)) {
 		status := ModelStatus{Model: model}

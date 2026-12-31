@@ -214,6 +214,11 @@ func (l *LoadedModels) host(endpointURL string) *hostModels {
 // expire drops state that has aged out, given the endpoint's active requests, and loads that it
 // has refused.
 func (h *hostModels) expire(now time.Time, active int64, said *domain.Availability) {
+	// A host that has been out may have been started anew, so what it said before does not
+	// count until it says it again. What a peer said is about its hosts rather than itself.
+	if h.peer.models == nil && !h.reportedAt.IsZero() && said.BackSince(h.reportedAt) {
+		h.reportedAt = time.Time{}
+	}
 	for model, load := range h.pending {
 		// With nothing running there, no request can still be waiting for the load.
 		age := now.Sub(load.since)

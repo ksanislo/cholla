@@ -14,6 +14,7 @@ const goneAfter = 2
 type outage struct {
 	recovered atomic.Int64 // Unix nanoseconds; 0 is never
 	goneAt    atomic.Int64 // the same
+	backAt    atomic.Int64 // the same
 	missed    atomic.Int32 // health checks in a row
 	out       atomic.Bool
 	gone      atomic.Bool
@@ -21,9 +22,14 @@ type outage struct {
 
 // SetOut records whether the endpoint is out of use because of its health.
 func (a *Availability) SetOut(out bool) {
-	if a != nil {
-		a.outage.out.Store(out)
+	if a != nil && a.outage.out.Swap(out) && !out {
+		a.outage.backAt.Store(time.Now().UnixNano())
 	}
+}
+
+// BackSince reports whether the endpoint came back into use after the given time.
+func (a *Availability) BackSince(then time.Time) bool {
+	return a != nil && a.outage.backAt.Load() > then.UnixNano()
 }
 
 // BrieflyOut reports whether the endpoint is out of use, but may soon be back with all it held.

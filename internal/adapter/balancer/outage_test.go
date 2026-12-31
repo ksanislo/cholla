@@ -86,3 +86,41 @@ func TestSticky_BackAfterABriefOutage(t *testing.T) {
 		}
 	}
 }
+
+// What a host had loaded before an outage does not draw new chats to it until it says so again:
+// it may have been started anew. A linked gateway's report is about its hosts, and still counts.
+func TestLoadedModels_NotTrustedAfterAnOutage(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		f := newSwapFleet()
+		f.report("m", "m", "")
+		host := domain.NewAvailability(nil, false, 0)
+		f.endpoints[0].Availability = host
+		if got := f.pick(t, modelCtx(t, "m")); got != "a" {
+			t.Fatal(got)
+		}
+		time.Sleep(time.Second)
+		host.SetOut(true)
+		host.SetOut(false)
+		if got := f.pick(t, modelCtx(t, "m")); got != "b" {
+			t.Errorf("got %s before the host has said what it has", got)
+		}
+		time.Sleep(time.Second)
+		f.report("m", "m", "")
+		if got := f.pick(t, modelCtx(t, "m")); got != "a" {
+			t.Errorf("got %s after that", got)
+		}
+
+		peer := &domain.Endpoint{Name: "p", URLString: "http://peer", Peer: true, Availability: domain.NewAvailability(nil, false, 0)}
+		loaded := true
+		f.models.SetFleet(peer.URLString, &domain.FleetReport{Free: 3, Models: []domain.FleetModel{{ID: "m", Loaded: &loaded, Slots: domain.FleetSlots{Loaded: 3}}}}, time.Now())
+		time.Sleep(time.Second)
+		peer.Availability.SetOut(true)
+		peer.Availability.SetOut(false)
+		f.models.mu.Lock()
+		c := f.selector.swapCandidate(modelCtx(t, "m"), f.models, peer, time.Now())
+		f.models.mu.Unlock()
+		if !c.hot {
+			t.Error("the report of a linked gateway is forgotten")
+		}
+	})
+}
