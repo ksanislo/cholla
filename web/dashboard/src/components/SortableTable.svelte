@@ -129,7 +129,8 @@
     sort = { key, dir: sort.dir === 'asc' ? 'desc' : 'asc' };
   }
 
-  // Column-key-driven comparator. Runtime behaviour is unchanged: string
+  // Column-key-driven comparator. A row without a value (undefined) goes last in
+  // both directions, because it is neither the most nor the least. The string
   // branch lowercases both; otherwise null/undefined coalesces to 0; then a
   // plain `<`/`>` compare. The narrowing just lets `unknown` from `Row[key]`
   // type-check at the comparison point without changing what runs.
@@ -138,6 +139,9 @@
     const key = sort.key;
     let va: unknown = a[key];
     let vb: unknown = b[key];
+    if (va === undefined || vb === undefined) {
+      return Number(va === undefined) - Number(vb === undefined);
+    }
     if (typeof va === 'string') {
       va = va.toLowerCase();
       vb = String(vb ?? '').toLowerCase();

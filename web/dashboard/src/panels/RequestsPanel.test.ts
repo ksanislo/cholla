@@ -30,10 +30,12 @@ describe('RequestsPanel', () => {
 
   it('lists live requests, and models with the shortest turn first', async () => {
     const now = new Date().toISOString();
+    const longAgo = new Date(Date.now() - 3_600_000).toISOString(); // for a browser whose clock is wrong
+    const client = 'c'.repeat(200);
     const body = {
       since: now, kept: 20, limit: 20000,
       live: [
-        { id: '1', started: now, state: 'paused', model: '<b>big</b>', host: 'box', client: 'alice', attempts: 2, total_s: 3, prompt_tokens: 1200, cached_tokens: 800, output_tokens: 7 },
+        { id: '1', started: longAgo, state: 'paused', model: '<b>big</b>', host: 'box', client, attempts: 2, total_s: 3, prompt_tokens: 1200, cached_tokens: 800, output_tokens: 7 },
         { id: '1', started: now, state: 'waiting', attempts: 0, total_s: 1 },
       ],
       models: [
@@ -57,6 +59,21 @@ describe('RequestsPanel', () => {
     expect(text('requests-models')).toContain('2 lost, 2 of unknown end');
     // The padding that keeps headings in line with their cells is on the inside.
     for (const th of document.querySelectorAll('th')) expect(th.querySelector('.sort-btn')?.textContent).toBeTruthy();
+    expect(text('requests-live')).toContain('3.0s');
+    expect(document.querySelector('.request-party[title^="ccc"]')?.getAttribute('title')).toBe(client);
+    // What is not known is last, whatever the order.
+    const names = () => [...document.querySelectorAll('[data-testid="requests-models"] tbody tr')].map((r) => r.querySelector('strong')?.textContent);
+    const click = (label: string) => {
+      const heads = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="requests-models"] th button')];
+      heads.find((h) => h.textContent?.startsWith(label))?.click();
+      flushSync();
+    };
+    for (const [label, desc] of [['Write/s', ['wordy', 'brief', 'silent']], ['Tokens per turn', ['wordy', 'brief', 'silent']], ['Estimate', ['brief', 'wordy', 'silent']]] as const) {
+      click(label);
+      expect(names(), label).toEqual(desc);
+      click(label);
+      expect(names().at(-1), label).toBe('silent');
+    }
     expect(text('requests-tasks')).toContain('coding');
     expect(text('requests-recent')).toContain('token limit');
     expect(text('requests-recent')).toContain('— / — / —');
