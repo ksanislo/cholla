@@ -345,6 +345,7 @@ func (a *Application) analyzeRequest(ctx context.Context, r *http.Request, pr *p
 	if profile != nil {
 		profile.Client = domain.ClientFrom(ctx)
 		profile.ViaOlla = domain.IsViaOlla(ctx)
+		profile.NamedHosts = domain.NamedHosts(ctx)
 	}
 	pr.profile = profile
 

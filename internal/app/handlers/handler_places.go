@@ -58,10 +58,7 @@ func (a *Application) placesHandler(w http.ResponseWriter, r *http.Request) {
 	response := PlacesResponse{Hosts: make([]HostPlaces, 0, len(endpoints))}
 	active := a.statsCollector.GetConnectionStats()
 	own := a.ownRequests(r, client, &response)
-	for _, endpoint := range endpoints {
-		if !client.Allows(endpoint) {
-			continue
-		}
+	for _, endpoint := range domain.AllowedEndpoints(ctx, endpoints) {
 		running := active[endpoint.URLString]
 		others, known := endpoint.Availability.OthersKnown()
 		host := HostPlaces{

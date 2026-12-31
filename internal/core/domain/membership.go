@@ -86,8 +86,14 @@ func WithGeneration(ctx context.Context, generation uint64) context.Context {
 
 // MayUse reports whether the request in ctx may go to endpoint. Without client keys it may go
 // to every one that was there when it came in: one that was added later may have come
-// together with the keys.
+// together with the keys. A request that names its hosts may use no other.
+//
+// This is the one place that decides it. Every list of endpoints made for a request goes
+// through here, and so does the last look before something is sent.
 func MayUse(ctx context.Context, endpoint *Endpoint) bool {
+	if !isNamed(ctx, endpoint) {
+		return false
+	}
 	if client := ClientFrom(ctx); client != nil {
 		return client.Allows(endpoint)
 	}

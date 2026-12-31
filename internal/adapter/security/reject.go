@@ -20,9 +20,10 @@ var maxDrainTime = 10 * time.Second // a variable for the tests
 // Headers such as Retry-After are already set on w when it is called.
 type RejectFunc func(w http.ResponseWriter, status int, message string)
 
-// MarkUnserved tells a calling Olla that no host here was given the request.
+// MarkUnserved tells a calling Olla that no host here was given the request. A mark that
+// says more stays.
 func MarkUnserved(w http.ResponseWriter, r *http.Request) {
-	if domain.IsViaOlla(r.Context()) {
+	if domain.IsViaOlla(r.Context()) && w.Header().Get(constants.HeaderXOllaUnserved) == "" {
 		w.Header().Set(constants.HeaderXOllaUnserved, "true")
 	}
 }

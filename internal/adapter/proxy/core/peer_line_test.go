@@ -38,6 +38,21 @@ func TestCopyHeaders_PeerWait(t *testing.T) {
 	assert.Empty(t, sent(r, host))
 }
 
+// Neither a host nor another Olla learns which hosts a request was for.
+func TestCopyHeaders_NamedHosts(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", http.NoBody)
+	r.Header["x-olla-host"] = []string{"gpu-1"}
+	r.Header.Set(constants.HeaderXOllaHost, "gpu-1")
+	r = r.WithContext(domain.WithNamedHosts(r.Context(), []string{"gpu-1"}))
+	for _, endpoint := range []*domain.Endpoint{{Name: "gpu-1"}, {Name: "peer", Peer: true}} {
+		out := httptest.NewRequest(http.MethodPost, "/", http.NoBody)
+		CopyHeaders(out, r, endpoint)
+		for name := range out.Header {
+			assert.NotEqual(t, constants.HeaderXOllaHost, http.CanonicalHeaderKey(name))
+		}
+	}
+}
+
 // lineKeeper has no place but in the queue of a peer.
 type lineKeeper struct {
 	domain.EndpointSelector

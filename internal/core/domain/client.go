@@ -30,7 +30,8 @@ type Client struct {
 	OrBetter bool
 	// AllowAllPaths lifts the restriction to inference and model information.
 	AllowAllPaths bool
-	// ShowHosts lets the client read about its hosts in the fleet report.
+	// ShowHosts lets the client read about its hosts in the fleet report, and name those that
+	// a request is for.
 	ShowHosts bool
 }
 
@@ -55,15 +56,14 @@ func (c *Client) Allows(endpoint *Endpoint) bool {
 	return ok
 }
 
-// AllowedEndpoints returns the endpoints the request's client may use.
+// AllowedEndpoints returns the endpoints that the request may use, see MayUse.
 func AllowedEndpoints(ctx context.Context, endpoints []*Endpoint) []*Endpoint {
-	client := ClientFrom(ctx)
-	if client == nil {
+	if ClientFrom(ctx) == nil && NamedHosts(ctx) == nil {
 		return endpoints
 	}
 	allowed := make([]*Endpoint, 0, len(endpoints))
 	for _, endpoint := range endpoints {
-		if client.Allows(endpoint) {
+		if MayUse(ctx, endpoint) {
 			allowed = append(allowed, endpoint)
 		}
 	}

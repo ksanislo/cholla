@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -33,6 +35,9 @@ func (a *Application) RequireClientKey(mux *http.ServeMux) http.Handler {
 	var wrongKeyNoted atomic.Bool
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// From here on it is only in the context, and there only if the client may name hosts.
+		named := r.Header.Values(constants.HeaderXOllaHost)
+		r.Header.Del(constants.HeaderXOllaHost)
 		// Read once, so that everything about the request goes by the same set.
 		members := a.members.Load()
 		if members == nil {
@@ -92,8 +97,50 @@ func (a *Application) RequireClientKey(mux *http.ServeMux) http.Handler {
 				return
 			}
 		}
-		mux.ServeHTTP(w, r.WithContext(domain.WithClient(r.Context(), client.Client)))
+		r = r.WithContext(domain.WithClient(r.Context(), client.Client))
+		if r = a.forNamedHosts(w, r, pattern, client.Client, named); r == nil {
+			return
+		}
+		mux.ServeHTTP(w, r)
 	})
+}
+
+// forNamedHosts confines a request to the hosts that it names, if client may do that. It returns
+// nil once it has refused the request.
+func (a *Application) forNamedHosts(w http.ResponseWriter, r *http.Request, pattern string, client *domain.Client, named []string) *http.Request {
+	if len(named) == 0 || !client.ShowHosts {
+		return r
+	}
+	names, status, err := a.namedHosts(r.Context(), named)
+	if err != nil {
+		if status == http.StatusNotFound && domain.IsViaOlla(r.Context()) {
+			w.Header().Set(constants.HeaderXOllaUnserved, constants.UnservedNoHost)
+		}
+		a.rejectClient(w, r, pattern, client.Name, status, err.Error())
+		return nil
+	}
+	return r.WithContext(domain.WithNamedHosts(r.Context(), names))
+}
+
+// errNoNamedHost is the same for a host that does not exist and one that is not in the
+// client's keychain, so that names cannot be tried out.
+var errNoNamedHost = errors.New("this API key may use none of the hosts that the request is for")
+
+// namedHosts reads which hosts a request is for. At least one has to be there for the client in
+// ctx, or it is refused with status: it must not go to any other instead.
+func (a *Application) namedHosts(ctx context.Context, values []string) (names []string, status int, err error) {
+	if names, err = domain.ParseNamedHosts(values); err != nil {
+		return nil, http.StatusBadRequest, fmt.Errorf("%s: %w", constants.HeaderXOllaHost, err)
+	}
+	endpoints, err := a.repository.GetAll(ctx)
+	if err != nil {
+		a.logger.Error("Failed to list endpoints for a request that names its hosts", "error", err)
+		return nil, http.StatusServiceUnavailable, errors.New("the hosts are not known at the moment")
+	}
+	if len(domain.AllowedEndpoints(domain.WithNamedHosts(ctx, names), endpoints)) == 0 {
+		return nil, http.StatusNotFound, errNoNamedHost
+	}
+	return names, 0, nil
 }
 
 // isClientRoute reports whether pattern is about models, rather than about this Olla.
@@ -195,6 +242,9 @@ func profileContext(profile *domain.RequestProfile) context.Context {
 	}
 	if profile.Client != nil {
 		ctx = domain.WithClient(ctx, profile.Client)
+	}
+	if profile.NamedHosts != nil {
+		ctx = domain.WithNamedHosts(ctx, profile.NamedHosts)
 	}
 	return ctx
 }

@@ -63,9 +63,10 @@ func CopyHeaders(proxyReq, originalReq *http.Request, endpoint *domain.Endpoint)
 		}
 
 		// The floor is settled here. A second Olla behind this one would apply its own
-		// ranking to the model already chosen. Whether to wait at a peer is not for a client to say.
+		// ranking to the model already chosen. Whether to wait at a peer is not for a client to say,
+		// nor which of its hosts is meant.
 		if normalisedHeader == constants.HeaderXOllaMinQuality || normalisedHeader == constants.HeaderXOllaTask ||
-			normalisedHeader == constants.HeaderXOllaPeerWait {
+			normalisedHeader == constants.HeaderXOllaPeerWait || normalisedHeader == constants.HeaderXOllaHost {
 			continue
 		}
 

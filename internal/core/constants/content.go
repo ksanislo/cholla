@@ -130,6 +130,14 @@ const (
 	// itself sets it, and only for a peer.
 	HeaderXOllaPeerWait = "X-Olla-Peer-Wait"
 
+	// HeaderXOllaHost names the hosts that a request from another Olla is for, one or a list.
+	// It is only taken from a client with show_hosts, and never passed on.
+	HeaderXOllaHost = "X-Olla-Host"
+
+	// UnservedNoHost is the HeaderXOllaUnserved of a request that names no host that the
+	// client may use.
+	UnservedNoHost = "no-host"
+
 	// UnservedWaiting is the HeaderXOllaUnserved of a request that waited as long as it was
 	// asked to, and has its turn again when it is sent once more. Any other value is a plain
 	// refusal.

@@ -37,6 +37,9 @@ type RequestProfile struct {
 	// provider (/v1/embeddings) lists both, but provider filtering has already dropped one.
 	ProviderScope []string
 
+	// NamedHosts are the only hosts that the request may go to, nil for any.
+	NamedHosts []string
+
 	RequestType     RequestType // Chat, completion, embedding, etc.
 	EstimatedTokens int         // For capacity planning
 
