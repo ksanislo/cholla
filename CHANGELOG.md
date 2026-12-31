@@ -2,6 +2,11 @@
 
 What is new in each version of Cholla. The numbers are explained in [Versions and releases](docs/content/about/versions.md). For Olla, which Cholla is based on, see its [release notes](docs/content/about/release-notes.md).
 
+## Unreleased
+
+- **`max_rank` holds at every host.** Once a linked gateway was configured, a client with `max_rank: 2` could reach hosts that know only `low`, `normal` and `high` as `normal`. Every known rank header and body field is now held to the limit without any setting. Below a limit of 5 such hosts are told `low`, also with `rank_header` set.
+- **An endpoint's own `headers` win** over what a client sends and what Cholla makes of it. If they set a rank, that endpoint is told no other.
+
 ## 0.10.0 - 2026-12-30
 
 - **Requests page:** the dashboard has a new page, with the same data in `/internal/stats/requests`. It shows what every request is doing, the last ones that ended, the time and tokens a turn takes by model, host and task, and an estimate of how long the next one will take. Times that may include waiting inside a host are marked and left out of its speed. A client's key shows only its own requests.

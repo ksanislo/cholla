@@ -159,7 +159,7 @@ A Saguaro from 1.4.5 on reports how much memory other programs hold on its cards
 
 ## Priority {#priority}
 
-A request's [rank](../../concepts/load-balancing.md#route-by-request-rank) goes to Saguaro as `X-Saguaro-Rank`, after the client's `max_rank`. Every other way to name a priority there (`X-Saguaro-Priority` and the body fields `rank` and `priority`) is read by Olla and then taken out, so nobody gets past the limit. A request that claims nothing is sent without one, and the default of Olla's key counts.
+A request's [rank](../../concepts/load-balancing.md#route-by-request-rank) goes to Saguaro as `X-Saguaro-Rank`, after the client's `max_rank`. Every other way to name a priority there (`X-Saguaro-Priority` and the body fields `rank` and `priority`) is read by Olla and then taken out, so nobody gets past the limit. A request that claims nothing is sent without one, and the default of Olla's key counts. A rank in the endpoint's own `headers` replaces all of this.
 
 - Higher ranks go first in Saguaro's waiting line. A host that reports a `priority_range` also lets a request with a higher rank take the place of a running answer with a lower one, which goes on afterwards. With the [queue](../../concepts/queueing.md#overtake), Olla sends such a request although all places are taken.
 - A rank of 0 is sent as 1. Saguaro would run it only while nobody else is there, and it might never finish. In Olla's own queue it remains 0.

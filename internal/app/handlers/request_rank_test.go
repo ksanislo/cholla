@@ -257,15 +257,15 @@ func TestCapRank_RankHeader(t *testing.T) {
 		wantBody          string
 		wantRank, wantLvl string
 	}{
-		{"claims nothing", `{"m":1}`, "", "", `{"m":1}`, "2", ""},
-		{"rank header", `{"m":1}`, "9", "", `{"m":1}`, "2", ""},
-		{"lower rank kept", `{"m":1}`, "1", "", `{"m":1}`, "1", ""},
-		{"unusable rank", `{"m":1}`, "09", "", `{"m":1}`, "2", ""},
-		{"rank field", `{"rank":9,"m":1}`, "", "", `{"rank":2,"m":1}`, "2", ""},
-		{"lower field kept", `{"rank":0}`, "9", "", `{"rank":0}`, "0", ""},
-		{"high level becomes normal", `{"priority":"high"}`, "", "high", `{"priority":"normal"}`, "2", "normal"},
+		{"claims nothing", `{"m":1}`, "", "", `{"m":1}`, "2", "low"},
+		{"rank header", `{"m":1}`, "9", "", `{"m":1}`, "2", "low"},
+		{"lower rank kept", `{"m":1}`, "1", "", `{"m":1}`, "1", "low"},
+		{"unusable rank", `{"m":1}`, "09", "", `{"m":1}`, "2", "low"},
+		{"rank field", `{"rank":9,"m":1}`, "", "", `{"rank":2,"m":1}`, "2", "low"},
+		{"lower field kept", `{"rank":0}`, "9", "", `{"rank":0}`, "0", "low"},
+		{"a level is held to the cap too", `{"priority":"high"}`, "", "high", `{"priority":"low"}`, "2", "low"},
 		{"low level is the client's choice", `{"m":1}`, "", "low", `{"m":1}`, "1", "low"},
-		{"both kinds", `{"rank":8,"priority":"high","Rank":7}`, "7", "high", `{"rank":2,"priority":"normal","Rank":2}`, "2", "normal"},
+		{"both kinds", `{"rank":8,"priority":"high","Rank":7}`, "7", "high", `{"rank":2,"priority":"low","Rank":2}`, "2", "low"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -289,6 +289,46 @@ func TestCapRank_RankHeader(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Whatever endpoints there are and whichever names the config reads, a capped client gets no
+// further with any name that a backend is known to read.
+func TestCapRank_EveryKnownName(t *testing.T) {
+	limit := 2
+	ctx := domain.WithClient(t.Context(), &domain.Client{Name: "u", MaxRank: &limit})
+	for name, change := range map[string]func(*config.Config){
+		"plain hosts": func(*config.Config) {},
+		"a peer":      func(c *config.Config) { c.Discovery.Static.Endpoints[0].Peer = true },
+		"own names": func(c *config.Config) {
+			c.Proxy.RankRouting.Headers, c.Proxy.RankRouting.BodyField = []string{"X-Mine"}, "mine"
+		},
+		"another header": func(c *config.Config) { c.Proxy.RankRouting.RankHeader = "X-Rank" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			cfg.Discovery.Static.Endpoints = []config.EndpointConfig{{Type: "openai-compatible"}}
+			change(cfg)
+			r := httptest.NewRequest(http.MethodPost, "/", http.NoBody)
+			for _, header := range constants.RankHeaders {
+				r.Header.Set(header, "9")
+			}
+			r.Header["X_saguaro_priority"] = []string{"high"}
+			got, err := (&Application{Config: cfg}).capRank(ctx, r, []byte(`{"priority":"high","rank":9,"Priority":8}`))
+			require.NoError(t, err)
+			assert.JSONEq(t, `{"priority":"low","rank":2,"Priority":2}`, string(got))
+			for _, header := range constants.RankHeaders {
+				assert.Equal(t, "2", r.Header.Get(header), header)
+			}
+			assert.NotContains(t, r.Header, "X_saguaro_priority")
+		})
+	}
+
+	// Without a body field the config says that the body holds no rank, and uploads pass.
+	cfg := config.DefaultConfig()
+	cfg.Proxy.RankRouting.BodyField = ""
+	got, err := (&Application{Config: cfg}).capRank(ctx, httptest.NewRequest(http.MethodPost, "/", http.NoBody), []byte("--form"))
+	require.NoError(t, err)
+	assert.Equal(t, "--form", string(got))
 }
 
 func TestResolveRank_RankHeader(t *testing.T) {

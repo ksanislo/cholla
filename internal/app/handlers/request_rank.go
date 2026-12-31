@@ -107,7 +107,7 @@ func rankBand(rank int, cfg *config.RankRoutingConfig) domain.RankBand {
 func (a *Application) injectRankFromBody(ctx context.Context, w http.ResponseWriter, r *http.Request, pr *proxyRequest) (_ context.Context, _ *http.Request, ok bool) {
 	var body []byte
 	cfg := a.Config.RankSources()
-	if (a.Config.UsesRank() || a.Config.SendsRank() || rankCap(ctx) != nil) && (cfg.BodyField != "" || cfg.RankField != "") {
+	if (a.passesRank() || rankCap(ctx) != nil) && (cfg.BodyField != "" || cfg.RankField != "") {
 		body = a.bufferBody(r)
 	}
 	capped, err := a.capRank(ctx, r, body)
@@ -127,11 +127,16 @@ func (a *Application) injectRankFromBody(ctx context.Context, w http.ResponseWri
 	return ctx, r, true
 }
 
+// passesRank reports whether anything after this step looks at a request's rank.
+func (a *Application) passesRank() bool {
+	return a.Config.UsesRank() || a.Config.SendsRank() || a.Config.FixesRank()
+}
+
 // injectRank puts the request's rank into the context for the balancer. The response
 // header is set here, before an endpoint is chosen, so rejections and errors carry it.
 func (a *Application) injectRank(ctx context.Context, w http.ResponseWriter, r *http.Request, pr *proxyRequest, body []byte) (context.Context, *http.Request) {
 	cfg := a.Config.RankSources()
-	if !a.Config.UsesRank() && !a.Config.SendsRank() {
+	if !a.passesRank() {
 		return ctx, r
 	}
 	var rank domain.RequestRank
@@ -191,6 +196,9 @@ func unreadableRankStatus(err error) int {
 // A request that claims nothing would run at the backend's default. When that is above
 // the cap, the cap is added to it. This works whether or not rank routing is on.
 //
+// Every name is held to the same cap, since a host may know only one of them. Those that the
+// config does not mention are only lowered, never added.
+//
 // A body that cannot be checked is an error, whatever its Content-Type says, because
 // backends commonly parse JSON without looking at that.
 func (a *Application) capRank(ctx context.Context, r *http.Request, body []byte) ([]byte, error) {
@@ -199,19 +207,19 @@ func (a *Application) capRank(ctx context.Context, r *http.Request, body []byte)
 		return body, nil
 	}
 	cfg := a.Config.RankSources()
-	levelLimit := *limit
 	if cfg.RankHeader != "" {
-		// The number carries the cap. A low level on top would do more than order the
-		// queue: backends may run it only while idle, so it could wait forever.
-		levelLimit = max(levelLimit, normalRank)
 		dropHeaderVariants(r.Header, cfg.RankHeader)
 		rank, _ := resolveRank(r.Header, body, &cfg)
 		r.Header.Set(cfg.RankHeader, strconv.Itoa(min(rank, *limit)))
 	}
 	for _, name := range cfg.Headers {
-		capHeaderRank(r.Header, name, cfg.DefaultRank, levelLimit)
+		capHeaderRank(r.Header, name, cfg.DefaultRank, *limit)
 	}
-	if (cfg.BodyField == "" && cfg.RankField == "") || len(body) == 0 {
+	for _, name := range constants.RankHeaders {
+		capHeaderRank(r.Header, name, 0, *limit)
+	}
+	fields := a.Config.RankFields()
+	if len(fields) == 0 || len(body) == 0 {
 		return body, nil
 	}
 	if util.BodyEncoding(r.Header) != "" {
@@ -221,17 +229,16 @@ func (a *Application) capRank(ctx context.Context, r *http.Request, body []byte)
 	if !bytes.HasPrefix(bytes.TrimLeft(body, " \t\r\n"), []byte("{")) || !utf8.Valid(body) || !util.ValidJSON(body) {
 		return nil, errRankBodyNotJSON
 	}
-	if cfg.RankField != "" {
-		body, _ = capBodyRank(body, cfg.RankField, *limit)
+	claimed := false
+	for _, field := range fields {
+		var found bool
+		body, found = capBodyRank(body, field, *limit)
+		claimed = claimed || (found && field == cfg.BodyField)
 	}
-	if cfg.BodyField == "" {
-		return body, nil
+	if cfg.BodyField != "" && !claimed && cfg.DefaultRank > *limit && len(cfg.Headers) == 0 {
+		body = addBodyRank(body, cfg.BodyField, *limit)
 	}
-	capped, claimed := capBodyRank(body, cfg.BodyField, levelLimit)
-	if !claimed && cfg.DefaultRank > levelLimit && len(cfg.Headers) == 0 {
-		capped = addBodyRank(body, cfg.BodyField, *limit)
-	}
-	return capped, nil
+	return body, nil
 }
 
 // dropHeaderVariants removes X_Name, which CGI-style servers read as X-Name.

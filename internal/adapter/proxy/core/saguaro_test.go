@@ -176,6 +176,57 @@ func TestFirstData(t *testing.T) {
 	}
 }
 
+func TestOwnHeadersComeFirst(t *testing.T) {
+	const sent = `{"priority":"high","mine":9,"n":1,"Rank":9}`
+	names := []string{constants.HeaderXSaguaroRank, constants.HeaderXSaguaroPriority, constants.HeaderXPriorityRank, "X-Mine"}
+	for _, tt := range []struct {
+		name     string
+		endpoint domain.Endpoint
+		want     map[string]string
+		body     string
+	}{
+		{"a known name", domain.Endpoint{Headers: map[string]string{"x-saguaro-priority": "low"}}, map[string]string{"X-Saguaro-Priority": "low"}, `{"n":1}`},
+		{"at a peer", domain.Endpoint{Peer: true, Headers: map[string]string{"X-Saguaro-Rank": "1"}}, map[string]string{"X-Saguaro-Rank": "1"}, `{"n":1}`},
+		{"at a Saguaro", domain.Endpoint{Type: domain.ProfileSaguaro, Headers: map[string]string{"X-Saguaro-Priority": "low"}}, map[string]string{"X-Saguaro-Priority": "low"}, `{"n":1}`},
+		{"a name from the config", domain.Endpoint{Headers: map[string]string{"X-Mine": "1"}}, map[string]string{"X-Mine": "1"}, `{"n":1}`},
+		{"another header", domain.Endpoint{Headers: map[string]string{"X-Team": "ours"}}, map[string]string{"X-Saguaro-Rank": "2", "X-Saguaro-Priority": "high", "X-Priority-Rank": "9", "X-Mine": "9"}, sent},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.endpoint.Name, tt.endpoint.URLString = "e", "http://e"
+			tt.endpoint.Availability = domain.NewAvailability(nil, false, 0)
+			r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(sent))
+			for name, value := range map[string]string{"X-Saguaro-Rank": "2", "X-Saguaro-Priority": "high", "X-Priority-Rank": "9", "X-Mine": "9", "X-Team": "theirs"} {
+				r.Header.Set(name, value)
+			}
+			r.Header["X_mine"], r.Header["X_team"] = []string{"9"}, []string{"theirs"}
+			ctx := constants.WithRequestRank(r.Context(), domain.RequestRank{Rank: 2, Claimed: true, Headers: []string{"X-Mine"}, Fields: []string{"mine"}})
+			r = r.WithContext(ctx)
+			out := httptest.NewRequest(http.MethodPost, "/", nil)
+			CopyHeaders(out, r, &tt.endpoint)
+			for _, name := range names {
+				if got := out.Header.Get(name); got != tt.want[name] {
+					t.Errorf("%s: %q, want %q", name, got, tt.want[name])
+				}
+			}
+			for own, value := range tt.endpoint.Headers {
+				variant := strings.ReplaceAll(http.CanonicalHeaderKey(own), "-", "_")
+				if got := out.Header.Values(own); len(got) != 1 || got[0] != value {
+					t.Errorf("%s: %q", own, got)
+				}
+				for name := range out.Header {
+					if strings.EqualFold(name, variant) {
+						t.Errorf("%s was kept", name)
+					}
+				}
+			}
+			RewriteModelForAlias(ctx, r, &tt.endpoint)
+			if body, _ := io.ReadAll(r.Body); string(body) != tt.body {
+				t.Errorf("body %s, want %s", body, tt.body)
+			}
+		})
+	}
+}
+
 func TestSaguaro_GetsTheRankOnce(t *testing.T) {
 	saguaro := func(span ...int) *domain.Endpoint {
 		e := &domain.Endpoint{Name: "s", URLString: "http://s", Type: domain.ProfileSaguaro, Availability: domain.NewAvailability(nil, false, 0)}

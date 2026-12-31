@@ -895,6 +895,43 @@ def scenario_peers_rank_plain(f):
         f.check(f"{label} arrives within the limit", got == (200, want), got)
 
 
+def scenario_peers_rank_hosts(f):
+    """With a peer configured, a client's limit still holds at hosts that know only the older
+    names of a rank, and an endpoint's own headers come before all of them."""
+    far, plain, fixed = Mock(f, "far", ["far"], "far"), Mock(f, "plain", ["m"], "m"), Mock(f, "fixed", ["n"], "n")
+    y, port = f.sibling("y"), free_port()
+    y.start_olla([endpoint(far, 100, 0, ["far"])], port=port)
+    keys = {n: f"{n}-olla-key-0123456789" for n in ("low", "free")}
+    chain = {n: {"shared": True} for n in ("peer", "plain", "fixed")}
+    f.start_olla([{"name": "peer", "url": f"http://127.0.0.1:{port}", "peer": True, "priority": 50, "check_interval": "2s", "check_timeout": "1s", "_models": ["far"]},
+                  endpoint(plain, 100, 0, ["m"]), endpoint(fixed, 100, 0, ["n"], headers={"X-Saguaro-Priority": "low"})], key=keys["free"],
+                 clients=[{"name": "low", "key": keys["low"], "keychain": chain, "max_rank": 2}, {"name": "free", "key": keys["free"], "keychain": chain}])
+    names = {"low": 1, "normal": 5, "high": 9}
+
+    def said(mock, who, model, headers, body, path):
+        """Every rank that the host was told, by the name it was told under."""
+        r = f.send([user(f"rank {time.monotonic()}")], model, headers={**bearer(keys[who]), **headers}, path=path, **body)
+        got = mock.last_request()
+        told = {k: v[0] for k, v in got["headers"].items() if k.replace("_", "-").lower() in ("x-saguaro-rank", "x-saguaro-priority", "x-priority-rank")}
+        told |= {k: v for k, v in got["body"].items() if k.lower() in ("rank", "priority")}
+        return r.status, told
+
+    claims = [
+        ("nothing", {}, {}), ("the body's priority", {}, {"priority": "high"}), ("the body's number", {}, {"priority": 9}), ("the body's rank", {}, {"rank": 9, "Rank": 9}),
+        ("the word", {"X-Saguaro-Priority": "high"}, {}), ("the rank header", {"X-Saguaro-Rank": "9"}, {}), ("the older header", {"X-Priority-Rank": "9"}, {}),
+        ("all of them", {"X-Saguaro-Priority": "high", "X-Saguaro-Rank": "9", "X-Priority-Rank": "9", "X_Saguaro_Rank": "9"}, {"priority": "high", "rank": 9}),
+    ]
+    for path in (OPENAI, ANTHROPIC):
+        for label, headers, body in claims:
+            status, told = said(plain, "low", "m", headers, body, path)
+            f.check(f"{path}: {label} stays within the limit", status == 200 and "X-Saguaro-Priority" in told and all(int(names.get(v, v)) <= 2 for v in told.values()), (status, told))
+            for who in keys:
+                got = said(fixed, who, "n", headers, body, path)
+                f.check(f"{path}: {label} of {who} gives way to the endpoint's header", got == (200, {"X-Saguaro-Priority": "low"}), got)
+    got = said(plain, "free", "m", {"X-Saguaro-Priority": "high"}, {"priority": "high"}, OPENAI)
+    f.check("without a limit or an own header nothing changes", got == (200, {"X-Saguaro-Priority": "high", "priority": "high"}), got)
+
+
 def scenario_overtake(f):
     """More important requests go to a full host, which lets less important ones wait."""
     a, old = Saguaro(f, "a", ["m"], 2), Saguaro(f, "old", ["o"], 1)

@@ -330,7 +330,7 @@ A rank is a whole number from 0 (least important) to 9, or one of the words `low
 - **Low does not evict models in use** while the model it wants is loaded somewhere. With `loaded_models_url`, it goes over the limit on the lowest-priority endpoint it can share instead.
 - **Existing sticky pins win at every rank.**
 - **Limits matter.** Without `max_active` or `priority_busy_threshold` no endpoint is ever full, so ranks change nothing.
-- **An endpoint's own `headers`** replace the client's when forwarding, but routing uses what the client sent.
+- **An endpoint's own `headers`** come before anything the client sent or Olla made of it. If they contain a rank, such as `X-Saguaro-Priority: low`, every other rank header and the body fields `rank`, `priority` and `body_field` are taken out for that endpoint. Routing still uses what the client sent.
 - **Check your clients first.** Some backends give a `priority` field another meaning, for example lower is more important. A value from 0 to 9 would be read as a rank. Set `body_field: ""` to use headers only.
 - **Ranks are not authenticated.** Any client can claim any rank, unless it has a [`max_rank`](../configuration/clients.md#capping-priority).
 - **A [task](model-ranking.md) can have a `rank`** that counts instead of what its requests claim, with rank routing or the queue as with any other rank.

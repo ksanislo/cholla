@@ -122,7 +122,7 @@ tasks:
 
 - A task may be answered by several models. Put sampling values that suit only one of them under `set_for`.
 - Objects are merged, so other `chat_template_kwargs` of the client stay. A field sent as `null` counts as not sent. `max_tokens` and `max_completion_tokens` count as one.
-- `model`, `messages`, `system`, `prompt`, `input`, `stream` and the field that carries the [rank](load-balancing.md#route-by-request-rank) cannot be set. The limit is 16 KiB per task.
+- `model`, `messages`, `system`, `prompt`, `input`, `stream` and the fields that carry the [rank](load-balancing.md#route-by-request-rank) cannot be set: `body_field`, and with it `rank` and `priority`. The limit is 16 KiB per task.
 - They apply to `/v1/chat/completions` and `/v1/messages`. On the latter only `temperature`, `top_p`, `top_k`, `max_tokens`, `stop_sequences`, `metadata`, `thinking`, `output_config` and `chat_template_kwargs` are added, and the last one not when the client sent `thinking`, unless forced. Whether a backend reads `chat_template_kwargs` there is up to it.
 - **Not covered:** `/v1/completions`, `/v1/responses`, embeddings, Ollama's own `/api/` routes, and requests that name a real model or `min:`.
 

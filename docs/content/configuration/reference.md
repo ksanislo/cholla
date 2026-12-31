@@ -457,6 +457,8 @@ discovery:
 
 `headers:` is a free-form map of header names to values. All entries are copied verbatim onto every request forwarded to that endpoint. `auth:` and `headers:` can coexist; the `auth:` block always wins for its own credential header. `${VAR}` interpolation applies to values.
 
+They win over what a client sends, and over what Olla itself would send. A header that sets a [rank](../concepts/load-balancing.md#route-by-request-rank) (`X-Saguaro-Rank`, `X-Saguaro-Priority`, `X-Priority-Rank` or one named under `rank_routing`) is the only rank that endpoint gets: the others are removed, in headers and in a JSON body. From strongest to weakest: `auth:`, the endpoint's `headers:`, the client's [`max_rank`](clients.md#capping-priority), the rank of a [task](../concepts/model-ranking.md), the client's own claim.
+
 ```yaml
       - url: "http://custom-llm:9000"
         name: "custom"
