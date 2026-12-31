@@ -40,6 +40,10 @@ const (
 	// for long, and somebody has to be here to take the place.
 	hostsPeerWait = 5 * time.Second
 
+	// shortWaits is how many of the most urgent requests come back that often. For the others
+	// it would be too soon to get a place here, and each try is a new request for the peer.
+	shortWaits = 3
+
 	// turnKept is how long the turn of another Olla's request is kept after it was given
 	// back. That one asks again at once if it has no place.
 	turnKept = 30 * time.Second
@@ -145,6 +149,8 @@ type waiter struct {
 	passes bool
 	// hosts is whether a host here could serve it that takes requests now.
 	hosts bool
+	// short is set when it comes back from the peer after hostsPeerWait.
+	short bool
 	// anywhere lets a pinned conversation leave its endpoint.
 	anywhere bool
 }
@@ -520,7 +526,7 @@ func (a *Admission) dispatch(live []*domain.Endpoint) {
 	now := time.Now()
 	order := slices.Clone(a.waiting)
 	slices.SortFunc(order, func(x, y *waiter) int {
-		return cmp.Or(cmp.Compare(a.urgency(y, now), a.urgency(x, now)), cmp.Compare(x.ticket.Number, y.ticket.Number))
+		return a.before(x, y, now)
 	})
 	a.waitedFor = make(map[string]int)
 	for _, w := range order {
@@ -559,6 +565,11 @@ func (a *Admission) dispatch(live []*domain.Endpoint) {
 		a.dequeue(w)
 		close(w.done)
 	}
+}
+
+// before orders requests by whose turn is first.
+func (a *Admission) before(x, y *waiter, now time.Time) int {
+	return cmp.Or(cmp.Compare(a.urgency(y, now), a.urgency(x, now)), cmp.Compare(x.ticket.Number, y.ticket.Number))
 }
 
 // urgency is the request's rank, raised by how long it has been waiting.
@@ -660,11 +671,24 @@ func (a *Admission) joinLine(w *waiter, candidates []*domain.Endpoint, now time.
 	}
 	longest = min(longest, patience)
 	if w.hosts {
-		longest = min(longest, hostsPeerWait)
+		if w.short = a.moreUrgent(w, now) < shortWaits; w.short {
+			longest = min(longest, hostsPeerWait)
+		}
 	}
 	line := w.ticket.JoinLine(endpoint.URLString, longest)
 	w.line = &line
 	return endpoint
+}
+
+// moreUrgent counts the requests that come back from a peer soon and go before w. The caller
+// holds the lock.
+func (a *Admission) moreUrgent(w *waiter, now time.Time) (count int) {
+	for h := range a.handed {
+		if h.w.short && a.before(h.w, w, now) < 0 {
+			count++
+		}
+	}
+	return count
 }
 
 // handedTo counts the requests that wait at a peer. The caller holds the lock.

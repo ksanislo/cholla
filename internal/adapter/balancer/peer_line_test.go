@@ -200,6 +200,34 @@ func TestPeerLine_CountsAsWaiting(t *testing.T) {
 	})
 }
 
+// Each time a request comes back from the peer is another request for the peer's limits.
+func TestPeerLine_OnlyTheFirstComeBackSoon(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := lineGate(t, queueConfig(), false, "a", "b")
+		g.take(modelCtx(t, "m"), "a")
+		time.Sleep(time.Millisecond)
+		// The own host is waited for, so that none of these stays for it.
+		first, leave := context.WithCancel(ranked(modelCtx(t, "m"), 9))
+		defer leave()
+		go func() { _, _ = g.Admit(first, &domain.Ticket{}, g.endpoints[:1]) }()
+		time.Sleep(time.Millisecond)
+		var places []*domain.Place
+		for i, want := range []struct {
+			rank    int
+			longest time.Duration
+		}{{2, hostsPeerWait}, {2, hostsPeerWait}, {2, hostsPeerWait}, {2, 20 * time.Second}, {1, 20 * time.Second}, {5, hostsPeerWait}, {2, 20 * time.Second}} {
+			places = append(places, g.line(ranked(modelCtx(t, "m"), want.rank), &domain.Ticket{}))
+			if place := places[i]; place == nil || place.Line == nil || place.Line.Longest != want.longest {
+				t.Fatalf("request %d: got %+v, want %s", i, place, want.longest)
+			}
+		}
+		for _, place := range places[:3] {
+			place.Release()
+		}
+		wantLine(t, g.line(ranked(modelCtx(t, "m"), 1), &domain.Ticket{}), "b", hostsPeerWait)
+	})
+}
+
 // The peer decides who runs there, so those that wait there must not keep others from it.
 func TestPeerLine_TakesNoPlaceWhileItWaits(t *testing.T) {
 	inBubble(t, func(t *testing.T) {

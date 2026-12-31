@@ -1140,6 +1140,28 @@ def scenario_peers_wait(f):
             and all((r["attempts"], r["wait_s"] > 15) == (1, True) for r in recent if r["host"] == "a" and r["total_s"] > 15), recent)
 
 
+def scenario_peers_wait_limits(f):
+    """Requests that wait at the peer come back to it again and again, which counts for its request limits."""
+    default = {"global_requests_per_minute": 1000, "per_ip_requests_per_minute": 100, "burst_size": 50}
+    for name, limits in {"default": default, "tight": {**default, "per_ip_requests_per_minute": 30, "burst_size": 10}}.items():
+        g = f.sibling(name)
+        a, c = (Mock(g, host, ["m"], "m", chunks=200) for host in "ac")
+        queue = {"proxy": {"queue": {**QUEUE, "max_wait": "120s"}}}
+        y = pair(g, [endpoint(a, 100, 1, ["m"])], [endpoint(c, 100, 1, ["m"])], x_side=queue, y_side={**queue, "server": {"rate_limits": limits}})
+        held = [side.send([user("agent")], stream=True, headers=RANK[2]) for side in (y, g)]
+        f.check(f"{name} limits: both are full", [r.endpoint for r in held] == ["c", "a"], held)
+        many = [Later(g, [user(f"waits {i}")], headers=RANK[2], timeout=120) for i in range(20)]
+        time.sleep(30)
+        f.check(f"{name} limits: twenty go on waiting", all(r.waits(0) for r in many), [r.result(0) for r in many if not r.waits(0)])
+        refused = "Rate limit exceeded" in (y.dir / "olla.log").read_text()
+        f.check(f"{name} limits: the peer refuses {'some' if name == 'tight' else 'none'}", refused == (name == "tight"))
+        held[1].close()
+        took = wait_for(lambda: any(not r.waits(0) for r in many), 5, "one to begin")
+        first = [r.result(0) for r in many if not r.waits(0)]
+        f.check(f"{name} limits: a place here is taken at once", took < 2 and first == [("a", 200)], (took, first))
+        g.shutdown()
+
+
 def scenario_peers_wait_restart(f):
     """The peer restarts while a request waits there."""
     y, c, _, held = held_pair(f, places=1, max_wait="40s")
