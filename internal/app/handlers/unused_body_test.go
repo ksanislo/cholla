@@ -1,8 +1,11 @@
 package handlers
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -120,4 +123,58 @@ func TestClients_KeyComesBeforeTheBody(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A calling Olla has to be able to read a refusal, for which its body is read to the end. But
+// anybody can claim to be one.
+func TestRefusals_ReadBodiesForModelsOnly(t *testing.T) {
+	t.Parallel()
+	app, mux := routesWithLimits(t)
+	cfg := config.DefaultConfig()
+	cfg.Clients = []config.ClientConfig{{Name: "alice", Key: aliceKey, RequestsPerMinute: 1}}
+	clients, err := security.NewClientRegistry(cfg)
+	require.NoError(t, err)
+	h := app.RequireClientKey(mux, clients)
+	var read atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = countedBody{r.Body, &read}
+		h.ServeHTTP(w, r.WithContext(domain.WithViaOlla(r.Context())))
+	}))
+	t.Cleanup(srv.Close)
+
+	const size = 100_000
+	const model, listing = "/olla/proxy/v1/chat/completions", "/olla/models"
+	for _, tt := range []struct {
+		path, key string
+		status    int
+		read      int64
+	}{
+		{"/internal/health", "", http.StatusRequestEntityTooLarge, 0},
+		{model, "", http.StatusUnauthorized, 0},
+		{listing, aliceKey, http.StatusRequestEntityTooLarge, 0}, // uses up her one request
+		{listing, aliceKey, http.StatusTooManyRequests, 0},
+		{model, aliceKey, http.StatusTooManyRequests, size},
+		{"/olla/anthropic/v1/messages", aliceKey, http.StatusTooManyRequests, size},
+	} {
+		read.Store(0)
+		r, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+tt.path, strings.NewReader(strings.Repeat("x", size)))
+		require.NoError(t, err)
+		r.Header.Set("Authorization", "Bearer "+tt.key)
+		resp, err := srv.Client().Do(r)
+		require.NoError(t, err, tt.path)
+		_ = resp.Body.Close()
+		assert.Equal(t, tt.status, resp.StatusCode, tt.path)
+		assert.Equal(t, tt.read, read.Load(), "%s with key %q", tt.path, tt.key)
+	}
+}
+
+type countedBody struct {
+	io.ReadCloser
+	read *atomic.Int64
+}
+
+func (c countedBody) Read(p []byte) (int, error) {
+	n, err := c.ReadCloser.Read(p)
+	c.read.Add(int64(n))
+	return n, err
 }

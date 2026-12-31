@@ -28,7 +28,9 @@ func MarkUnserved(w http.ResponseWriter, r *http.Request) {
 }
 
 // DrainForOlla reads the body of a refused request, so that a calling Olla can read the
-// refusal: answering a body that is still arriving can end in a reset.
+// refusal: answering a body that is still arriving can end in a reset. It is only for routes
+// to models, and after the key was accepted if one is needed: nobody else sends an Olla's
+// requests, but anybody can say so.
 func DrainForOlla(w http.ResponseWriter, r *http.Request) {
 	if r.Body == nil || r.ContentLength > maxDrainedBody || !domain.IsViaOlla(r.Context()) {
 		return
@@ -46,6 +48,11 @@ func DrainForOlla(w http.ResponseWriter, r *http.Request) {
 func writeReject(w http.ResponseWriter, r *http.Request, reject RejectFunc, status int, message string) {
 	MarkUnserved(w, r)
 	DrainForOlla(w, r)
+	answerReject(w, reject, status, message)
+}
+
+// answerReject is writeReject without a look at the caller.
+func answerReject(w http.ResponseWriter, reject RejectFunc, status int, message string) {
 	if reject == nil {
 		http.Error(w, message, status)
 		return

@@ -203,6 +203,12 @@ func (sv *SizeValidator) bufferingMiddleware(reject RejectFunc, drainCap int64, 
 	if unused {
 		knownLimit = chunkedLimit
 	}
+	refuse := writeReject
+	if unused {
+		refuse = func(w http.ResponseWriter, _ *http.Request, reject RejectFunc, status int, message string) {
+			answerReject(w, reject, status, message)
+		}
+	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			req := ports.SecurityRequest{
@@ -227,9 +233,9 @@ func (sv *SizeValidator) bufferingMiddleware(reject RejectFunc, drainCap int64, 
 				sv.recordViolation(r, req, result)
 
 				if tooLong {
-					writeReject(w, r, reject, http.StatusRequestEntityTooLarge, "Request body too large")
+					refuse(w, r, reject, http.StatusRequestEntityTooLarge, "Request body too large")
 				} else {
-					writeReject(w, r, reject, http.StatusRequestHeaderFieldsTooLarge, "Request headers too large")
+					refuse(w, r, reject, http.StatusRequestHeaderFieldsTooLarge, "Request headers too large")
 				}
 				return
 			}
@@ -254,7 +260,7 @@ func (sv *SizeValidator) bufferingMiddleware(reject RejectFunc, drainCap int64, 
 						Reason:  fmt.Sprintf("Request body too large: chunked body exceeds limit %d", chunkedLimit),
 					}
 					sv.recordViolation(r, overflowReq, overflowResult)
-					writeReject(w, r, reject, http.StatusRequestEntityTooLarge, "Request body too large")
+					refuse(w, r, reject, http.StatusRequestEntityTooLarge, "Request body too large")
 					return
 				}
 				// Restore the buffered body so downstream handlers that do read it
