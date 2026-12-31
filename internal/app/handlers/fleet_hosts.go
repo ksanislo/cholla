@@ -133,15 +133,15 @@ func (a *Application) fleetHost(endpoint *domain.Endpoint, listed *domain.Endpoi
 		host.ComingModel = coming
 	}
 	loaded := a.modelsLoadedOn(endpoint)
+	if loaded != nil {
+		host.LoadedModels = make([]domain.LoadedModelStatus, 0, len(loaded)) // none is an answer too
+	}
 	for i := range loaded {
 		if hides(loaded[i].Model) {
 			continue
 		}
 		loaded[i].LastNeeded, loaded[i].Tier, loaded[i].Downgradable = nil, "", false
 		host.LoadedModels = append(host.LoadedModels, loaded[i])
-	}
-	if loaded != nil && len(loaded) == 0 {
-		host.LoadedModels = loaded // it says that it has none
 	}
 
 	details := domain.FleetHostDetails{Host: hostStatus(endpoint)}

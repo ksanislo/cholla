@@ -202,6 +202,11 @@ func TestFleetHosts_HidesFilteredModels(t *testing.T) {
 		assert.Len(t, ready.LoadedModels, 2, name)
 		require.Len(t, ready.Details.Models, 2, name)
 		assert.Equal(t, []string{"nick"}, ready.Details.Models[0].Aliases, name)
+
+		tt.running = tt.running[2:]
+		report, _, _ = f.ask(t.Context(), gateway(true), "?hosts=")
+		assert.NotNil(t, report.Hosts[1].LoadedModels, "none that may be named, which is not the same as not telling")
+		assert.Empty(t, report.Hosts[1].LoadedModels, name)
 	}
 }
 
