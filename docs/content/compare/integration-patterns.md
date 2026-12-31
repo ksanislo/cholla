@@ -6,6 +6,9 @@ keywords: olla integration, llm infrastructure patterns, ai deployment architect
 
 # Integration Patterns
 
+!!! warning "The container image here is Olla's"
+    Examples on this page that run `ghcr.io/thushan/olla:latest` (or `thushan/olla`) get the original Olla, without anything that Cholla adds. For Cholla, [build an image](../getting-started/installation.md#installation-methods) and use its tag.
+
 This guide shows how to combine Olla with other tools to build robust LLM infrastructure for different use cases.
 
 ## Common Architectures

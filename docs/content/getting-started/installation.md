@@ -1,98 +1,75 @@
 ---
-title: Installation Guide - Olla High-Performance LLM Proxy
-description: Install Olla on Linux, macOS, or Windows using Docker, Go, or pre-built binaries. Complete setup guide for the high-performance LLM proxy and load balancer.
-keywords: olla installation, llm proxy install, docker proxy, go install, binary download, linux install, macos install, windows install
+title: Installation Guide - Cholla
+description: Build Cholla from source, use a release archive, or build a container image of your own.
+keywords: cholla installation, llm gateway install, build from source, release archive, docker
 ---
 
 # Installation
 
-Get Olla running on your system with these installation options.
+Get Cholla running on your system. The binary is called `olla`, and so are its settings; see [the names](../index.md).
 
 ## Requirements
 
-- **Operating System**: Linux, macOS, or Windows
-- **CPU**: 2-4 Cores minimum
-- **Memory**: Minimum 512MB RAM
-- **Network**: Access to supported LLM endpoints you want to proxy
+- **Operating System**: Linux or macOS. Release archives are built for Linux (amd64, arm64) and macOS (arm64). Other systems have to build from source.
+- **To build**: git, make, Go 1.27 and [Bun](https://bun.sh) 1.3.5 or later
+- **Network**: access to the LLM hosts you want to put behind it
 
 ## Installation Methods
 
-=== "Download Binary (Recommended)"
-
-    You can use our script to install or update Olla easily:
+=== "From Source"
 
     ```bash
-    # Linux/macOS
-    bash <(curl -s https://raw.githubusercontent.com/thushan/olla/main/install.sh)
+    git clone https://github.com/ksanislo/cholla.git
+    cd cholla
+    make build-release
+    ./bin/olla --version
     ```
 
-    Alternatively, download pre-built binaries from the [releases page](https://github.com/thushan/olla/releases).
+    The binary is at `./bin/olla`. Run it from the repository folder: it reads its backend profiles from `config/profiles/`.
+
+=== "Release Archive"
+
+    `make release-cholla` builds `cholla-X.Y.Z-OS-ARCH.tar.gz`, for example `cholla-0.10.1-linux-amd64.tar.gz`. Each holds the binary, the default settings and the profiles. Where a [release](https://github.com/ksanislo/cholla/releases) has such an archive attached:
+
+    ```bash
+    tar -xzf cholla-0.10.1-linux-amd64.tar.gz
+    cd cholla-0.10.1-linux-amd64
+    ./olla --version
+    ```
+
+    If it has none, build from source.
 
 === "Docker"
 
-    Run Olla in a container:
+    There are no published images of Cholla. You can build one:
 
     ```bash
-    # Pull the image
-    docker pull ghcr.io/thushan/olla:latest
-
-    # Run with pretty terminal output 
-    # for locally installed lmstudio, ollama or vllm
-    docker run -t \
-        --name olla \
-        -p 40114:40114 \
-        ghcr.io/thushan/olla:latest
+    make docker-build-local          # amd64
+    make docker-build-local-arm64    # arm64
     ```
 
-=== "Go Install"
-
-    Install the latest stable version directly from the Go module:
+    The tag it prints is `ghcr.io/thushan/olla:local-amd64` (or `-arm64`). The name is Olla's, but the image is your own build and is not pushed anywhere.
 
     ```bash
-    go install github.com/thushan/olla@latest
+    docker run -t --name cholla -p 40114:40114 ghcr.io/thushan/olla:local-amd64
     ```
 
-    Verify the installation:
-
-    ```bash
-    olla --version
-    ```
-
-    !!! warning "No dashboard with `go install`"
-        A `go install` binary embeds only a placeholder `dist/`, so `/internal/ui/` serves a
-        `503 dashboard not built` response instead of the admin dashboard. Use a release binary
-        or the Docker image if you want the dashboard, or run `make build-web` before `make build`
-        when building from source. See [Development Setup](../development/setup.md#optional-bun-135-for-the-admin-dashboard).
-
-=== "From Source"
-
-    Build from source for the latest features:
-
-    ```bash
-    git clone https://github.com/thushan/olla.git
-    cd olla
-    make build-release
-    # run freshly built olla!
-    bin/olla --version
-    ```
-
-    The binary will be available at `./bin/olla`.
-
+The install script, the images at `ghcr.io/thushan/olla:latest` and `go install github.com/thushan/olla@latest` all belong to Olla. `go install` cannot be used for Cholla, because the module keeps Olla's path.
 
 ## Verification
 
-Verify your installation works correctly:
-
 ```bash
 # Check version
-olla --version
+./bin/olla --version
 
-# Run with default config (if available)
-olla --config config.yaml
+# Run with your settings
+./bin/olla --config config.yaml
 
 # Check health endpoint
 curl http://localhost:40114/internal/health
 ```
+
+`--version` shows Cholla's [version](../about/versions.md) and the Olla version it is based on.
 
 ## Command-line Flags
 
@@ -102,10 +79,10 @@ Olla exposes a deliberately small set of CLI flags. Configuration belongs in the
 |---|---|
 | `--version` | Print version, build commit, and Go runtime, then exit. Equivalent to `OLLA_SHOW_VERSION=true`. |
 | `--profile` | Start a pprof profiling server on `localhost:19841` (visit `/debug/pprof/`). Equivalent to `OLLA_ENABLE_PROFILER=true`. Note: this is the profiling flag, not a port flag. There is no `-p`/`--port` flag; set the port in your config or via `OLLA_SERVER_PORT`. |
-| `-c`, `--config <path>` | Path to a YAML config file. Falls back to `OLLA_CONFIG_FILE`, then the built-in defaults. |
+| `-c`, `--config <path>` | Path to a YAML config file. See below for what is read without it. |
 | `--validate-config` | Validate `config.yaml`, `models.yaml` and all provider profiles, print a report, then exit without starting the server. See [Validating configuration](#validating-configuration) below. |
 
-`-h` / `--help` is provided automatically by Go's flag package and prints the list above. Running `olla` without arguments uses the YAML config from `-c`/`--config` if set, then `OLLA_CONFIG_FILE`, otherwise the built-in defaults.
+`-h` / `--help` is provided automatically by Go's flag package and prints the list above. Without `-c`/`--config`, Olla reads the file named by `OLLA_CONFIG_FILE`. Without that, it reads the first of `config/config.local.yaml`, `config/config.yaml`, `config.yaml` and `default.yaml` that exists in the current folder, and otherwise uses the built-in defaults.
 
 ## Validating configuration
 
@@ -151,9 +128,6 @@ Each key is listed once, and at most 100 are shown, followed by `and N more` whe
 
 ### Common Issues
 
-**Command not found**
-: Make sure `$GOPATH/bin` is in your `PATH` when using `go install`
-
 **Permission denied**
 : On Linux/macOS, ensure the binary has execute permissions: `chmod +x olla`
 
@@ -163,4 +137,4 @@ Each key is listed once, and at most 100 are shown, followed by `and N more` whe
 **Config file not found**
 : Specify the config file path with `--config /path/to/config.yaml`
 
-For more help, check the [troubleshooting guide](../development/contributing.md#troubleshooting) or [open an issue](https://github.com/thushan/olla/issues).
+For more help, check the [troubleshooting guide](../development/contributing.md#troubleshooting) or compare with [Olla's issues](https://github.com/thushan/olla/issues) if the fault is in what Cholla took over from Olla.

@@ -391,14 +391,14 @@ Yes! Olla works well in combination with other tools:
 
 1. Check this FAQ first
 2. Review the [documentation](/)
-3. Search [GitHub Issues](https://github.com/thushan/olla/issues)
-4. Create a new issue with details
+3. Read the [changelog](https://github.com/ksanislo/cholla/blob/HEAD/CHANGELOG.md)
+4. For what Cholla took over from Olla, search [Olla's issues](https://github.com/thushan/olla/issues)
 
 ### How do I report a bug?
 
-Create a GitHub issue with:
+Cholla takes no issues on GitHub. If the fault also happens with Olla, report it [there](https://github.com/thushan/olla/issues) with:
 
-1. Olla version (`olla --version`)
+1. Olla version (`olla --version` of the Olla that shows it)
 2. Configuration (sanitised)
 3. Steps to reproduce
 4. Expected vs actual behaviour

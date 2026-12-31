@@ -16,8 +16,8 @@ Welcome to Olla development. This guide provides an overview of the architecture
 
 ```bash
 # Clone and setup
-git clone https://github.com/thushan/olla.git
-cd olla
+git clone https://github.com/ksanislo/cholla.git
+cd cholla
 make deps
 
 # Development workflow
@@ -257,7 +257,7 @@ go tool pprof http://localhost:40114/debug/pprof/heap
 - Check existing tests for examples
 - Review [Technical Patterns](patterns.md) for detailed patterns
 - See [Contributing Guide](contributing.md) for submission process
-- Ask in [GitHub Issues](https://github.com/thushan/olla/issues)
+- For what Cholla took over from Olla, see [Olla's issues](https://github.com/thushan/olla/issues)
 
 ## Next Steps
 

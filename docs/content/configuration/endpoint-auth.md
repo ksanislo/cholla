@@ -6,6 +6,9 @@ keywords: olla auth, endpoint authentication, bearer token, api key, basic auth,
 
 # Endpoint Authentication
 
+!!! warning "The container image here is Olla's"
+    Examples on this page that run `ghcr.io/thushan/olla:latest` (or `thushan/olla`) get the original Olla, without anything that Cholla adds. For Cholla, [build an image](../getting-started/installation.md#installation-methods) and use its tag.
+
 Olla can attach outbound authentication headers to requests forwarded to a backend endpoint. This is
 for authenticating **Olla to the backend**. To make clients authenticate to Olla, see [Clients and Keychains](clients.md).
 

@@ -6,6 +6,9 @@ keywords: OpenWebUI, Olla, OpenAI API, vLLM, SGLang, LM Studio, load balancing, 
 
 # OpenWebUI Integration with OpenAI
 
+!!! warning "The container image here is Olla's"
+    Examples on this page that run `ghcr.io/thushan/olla:latest` (or `thushan/olla`) get the original Olla, without anything that Cholla adds. For Cholla, [build an image](../../getting-started/installation.md#installation-methods) and use its tag.
+
 OpenWebUI can speak to any OpenAI‑compatible endpoint. Olla sits in front as a smart proxy, exposing a single **OpenAI API base** that merges multiple backends (e.g. vLLM, SGLang) and handles load‑balancing + failover.
 
 **Set in OpenWebUI:**

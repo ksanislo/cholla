@@ -40,17 +40,17 @@ curl -X GET http://localhost:40114/version
   "name": "Cholla",
   "version": "0.10.0",
   "based_on": "Olla 0.2.0",
-  "edition": "community",
-  "description": "High-performance proxy and load balancer for LLM infrastructure",
+  "edition": "Community",
+  "description": "The AI Proxy for your LLMs",
   "build": {
     "commit": "abc123def",
     "date": "2026-04-15T10:00:00Z",
     "go_version": "go1.27.4",
     "platform": "linux/amd64"
   },
-  "capabilities": ["proxy", "load-balancing", "health-checking"],
-  "capabilities_experimental": [],
-  "supported_backends": ["ollama", "lm-studio", "vllm", "llamacpp"],
+  "capabilities": ["load_balancing", "health_checking", "rate_limiting"],
+  "capabilities_experimental": ["translation_anthropic"],
+  "supported_backends": ["ollama", "lm_studio", "vllm", "llamacpp"],
   "api": {
     "version": "v1",
     "endpoints": {

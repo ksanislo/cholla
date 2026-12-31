@@ -6,6 +6,9 @@ keywords: ["olla configuration", "config management", "docker config", "config.l
 
 # Configuration File Management
 
+!!! warning "The container image here is Olla's"
+    Examples on this page that run `ghcr.io/thushan/olla:latest` (or `thushan/olla`) get the original Olla, without anything that Cholla adds. For Cholla, [build an image](../../getting-started/installation.md#installation-methods) and use its tag.
+
 This guide covers how to manage configuration files for production workloads.
 
 For specific configuration values and settings, see the [Configuration Reference](../reference.md). 

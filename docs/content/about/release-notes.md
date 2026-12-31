@@ -6,6 +6,9 @@ keywords: olla release notes, changelog, breaking changes, upgrade, migration
 
 # Release Notes
 
+!!! info "These are Olla's release notes"
+    Cholla's own changes are in its [changelog](https://github.com/ksanislo/cholla/blob/HEAD/CHANGELOG.md).
+
 This page tracks notable additions, fixes, and breaking changes in Olla. Each entry
 is written for an operator upgrading from a prior release: what changed, why, and the
 exact migration step if a behaviour change affects you.

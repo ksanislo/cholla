@@ -5,6 +5,8 @@ keywords: about, olla, thushan fernando, scout, sherpa
 ---
 # About
 
+Cholla is a fork of Olla that is kept at [github.com/ksanislo/cholla](https://github.com/ksanislo/cholla); [the start page](index.md) says what it adds. The rest of this page is about Olla, as its authors wrote it.
+
 Olla was created by [Thushan Fernando](https://www.thushanfernando.com), building on his earlier work with LLM streaming proxies such as Sherpa (and before that, Scout). Those earlier tools had grown rich in features, doing far more than just routing LLM requests. Most users who adopted Scout and Sherpa, were mostly using the LLM Streaming Proxy component to combine multiple instances and unify models - though, we ensured models were in-sync across instances.
 
 Olla takes a step back to deliver a **clean, focused and high-performance proxy with model unification**, starting with a port of the Sherpa Proxy and refining it into something leaner, faster and easier to work with.

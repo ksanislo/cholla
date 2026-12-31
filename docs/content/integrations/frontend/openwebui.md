@@ -6,6 +6,9 @@ keywords: OpenWebUI, Olla, Ollama, LLM interface, web UI, load balancing, model 
 
 # OpenWebUI Integration with Ollama
 
+!!! warning "The container image here is Olla's"
+    Examples on this page that run `ghcr.io/thushan/olla:latest` (or `thushan/olla`) get the original Olla, without anything that Cholla adds. For Cholla, [build an image](../../getting-started/installation.md#installation-methods) and use its tag.
+
 OpenWebUI is a powerful web interface for interacting with LLMs. Olla acts as a proxy between OpenWebUI and your Ollama backends, providing load balancing, failover and unified model management across multiple Ollama instances.
 
 **Set in OpenWebUI:**
