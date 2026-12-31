@@ -3468,9 +3468,9 @@ def scenario_peers_all_hosts(f):
     home, away, back, few = "alice-at-x-0123456789", "x-at-y-0123456789", "y-at-x-0123456789", "few-at-x-0123456789"
     hold_a, hold_c = f.dir / "a.hold", f.dir / "c.hold"
     y = pair(f, [endpoint(a, 100, 1, ["m"], hold_files=[str(hold_a)])], [endpoint(c, 100, 4, ["m"], hold_files=[str(hold_c)])],
-             x_side={"peer_key": away, "clients": [{"name": "alice", "key": home, "hosts": "all"}, {"name": "y", "key": back, "hosts": "all"},
+             x_side={"peer_key": away, "clients": [{"name": "alice", "key": home}, {"name": "y", "key": back, "hosts": "all"},
                                                    {"name": "few", "key": few, "keychain": {"a": {"shared": True}}}]},
-             y_side={"peer_key": back, "clients": [{"name": "x", "key": away, "hosts": "all"}]})
+             y_side={"peer_key": back, "clients": [{"name": "x", "key": away}]})
     alice, visitor = bearer(home), {**bearer(away), "X-Proxied-By": "Olla/1.0"}
     wait_for(lambda: "y-only" in listed(f, home), 20, "models listed")
     time.sleep(2.2)
