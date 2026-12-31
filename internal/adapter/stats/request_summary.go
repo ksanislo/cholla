@@ -58,9 +58,11 @@ type RequestSummary struct {
 	Host  string `json:"host,omitempty"`
 	Task  string `json:"task,omitempty"`
 	// TurnsPerChat and ChatS count the turns of a chat that belong to this group.
-	TurnsPerChat *Spread         `json:"turns_per_chat,omitempty"`
-	ChatS        *Spread         `json:"chat_s,omitempty"`
-	Classes      []ClassMeasures `json:"classes"`
+	TurnsPerChat *Spread `json:"turns_per_chat,omitempty"`
+	ChatS        *Spread `json:"chat_s,omitempty"`
+	// Estimate is for the model's usual prompt; only for models, and nil if that is unknown.
+	Estimate *TurnEstimate   `json:"estimate,omitempty"`
+	Classes  []ClassMeasures `json:"classes"`
 	RequestMeasures
 }
 
@@ -251,5 +253,7 @@ type RequestSummaries struct {
 // Summaries works out what requests took, for those of one client or of all if nil.
 func (l *RequestLog) Summaries(client *string) RequestSummaries {
 	records := l.records(client)
-	return RequestSummaries{Models: byModel(records), Tasks: byTask(records)}
+	models := byModel(records)
+	addEstimates(models, records)
+	return RequestSummaries{Models: models, Tasks: byTask(records)}
 }
