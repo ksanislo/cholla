@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+
 	"github.com/thushan/olla/internal/core/domain"
 )
 
@@ -136,7 +138,7 @@ func TestRecall_TooLate(t *testing.T) {
 					t.Error("asked for again at once")
 				}
 				if tt.after == 0 {
-					time.Sleep(recallPause + aMoment)
+					time.Sleep(recallRetry + aMoment) // the other one has its place for half of that
 					if got := away.asked(); got != tt.again {
 						t.Errorf("asked for again: %t", got)
 					}
@@ -430,5 +432,24 @@ func TestRecall_PeerMoves(t *testing.T) {
 		g.inLine(modelCtx(t, "m"), &domain.Ticket{}).Release()
 		before.Release()
 		g.assertIdle()
+	})
+}
+
+// A request that has not reached the peer yet when it is asked for is asked for again soon.
+// One that has begun is not asked for all the time.
+func TestRecall_AsksAgainSoon(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := lineGate(t, queueConfig(), false, "b")
+		defer g.Close()
+		away := g.inLine(modelCtx(t, "m"), &domain.Ticket{})
+		g.set("a", false)
+		<-away.Recall
+		for _, want := range []int64{50, 100, 200, 400, 800, 1000, 1000} {
+			began := time.Now()
+			away.Recalled(domain.RecallNotWaiting)
+			<-away.Recall
+			assert.Equal(t, want, time.Since(began).Milliseconds())
+		}
+		away.Release()
 	})
 }

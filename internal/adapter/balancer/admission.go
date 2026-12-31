@@ -46,9 +46,14 @@ const (
 	shortWaits = 3
 
 	// recallPause is how long the peer is left alone after it was asked for a request that did
-	// not wait there. Mostly it has begun, but a long one may still be on its way there. The
-	// pause doubles each time.
-	recallPause = time.Second
+	// not wait there. Mostly it has begun, but it may still be on its way there, and younger ones
+	// would go first meanwhile. The pause doubles each time, up to longestRecallPause.
+	recallPause        = 50 * time.Millisecond
+	longestRecallPause = time.Second
+
+	// recallRetry is that pause when the peer did not answer or refused the key. It doubles, too,
+	// up to 32 times as long.
+	recallRetry = time.Second
 
 	// reservedFor is how long a place here is kept at most for a request that waits at a peer,
 	// from when the peer is asked for it.
@@ -921,7 +926,7 @@ func (a *Admission) takeBack(h *handover, live []*domain.Endpoint, now time.Time
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if a.reserved[number] == kept {
-			h.askAfter = time.Now().Add(recallPause)
+			h.askAfter = time.Now().Add(recallRetry)
 			a.unreserve(number)
 		}
 	})
@@ -942,8 +947,13 @@ func (a *Admission) recalled(h *handover, outcome domain.RecallOutcome) {
 	if h.over {
 		return // whatever is kept by now is for its next attempt
 	}
-	h.askAfter = time.Now().Add(recallPause << min(h.asked, 5))
+	pause := recallRetry << min(h.asked, 5)
+	if outcome == domain.RecallNotWaiting {
+		pause = min(recallPause<<min(h.asked, 5), longestRecallPause)
+	}
+	h.askAfter = time.Now().Add(pause)
 	h.asked++
+	time.AfterFunc(pause, a.wake) // the ticks are too far apart for a short one
 	a.unreserve(h.w.ticket.Number)
 }
 
