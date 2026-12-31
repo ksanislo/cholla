@@ -16,6 +16,7 @@ import (
 
 	"github.com/thushan/olla/internal/adapter/balancer"
 	"github.com/thushan/olla/internal/config"
+	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
 )
 
@@ -266,4 +267,30 @@ func TestFleetHosts_EndTheWait(t *testing.T) {
 		_, _, took = f.ask(t.Context(), gateway(false), have)
 		assert.Equal(t, 20*time.Second, took, "no news for those who may not see it")
 	})
+}
+
+// An open question goes by what the client may do when it is answered, not when it was asked.
+func TestFleetHosts_ClientChanges(t *testing.T) {
+	f := newFleetOfHosts()
+	var ranks []int
+	f.SetFleetFn(func(ctx context.Context, _ []*domain.Endpoint, _ []balancer.FleetOffer) domain.FleetReport {
+		if rank, ok := constants.GetRequestRank(ctx); ok {
+			ranks = append(ranks, rank.Rank)
+		}
+		return domain.FleetReport{Version: domain.FleetReportVersion, Available: true}
+	})
+	f.Config.Discovery.Static.Endpoints = []config.EndpointConfig{{Name: "ready", ReservedSlots: 1}}
+	f.SetMembers(&Members{Config: f.Config})
+	asked := gateway(true)
+	domain.NewClientAccount(asked)
+	report, _, _ := f.ask(t.Context(), asked, "?hosts=")
+	assert.NotEmpty(t, report.Hosts)
+	assert.Empty(t, ranks)
+
+	now, low := gateway(false), 2
+	now.MaxRank = &low
+	asked.Account().Update(now)
+	report, _, _ = f.ask(t.Context(), asked, "?hosts=")
+	assert.Empty(t, report.Hosts)
+	assert.Equal(t, []int{2}, ranks)
 }

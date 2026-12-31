@@ -49,6 +49,7 @@ func (a *Application) fleetHandler(w http.ResponseWriter, r *http.Request) {
 // would otherwise vouch for each other's hosts and keep reporting them after both sides had
 // gone down.
 func (a *Application) fleetReport(ctx context.Context) *domain.FleetReport {
+	ctx = a.present(ctx) // the question may have been open for a while
 	healthy, err := a.discoveryService.GetHealthyEndpoints(ctx)
 	if err != nil {
 		a.logger.Error("Failed to list endpoints for the fleet report", "error", err)

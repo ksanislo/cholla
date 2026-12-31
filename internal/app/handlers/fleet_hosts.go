@@ -38,6 +38,7 @@ func seenHosts(r *http.Request) hostsSeen {
 // Olla, and returns whether there is any. That does not change the report's own revision,
 // which stands for what routing depends on.
 func (a *Application) addFleetHosts(ctx context.Context, report *domain.FleetReport, seen hostsSeen) bool {
+	ctx = a.present(ctx)
 	client := domain.ClientFrom(ctx)
 	// Without client keys there is nobody that the operator could have allowed it.
 	if !seen.asked || client == nil || !client.ShowHosts {

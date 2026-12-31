@@ -80,6 +80,28 @@ func (a *Application) config(ctx context.Context) *config.Config {
 	return a.Config
 }
 
+// present returns ctx with the client and the set that are in force now, for an answer that
+// waits, or that is about what comes next. A request that needed no key stays one of its time
+// once there are keys.
+func (a *Application) present(ctx context.Context) context.Context {
+	members := a.members.Load()
+	if members == nil {
+		return ctx
+	}
+	client := domain.ClientFrom(ctx)
+	if client == nil {
+		if members.Clients != nil {
+			return ctx
+		}
+		return withMembers(ctx, members)
+	}
+	current, valid := client.Current()
+	if !valid {
+		return ctx
+	}
+	return withMembers(domain.WithClient(ctx, current), members)
+}
+
 func withMembers(ctx context.Context, members *Members) context.Context {
 	return domain.WithGeneration(context.WithValue(ctx, membersContextKey{}, members), members.Generation)
 }
