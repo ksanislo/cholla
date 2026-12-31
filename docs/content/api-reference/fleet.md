@@ -23,6 +23,7 @@ With `?after=<revision>&wait=20s` the answer comes as soon as the report differs
   "version": 1,
   "available": true,
   "free": 5,
+  "waits": true,
   "revision": "9f2c41d07ab3e655",
   "data": [
     {
@@ -45,6 +46,7 @@ With `?after=<revision>&wait=20s` the answer comes as soon as the report differs
 | `revision` | Names what this report says. It changes with everything the caller could notice, and with a restart |
 | `held_ms` | How long the request had been waiting when the report was written |
 | `free` (top level) | Free slots over all hosts; `-1` when a host has no limit |
+| `waits` | A request may [wait here for a place](../concepts/queueing.md#with-peers) if the caller asks for it. Absent when not |
 | `data[].id` | A name requests may use |
 | `data[].kind` | `model`, `alias` ([model alias](../concepts/model-aliases.md)) or `quality` (`min:<tier>`, see [quality tiers](../concepts/quality-tiers.md)) |
 | `data[].loaded` | Whether a host has it loaded. Absent when no host with the model reports what it has loaded |

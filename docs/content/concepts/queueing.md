@@ -118,7 +118,20 @@ A waiting request gets no bytes at all, so the client's time limit for the start
 
 ### With peers
 
-A [peer](peers.md) does not make another Olla's requests wait. It refuses them with `Retry-After: 2`, and the Olla that has the client does the waiting and tries its other hosts meanwhile. It hears [at once](peers.md#how-soon-a-change-is-known) when a place is free there. Turn the queue on at both. `/olla/fleet` reports free places without the reserved ones to an Olla whose key has a low `max_rank`, and how many requests could [go ahead of a running one](#overtake), which the peer then accepts although it is full.
+A request without a place waits at the Olla that its client uses, which hears [at once](peers.md#how-soon-a-change-is-known) when a place is free at a [peer](peers.md). Turn the queue on at both.
+
+At a full peer that is not enough: others wait there too, and a freed place is theirs before anybody else can ask for it. So when your Olla has no place at all for a request, because its own hosts are held, down or full, it hands the request to the peer to wait in the queue there:
+
+- **By its rank there**, as far as its key allows. It stands with the peer's own requests, rises with time like them, and may [go ahead of a running one](#overtake) like them.
+- **For at most 20 seconds at a time.** Then the peer gives it back, with nothing started. Your Olla looks at its own hosts first and otherwise hands it over again, and it has the same turn there as before. In all it waits no longer than your own `max_wait`.
+- **It does not come back early** when one of your hosts becomes free meanwhile, since the peer may have just begun with it, and an answer must never be produced twice. While your hosts run other requests, it therefore stays away for 5 seconds at a time only, and the most important request that waits for them stays at home for as long before it goes.
+- **In one queue at a time.** Of several peers the one with the highest `priority` that takes it is asked, and the same one again.
+- **It counts as waiting at both.** `max_queued`, `max_queued_per_client` and `max_queued_bytes` apply at each, and at your side so do `max_concurrent` and the peer's `max_active`. If the peer's queue is full, the request waits here.
+- **When the client leaves**, both forget it at once.
+
+A free place anywhere comes first, and a chat still waits for its own host as long as that is worth it. A peer that is too old for this, or has no queue, refuses with `Retry-After: 2` when it is full, as does yours when an older one asks. The request then waits at your side only.
+
+`/olla/fleet` reports free places without the reserved ones to an Olla whose key has a low `max_rank`, how many requests could [go ahead of a running one](#overtake), which the peer then accepts although it is full, and with `waits` that requests may wait there.
 
 ## Watching it
 

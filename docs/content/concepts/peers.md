@@ -69,6 +69,8 @@ A link can die without a word, for example when a tunnel or router goes down. Ol
 
 Your Olla keeps one request to `/olla/fleet` open at each peer. The peer answers it when a place there is taken or freed, or when a host loads a model, is held or goes down, as far as your key may use that host. A waiting request at your side then gets a freed place within a fraction of a second. After 20 quiet seconds the request is renewed, so a proxy in between should allow an answer to take at least 25 seconds. The default of nginx, 60 seconds, is enough. If requests are cut off earlier twice in a row, your Olla asks for shorter ones. A peer that is too old for this is asked every two seconds.
 
+The same limit matters for a request that [waits at the peer](queueing.md#with-peers): nothing comes back until its answer begins. The peer gives it back after 20 seconds, or sooner where the requests above had to be shorter, so a proxy has to allow that long and then the time that a host takes to begin an answer. If a proxy cuts a request off all the same, its error goes to the client. Olla does not send the request again, because a host may have begun. Olla's own `response_header_timeout` leaves room for the wait.
+
 A peer keeps up to four such requests open per client, and 64 in all. Without client keys it counts per address, so every Olla behind the same reverse proxy shares four. Those beyond that are answered at once and ask again every two seconds.
 
 What your Olla has sent since the last report is subtracted from it, and the peer refuses what no longer fits, so two sides that act at the same moment never overfill a host.
@@ -85,7 +87,7 @@ Each Olla applies its own `max_rank` to the user behind a request, so the lower 
 
 ## Things to know
 
-- **With the [queue](queueing.md)**, enable it on both sides. Requests wait at the Olla their client uses.
+- **With the [queue](queueing.md)**, enable it on both sides. A request that has no place at the Olla its client uses [waits at the peer](queueing.md#with-peers), by its rank there.
 - **`X-Olla-Endpoint` names the peer,** not the host behind it. The same goes for the other `X-Olla-*` headers, which always describe your own Olla.
 - **New models on a running peer** can take up to `model_discovery.interval` to become routable. Models that disappear stop being chosen within seconds.
 - **[Tasks](model-ranking.md#through-a-peer) are settled by the first Olla**, with their request fields. The peer only applies its own `prefer_hosts` for a task of the same name.
