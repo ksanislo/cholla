@@ -60,8 +60,8 @@ type pin struct {
 	model string
 	// tags are the names under which the backend was told to keep the conversation.
 	tags []string
-	// length is how many tokens that request had, 0 if nobody noted it.
-	length int64
+	// length is that of the request, 0 if nobody noted it.
+	length promptLength
 	// degraded is set when model was not good enough for the request.
 	degraded bool
 }
@@ -264,9 +264,9 @@ func (s *StickySessionWrapper) PinnedModel(ctx context.Context) string {
 }
 
 // settle records that a request whose conversation was at home went to chosen, for requests
-// that did not go through Select. length is that of the request in tokens.
+// that did not go through Select. length is that of the request.
 // The caller notes the end of the turn in what it returns, which may be nil.
-func (s *StickySessionWrapper) settle(ctx context.Context, home chatHome, chosen string, length int64) *turnEnd {
+func (s *StickySessionWrapper) settle(ctx context.Context, home chatHome, chosen string, length promptLength) *turnEnd {
 	affinity := constants.GetStickyAffinity(ctx)
 	result, source := "disabled", home.source
 	switch {
@@ -397,7 +397,7 @@ func withSession(affinity domain.StickyAffinity, hasHistory bool, r *http.Reques
 		return domain.StickyAffinity{Key: key, Source: source}, true
 	}
 	if slices.Index(cfg.KeySources, stickySourceSessionHeader) < slices.Index(cfg.KeySources, StickySourceConversation) {
-		affinity.Lookup = append([]string{key}, affinity.Lookup...)
+		affinity.Lookup, affinity.AlsoFirst = append([]string{key}, affinity.Lookup...), true
 	} else {
 		affinity.Lookup = append(affinity.Lookup, key)
 	}

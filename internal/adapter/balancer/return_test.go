@@ -1,6 +1,7 @@
 package balancer
 
 import (
+	"context"
 	"slices"
 	"testing"
 	"time"
@@ -163,7 +164,7 @@ func TestReturnToPriority_AfterCompaction(t *testing.T) {
 				g := newGate(t, queueConfig(), true, 1, 2)
 				g.sticky.cfg.ReturnToPriority, g.sticky.cfg.MaxWaitSeconds = true, 1
 				g.report("m", "m")
-				ctx := session(modelCtx(t, "m"), "k")
+				ctx := chat(modelCtx(t, "m"), domain.StickyAffinity{Key: "k", Source: StickySourceConversation})
 				say := func(tokens int64) string {
 					place, err := g.Admit(ctx, &domain.Ticket{PromptTokens: tokens}, g.endpoints)
 					if err != nil {
@@ -187,6 +188,71 @@ func TestReturnToPriority_AfterCompaction(t *testing.T) {
 				g.report("m", "m")
 				if got := say(tt.tokens); got != tt.want {
 					t.Errorf("got %s, want %s", got, tt.want)
+				}
+			})
+		})
+	}
+}
+
+func chat(ctx context.Context, affinity domain.StickyAffinity) context.Context {
+	affinity.Tags = tagsOf(affinity.Key, affinity.Also)
+	return constants.WithStickyOutcome(constants.WithStickyAffinity(ctx, affinity), &domain.StickyOutcome{})
+}
+
+// Two requests of different lengths take turns, while the main host is full now and then.
+func TestReturnToPriority_ShorterIsNotAlwaysCompacted(t *testing.T) {
+	const k, bytes = 1000, bytesPerToken * 1000
+	own := func(key string, lookup ...string) domain.StickyAffinity {
+		return domain.StickyAffinity{Key: key, Source: StickySourceConversation, Lookup: lookup}
+	}
+	shared := domain.StickyAffinity{Key: "k", Source: stickySourceSessionHeader}
+	sharedFirst := domain.StickyAffinity{Key: "new", Source: StickySourceConversation, Lookup: []string{"id"}, Also: "id", AlsoFirst: true}
+	after := domain.StickyAffinity{Key: "main", Source: StickySourceConversation, Lookup: []string{"main", "id"}, Also: "id"}
+	title := domain.StickyAffinity{Key: "title", Source: StickySourceConversation, Lookup: []string{"id"}, Also: "id"}
+	for _, tt := range []struct {
+		name         string
+		long, short  domain.StickyAffinity
+		first, other domain.Ticket
+		wantMoves    int // of the long one
+	}{
+		{"a shared session ID", shared, shared, domain.Ticket{PromptTokens: 100 * k}, domain.Ticket{PromptTokens: k}, 1},
+		{"a session ID that counts first", sharedFirst, sharedFirst, domain.Ticket{PromptTokens: 100 * k}, domain.Ticket{PromptTokens: k}, 1},
+		{"a title with the chat's ID", after, title, domain.Ticket{PromptTokens: 100 * k}, domain.Ticket{PromptTokens: k}, 1},
+		{"guessed and counted", own("k", "k"), own("k", "k"), domain.Ticket{BodyBytes: 100 * bytes}, domain.Ticket{PromptTokens: 50 * k}, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				g := newGate(t, queueConfig(), true, 1, 4)
+				g.sticky.cfg.ReturnToPriority, g.sticky.cfg.MaxWaitSeconds = true, 1
+				g.report("m", "m")
+				say := func(affinity domain.StickyAffinity, ticket domain.Ticket) string {
+					place, err := g.Admit(chat(modelCtx(t, "m"), affinity), &ticket, g.endpoints)
+					if err != nil {
+						t.Fatal(err)
+					}
+					place.Release()
+					return place.Endpoint.Name
+				}
+				last, moves := say(tt.long, tt.first), 0
+				for range 5 {
+					g.report("m", "m")
+					full := g.take(modelCtx(t, "m"), "a")
+					for _, atA := range []bool{true, false} {
+						at := say(tt.long, tt.first)
+						if at != last {
+							moves++
+						}
+						last = at
+						if atA {
+							full.Release()
+							g.speeds("a", 500, 20)
+							g.speeds("b", 3000, 60)
+						}
+						say(tt.short, tt.other)
+					}
+				}
+				if moves > tt.wantMoves {
+					t.Errorf("the long chat moved %d times", moves)
 				}
 			})
 		})

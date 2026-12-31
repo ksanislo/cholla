@@ -121,7 +121,7 @@ func WithStickyAffinity(ctx context.Context, affinity domain.StickyAffinity) con
 		ctx = context.WithValue(ctx, ContextStickyLookupKey, affinity.Lookup)
 	}
 	if affinity.Also != "" {
-		ctx = context.WithValue(ctx, ContextStickyAlsoKey, [2]string{affinity.Also, affinity.AlsoSource})
+		ctx = context.WithValue(ctx, ContextStickyAlsoKey, stickyAlso{affinity.Also, affinity.AlsoSource, affinity.AlsoFirst})
 	}
 	if len(affinity.Tags) > 0 {
 		ctx = context.WithValue(ctx, ContextStickyTagsKey, affinity.Tags)
@@ -129,17 +129,23 @@ func WithStickyAffinity(ctx context.Context, affinity domain.StickyAffinity) con
 	return ctx
 }
 
+type stickyAlso struct {
+	key, source string
+	first       bool
+}
+
 // GetStickyAffinity reads the affinity for this request; absent slots read as zero.
 func GetStickyAffinity(ctx context.Context) domain.StickyAffinity {
 	lookup, _ := ctx.Value(ContextStickyLookupKey).([]string)
-	also, _ := ctx.Value(ContextStickyAlsoKey).([2]string)
+	also, _ := ctx.Value(ContextStickyAlsoKey).(stickyAlso)
 	tags, _ := ctx.Value(ContextStickyTagsKey).([]string)
 	return domain.StickyAffinity{
 		Key:        GetStickyKey(ctx),
 		Source:     GetStickyKeySource(ctx),
 		Lookup:     lookup,
-		Also:       also[0],
-		AlsoSource: also[1],
+		Also:       also.key,
+		AlsoSource: also.source,
+		AlsoFirst:  also.first,
 		Tags:       tags,
 	}
 }

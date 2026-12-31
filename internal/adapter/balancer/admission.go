@@ -451,7 +451,7 @@ func (a *Admission) dispatch(live []*domain.Endpoint) {
 		}
 		var turn *turnEnd
 		if a.sticky != nil {
-			turn = a.sticky.settle(w.ctx, w.home, endpoint.URLString, w.promptTokens())
+			turn = a.sticky.settle(w.ctx, w.home, endpoint.URLString, w.length())
 		}
 		w.place = a.occupy(w.load, endpoint, w.ticket.Tokens, sentRank(w.ctx), turn)
 		a.dequeue(w)
@@ -560,11 +560,13 @@ func (a *Admission) pinTooSlow(w *waiter, pinned *domain.Endpoint, now time.Time
 }
 
 // promptTokens is the length of the conversation, 0 if unknown.
-func (w *waiter) promptTokens() int64 {
+func (w *waiter) promptTokens() int64 { return w.length().tokens }
+
+func (w *waiter) length() promptLength {
 	if w.ticket.PromptTokens > 0 {
-		return w.ticket.PromptTokens
+		return promptLength{tokens: w.ticket.PromptTokens, counted: true}
 	}
-	return w.ticket.BodyBytes / bytesPerToken
+	return promptLength{tokens: w.ticket.BodyBytes / bytesPerToken}
 }
 
 func (a *Admission) logMove(w *waiter, from, to *domain.Endpoint, now time.Time) {

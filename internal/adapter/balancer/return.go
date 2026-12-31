@@ -60,15 +60,13 @@ func (a *Admission) returns(w *waiter, pinned *domain.Endpoint, candidates []*do
 // readsAnew reports whether pinned has little left of the conversation that it could use,
 // because the client has compacted the history or because it keeps only a small part.
 func (w *waiter) readsAnew(pinned *domain.Endpoint) bool {
-	length := w.promptTokens()
-	if length == 0 {
-		return false
-	}
-	if float64(length) < compactedShare*float64(w.home.length) {
+	length, last := w.length(), w.home.length
+	if w.home.alone && length.tokens > 0 && length.counted == last.counted && float64(length.tokens) < compactedShare*float64(last.tokens) {
 		return true
 	}
+	// A backend lists tokens, which a guess from the body is too far from: images are long.
 	kept, known := w.keptOn(pinned)
-	return known && kept < length/2
+	return known && length.counted && kept < length.tokens/2
 }
 
 // keptOn returns how many tokens of the conversation endpoint has in memory. known is false

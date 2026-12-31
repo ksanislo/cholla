@@ -182,4 +182,7 @@ type StickyAffinity struct {
 	// first. Nil means Key itself. Only sources whose key changes every turn set it,
 	// and an empty non-nil list then means a new conversation.
 	Lookup []string
+	// AlsoFirst is set when Also counts before the conversation's history. Whatever else
+	// carries that key can then move the conversation.
+	AlsoFirst bool
 }

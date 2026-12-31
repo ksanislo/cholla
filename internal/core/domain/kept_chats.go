@@ -38,9 +38,19 @@ type ChatList struct {
 func NewChatList(chats []KeptChat, complete bool, asOf time.Time) *ChatList {
 	list := &ChatList{byTag: make(map[string]KeptChat, len(chats)), Complete: complete, AsOf: asOf}
 	for _, chat := range chats {
-		list.byTag[chat.Tag] = chat
+		// A session ID may stand for several chats. The one that is worth most counts.
+		if other, twice := list.byTag[chat.Tag]; !twice || chat.inMemory() >= other.inMemory() {
+			list.byTag[chat.Tag] = chat
+		}
 	}
 	return list
+}
+
+func (c *KeptChat) inMemory() int64 {
+	if c.Where == ChatOnFile {
+		return -1
+	}
+	return c.Tokens
 }
 
 // ChatTag turns a key of a conversation into the short name that backends get to know it by.
