@@ -122,30 +122,37 @@ type modelFacts struct {
 // whether it is healthy. Every copy of an Endpoint shares one, so it is current even in a
 // list made when a request arrived. A nil Availability restricts nothing.
 type Availability struct {
+	rules         atomic.Pointer[pauseRules]
+	backend       atomic.Pointer[BackendState]
+	installed     atomic.Pointer[[]InstalledModel]
+	aliases       atomic.Pointer[map[string]string] // of installed models, in lower case
+	keptAway      atomic.Pointer[[]*ModelInfo]
+	leftOut       atomic.Pointer[[]*ModelInfo]
+	taskNames     atomic.Pointer[map[string]struct{}] // in lower case
+	swap          atomic.Pointer[modelSwap]
+	chats         atomic.Pointer[ChatList]
+	version       atomic.Pointer[string]
+	peerHosts     atomic.Pointer[PeerHosts]
+	facts         sync.Map     // modelFacts by model name in lower case
+	failedLoads   sync.Map     // time.Time by model name in lower case
+	declinedLoads sync.Map     // the same
+	lastSlots     atomic.Int64 // of whatever was loaded last; 0 is unknown
+	lastActive    atomic.Int64 // Unix nanoseconds; 0 is unknown
+	outage        outage
+	factsMu       sync.Mutex // held to change facts
+	swapMu        sync.Mutex // held to change swap
+	listingWanted atomic.Bool
+	removed       atomic.Bool
+}
+
+// pauseRules is what the configuration says about pauses. It is replaced as a whole, so that
+// the answer to an old hold is never taken for one about the new ones.
+type pauseRules struct {
 	findHolds      func() []Hold
 	holds          atomic.Pointer[holdCheck]
-	backend        atomic.Pointer[BackendState]
-	installed      atomic.Pointer[[]InstalledModel]
-	aliases        atomic.Pointer[map[string]string] // of installed models, in lower case
-	keptAway       atomic.Pointer[[]*ModelInfo]
-	leftOut        atomic.Pointer[[]*ModelInfo]
-	taskNames      atomic.Pointer[map[string]struct{}] // in lower case
-	swap           atomic.Pointer[modelSwap]
-	chats          atomic.Pointer[ChatList]
-	version        atomic.Pointer[string]
-	peerHosts      atomic.Pointer[PeerHosts]
-	facts          sync.Map     // modelFacts by model name in lower case
-	failedLoads    sync.Map     // time.Time by model name in lower case
-	declinedLoads  sync.Map     // the same
-	lastSlots      atomic.Int64 // of whatever was loaded last; 0 is unknown
-	lastActive     atomic.Int64 // Unix nanoseconds; 0 is unknown
-	outage         outage
 	idleUnload     time.Duration
-	holdMu         sync.Mutex
-	factsMu        sync.Mutex // held to change facts
-	swapMu         sync.Mutex // held to change swap
+	mu             sync.Mutex
 	onlyWhenLoaded bool
-	listingWanted  atomic.Bool
 }
 
 type holdCheck struct {
@@ -156,25 +163,42 @@ type holdCheck struct {
 // NewAvailability takes the function that looks for holds, or nil when the endpoint can
 // not be held. idleUnload is how long the backend keeps an idle model, 0 if unknown.
 func NewAvailability(findHolds func() []Hold, onlyWhenLoaded bool, idleUnload time.Duration) *Availability {
-	return &Availability{findHolds: findHolds, onlyWhenLoaded: onlyWhenLoaded, idleUnload: idleUnload}
+	a := &Availability{}
+	a.rules.Store(&pauseRules{findHolds: findHolds, onlyWhenLoaded: onlyWhenLoaded, idleUnload: idleUnload})
+	return a
+}
+
+// TakeRules replaces what NewAvailability was given by what other was given. All that is known
+// about the endpoint stays.
+func (a *Availability) TakeRules(other *Availability) {
+	rules := other.rules.Load()
+	rules.look() // or the first request would find another one looking, and count it as held
+	a.rules.Store(rules)
 }
 
 // Holds returns what holds the endpoint, looking again if the last answer is too old.
 func (a *Availability) Holds() []Hold {
-	if a == nil || a.findHolds == nil {
+	if a == nil {
 		return nil
 	}
-	last := a.holds.Load()
+	return a.rules.Load().look()
+}
+
+func (r *pauseRules) look() []Hold {
+	if r == nil || r.findHolds == nil {
+		return nil
+	}
+	last := r.holds.Load()
 	if last != nil && time.Since(last.at) < holdRecheck {
 		return last.holds
 	}
 	// One goroutine looks and the others use its last answer: a file system that hangs
 	// must not collect every request.
-	if a.holdMu.TryLock() {
-		defer a.holdMu.Unlock()
+	if r.mu.TryLock() {
+		defer r.mu.Unlock()
 		at := time.Now()
-		check := &holdCheck{at: at, holds: a.findHolds()}
-		a.holds.Store(check)
+		check := &holdCheck{at: at, holds: r.findHolds()}
+		r.holds.Store(check)
 		return check.holds
 	}
 	if last != nil && time.Since(last.at) < holdMaxAge {
@@ -187,6 +211,9 @@ func (a *Availability) Holds() []Hold {
 func (a *Availability) Paused() string {
 	if a == nil {
 		return ""
+	}
+	if a.Removed() {
+		return "removed"
 	}
 	if len(a.Holds()) > 0 {
 		return "held"
@@ -416,7 +443,19 @@ func (a *Availability) Coming() string {
 
 // OnlyWhenLoaded reports whether requests must never make this endpoint load a model.
 func (a *Availability) OnlyWhenLoaded() bool {
-	return a != nil && a.onlyWhenLoaded
+	if a == nil {
+		return false
+	}
+	rules := a.rules.Load()
+	return rules != nil && rules.onlyWhenLoaded
+}
+
+// idleUnload is how long the backend keeps an idle model, 0 if unknown.
+func (a *Availability) idleUnload() time.Duration {
+	if rules := a.rules.Load(); rules != nil {
+		return rules.idleUnload
+	}
+	return 0
 }
 
 // Loaded returns those of models that the endpoint may be asked for. That is all of them,
@@ -446,9 +485,9 @@ func (a *Availability) Loaded(models []string) []string {
 // backend says about it counts first. Without that it is worked out from the last activity,
 // and with none seen yet, as after a restart of Olla, the model may be gone at any moment.
 func (a *Availability) unloadsSoon(state *BackendState) bool {
-	margin := idleUnloadMargin
-	if a.idleUnload > 0 {
-		margin = min(margin, a.idleUnload/2)
+	margin, idle := idleUnloadMargin, a.idleUnload()
+	if idle > 0 {
+		margin = min(margin, idle/2)
 	}
 	switch {
 	case state.StaysLoaded:
@@ -456,11 +495,11 @@ func (a *Availability) unloadsSoon(state *BackendState) bool {
 	case !state.UnloadsAt.IsZero():
 		// A model that is at work gets its whole idle time again once it is done.
 		return state.Running == 0 && time.Until(state.UnloadsAt) <= margin
-	case a.idleUnload <= 0:
+	case idle <= 0:
 		return false
 	}
 	last := a.lastActive.Load()
-	return last == 0 || time.Since(time.Unix(0, last)) >= a.idleUnload-margin
+	return last == 0 || time.Since(time.Unix(0, last)) >= idle-margin
 }
 
 // AcceptingRequests keeps the endpoints that may be given a request now: those not paused

@@ -8,6 +8,7 @@ import (
 // Client is an authenticated user of Olla. A nil Client means client keys are not
 // configured, and may use everything.
 type Client struct {
+	account *ClientAccount
 	// Keychain holds the credential to present to each endpoint, by endpoint name.
 	Keychain map[string]ClientCredential `json:"-"`
 	// MaxRank caps the rank the client's requests may claim; nil means no cap.
@@ -21,6 +22,8 @@ type Client struct {
 	AnyModel string
 	// MaxConcurrent limits the completions the client has running at once; 0 is no limit.
 	MaxConcurrent int
+	// Generation is that of the set of clients and endpoints this object belongs to.
+	Generation uint64 `json:"-"`
 	// LeaveFree is how many places the client is advised to leave to others.
 	LeaveFree int
 	// OrBetter lets better ranked models answer for the one that a request names.
@@ -42,12 +45,13 @@ type ClientCredential struct {
 }
 
 // Allows reports whether the client may use endpoint. One missing from the keychain is
-// refused, so a new endpoint is never opened to existing clients by accident.
+// refused, so a new endpoint is never opened to existing clients by accident. The keychain
+// that counts is the present one.
 func (c *Client) Allows(endpoint *Endpoint) bool {
 	if c == nil {
 		return true
 	}
-	_, ok := c.Keychain[endpoint.Name]
+	_, ok := c.Credential(endpoint)
 	return ok
 }
 

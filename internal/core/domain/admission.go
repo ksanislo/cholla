@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -212,6 +213,12 @@ type AdmissionError struct {
 	// KeepsTurn is set for a request from another Olla that may be sent again at once and then
 	// stands where it stood.
 	KeepsTurn bool
+}
+
+// ErrClientRemoved refuses a request whose client has been taken out of the configuration
+// since it came in.
+func ErrClientRemoved() *AdmissionError {
+	return &AdmissionError{Status: http.StatusUnauthorized, Reason: "this API key is no longer valid"}
 }
 
 func (e *AdmissionError) Error() string {

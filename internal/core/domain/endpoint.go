@@ -42,8 +42,11 @@ type Endpoint struct {
 	Headers map[string]string `json:"-"`
 	// ReturnToPriority says whether conversations here go back to an endpoint with a higher
 	// priority, or is nil for the setting of sticky_sessions.
-	ReturnToPriority      *bool
-	Name                  string
+	ReturnToPriority *bool
+	Name             string
+	// Pauses is what hold_files, only_when_loaded and idle_unload say, which Availability
+	// does not tell. It only shows whether they have changed.
+	Pauses                string `json:"-"`
 	Type                  string `json:"type,omitempty"`
 	Status                EndpointStatus
 	URLString             string
@@ -65,7 +68,9 @@ type Endpoint struct {
 	AuthHeaderName string `json:"-"`
 	// AuthHeaderValue is the fully composed header value (e.g. "Bearer tok", "Basic base64(...)").
 	// Never serialised; leaking credentials through logs or status endpoints would be a security issue.
-	AuthHeaderValue     string `json:"-"`
+	AuthHeaderValue string `json:"-"`
+	// Since is the generation in which the endpoint was added, see Client.Generation.
+	Since               uint64 `json:"-"`
 	LastLatency         time.Duration
 	CheckInterval       time.Duration
 	CheckTimeout        time.Duration

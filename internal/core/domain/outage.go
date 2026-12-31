@@ -43,6 +43,9 @@ func (a *Availability) NoteCheck(answered, inUse bool) (gone bool) {
 	if a == nil {
 		return false
 	}
+	if a.Removed() {
+		return false
+	}
 	if answered {
 		a.outage.missed.Store(0)
 		a.outage.gone.Store(false)
@@ -51,9 +54,13 @@ func (a *Availability) NoteCheck(answered, inUse bool) (gone bool) {
 	if a.outage.missed.Add(1) < goneAfter || inUse || a.outage.gone.Load() {
 		return false
 	}
-	a.outage.goneAt.Store(time.Now().UnixNano())
-	a.outage.gone.Store(true)
+	a.outage.lose()
 	return true
+}
+
+func (o *outage) lose() {
+	o.goneAt.Store(time.Now().UnixNano())
+	o.gone.Store(true)
 }
 
 // Gone reports whether the endpoint has been out for so long that what it held counts as lost.
