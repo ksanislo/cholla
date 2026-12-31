@@ -60,6 +60,8 @@ type pin struct {
 	model string
 	// tags are the names under which the backend was told to keep the conversation.
 	tags []string
+	// length is how many tokens that request had, 0 if nobody noted it.
+	length int64
 	// degraded is set when model was not good enough for the request.
 	degraded bool
 }
@@ -262,9 +264,9 @@ func (s *StickySessionWrapper) PinnedModel(ctx context.Context) string {
 }
 
 // settle records that a request whose conversation was at home went to chosen, for requests
-// that did not go through Select.
+// that did not go through Select. length is that of the request in tokens.
 // The caller notes the end of the turn in what it returns, which may be nil.
-func (s *StickySessionWrapper) settle(ctx context.Context, home chatHome, chosen string) *turnEnd {
+func (s *StickySessionWrapper) settle(ctx context.Context, home chatHome, chosen string, length int64) *turnEnd {
 	affinity := constants.GetStickyAffinity(ctx)
 	result, source := "disabled", home.source
 	switch {
@@ -280,7 +282,7 @@ func (s *StickySessionWrapper) settle(ctx context.Context, home chatHome, chosen
 	var ended *turnEnd
 	if affinity.Key != "" {
 		ended = &turnEnd{}
-		s.pin(ctx, affinity, pin{url: chosen, ended: ended, moved: home.movedTo(chosen)})
+		s.pin(ctx, affinity, pin{url: chosen, ended: ended, moved: home.movedTo(chosen), length: length})
 	}
 	if outcome, _ := constants.GetStickyOutcome(ctx); outcome != nil {
 		outcome.Result, outcome.Source = result, source

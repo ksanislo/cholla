@@ -19,13 +19,19 @@ const (
 	returnTurns = 10
 	turnReads   = 2000 // tokens
 	turnWrites  = 500
+
+	// A request with less than this share of the tokens of the one before it comes from a
+	// client that has compacted its history.
+	compactedShare = 0.6
 )
 
 // returns finds a host with a higher priority than the one that w's conversation is on,
 // with a suitable model loaded and a free place, or nil if the conversation had better
 // stay. The caller holds the lock.
 func (a *Admission) returns(w *waiter, pinned *domain.Endpoint, candidates []*domain.Endpoint, opts placeOptions, now time.Time) *domain.Endpoint {
-	if !a.sticky.cfg.ReturnToPriority || now.Sub(w.home.moved) < settledFor {
+	// With most of the conversation to be read again anyway, a move costs nothing extra.
+	fresh := w.readsAnew(pinned)
+	if !a.sticky.cfg.ReturnToPriority || (!fresh && now.Sub(w.home.moved) < settledFor) {
 		return nil
 	}
 	if slices.ContainsFunc(domain.RequestTaskFrom(w.ctx).PreferHosts, func(name string) bool { return strings.EqualFold(name, pinned.Name) }) {
@@ -33,7 +39,7 @@ func (a *Admission) returns(w *waiter, pinned *domain.Endpoint, candidates []*do
 	}
 	var higher []*domain.Endpoint
 	for _, endpoint := range candidates {
-		if endpoint.Priority > pinned.Priority && (endpoint.Peer || endpoint.ReportsLoaded()) && w.gainsFrom(pinned, endpoint) {
+		if endpoint.Priority > pinned.Priority && (endpoint.Peer || endpoint.ReportsLoaded()) && (fresh || w.gainsFrom(pinned, endpoint)) {
 			higher = append(higher, endpoint)
 		}
 	}
@@ -51,16 +57,41 @@ func (a *Admission) returns(w *waiter, pinned *domain.Endpoint, candidates []*do
 	return endpoint
 }
 
+// readsAnew reports whether pinned has little left of the conversation that it could use,
+// because the client has compacted the history or because it keeps only a small part.
+func (w *waiter) readsAnew(pinned *domain.Endpoint) bool {
+	length := w.promptTokens()
+	if length == 0 {
+		return false
+	}
+	if float64(length) < compactedShare*float64(w.home.length) {
+		return true
+	}
+	kept, known := w.keptOn(pinned)
+	return known && kept < length/2
+}
+
+// keptOn returns how many tokens of the conversation endpoint has in memory. known is false
+// if it does not list the conversation.
+func (w *waiter) keptOn(endpoint *domain.Endpoint) (tokens int64, known bool) {
+	for _, tag := range tagsOf(lookupKeys(constants.GetStickyAffinity(w.ctx))...) {
+		chat, ok := endpoint.Availability.Chat(tag)
+		if !ok {
+			continue
+		}
+		known = true
+		if chat.Where != domain.ChatOnFile {
+			tokens = max(tokens, chat.Tokens)
+		}
+	}
+	return tokens, known
+}
+
 // gainsFrom reports whether the conversation is worth reading again on another host. It is
 // when one of them does not say how fast it is, because the priority is then all there is.
 func (w *waiter) gainsFrom(pinned, other *domain.Endpoint) bool {
 	length := w.promptTokens()
-	var kept int64
-	for _, tag := range tagsOf(lookupKeys(constants.GetStickyAffinity(w.ctx))...) {
-		if chat, ok := other.Availability.Chat(tag); ok && chat.Where != domain.ChatOnFile {
-			kept = max(kept, chat.Tokens)
-		}
-	}
+	kept, _ := w.keptOn(other)
 	if kept > 0 && kept >= length/2 {
 		return true
 	}

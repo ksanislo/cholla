@@ -438,7 +438,7 @@ func (a *Admission) dispatch(live []*domain.Endpoint) {
 		}
 		var turn *turnEnd
 		if a.sticky != nil {
-			turn = a.sticky.settle(w.ctx, w.home, endpoint.URLString)
+			turn = a.sticky.settle(w.ctx, w.home, endpoint.URLString, w.promptTokens())
 		}
 		w.place = a.occupy(w.load, endpoint, w.ticket.Tokens, sentRank(w.ctx), turn)
 		a.dequeue(w)

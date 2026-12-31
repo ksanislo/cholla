@@ -144,3 +144,51 @@ func TestReturnToPriority_NotToAWorseModel(t *testing.T) {
 		}
 	})
 }
+
+func TestReturnToPriority_AfterCompaction(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		tokens int64
+		kept   int64 // on b, 0 for no list
+		want   string
+	}{
+		{"goes on", 110_000, 0, "b"},
+		{"a little shorter", 70_000, 0, "b"},
+		{"compacted", 30_000, 0, "a"},
+		{"its host has most of it", 110_000, 100_000, "b"},
+		{"its host has little of it", 110_000, 20_000, "a"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				g := newGate(t, queueConfig(), true, 1, 2)
+				g.sticky.cfg.ReturnToPriority, g.sticky.cfg.MaxWaitSeconds = true, 1
+				g.report("m", "m")
+				ctx := session(modelCtx(t, "m"), "k")
+				say := func(tokens int64) string {
+					place, err := g.Admit(ctx, &domain.Ticket{PromptTokens: tokens}, g.endpoints)
+					if err != nil {
+						t.Fatal(err)
+					}
+					place.Release()
+					return place.Endpoint.Name
+				}
+				// It has only just moved to b, which is also the faster one.
+				say(100_000)
+				full := g.take(modelCtx(t, "m"), "a")
+				if got := say(100_000); got != "b" {
+					t.Fatal(got)
+				}
+				full.Release()
+				g.speeds("a", 500, 20)
+				g.speeds("b", 3000, 60)
+				if tt.kept > 0 {
+					g.keeps("b", domain.ChatOnCard, tt.kept, "k")
+				}
+				g.report("m", "m")
+				if got := say(tt.tokens); got != tt.want {
+					t.Errorf("got %s, want %s", got, tt.want)
+				}
+			})
+		})
+	}
+}

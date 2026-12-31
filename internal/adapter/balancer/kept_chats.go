@@ -20,6 +20,8 @@ type chatHome struct {
 	// filed is an endpoint that could read the conversation back from a file, which is only
 	// worth something between endpoints that are otherwise equal.
 	filed string
+	// length is how many tokens its last request had, 0 if unknown.
+	length int64
 	// restored is set when the endpoint said so, and not a pin.
 	restored bool
 }
@@ -44,7 +46,7 @@ func (s *StickySessionWrapper) homeOf(ctx context.Context, affinity domain.Stick
 		pinned := item.Value()
 		keepModel(ctx, pinned.model)
 		if !hasDropped(pinned, affinity, endpoints) {
-			home.url, home.model, home.moved = pinned.url, pinned.model, pinned.moved
+			home.url, home.model, home.moved, home.length = pinned.url, pinned.model, pinned.moved, pinned.length
 			if item.Key() == affinity.Also {
 				home.source = affinity.AlsoSource
 			}
