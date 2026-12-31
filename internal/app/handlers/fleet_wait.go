@@ -33,11 +33,11 @@ const (
 // processName makes revisions differ after a restart.
 var processName = sync.OnceValue(rand.Text)
 
-// revisionOf names what the report says.
-func revisionOf(report *domain.FleetReport) string {
+// revisionOf names what is said, such as a report.
+func revisionOf(said any) string {
 	h := sha256.New()
 	h.Write([]byte(processName()))
-	if err := json.NewEncoder(h).Encode(report); err != nil {
+	if err := json.NewEncoder(h).Encode(said); err != nil {
 		return "" // it cannot be sent either
 	}
 	return hex.EncodeToString(h.Sum(nil)[:8])
@@ -121,7 +121,8 @@ func (a *Application) fleetWait(r *http.Request) time.Duration {
 func (a *Application) awaitFleetReport(r *http.Request) *domain.FleetReport {
 	ctx, began := r.Context(), time.Now()
 	changed := a.nextOccupancy()
-	report := a.fleetReport(ctx)
+	report, seen := a.fleetReport(ctx), seenHosts(r)
+	hostsNews := a.addFleetHosts(ctx, report, seen)
 	known, wait := r.URL.Query().Get("after"), a.fleetWait(r)
 	if known == "" || known != report.Revision || wait <= 0 {
 		return report
@@ -135,7 +136,10 @@ func (a *Application) awaitFleetReport(r *http.Request) *domain.FleetReport {
 	timer, look := time.NewTimer(wait), time.NewTicker(fleetLook)
 	defer timer.Stop()
 	defer look.Stop()
-	for last := false; report.Revision == known && !last; {
+	news := func() bool {
+		return report.Revision != known || hostsNews && time.Since(began) >= hostsPace
+	}
+	for last := false; !news() && !last; {
 		select {
 		case <-ctx.Done():
 			return nil
@@ -158,6 +162,7 @@ func (a *Application) awaitFleetReport(r *http.Request) *domain.FleetReport {
 		held := time.Since(began).Milliseconds()
 		report = a.fleetReport(ctx)
 		report.HeldMs = held
+		hostsNews = a.addFleetHosts(ctx, report, seen)
 	}
 	return report
 }

@@ -362,7 +362,15 @@ func (q *qualityRanking) worstRank(models []string) int {
 // loadedModelStatus returns nothing for a client: when others last used a model is not its
 // business.
 func (a *Application) loadedModelStatus(ctx context.Context, endpoint *domain.Endpoint) []domain.LoadedModelStatus {
-	if a.modelsOnFn == nil || domain.ClientFrom(ctx) != nil {
+	if domain.ClientFrom(ctx) != nil {
+		return nil
+	}
+	return a.modelsLoadedOn(endpoint)
+}
+
+// modelsLoadedOn returns nil for an endpoint that does not report them.
+func (a *Application) modelsLoadedOn(endpoint *domain.Endpoint) []domain.LoadedModelStatus {
+	if a.modelsOnFn == nil {
 		return nil
 	}
 	quality, models := a.naming().quality, a.modelsOnFn(endpoint)

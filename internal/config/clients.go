@@ -42,6 +42,9 @@ type ClientConfig struct {
 	// AllowAllPaths lets the client use every path of the endpoints in its keychain, such
 	// as unloading models. Otherwise only inference and model information.
 	AllowAllPaths bool `yaml:"allow_all_paths,omitempty"`
+	// ShowHosts lets the client see the hosts in its keychain behind this Olla, for the
+	// dashboard of a linked one: names, models, hardware and errors.
+	ShowHosts bool `yaml:"show_hosts,omitempty"`
 }
 
 const clientsKey = "clients"

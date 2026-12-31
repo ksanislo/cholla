@@ -165,6 +165,7 @@ func newAuthenticatedClient(c *config.ClientConfig, endpoints map[string]*config
 		OrBetter:      c.OrBetter,
 		AnyModel:      c.AnyModel,
 		AllowAllPaths: c.AllowAllPaths,
+		ShowHosts:     c.ShowHosts,
 	}
 	for name, entry := range c.Keychain {
 		credential, err := resolveKeychainEntry(entry, endpoints[name])

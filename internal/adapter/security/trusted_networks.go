@@ -61,6 +61,8 @@ func (r *ClientRegistry) addNetworks(c *config.ClientConfig, client *Authenticat
 		return errors.New("a client has either a key or trusted_networks; make two clients")
 	case c.AllowAllPaths:
 		return errors.New("allow_all_paths needs a key, it cannot be used with trusted_networks")
+	case c.ShowHosts:
+		return errors.New("show_hosts needs a key, the report with the hosts is not open to trusted_networks")
 	}
 	entry := networkClient{client: client, acceptWrongKey: c.AcceptWrongKey}
 	for _, text := range c.TrustedNetworks {

@@ -72,13 +72,18 @@ func hashReport(h hash.Hash, said any) {
 	}
 }
 
-// hashHostStatus leaves out changes of memory that nobody would notice, and times that move
-// with the clocks.
+// hashHostStatus skips what coarseHostStatus leaves out.
 func hashHostStatus(h hash.Hash, status *domain.HostStatus) {
 	if status == nil {
 		hashEtagString(h, "")
 		return
 	}
+	hashReport(h, coarseHostStatus(status))
+}
+
+// coarseHostStatus leaves out changes of memory that nobody would notice, and times that move
+// with the clocks. status must not be nil.
+func coarseHostStatus(status *domain.HostStatus) domain.HostStatus {
 	coarse := *status
 	coarse.StartedAt = nil
 	if status.Hardware != nil {
@@ -93,5 +98,5 @@ func hashHostStatus(h hash.Hash, status *domain.HostStatus) {
 		}
 		coarse.Hardware = &hardware
 	}
-	hashReport(h, coarse)
+	return coarse
 }

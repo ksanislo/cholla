@@ -27,6 +27,8 @@ type Client struct {
 	OrBetter bool
 	// AllowAllPaths lifts the restriction to inference and model information.
 	AllowAllPaths bool
+	// ShowHosts lets the client read about its hosts in the fleet report.
+	ShowHosts bool
 }
 
 // ClientCredential is what a client's requests carry to one endpoint.

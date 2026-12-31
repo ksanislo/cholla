@@ -32,7 +32,7 @@ type HostStatus struct {
 	Error     *LoadErrorStatus `json:"error,omitempty"`
 	Load      *LoadStatus      `json:"load,omitempty"`
 	Blocked   *BlockedStatus   `json:"blocked,omitempty"`
-	Hardware  *Hardware `json:"hardware,omitempty"`
+	Hardware  *Hardware        `json:"hardware,omitempty"`
 	// PriorityRange is the range of ranks that also count for running answers there.
 	PriorityRange []int `json:"priority_range,omitempty"`
 	// VersionDiffers is set for a linked gateway whose version differs from this one's in

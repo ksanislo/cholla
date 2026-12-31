@@ -60,6 +60,10 @@ type FleetReport struct {
 	Available bool `json:"available"`
 	// Waits is whether requests may wait here when the caller asks for it with a PeerWait.
 	Waits bool `json:"waits,omitempty"`
+	// Hosts describes the hosts behind the reporting Olla, for a client that may see them and
+	// asks for it. It is absent when the caller has that already, which HostsRevision tells.
+	Hosts         FleetHosts `json:"hosts,omitzero"`
+	HostsRevision string     `json:"hosts_revision,omitempty"`
 	// Patience is for the reader of the report: how long an answer from this peer may take
 	// before something in between gives up, 0 if that is not known.
 	Patience time.Duration `json:"-"`

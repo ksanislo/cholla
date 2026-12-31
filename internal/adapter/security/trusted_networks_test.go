@@ -22,11 +22,12 @@ func TestTrustedNetworks_Errors(t *testing.T) {
 		assert.ErrorContains(t, err, want, network)
 	}
 	home := config.ClientConfig{Name: "home", TrustedNetworks: []string{"192.0.2.0/24"}}
-	withKey, allPaths := home, home
-	withKey.Key, allPaths.AllowAllPaths = testClientKey, true
+	withKey, allPaths, showHosts := home, home, home
+	withKey.Key, allPaths.AllowAllPaths, showHosts.ShowHosts = testClientKey, true, true
 	for want, clients := range map[string][]config.ClientConfig{
 		"either a key":       {withKey},
 		"allow_all_paths":    {allPaths},
+		"show_hosts needs":   {showHosts},
 		"overlaps":           {home, {Name: "other", TrustedNetworks: []string{"192.0.2.128/25"}}},
 		"leave_free must be": {{Name: "x", Key: testClientKey, LeaveFree: -1}},
 		"only matters":       {{Name: "x", Key: testClientKey, AcceptWrongKey: true}},

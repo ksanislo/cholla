@@ -39,13 +39,7 @@ func pausedStatus(ctx context.Context, endpoint *domain.Endpoint) PausedStatus {
 		return status
 	}
 	status.ComingModel, status.Host = endpoint.Availability.Coming(), hostStatus(endpoint)
-	for _, model := range endpoint.Availability.NotLoaded() {
-		status.InstalledModels = append(status.InstalledModels, domain.InstalledModelStatus{
-			ModelAbilities: abilitiesOf(&model.ModelTraits),
-			Model:          model.Name, Images: model.Images, Quant: model.Quant, Context: model.Context, Slots: model.Slots,
-			LoadS: model.LoadTime.Seconds(), LoadFailed: model.LoadFailed,
-		})
-	}
+	status.InstalledModels = notLoadedStatus(endpoint)
 	for _, hold := range endpoint.Availability.Holds() {
 		shown := HoldStatus{Path: hold.Path, Note: hold.Note}
 		if !hold.Since.IsZero() {
@@ -55,6 +49,26 @@ func pausedStatus(ctx context.Context, endpoint *domain.Endpoint) PausedStatus {
 		status.Holds = append(status.Holds, shown)
 	}
 	return status
+}
+
+func notLoadedStatus(endpoint *domain.Endpoint) []domain.InstalledModelStatus {
+	models := endpoint.Availability.NotLoaded()
+	if len(models) == 0 {
+		return nil
+	}
+	rest := make([]domain.InstalledModelStatus, 0, len(models))
+	for i := range models {
+		rest = append(rest, installedStatus(&models[i]))
+	}
+	return rest
+}
+
+func installedStatus(model *domain.InstalledModel) domain.InstalledModelStatus {
+	return domain.InstalledModelStatus{
+		ModelAbilities: abilitiesOf(&model.ModelTraits),
+		Model:          model.Name, Images: model.Images, Quant: model.Quant, Context: model.Context, Slots: model.Slots,
+		LoadS: model.LoadTime.Seconds(), LoadFailed: model.LoadFailed,
+	}
 }
 
 // hashPausedStatus skips the age, which changes without anything having happened.
