@@ -442,12 +442,25 @@ func (bb *BufferedBody) Unread() ([]byte, bool) {
 	return bb.b, bb.Len() == len(bb.b)
 }
 
-// SetReplayableBody gives r a GetBody over b (a new reader on the same slice,
-// no copy). The engines copy it onto the outbound request so Go's transport can
-// replay the body itself when it fails before writing anything.
+// SetReplayableBody gives r the length of b, its body, and a GetBody over it (a new reader
+// on the same slice, no copy). PassBody copies both onto the outbound request.
 func SetReplayableBody(r *http.Request, b []byte) {
+	r.ContentLength = int64(len(b))
 	r.GetBody = func() (io.ReadCloser, error) {
 		return io.NopCloser(bytes.NewReader(b)), nil
+	}
+}
+
+// PassBody tells the outbound request about the body it was created with, which is r's.
+func PassBody(out, r *http.Request) {
+	// NewRequest only knows these for stdlib reader types. Without GetBody the transport
+	// cannot replay a POST it failed to write on a stale connection.
+	out.GetBody = r.GetBody
+	// Without the length the body goes out chunked, and a simple backend that only reads
+	// Content-Length sees none at all.
+	out.ContentLength = r.ContentLength
+	if r.ContentLength == 0 && out.Body != nil {
+		out.Body, out.GetBody = http.NoBody, nil // 0 with any other body means unknown
 	}
 }
 
@@ -465,7 +478,7 @@ func (h *RetryHandler) checkContextCancellation(ctx context.Context) error {
 func (h *RetryHandler) resetRequestBodyForRetry(r *http.Request, bodyBytes []byte, attemptCount int) {
 	if bodyBytes != nil && attemptCount > 0 {
 		r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
-		// A previous endpoint's alias rewrite may have replaced GetBody.
+		// A previous endpoint's alias rewrite may have replaced GetBody and the length.
 		SetReplayableBody(r, bodyBytes)
 	}
 }

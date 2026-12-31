@@ -570,6 +570,7 @@ def scenario_headers(f):
     f.check("header and body priority reach the backend", seen(a) == (["high"], "high"), seen(a))
     f.send([user("hi")], headers=high, path=ANTHROPIC)
     f.check("header survives Anthropic translation", seen(a)[0] == ["high"], seen(a))
+    f.check("a translated body comes with its length", int(a.last_request()["headers"].get("Content-Length", ["0"])[0]) > 0, a.last_request()["headers"])
     f.send([user("hi")], "only-b", headers=high)
     f.check("endpoint headers override the client's", seen(b)[0] == ["low"], seen(b))
 

@@ -78,9 +78,7 @@ func (s *Service) proxyToSingleEndpoint(ctx context.Context, w http.ResponseWrit
 		s.RecordFailure(ctx, endpoint, core.ResolvedModelName(ctx, endpoint, stats.Model), time.Since(stats.StartTime), err)
 		return fmt.Errorf("failed to create proxy request: %w", err)
 	}
-	// NewRequest only sets GetBody for stdlib reader types; without it the
-	// transport cannot replay a POST it failed to write on a stale connection.
-	proxyReq.GetBody = r.GetBody
+	core.PassBody(proxyReq, r)
 
 	rlog.Debug("created proxy request")
 
