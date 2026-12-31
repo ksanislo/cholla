@@ -44,11 +44,11 @@ type reportedChats struct {
 
 type reportedChat struct {
 	IdleS *float64 `json:"idle_s"`
-	Tag   string   `json:"tag"`
-	Model string   `json:"model"`
-	Where string   `json:"where"`
 	// At is a number of tokens, not a time: where the prompt of the tag's turn ended.
 	At     optional[int64] `json:"at"`
+	Tag    string          `json:"tag"`
+	Model  string          `json:"model"`
+	Where  string          `json:"where"`
 	Tokens int64           `json:"tokens"`
 }
 
