@@ -119,17 +119,20 @@ type Admission struct {
 }
 
 type clientLoad struct {
+	// closing ends the waits at peers, with the shutdown or when the client is removed.
+	closing context.Context
 	// limits is the client as last seen; nil without client keys.
 	limits  *domain.Client
 	running map[string]int // by endpoint name
 	// inLine are those that wait at a peer, by its name. They may begin at any time, so they
 	// count for the client's limits.
-	inLine  map[string]int
-	handed  int // all of inLine
-	total   int
-	waiting int
+	inLine map[string]int
+	end    context.CancelCauseFunc
 	// notStarted counts since the start.
 	notStarted domain.NotStarted
+	handed     int // all of inLine
+	total      int
+	waiting    int
 }
 
 // handover is a request that waits at a peer.
@@ -260,9 +263,10 @@ func (a *Admission) load(client *domain.Client) *clientLoad {
 	load, ok := a.clients[name]
 	if !ok {
 		load = &clientLoad{running: make(map[string]int), inLine: make(map[string]int)}
+		load.closing, load.end = context.WithCancelCause(a.closing)
 		a.clients[name] = load
 	}
-	load.limits = client
+	load.seen(client, a.closing)
 	return load
 }
 
@@ -348,6 +352,9 @@ func (a *Admission) fill(endpoint *domain.Endpoint, ticket *domain.Ticket, rank 
 
 // Admit implements domain.Admitter.
 func (a *Admission) Admit(ctx context.Context, ticket *domain.Ticket, endpoints []*domain.Endpoint) (*domain.Place, error) {
+	if domain.ClientFrom(ctx).Removed() {
+		return nil, domain.ErrClientRemoved()
+	}
 	place, err := a.admit(ctx, ticket, endpoints)
 	if err != nil {
 		a.countNotStarted(ctx, ticket, err)
@@ -680,15 +687,17 @@ func (a *Admission) dispatch(live []*domain.Endpoint) {
 			a.takeBack(w.handover, live, now)
 			continue
 		}
+		if err := a.obsolete(w, now); err != nil {
+			a.refuse(w, err)
+			continue
+		}
 		endpoint := a.findPlace(w, live, now)
 		if endpoint == nil {
 			if w.hopeless(live) {
-				w.err = &domain.AdmissionError{
+				a.refuse(w, &domain.AdmissionError{
 					Status: http.StatusServiceUnavailable, RetryAfter: a.cfg.RetryAfter, Waited: w.ticket.Waited + now.Sub(w.since),
 					Reason: "the model could not be loaded, and no other host has it",
-				}
-				a.dequeue(w)
-				close(w.done)
+				})
 			}
 			continue
 		}
@@ -773,7 +782,7 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 func (a *Admission) candidatesFor(w *waiter, live []*domain.Endpoint, now time.Time) (candidates []*domain.Endpoint, declined []string, pinned *domain.Endpoint) {
 	candidates = make([]*domain.Endpoint, 0, len(live))
 	for _, endpoint := range live {
-		if _, ok := w.endpoints[endpoint.URLString]; !ok || !endpoint.Status.IsRoutable() {
+		if _, ok := w.endpoints[endpoint.URLString]; !ok || !endpoint.Status.IsRoutable() || !domain.MayUse(w.ctx, endpoint) {
 			continue
 		}
 		if len(endpoint.Availability.Loaded(modelCandidates(w.ctx, endpoint))) == 0 {
@@ -989,7 +998,7 @@ func (a *Admission) handOver(w *waiter, endpoint *domain.Endpoint, turn *turnEnd
 		}
 		h.running.Release()
 	})
-	place.Line, place.Closing, place.Recall = w.line, a.closing, h.recall
+	place.Line, place.Closing, place.Recall = w.line, w.load.closing, h.recall
 	place.OnRecalled(func(outcome domain.RecallOutcome) { a.recalled(h, outcome) })
 	place.OnBegin(func() {
 		a.mu.Lock()
@@ -1135,6 +1144,9 @@ func (w *waiter) modelArrives() bool {
 func (w *waiter) hopeless(live []*domain.Endpoint) bool {
 	failed := false
 	for url, endpoint := range w.endpoints {
+		if endpoint.Availability.Removed() {
+			continue
+		}
 		if endpoint.Availability.CannotServe(modelCandidates(w.ctx, endpoint)) {
 			failed = true
 			continue
@@ -1194,9 +1206,7 @@ func (a *Admission) Close() {
 	refusal := &domain.AdmissionError{Status: http.StatusServiceUnavailable, RetryAfter: limitRetryAfter, Reason: shuttingDown}
 	a.shutDown(refusal) // for those that wait at a peer
 	for _, w := range slices.Clone(a.waiting) {
-		w.err = refusal
-		a.dequeue(w)
-		close(w.done)
+		a.refuse(w, refusal)
 	}
 	a.wake() // so that dispatchLoop ends
 }
@@ -1210,6 +1220,7 @@ func (a *Admission) Stats(client *domain.Client, endpoints []*domain.Endpoint) d
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.forgetIdle()
 	longest, now := make(map[*clientLoad]int64), time.Now()
 	for h := range a.handed {
 		longest[h.w.load] = max(longest[h.w.load], now.Sub(h.since).Milliseconds())

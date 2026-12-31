@@ -98,7 +98,7 @@ func TestJoin_WhichHostsCount(t *testing.T) {
 			return ctx, g.endpoints[1:]
 		}, "c"},
 		{"the key has no place left there", func(g *gate, ctx context.Context) (context.Context, []*domain.Endpoint) {
-			client := &domain.Client{Name: "u", Keychain: map[string]domain.ClientCredential{"a": {MaxConcurrent: 1}}}
+			client := &domain.Client{Name: "u", Keychain: map[string]domain.ClientCredential{"a": {MaxConcurrent: 1}, "b": {}, "c": {}}}
 			ctx = as(ctx, client)
 			g.take(ctx, "a")
 			return ctx, g.endpoints

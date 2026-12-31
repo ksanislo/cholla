@@ -166,7 +166,7 @@ func TestRecall_OnlyForWhatSuits(t *testing.T) {
 			}},
 		{name: "a client whose key for the host is in use",
 			ctx: func(ctx context.Context) context.Context {
-				return as(ctx, &domain.Client{Name: "k", Keychain: map[string]domain.ClientCredential{"a": {MaxConcurrent: 1}}})
+				return as(ctx, &domain.Client{Name: "k", Keychain: map[string]domain.ClientCredential{"a": {MaxConcurrent: 1}, "b": {}}})
 			},
 			before: func(g *gate) {
 				g.load(&domain.Client{Name: "k"}).running["a"] = 1

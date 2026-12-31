@@ -207,12 +207,14 @@ func (s *Service) getOrCreateEndpointPool(endpoint string) *connectionPool {
 // have connections of their own, because the limit for the wait for headers is one of the
 // whole transport.
 func (s *Service) poolForWaiting(peer string) *connectionPool {
-	return s.poolOf(peer+" (waiting)", func(cfg *Configuration) *http.Transport {
+	return s.poolOf(waitingKey(peer), func(cfg *Configuration) *http.Transport {
 		transport := createOptimisedTransport(cfg)
 		core.MakeWaiting(transport)
 		return transport
 	})
 }
+
+func waitingKey(peer string) string { return peer + " (waiting)" }
 
 func (s *Service) poolOf(key string, transport func(*Configuration) *http.Transport) *connectionPool {
 	cfg := s.configuration.Load()
@@ -481,6 +483,17 @@ func (s *Service) cleanupUnusedResources() {
 			"pools_removed", poolsRemoved,
 			"circuit_breakers_removed", cbRemoved)
 	}
+}
+
+// ForgetEndpoint drops the connections and the failures of an endpoint that is no longer
+// configured. Answers that are running keep theirs, which close at the end.
+func (s *Service) ForgetEndpoint(name string) {
+	for _, key := range []string{name, waitingKey(name)} {
+		if pool, ok := s.endpointPools.LoadAndDelete(key); ok {
+			pool.transport.CloseIdleConnections()
+		}
+	}
+	s.circuitBreakers.Delete(name)
 }
 
 // Cleanup cleans up resources. Safe to call more than once.

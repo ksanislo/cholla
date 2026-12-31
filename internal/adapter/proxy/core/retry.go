@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -268,7 +269,17 @@ func (h *RetryHandler) ExecuteWithRetry(
 
 		attemptCount++
 		started := time.Now()
+		earlierErr := lastErr
 		lastErr = h.executeProxyAttempt(ctx, tracker, r, place, stats, proxyFunc)
+
+		if left, cause, ok := h.afterNoContact(tracker, availableEndpoints, endpoint, lastErr, earlierErr, &cbOpenCount); ok {
+			// The endpoint was never contacted, so this does not spend the attempt budget:
+			// with retry disabled or a small max_attempts a healthy peer must still be
+			// reachable. The loop still terminates because the endpoint leaves the list.
+			attemptCount--
+			availableEndpoints, lastErr = left, cause
+			continue
+		}
 
 		noteActivity(endpoint, r, tracker.Status(), started, lastErr)
 		if lastErr == nil {
@@ -292,27 +303,6 @@ func (h *RetryHandler) ExecuteWithRetry(
 				"method", r.Method,
 				"endpoint", endpoint.Name)
 			return lastErr
-		}
-
-		// A CB-open rejection is failover-eligible, but unlike a connection
-		// error it must NOT demote the endpoint's persisted health: the breaker
-		// already reflects accumulated failure state, and the proxy engine
-		// owns demotion for genuine connectivity failures. Remove the endpoint
-		// from this request's candidate list only, then continue. Evaluated
-		// before IsConnectionError so the sentinel never reaches the
-		// connection-error/handleConnectionFailure path below.
-		if errors.Is(lastErr, ErrCircuitBreakerOpen) {
-			cbOpenCount++
-			// The endpoint was never contacted, so the rejection does not spend
-			// the attempt budget: with retry disabled or a small max_attempts a
-			// healthy peer must still be reachable. The loop still terminates
-			// because the endpoint leaves the candidate list below.
-			attemptCount--
-			h.logger.Debug("circuit breaker open, failing over to next endpoint",
-				"endpoint", endpoint.Name,
-				"remaining_endpoints", len(availableEndpoints)-1)
-			availableEndpoints = h.removeFailedEndpoint(availableEndpoints, endpoint)
-			continue
 		}
 
 		// The endpoint itself is fine, so it keeps its health.
@@ -340,6 +330,27 @@ func (h *RetryHandler) ExecuteWithRetry(
 
 	lastErr = finalCause(lastErr, refusal, stats)
 	return h.exhausted(h.buildFinalError(availableEndpoints, maxRetries, lastErr, cbOpenCount, connErrCount), attemptCount)
+}
+
+// afterNoContact deals with an attempt that ended before anything was sent, and returns the
+// endpoints left and what now counts as the last error. ok is false for any other attempt.
+func (h *RetryHandler) afterNoContact(w *ResponseStartedWriter, available []*domain.Endpoint, endpoint *domain.Endpoint, cause, earlier error, cbOpenCount *int) (left []*domain.Endpoint, last error, ok bool) {
+	switch {
+	case w.started: // whatever the error says
+	case errors.Is(cause, ErrEndpointRemoved):
+		h.logger.Debug("Endpoint is no longer there for this request, trying another", "endpoint", endpoint.Name)
+		// By URL, since another one may have its name now.
+		return slices.DeleteFunc(available, func(e *domain.Endpoint) bool { return e.URLString == endpoint.URLString }), earlier, true
+	case errors.Is(cause, ErrCircuitBreakerOpen):
+		*cbOpenCount++
+		// Unlike a connection error it must NOT demote the endpoint's persisted health: the
+		// breaker already reflects accumulated failure state, and the proxy engine owns
+		// demotion for genuine connectivity failures.
+		h.logger.Debug("circuit breaker open, failing over to next endpoint",
+			"endpoint", endpoint.Name, "remaining_endpoints", len(available)-1)
+		return h.removeFailedEndpoint(available, endpoint), cause, true
+	}
+	return available, cause, false
 }
 
 // exhausted marks err as one after which other endpoints may still be tried, unless the
@@ -541,6 +552,10 @@ func (h *RetryHandler) executeProxyAttempt(ctx context.Context, w *ResponseStart
 
 	defer place.Release()
 
+	if err := StillAllowed(ctx, place.Endpoint); err != nil {
+		place.Refused()
+		return err
+	}
 	if place.Line != nil {
 		ctx = domain.WithPeerWait(ctx, *place.Line)
 		r = r.WithContext(domain.WithPeerWait(r.Context(), *place.Line))

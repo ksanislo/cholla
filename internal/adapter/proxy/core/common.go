@@ -138,15 +138,16 @@ func SetEndpointAuth(ctx context.Context, out, client http.Header, endpoint *dom
 		if name == "" {
 			name = constants.HeaderAuthorization
 		}
-		credential, ok := user.Keychain[endpoint.Name]
+		credential, ok := user.Credential(endpoint)
 		switch {
 		case ok && credential.Shared:
 			if endpoint.AuthHeaderName != "" {
 				out.Set(name, endpoint.AuthHeaderValue)
 			}
 		default:
-			// Routing never picks an endpoint missing from the keychain. If it did, the
-			// empty key sent here makes the endpoint refuse the request.
+			// Routing never picks an endpoint missing from the keychain. If it did, the empty
+			// key makes the endpoint refuse the request. One that was removed at this very
+			// moment gets nothing at all, see StillAllowed.
 			setKey(out, name, credential.Key)
 		}
 		return

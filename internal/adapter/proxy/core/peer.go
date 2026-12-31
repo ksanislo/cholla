@@ -184,7 +184,7 @@ func hasIdempotencyKey(h http.Header) bool {
 
 // neverReachedBackend reports whether err proves that no backend got the request.
 func neverReachedBackend(err error) bool {
-	if errors.Is(err, ErrCircuitBreakerOpen) || isRefusal(err) || errors.Is(err, common.ErrDialTimeout) {
+	if errors.Is(err, ErrCircuitBreakerOpen) || errors.Is(err, ErrEndpointRemoved) || isRefusal(err) || errors.Is(err, common.ErrDialTimeout) {
 		return true
 	}
 	if _, ok := errors.AsType[*common.NotSentError](err); ok {

@@ -126,6 +126,10 @@ func (s *Service) proxyToSingleEndpoint(ctx context.Context, w http.ResponseWrit
 		return fmt.Errorf("failed to create proxy request: %w", err)
 	}
 
+	if err = stillAllowed(ctx, endpoint, cb, attempt); err != nil {
+		return err
+	}
+
 	proxyReq, reuse := core.TraceConnReuse(proxyReq, endpoint.Peer)
 
 	rlog.Debug("making round-trip request", "target", targetURL.String())
@@ -268,6 +272,16 @@ func (s *Service) ProxyRequestWithRetry(ctx context.Context, w http.ResponseWrit
 		return err
 	}
 	return s.ProxyRequestToEndpointsWithRetry(ctx, w, r, endpoints, stats, rlog)
+}
+
+// stillAllowed is core.StillAllowed. It ends the breaker's probe when the answer is no, since
+// nobody would report on it.
+func stillAllowed(ctx context.Context, endpoint *domain.Endpoint, cb *circuitBreaker, attempt int64) error {
+	err := core.StillAllowed(ctx, endpoint)
+	if err != nil && cb != nil && attempt != 0 {
+		cb.RecordFailure(attempt)
+	}
+	return err
 }
 
 // breakerOpen asks the breaker whether it blocks requests to endpoint. Failures from an outage

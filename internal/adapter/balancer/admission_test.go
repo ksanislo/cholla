@@ -111,7 +111,14 @@ func outcome(ctx context.Context) string {
 	return o.Result
 }
 
+// as lets a client without a keychain use every endpoint of these tests.
 func as(ctx context.Context, client *domain.Client) context.Context {
+	if client != nil && client.Keychain == nil {
+		client.Keychain = make(map[string]domain.ClientCredential)
+		for _, name := range []string{"a", "b", "c", "d", "e"} {
+			client.Keychain[name] = domain.ClientCredential{}
+		}
+	}
 	return domain.WithClient(ctx, client)
 }
 
