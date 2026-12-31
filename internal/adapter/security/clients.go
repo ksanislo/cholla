@@ -163,6 +163,7 @@ func newAuthenticatedClient(c *config.ClientConfig, endpoints map[string]*config
 		LeaveFree:     c.LeaveFree,
 		SwapProtect:   c.SwapProtect,
 		OrBetter:      c.OrBetter,
+		AnyModel:      c.AnyModel,
 		AllowAllPaths: c.AllowAllPaths,
 	}
 	for name, entry := range c.Keychain {

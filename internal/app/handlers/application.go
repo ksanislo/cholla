@@ -130,20 +130,21 @@ func (s *SecurityAdapters) CreateSizeMiddleware() func(http.Handler) http.Handle
 
 // Application holds all the dependencies needed for the HTTP handlers
 type Application struct {
-	Config             *config.Config
+	StartTime          time.Time
 	logger             logger.StyledLogger
 	proxyService       ports.ProxyService
 	statsCollector     ports.StatsCollector
 	modelRegistry      domain.ModelRegistry
 	discoveryService   ports.DiscoveryService
 	repository         domain.EndpointRepository
+	profileFactory     profile.ProfileFactory
+	profileLookup      translator.ProfileLookup
+	Config             *config.Config
 	inspectorChain     *inspector.Chain
 	pathInspector      *inspector.PathInspector
 	securityAdapters   *SecurityAdapters
 	routeRegistry      *router.RouteRegistry
 	converterFactory   *converter.ConverterFactory
-	profileFactory     profile.ProfileFactory
-	profileLookup      translator.ProfileLookup
 	translatorRegistry *translator.Registry
 	// stickyStatsFn is non-nil when sticky sessions are enabled. Stored as a
 	// closure so the handler layer does not need to import the balancer package.
@@ -164,7 +165,7 @@ type Application struct {
 	throttles *logger.ThrottleSet
 	server    *http.Server
 	errCh     chan error
-	StartTime time.Time
+	wildcards wildcardLog
 }
 
 // NewApplication creates a new Application instance with all required dependencies

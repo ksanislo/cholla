@@ -16,6 +16,9 @@ type Client struct {
 	// means the general setting.
 	SwapProtect *time.Duration
 	Name        string
+	// AnyModel is the task that stands in for a missing or unknown model name; empty means
+	// that such requests are refused as usual.
+	AnyModel string
 	// MaxConcurrent limits the completions the client has running at once; 0 is no limit.
 	MaxConcurrent int
 	// LeaveFree is how many places the client is advised to leave to others.

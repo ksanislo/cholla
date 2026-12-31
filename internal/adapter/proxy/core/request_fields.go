@@ -88,6 +88,20 @@ func addRequestFields(body []byte, path, model string, fields *domain.RequestFie
 	return spliceFields(body, sent, wanted)
 }
 
+// WithModel gives body, a JSON object, the model name, whether it has that field or not.
+func WithModel(body []byte, name string) []byte {
+	raw, err := json.Marshal(name)
+	if err != nil {
+		return body
+	}
+	sent := make(map[string]json.RawMessage)
+	gjson.ParseBytes(body).ForEach(func(key, value gjson.Result) bool {
+		sent[key.String()] = json.RawMessage(value.Raw)
+		return true
+	})
+	return spliceFields(body, sent, map[string]json.RawMessage{"model": raw})
+}
+
 func isSet(value json.RawMessage) bool {
 	return len(value) > 0 && string(value) != "null"
 }

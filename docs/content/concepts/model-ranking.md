@@ -87,6 +87,21 @@ If every host that qualifies is full, held or down, the request waits or gets a 
 
 Programs often have a model name built in. `aliases` makes old names mean the task, without repeating it. They may contain `:`, `/` and `.`, and are listed like tasks. A name that a host's model has is refused.
 
+An alias may end in `*` and then stands for every name that begins like it, in any case:
+
+```yaml
+aliases: ["old-model:7b", "old-*"]
+```
+
+- Names that mean something by themselves come first: tasks, aliases without `*`, [model aliases](model-aliases.md) and models on hosts that the client may use, even while the host is down. Olla does not know the models of a host that it has not reached since it started. Among patterns the longest wins.
+- `*` may only be the last character, and two tasks cannot have the same pattern.
+- Patterns only apply to chats and completions. Embedding, reranking and audio requests keep their `404`, so that no chat model gets them.
+- Patterns are not in model lists. Through a [peer](peers.md), the first Olla settles the name.
+
+`*` alone is an error. It would answer every client's typing mistakes with the wrong model instead of a `404`. For the programs that need it, give their client [`any_model`](../configuration/clients.md#any-model) instead.
+
+The log has a line for the first use of each such name, and `/internal/status/endpoints` counts them per client under `model_ranking.wildcard_names`, up to 256 since the start.
+
 ### Request Fields {#request-fields}
 
 A task can add JSON fields to its requests, for clients that cannot set them:
@@ -179,6 +194,8 @@ A file that is missing or has an error is **not used**: the last good version st
 - a model listed twice, or two tasks whose names differ only in case
 - a task or alias with the name of a model or of a [model alias](model-aliases.md)
 - a negative `context`
+- an alias with a `*` anywhere but at its end, or nothing else
+- no task with the name that a client's `any_model` has
 - an unknown setting
 
 A ranked model that no host has is only a warning, because its host may be off. The status lists it under `missing_models`. Whether a task has the name of an unranked model can only be known once the hosts have been asked. A changed file is then refused; one read at startup stays in use, with a warning and the name under `shadowed_models`.

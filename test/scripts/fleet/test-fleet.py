@@ -1658,7 +1658,7 @@ def scenario_home(f):
         tasks:
           house:
             at_least: Tiny
-            aliases: ["some-model:7b-instruct-q4_0", org/model.v1]
+            aliases: ["some-model:7b-instruct-q4_0", org/model.v1, "old-*"]
             prefer_hosts: [%s]
             set: {temperature: 0.2, top_p: 0.9}
             set_for: {Tiny: {top_p: 0.8}}
@@ -1673,7 +1673,7 @@ def scenario_home(f):
          [endpoint(far_1, 100, 4, ["Tiny"]), endpoint(far_2, 90, 4, ["Tiny"])],
          x_side={"model_ranking_file": ranking_file(f, ranking % "card-b"), "server": {"root_routes": True},
                  "proxy": {"queue": QUEUE},
-                 "clients": [{"name": "house", "trusted_networks": ["127.0.0.0/8"], "accept_wrong_key": True, "keychain": everything},
+                 "clients": [{"name": "house", "trusted_networks": ["127.0.0.0/8"], "accept_wrong_key": True, "any_model": "house", "keychain": everything},
                              {"name": "tester", "key": key, "leave_free": 1, "keychain": everything}]},
          y_side={"model_ranking_file": str(there), "peer_key": key})
     time.sleep(2.5)
@@ -1686,7 +1686,7 @@ def scenario_home(f):
         return next(h for h in places()["hosts"] if h["name"] == name)
 
     names = {m["id"] for m in get_json(f.port, "/v1/models")[1]["data"]}
-    f.check("old names are listed", {"house", old, dotted} <= names, names)
+    f.check("old names are listed, patterns are not", {"house", old, dotted} <= names and not any("*" in n for n in names), names)
     replies = [f.send([user(f"at home {i}")], m, path=p, headers=h, max_tokens=64)
                for i, (m, p, h) in enumerate([("house", root, None), (old, root, dummy), (dotted, "/v1/messages", None)])]
     got = [(r.endpoint, r.model, r.status) for r in replies]
@@ -1696,6 +1696,16 @@ def scenario_home(f):
     body = seen["body"]
     f.check("the task's fields are added", (body["temperature"], body["top_p"], body["chat_template_kwargs"], body["model"])
             == (0.7, 0.8, {"enable_thinking": False, "x": 1}, "Tiny"), body)
+    lost = [("gone/model:1b", root, None), ("old-thing", root, bearer(key)), (None, root, None), ("gone/model:1b", "/v1/messages", None),
+            (None, "/v1/messages", None)]
+    got = [(r.endpoint, r.model, r.status) for r in [f.send([user("lost")], m, path=p, headers=h, max_tokens=64) for m, p, h in lost]]
+    seen = get_json(f.port, "/internal/status/endpoints")[1].get("model_ranking", {}).get("wildcard_names")
+    f.check("unknown names and none go to the task", got == [("card-b", "Tiny", 200)] * 5, got)
+    f.check("the owner sees which", seen == [{"client": "house", "name": "", "task": "house", "requests": 2},
+                                             {"client": "house", "name": "gone/model:1b", "task": "house", "requests": 2},
+                                             {"client": "tester", "name": "old-thing", "task": "house", "requests": 1}], seen)
+    typo, embed = f.send([user("typo")], "gone/model:1b", path=root, headers=bearer(key)), f.send([], "gone-embedder", path="/v1/embeddings")
+    f.check("not another client's, nor embeddings", (typo.status, embed.status) == (404, 404), (typo.status, embed.status))
     forged = [f.send([user("x")], "house", headers=h).status
               for h in ({"X-Forwarded-For": "127.0.0.1"}, {"Via": "1.1 x"}, {"X-Real-IP": "127.0.0.1"}, {"Origin": "http://127.0.0.1"})]
     f.check("a proxied request needs a key", forged == [401] * 4, forged)
@@ -1716,6 +1726,8 @@ def scenario_home(f):
     f.check("a hold for both sends all to the peer at once", (r.endpoint, r.status, t.endpoint, time.monotonic() - start < 2)
             == ("peer", 200, "peer", True), (r.endpoint, r.status, t.endpoint, time.monotonic() - start))
     body = f.send([user("fields again")], old, path=root) and far_2.last_request().get("body") or {}
+    r = f.send([user("lost again")], "gone/model:1b", path=root)
+    f.check("an unknown name goes to the peer too", (r.endpoint, r.status, r.model) == ("peer", 200, "Tiny"), (r.endpoint, r.status, r.model))
     f.check("with the fields, to the host that the peer prefers", (body.get("temperature"), body.get("top_p"), body.get("chat_template_kwargs"))
             == (0.2, 0.8, {"enable_thinking": False}), body)
     f.check("and not to the other", not far_1.last_request().get("body"), far_1.last_request())

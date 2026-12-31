@@ -45,6 +45,7 @@ Clients send their key as `Authorization: Bearer <key>` or `X-Api-Key: <key>`, s
 | `leave_free` | How many places [`/olla/places`](../api-reference/places.md) advises the client to leave to others. It limits nothing. Default: 0 |
 | `requests_per_minute` | Limit on inference requests. Default: no limit |
 | `or_better` | `true` lets a better model answer when the client names one from the [ranking](../concepts/model-ranking.md). Default: `false` |
+| `any_model` | The task that answers [unknown and missing model names](#any-model). Default: they get a `404` |
 | `swap_protect` | Replaces [`proxy.model_affinity.swap_protect`](../concepts/load-balancing.md#avoid-swapping-models-that-are-in-use) for this client's chats, for example longer for agents that pause between turns |
 | `allow_all_paths` | `true` lifts the [restriction on paths](#what-a-client-can-call). Default: `false` |
 
@@ -80,6 +81,22 @@ Everybody on these networks is this one client, with its keychain and limits. A 
 
 !!! danger "Whatever forwards to Olla makes strangers look local"
     A reverse proxy, tunnel, port forward or container network on a trusted address hides where a request came from. Olla sees only the last hop, and plain nginx `proxy_pass` adds no header that gives it away. Docker can show the address of its own gateway for every visitor of a published port. List no address that such a thing connects from, `127.0.0.1` included, or make it set `X-Forwarded-For`.
+
+## Any Model Name {#any-model}
+
+Old programs often ask for models that are long gone. With `any_model` they all get one [task](../concepts/model-ranking.md):
+
+```yaml
+clients:
+  - name: house
+    any_model: default              # a task in the model_ranking_file
+```
+
+- It applies to names that no task, alias or host of this client knows, and to requests without a model. Known names, including [aliases with `*`](../concepts/model-ranking.md#aliases), keep their meaning. Other clients still get a `404` for a typing mistake.
+- It covers chats and completions, in the OpenAI, Anthropic and Ollama APIs. An embedding or reranking request with an unknown name gets a `404`.
+- A name that the client may not use counts as unknown.
+- [The log and the status](../concepts/model-ranking.md#aliases) show which names were asked for.
+- Without a task of that name Olla does not start, and a changed ranking file that lacks it is not used.
 
 ## What Each Client Gets
 

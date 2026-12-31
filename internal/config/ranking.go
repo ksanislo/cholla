@@ -72,7 +72,8 @@ type ModelTask struct {
 	Exclude []string `yaml:"exclude"`
 	// Requires lists what every model that answers must be able to do.
 	Requires []string `yaml:"requires"`
-	// Aliases are other names for the task.
+	// Aliases are other names for the task. One that ends in * stands for all names that
+	// begin like it and mean nothing else.
 	Aliases []string `yaml:"aliases"`
 	// Context is how many tokens a host must have room for in one request; 0 is any.
 	Context int64 `yaml:"context"`
@@ -173,7 +174,7 @@ func (r *ModelRanking) validate() error {
 				return fmt.Errorf("tasks: %q and %q differ only in case", other, name)
 			}
 			names[strings.ToLower(name)] = name
-			if err := r.validateTaskName(name); err != nil {
+			if err := r.validateTaskName(name, name != task); err != nil {
 				return err
 			}
 		}
@@ -184,7 +185,7 @@ func (r *ModelRanking) validate() error {
 	return nil
 }
 
-func (r *ModelRanking) validateTaskName(name string) error {
+func (r *ModelRanking) validateTaskName(name string, alias bool) error {
 	if strings.TrimSpace(name) != name || name == "" {
 		return fmt.Errorf("tasks: name %q must not be empty or have surrounding whitespace", name)
 	}
@@ -194,7 +195,22 @@ func (r *ModelRanking) validateTaskName(name string) error {
 	if r.isRanked(name) {
 		return fmt.Errorf("tasks: %q is the name of a model", name)
 	}
+	prefix, pattern := AliasPrefix(name)
+	switch {
+	case !pattern && !strings.Contains(name, "*"):
+	case !alias:
+		return fmt.Errorf("tasks: %q must not contain *, which only aliases may end in", name)
+	case prefix == "":
+		return errors.New("tasks: the alias \"*\" would answer every misspelt name of every client; set any_model for the clients that need it")
+	case !pattern || strings.Contains(prefix, "*"):
+		return fmt.Errorf("tasks: alias %q may only have one *, at its end", name)
+	}
 	return nil
+}
+
+// AliasPrefix returns what names must begin with if alias is a pattern.
+func AliasPrefix(alias string) (string, bool) {
+	return strings.CutSuffix(alias, "*")
 }
 
 func (r *ModelRanking) validateTask(name string) error {
@@ -461,6 +477,13 @@ func (c *Config) CheckRanking(data []byte) (*ModelRanking, error) {
 			}
 		}
 	}
+	for i := range c.Clients {
+		if task := c.Clients[i].AnyModel; task != "" {
+			if _, ok := ranking.Tasks[task]; !ok {
+				return nil, fmt.Errorf("tasks: there is no %q, which any_model of client %q names", task, c.Clients[i].Name)
+			}
+		}
+	}
 	// A client's cap on its rank must hold whatever a task says.
 	reserved := []string{c.Proxy.RankRouting.RankField, c.Proxy.RankRouting.BodyField}
 	for name, task := range ranking.Tasks {
@@ -479,6 +502,9 @@ func (c *Config) loadRanking() error {
 	needsPriority := c.ModelRankingFile != "" || c.Quality.DowngradeAfter > 0
 	needsRanking := c.Quality.DowngradeAfter > 0
 	for i := range c.Clients {
+		if c.Clients[i].AnyModel != "" && c.ModelRankingFile == "" {
+			return fmt.Errorf("client %q: any_model names a task, which needs a model_ranking_file", c.Clients[i].Name)
+		}
 		needsPriority = needsPriority || c.Clients[i].OrBetter
 		needsRanking = needsRanking || c.Clients[i].OrBetter
 	}

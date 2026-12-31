@@ -18,6 +18,8 @@ type ClientConfig struct {
 	// SwapProtect replaces proxy.model_affinity.swap_protect for the client's chats.
 	SwapProtect *time.Duration `yaml:"swap_protect,omitempty"`
 	Name        string         `yaml:"name"`
+	// AnyModel is the task for requests that name no model, or one that nothing here knows.
+	AnyModel string `yaml:"any_model,omitempty"`
 	// Key is what the client sends to Olla. ${VAR} is expanded, as in endpoint auth.
 	Key     string `yaml:"key,omitempty"`
 	KeyFile string `yaml:"key_file,omitempty"`

@@ -133,7 +133,11 @@ func (a *Application) endpointsStatusHandler(w http.ResponseWriter, r *http.Requ
 		Endpoints:     summaries,
 	}
 	if domain.ClientFrom(ctx) == nil {
-		response.ModelRanking = a.rankingStatus.Load()
+		if status := a.rankingStatus.Load(); status != nil {
+			withNames := *status
+			withNames.WildcardNames = a.wildcards.list()
+			response.ModelRanking = &withNames
+		}
 	}
 
 	body, err := json.Marshal(response)

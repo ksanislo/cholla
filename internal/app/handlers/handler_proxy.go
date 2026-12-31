@@ -48,6 +48,9 @@ type proxyRequest struct {
 	// upstreamStatus is the HTTP status the client received for a request that reached the
 	// proxy engine; 0 when unknown. Logged so a backend's own 4xx/5xx is visible per request.
 	upstreamStatus int
+	// notForTask is set when a wildcard would have sent the unknown name to a chat model, but
+	// the request is not a chat.
+	notForTask bool
 	// paused is set when only paused endpoints could have served the request.
 	paused      bool
 	hadError    bool
@@ -199,6 +202,10 @@ func (a *Application) writeNoRoutableEndpoints(w http.ResponseWriter, r *http.Re
 
 	if err := qualityUnavailable(decision); err != nil {
 		writeAPIError(w, pr.targetPath, status, reason, err.Error())
+		return
+	}
+	if pr.notForTask && status == http.StatusNotFound {
+		writeAPIError(w, pr.targetPath, status, reason, fmt.Sprintf("no host has the model %q, and only chats and completions may name any model", pr.model))
 		return
 	}
 	http.Error(w, reason, status)

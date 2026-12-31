@@ -773,7 +773,7 @@ In that file:
 | `tasks.<name>.requires` | []string | | `vision`, `tools`: leave out models listed under `lacks` |
 | `tasks.<name>.degrade` | bool | `false` | Use the best worse model, with `X-Olla-Degraded`, when no host has a suitable one |
 | `tasks.<name>.swap_protect` | duration | client's | How long a chat of this task protects its model |
-| `tasks.<name>.aliases` | []string | | More names for the task |
+| `tasks.<name>.aliases` | []string | | More names for the task. One that ends in `*` stands for all names that begin like it |
 | `tasks.<name>.prefer_hosts` | []string | | Endpoints to use first, in this order, while they have the model loaded and a free place |
 | `tasks.<name>.set` | object | | Request fields to add unless the client sent them |
 | `tasks.<name>.set_for.<model>` | object | | The same for one model, before `set` |
@@ -797,6 +797,7 @@ Require a key to use Olla, and decide which endpoints each user may reach. Empty
 | `clients[].leave_free` | int | `0` | Places that [`/olla/places`](../api-reference/places.md) advises the client to leave to others. Limits nothing |
 | `clients[].keychain.<endpoint>.max_concurrent` | int | `0` | The same on one endpoint |
 | `clients[].requests_per_minute` | int | `0` | Limit on the client's inference requests. `0` means no limit |
+| `clients[].any_model` | string | | Task for requests without a model, or with one that nothing here knows. See [Any Model Name](clients.md#any-model) |
 | `clients[].or_better` | bool | `false` | Let a better model answer for a [ranked](../concepts/model-ranking.md) one that the client names |
 | `clients[].swap_protect` | duration | general | Replaces `proxy.model_affinity.swap_protect` for the client's chats |
 | `clients[].allow_all_paths` | bool | `false` | Allow paths beyond inference and model information, such as unloading models |

@@ -40,6 +40,8 @@ type RankingStatus struct {
 	UnknownHosts []string `json:"unknown_hosts,omitempty"`
 	// ShadowedModels are on a host but cannot be asked for, because a task has their name.
 	ShadowedModels []string `json:"shadowed_models,omitempty"`
+	// WildcardNames are the unknown names that requests used and a task answered.
+	WildcardNames []WildcardName `json:"wildcard_names,omitempty"`
 }
 
 // rankingWatch follows the ranking file. Polling needs no more than permission to read, and
@@ -196,5 +198,9 @@ func hashRankingStatus(h hash.Hash, status *RankingStatus) {
 	hashEtagString(h, status.Error)
 	for _, model := range slices.Concat(status.MissingModels, status.ShadowedModels, status.UnknownHosts) {
 		hashEtagString(h, model)
+	}
+	for i := range status.WildcardNames {
+		hashEtagString(h, status.WildcardNames[i].Name)
+		hashEtagInt64(h, status.WildcardNames[i].Requests)
 	}
 }

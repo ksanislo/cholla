@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -38,6 +39,7 @@ type qualityRanking struct {
 	tierRank  map[string]int               // by lowercased tier name
 	modelRank map[string]int               // by config.QualityModelKey
 	rules     map[string]*config.LevelRule // by task name and alias
+	patterns  []taskPattern                // aliases that end in *, the longest first
 	ranking   *config.ModelRanking
 	policy    config.QualityConfig
 	tiers     []config.QualityTier
@@ -86,9 +88,14 @@ func newQualityRanking(ranking *config.ModelRanking, policy config.QualityConfig
 		rule.Task.Name = name
 		q.rules[name] = rule
 		for _, alias := range task.Aliases {
-			q.rules[alias] = rule
+			if prefix, ok := config.AliasPrefix(alias); ok {
+				q.patterns = append(q.patterns, taskPattern{prefix: strings.ToLower(prefix), task: name})
+			} else {
+				q.rules[alias] = rule
+			}
 		}
 	}
+	slices.SortFunc(q.patterns, func(x, y taskPattern) int { return cmp.Compare(len(y.prefix), len(x.prefix)) })
 	return q
 }
 
@@ -142,6 +149,7 @@ func (q *qualityRanking) models(best, worst int, preferred []string) []string {
 // is asked for by name, and clients that set the header on every request must not have
 // their embedding calls answered by a chat model.
 func (a *Application) readQualityFloor(r *http.Request, pr *proxyRequest) error {
+	a.settleName(r, pr)
 	if pr.profile == nil || pr.model == "" {
 		return nil
 	}

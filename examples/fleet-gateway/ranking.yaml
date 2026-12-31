@@ -17,7 +17,7 @@ tasks:                    # any names; each accepts this model or a better one
   #   context: 262144
   # house:                # for programs that cannot be set up otherwise
   #   at_least: small-chat
-  #   aliases: ["old-model:7b-instruct"]
+  #   aliases: ["old-model:7b-instruct", "older-*"]
   #   prefer_hosts: [gpu-2]
   #   set: {temperature: 0.3}
   #   force: {chat_template_kwargs: {enable_thinking: false}}

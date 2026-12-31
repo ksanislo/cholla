@@ -92,6 +92,11 @@ func TestParseModelRanking_Errors(t *testing.T) {
 		"alias of two tasks":   {ranked + "tasks: {x: {at_least: a, aliases: [old]}, y: {at_least: a, aliases: [Old]}}", "differ only in case"},
 		"alias is a task":      {ranked + "tasks: {x: {at_least: a, aliases: [y]}, y: a}", `"y" is used twice`},
 		"empty alias":          {ranked + "tasks: {x: {at_least: a, aliases: ['']}}", "must not be empty"},
+		"alias of everything":  {ranked + "tasks: {x: {at_least: a, aliases: ['*']}}", "set any_model"},
+		"star in the middle":   {ranked + "tasks: {x: {at_least: a, aliases: ['old-*-7b']}}", "at its end"},
+		"two stars":            {ranked + "tasks: {x: {at_least: a, aliases: ['old-**']}}", "at its end"},
+		"task with a star":     {ranked + "tasks: {'x*': a}", "must not contain *"},
+		"pattern of two tasks": {ranked + "tasks: {x: {at_least: a, aliases: ['old-*']}, y: {at_least: a, aliases: ['old-*']}}", "is used twice"},
 		"sets the model":       {ranked + "tasks: {x: {at_least: a, set: {Model: b}}}", `"Model" cannot be set`},
 		"forces the messages":  {ranked + "tasks: {x: {at_least: a, force: {messages: []}}}", `"messages" cannot be set`},
 		"streams for a model":  {ranked + "tasks: {x: {at_least: a, set_for: {b: {stream: true}}}}", `"stream" cannot be set`},
@@ -136,6 +141,8 @@ func TestLoad_ModelRankingFile(t *testing.T) {
 		"other balancer":    {"proxy: {load_balancer: round-robin}\nmodel_ranking_file: ranking.yaml", "load_balancer"},
 		"name of an alias":  {priority + "model_ranking_file: ranking.yaml\nmodel_aliases: {Coding: [x]}", "also in model_aliases"},
 		"nothing to go by":  {priority + "quality: {downgrade_after: 20m}", "need a model_ranking_file"},
+		"any_model without": {priority + "clients: [{name: c, any_model: x}]", "needs a model_ranking_file"},
+		"any_model unknown": {priority + "model_ranking_file: ranking.yaml\nclients: [{name: c, any_model: nowhere}]", "which any_model of client"},
 		"negative duration": {priority + "model_ranking_file: ranking.yaml\nquality: {downgrade_after: -1m}", "must be >= 0"},
 	} {
 		if _, err := Load(write("bad.yaml", tt.yaml)); err == nil || !strings.Contains(err.Error(), tt.want) {

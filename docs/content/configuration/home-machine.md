@@ -63,6 +63,7 @@ clients:
   - name: house                   # no key needed at home
     trusted_networks: ["192.0.2.0/24"]
     accept_wrong_key: true        # some programs send a dummy one
+    any_model: house              # whatever model they ask for
     max_rank: 5
     keychain:
       card-a: {shared: true}
@@ -85,7 +86,7 @@ ranking:
 tasks:
   house:
     at_least: small-chat
-    aliases:                      # what the programs ask for
+    aliases:                      # names that other clients may use too
       - "some-model:7b-instruct-q4_0"
       - "org/other-model.v2"
     prefer_hosts: [card-b]
@@ -94,6 +95,8 @@ tasks:
 ```
 
 Replace `192.0.2.0/24` with your own network, and read [what the trust in it means](clients.md#a-client-without-a-key) first. Check with `olla --validate-config`.
+
+`any_model` lets every program at home keep its model name, whatever it is, and is [for this client only](clients.md#any-model). To give some programs another task, list their names there under `aliases`, for example `"some-model:*"`. After a while, `/internal/status/endpoints` shows under `model_ranking.wildcard_names` what they ask for.
 
 The backends should listen on `127.0.0.1` only, so that nothing goes around Olla. Unlike llama-swap, Olla starts no programs: run each backend as a service of its own. `llama-server` lists its slots by default; `--no-slots` turns that off.
 
