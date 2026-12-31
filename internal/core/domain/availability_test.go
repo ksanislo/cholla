@@ -66,6 +66,7 @@ func TestAvailability_Loaded(t *testing.T) {
 		{name: "another model", state: &BackendState{At: now, Loaded: []string{"x"}}},
 		{name: "paused", state: &BackendState{At: now, Loaded: []string{"m"}, Paused: "reloading"}},
 		{name: "unloads soon", state: &BackendState{At: now, Loaded: []string{"m"}, UnloadsAt: now.Add(50 * time.Second)}},
+		{name: "at work for longer than its idle time", state: &BackendState{At: now, Loaded: []string{"m"}, UnloadsAt: now, Running: 1}, want: "M"},
 		{name: "unloads later", state: &BackendState{At: now, Loaded: []string{"m"}, UnloadsAt: now.Add(2 * time.Minute)}, want: "M"},
 		{name: "never unloads", state: &BackendState{At: now, Loaded: []string{"m"}, StaysLoaded: true}, idle: time.Minute, want: "M"},
 		{name: "no activity seen yet", state: &BackendState{At: now, Loaded: []string{"m"}}, idle: 10 * time.Minute},

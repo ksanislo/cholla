@@ -435,7 +435,8 @@ func (a *Availability) unloadsSoon(state *BackendState) bool {
 	case state.StaysLoaded:
 		return false
 	case !state.UnloadsAt.IsZero():
-		return time.Until(state.UnloadsAt) <= margin
+		// A model that is at work gets its whole idle time again once it is done.
+		return state.Running == 0 && time.Until(state.UnloadsAt) <= margin
 	case a.idleUnload <= 0:
 		return false
 	}
