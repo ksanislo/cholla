@@ -105,7 +105,7 @@ func TestPollSaguaro_AliasesAreRemembered(t *testing.T) {
 	assert.Equal(t, 1, fake.asked["GET /v1/models"])
 }
 
-// Before 1.4.5 only /health names the model of a Saguaro that has unloaded it.
+// Before 1.4.5 only /health names the model of a Saguaro while that is loading.
 func TestPollSaguaro_AsksForANewListOnceLoaded(t *testing.T) {
 	fake := &fakeSaguaro{bodies: map[string]string{}}
 	poller, _, endpoint := saguaroPoller(t, fake, config.EndpointConfig{})

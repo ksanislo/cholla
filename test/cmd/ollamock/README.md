@@ -117,7 +117,7 @@ go run ./test/cmd/ollamock --addr 127.0.0.1:19440 --name mock-tei-class  --model
 | `request_state` | Serve `GET /requests`, with this state for all requests that run, such as `writing` or `paused`, and fixed token counts |
 | `expires_in` | Seconds until the idle unload, `0` for never |
 
-With `capacity: true` it also serves `GET /capacity` (format 1), a 404 otherwise. Without it, it is an older version, which lists nothing at `/v1/models` while its model is unloaded or loading. `advised_slots`, `advised_context`, `context_total` and `context_active` add those numbers, `target` the model that is coming.
+With `capacity: true` it also serves `GET /capacity` (format 1), a 404 otherwise. Without it, it is an older version, which marks its models at `/v1/models` with `"status": {"value": "unloaded"}` while unloaded, and lists nothing there while `loading` or `reloading`. `advised_slots`, `advised_context`, `context_total` and `context_active` add those numbers, `target` the model that is coming.
 
 `idle_s` and `no_images` fill in those fields.
 

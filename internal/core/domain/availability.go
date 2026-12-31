@@ -78,7 +78,7 @@ type BackendState struct {
 	// Coming is the model that a paused backend is loading, if it says so.
 	Coming string
 	// Runs is the model of a backend that does not list what it could load. It is set while
-	// that is unloaded or loading as well, when nothing else tells its name.
+	// that is unloaded or loading as well.
 	Runs string
 	// Loaded names the models that can answer without a load, in lower case.
 	Loaded []string

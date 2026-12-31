@@ -449,10 +449,11 @@ func (srv *mockServer) handleSaguaroHealth(w http.ResponseWriter, _ *http.Reques
 
 // handleSaguaroModels lists the aliases as models that name the one they stand for.
 // With Installed it lists the loaded model, or on request everything it could load. Versions
-// without GET /capacity list nothing while the model is not loaded.
+// without GET /capacity list nothing while they load, and mark a model that is unloaded.
 func (srv *mockServer) handleSaguaroModels(w http.ResponseWriter, r *http.Request) {
 	state, model, _ := srv.saguaro.current()
-	if !state.Capacity && len(state.Installed) == 0 && (state.Unloaded || state.Status != saguaroStatusOK) {
+	older := !state.Capacity && len(state.Installed) == 0
+	if older && (state.Status == "loading" || state.Status == "reloading") {
 		writeJSON(w, http.StatusOK, map[string]any{"object": objectList, "data": []any{}})
 		return
 	}
@@ -465,6 +466,10 @@ func (srv *mockServer) handleSaguaroModels(w http.ResponseWriter, r *http.Reques
 		entry := map[string]any{"id": name, "object": objectModel, "owned_by": "saguaro"}
 		if i > 0 {
 			entry["alias_of"] = srv.cfg.models[0]
+		}
+		if older && state.Unloaded {
+			entry["status"], entry["context_length"] = map[string]any{"value": "unloaded"}, state.Context
+			entry["architecture"] = map[string]any{"input_modalities": []string{"text"}, "output_modalities": []string{"text"}}
 		}
 		data = append(data, entry)
 	}

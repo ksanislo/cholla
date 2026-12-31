@@ -34,13 +34,14 @@ func TestSaguaroMode(t *testing.T) {
 	do("POST", "/_mock/saguaro", `{"unloaded":true,"busy":1}`)
 	want(do("GET", "/slots", ""), http.StatusOK, `[]`)
 	want(do("GET", "/api/ps", ""), http.StatusOK, `"models":[]`)
-	want(do("GET", "/v1/models?installed=1", ""), http.StatusOK, `"data":[]`)
+	want(do("GET", "/v1/models?installed=1", ""), http.StatusOK, `"id":"m"`, `"id":"default"`, `"status":{"value":"unloaded"}`, `"context_length"`, `"architecture"`)
 	want(do("POST", "/v1/chat/completions", chat), http.StatusOK)
 	want(do("GET", "/_mock/stats", ""), http.StatusOK, `"loads":1`)
 	want(do("GET", "/slots", ""), http.StatusOK, `"is_processing":true`, `"is_processing":false`)
 
 	do("POST", "/_mock/saguaro", `{"status":"loading"}`)
 	want(do("GET", "/health", ""), http.StatusServiceUnavailable, `"loading"`)
+	want(do("GET", "/v1/models", ""), http.StatusOK, `"data":[]`)
 	if w := do("POST", "/v1/messages", chat); w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" {
 		t.Errorf("loading: %d %v", w.Code, w.Header())
 	}
