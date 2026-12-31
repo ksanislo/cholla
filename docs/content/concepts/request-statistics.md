@@ -1,0 +1,63 @@
+---
+title: Request Statistics - What Requests Do and How Long Turns Take
+description: See every running request, and compare models and hosts by the time a turn takes instead of by tokens per second.
+keywords: olla statistics, time per turn, tokens per second, live requests, latency by model
+---
+
+# Request Statistics
+
+Olla remembers how long each request took and where the time went. The numbers are on the **Requests** page of the [dashboard](../configuration/dashboard.md) and at [`GET /internal/stats/requests`](../api-reference/system.md#get-internalstatsrequests). There is nothing to configure.
+
+Models are compared by **time per turn**, not by tokens per second. A model that thinks less can answer sooner although it writes fewer tokens per second.
+
+Nothing is routed by these numbers yet.
+
+## What is recorded
+
+For each request that was sent to a host:
+
+- model, host, client name, and the [task](model-ranking.md) or alias it asked for
+- time spent waiting, reading the prompt, writing, and paused
+- tokens of the prompt, how many of them were cached, and tokens of the output, with thinking apart where the backend reports it
+- how it ended: `answer`, `tool_call`, `token_limit`, `error`, `client_gone` or `unknown`
+- a chat's name, made up anew at each start, so that the turns of a chat can be added up
+
+Text of prompts and answers is never recorded, nor are keys. All of it is in memory only: the last 20,000 requests, and none after a restart. A request that is tried on a second host counts once, for the host that answered.
+
+What is not known is left out and never counted as 0. Olla does not change a request to learn more, so:
+
+- A streamed OpenAI answer has token counts only if the client asked for them (`stream_options.include_usage`) or the backend sends them anyway.
+- An answer in one piece has times for reading and writing only if the backend reports them.
+- Compressed answers, and those over 8 MiB in one piece, are not read.
+- Chats are known only with [sticky sessions](sticky-sessions.md) on. Sub-agents that share a session with their main agent count as the same chat.
+
+## How it is added up
+
+There is a line for each model on each host, and one for each task. Requests that failed or were given up are counted, and left out of everything else.
+
+- **Time per turn** runs from the arrival of a request to the end of its answer.
+- **Waiting** ends when a host begins with the request. It includes attempts on hosts that failed.
+- **Speeds** are all tokens divided by all the time they took. Reading counts only the part of the prompt that was not cached.
+- **Classes** split a line by how much of the prompt had to be read: under 8k tokens, 8 to 64k, over 64k, and unknown.
+
+Two names for one model count as two models.
+
+## Estimate
+
+For each model and host there is an estimate of a turn with the model's usual prompt:
+
+```
+usual waiting + uncached prompt / reading speed + usual output / writing speed
+```
+
+How much a model writes per turn is taken from all hosts, the speeds and the waiting from the one host. With fewer than five turns for any part there is no estimate.
+
+## Hosts that say more
+
+A Saguaro that has `GET /requests` is asked every two seconds for the state of its requests, as long as some of them came from this Olla. Olla finds its own by the name it gives each attempt in `X-Saguaro-Request-Id`; a client cannot choose that name. This tells apart requests that wait there, are read, written or paused, and gives the host's own times. Older ones without the list work as before.
+
+For other backends the live state is `waiting`, `reading` or `writing` for a stream, and `running` for an answer in one piece. A request sent to a [peer](peers.md) counts for the peer, without the state on its host.
+
+## Who sees what
+
+A client's key shows the requests of that client only. Everybody else who may read the status API sees all of them, including the names of clients.

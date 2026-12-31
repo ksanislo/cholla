@@ -1700,6 +1700,42 @@ def scenario_saguaro_chats(f):
     f.check("but decides between equals", r.endpoint == "b", r.endpoint)
 
 
+def scenario_request_stats(f):
+    """What requests do and took: from the host where it says so, and each client its own only."""
+    s, old, b = Saguaro(f, "s", ["m"], 2), Saguaro(f, "old", ["o"], 2), Mock(f, "b", ["x"], "x")
+    s.set(settle=False, request_state="paused")
+    keys = {"alice": "alice-key-0123456789", "bob": "bob-key-0123456789"}
+    names = ("s", "old", "b")
+    f.start_olla(
+        [saguaro_endpoint(s, 100, 2, ["m"]), saguaro_endpoint(old, 90, 2, ["o"]), endpoint(b, 80, 2, ["x"])], key=keys["alice"],
+        clients=[{"name": n, "key": k, "keychain": {e: {"shared": True} for e in names}} for n, k in keys.items()])
+
+    def report(who, path="/internal/stats/requests"):
+        return get_json(f.port, path, headers=bearer(keys[who]))[1]
+
+    held = {m: f.send([user("secret words")], m, stream=True, headers=bearer(keys["alice"])) for m in ("m", "o", "x")}
+    f.check("all are answered", all(r.status == 200 for r in held.values()), held)
+    state = lambda: {r["host"]: r["state"] for r in report("alice")["live"]}
+    wait_for(lambda: state().get("s") == "paused", 6, "the host's word")
+    f.check("a Saguaro says that a request is paused, for others the stream tells", state() == {"s": "paused", "old": "writing", "b": "writing"}, state())
+    row = next(r for r in report("alice")["live"] if r["host"] == "s")
+    f.check("with its numbers", (row["prompt_tokens"], row["cached_tokens"], row["write_tps"]) == (1000, 400, 12.5), row)
+    f.check("another client sees nothing of it", not any(report("bob")[k] for k in ("live", "recent", "models", "tasks", "kept")), report("bob"))
+    # The dashboard's own machine may read it without one, as all of the status API.
+    got = [get_json(f.port, p, headers={"X-Forwarded-For": "203.0.113.9"})[0] for p in ("/internal/stats/requests", "/internal/stats/queue")]
+    f.check("from elsewhere there is no answer without a key", got == [401, 401], got)
+    f.close_streams()
+
+    r = f.send([user("secret words")], "m", headers={**bearer(keys["bob"]), "X-Saguaro-Request-Id": "mine", "X-Request-ID": "mine"})
+    sent = s.last_request()["headers"].get("X-Saguaro-Request-Id", [""])
+    f.check("the host gets Olla's name for the attempt", len(sent) == 1 and sent[0] != "mine" and 16 < len(sent[0]) <= 64, sent)
+    wait_for(lambda: "read_s" in report("bob")["recent"][0], 6, "the host's report of the end")
+    got = report("bob")
+    f.check("the record has the host's times", got["kept"] == 1 and got["recent"][0]["end"] == "answer"
+            and got["recent"][0]["cached_from"] == "card" and "write_s" in got["recent"][0], got["recent"])
+    f.check("no text of a chat is kept", "secret words" not in json.dumps([report("alice"), got]))
+
+
 def scenario_return_to_priority(f):
     """A chat that began on a small host goes to the main one once that has the model and a place."""
     a, b = Saguaro(f, "a", ["m"], 4), Saguaro(f, "b", ["m"], 2)
@@ -1867,7 +1903,7 @@ def scenario_dashboard(f):
         return resp.status, data
 
     pages = ["/internal/ui/", "/internal/ui/settings.json", "/internal/status", "/internal/status/endpoints", "/internal/status/models",
-             "/internal/stats/queue", "/internal/stats/sticky", "/internal/stats/translators", "/internal/process"]
+             "/internal/stats/queue", "/internal/stats/requests", "/internal/stats/sticky", "/internal/stats/translators", "/internal/process"]
     # A binary built without the page answers 503 for it, which is past the check too.
     got = {p: ask(p, X_Olla_Viewer_Key=viewer)[0] for p in pages}
     f.check("the viewer key opens the dashboard and its data", set(got.values()) <= {200, 503}, got)

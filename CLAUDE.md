@@ -60,7 +60,7 @@ Hexagonal architecture - domain (`internal/core`) → infrastructure (`internal/
 - `test/scripts/logic/test-model-routing.sh` - routing & header tests
 
 ## API Endpoints
-**Internal** (`/internal/...`): `health`, `status`, `status/endpoints`, `status/models`, `stats/models`, `stats/translators`, `stats/sticky` (`{"enabled":false}` when off), `stats/queue`, `process`. Plus `/version`.
+**Internal** (`/internal/...`): `health`, `status`, `status/endpoints`, `status/models`, `stats/models`, `stats/translators`, `stats/sticky` (`{"enabled":false}` when off), `stats/queue`, `stats/requests` (`?recent=`), `process`. Plus `/version`.
 
 **Peers**: `/olla/fleet` (GET) reports this Olla's own hosts (loaded models, free slots) to another Olla; 503 when nothing is usable.
 
@@ -92,6 +92,7 @@ Hexagonal architecture - domain (`internal/core`) → infrastructure (`internal/
 - **Capability routing** - only model-less requests are narrowed by capability (vision, tools, embeddings, TEI `rerank`/`classification` from the path); a request naming a model skips it. The capabilities must all sit on one model. TEI kinds (embedding, reranker, classifier) come from `/info` `model_type` and are never `text-generation`.
 - **Load balancing** - priority-based recommended for production. Optional `proxy.rank_routing` sends low-rank requests to the lowest-priority endpoint when all are full.
 - **Admission** - `balancer/admission.go` wraps the selector when `proxy.queue` or a client's `max_concurrent` is set. It finds and takes a place under one lock; the retry handler releases it exactly once per attempt.
+- **Request statistics** - `domain.RequestProgress` travels in the context: the retry handler notes each attempt, `proxy/core/answer.go` reads the answer as it passes (only when the engine asks for more, so it delays nothing), and `stats/request_log.go` keeps the last 20,000 records in memory, never text. `discovery/requests.go` adds a Saguaro's `GET /requests`. `EstimateTurn` predicts a turn; routing does not use it.
 - **Version management** - build-time injection via `internal/version`.
 
 ## Testing Strategy

@@ -17,6 +17,7 @@ Internal endpoints for health monitoring, system status, and process information
 | GET | `/internal/stats/models` | Model usage statistics |
 | GET | `/internal/stats/translators` | Translator usage and performance statistics |
 | GET | `/internal/stats/queue` | [Running and waiting requests](../concepts/queueing.md#watching-it), only a client's own with a client key |
+| GET | `/internal/stats/requests` | [What requests do and how long turns take](#get-internalstatsrequests), only a client's own with a client key |
 | GET | `/internal/stats/sticky` | Sticky session statistics (returns `{"enabled":false}` when sticky sessions are disabled) |
 | GET | `/internal/process` | Process information and metrics |
 
@@ -514,6 +515,64 @@ curl -X GET "http://localhost:40114/internal/stats/models?include_endpoints=true
 ```
 
 Query parameters: `include_endpoints=true` adds per-endpoint breakdown per model; `include_summary=true` adds aggregated endpoint summaries.
+
+---
+
+## GET /internal/stats/requests
+
+Running requests, how long turns take per model and host and per task, and the last requests that ended. [Request statistics](../concepts/request-statistics.md) explains the numbers. A client's key shows that client's requests only.
+
+### Request
+
+```bash
+curl "http://localhost:40114/internal/stats/requests?recent=10"
+```
+
+`recent` is how many ended requests are listed, from 0 to 500. Default: 50.
+
+### Response
+
+```json
+{
+  "since": "2026-12-30T08:00:00Z",
+  "live": [
+    {"started": "2026-12-30T10:00:00Z", "id": "brave_llama_1", "state": "writing", "model": "coder", "host": "gpu-1", "client": "alice",
+     "task": "coding", "chat": "3f9c", "wait_s": 0.1, "write_tps": 41.5, "prompt_tokens": 52000, "cached_tokens": 50000,
+     "output_tokens": 310, "total_s": 9.4, "attempts": 1}
+  ],
+  "models": [
+    {"model": "coder", "host": "gpu-1", "count": 210, "ends": {"answer": 60, "tool_call": 145, "client_gone": 5},
+     "turn_s": {"mean": 14.2, "median": 9.8, "p90": 31, "samples": 205},
+     "wait_s": {"mean": 0.6, "median": 0.1, "p90": 1.2, "samples": 205},
+     "output_tokens": {"mean": 420, "median": 260, "p90": 980, "samples": 205},
+     "uncached_tokens": {"mean": 2900, "median": 1100, "p90": 7600, "samples": 205},
+     "read_tps": 910, "write_tps": 40.2,
+     "turns_per_chat": {"mean": 20.5, "median": 18, "p90": 40, "samples": 10},
+     "chat_s": {"mean": 291, "median": 250, "p90": 600, "samples": 10},
+     "estimate": {"seconds": 14.2, "samples": 205},
+     "classes": [{"class": "<8k", "count": 190, "ends": {"answer": 50, "tool_call": 140}}]}
+  ],
+  "tasks": [],
+  "kept": 210,
+  "recent": [],
+  "limit": 20000
+}
+```
+
+### Response Fields
+
+A number that is not known is left out.
+
+| Field | Description |
+|-------|-------------|
+| `since` | When this Olla began to count |
+| `kept`, `limit` | How many requests the numbers are about, and how many are remembered at most, of all clients together |
+| `live[].state` | `waiting`, `reading`, `writing`, `paused`, or `running` where the host does not say more |
+| `live[].write_tps` | Output tokens per second over the last seconds, from hosts that report it |
+| `models[]`, `tasks[]` | One entry per model and host, and per task. `turn_s` and the rest leave out requests that failed or were given up |
+| `models[].estimate` | A turn with the model's usual prompt. `seconds` is missing with fewer than five samples |
+| `classes[]` | The same measures by how much of the prompt had to be read: `<8k`, `8-64k`, `>64k`, `unknown` |
+| `recent[]` | Newest first: the fields of a live request, and `ended`, `end`, `stream`, `read_s`, `write_s`, `paused_s`, `thinking_tokens`. From a Saguaro also `cached_from` (`card`, `ram` or `file`) and `others_running` |
 
 ---
 

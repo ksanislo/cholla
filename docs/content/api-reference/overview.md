@@ -30,6 +30,7 @@ Internal endpoints for health monitoring, system status, and statistics.
 - `/internal/stats/translators` - Translator usage and performance statistics
 - `/internal/stats/sticky` - Sticky session statistics
 - `/internal/stats/queue` - Running and waiting requests
+- `/internal/stats/requests` - What requests do, and how long turns take by model and host
 - `/internal/process` - Process information
 - `/version` - Olla version information
 

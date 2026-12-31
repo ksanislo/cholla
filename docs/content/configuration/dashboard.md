@@ -34,7 +34,7 @@ relative to it. `localhost` is in the default `allowed_hosts`, and an IP-literal
 such as `127.0.0.1` is always accepted, so both work out of the box. A hostname not
 listed in `allowed_hosts` is rejected, even if it resolves to an allowed IP.
 
-## The three panels
+## The panels
 
 | Panel | What it shows | Backed by | Poll interval |
 |-------|----------------|-----------|----------------|
@@ -42,6 +42,7 @@ listed in `allowed_hosts` is rejected, even if it resolves to an allowed IP.
 | Overview (runtime cards) | Sticky sessions, translator and process stats; the sticky card hides when sticky sessions are off, and the translator card appears after the first translated or passthrough request | `GET /internal/stats/sticky`, `/internal/stats/translators`, `/internal/process` | 15s |
 | Endpoints | Per-endpoint name, type, status, priority, success rate, latency (avg/min/max), request count, connections, model count, health check timing, sanitised URL | `GET /internal/status/endpoints` | 5s |
 | Models | All available models grouped by family: name, aliases, parameters, quantisation, size on disk, context, whether they read images, slots, level in the [ranking](../concepts/model-ranking.md), the tasks they may answer, last seen, and per endpoint whether the model is loaded, installed, loading or offline | `GET /internal/status/models` | 15s |
+| Requests | What every request does now; time and tokens per turn, speeds and an [estimate](../concepts/request-statistics.md) per model and host, and per task; the last requests that ended | `GET /internal/stats/requests` | 5s |
 
 ![Endpoints panel - per-endpoint status, priority, success rate and latency, sortable by column](../assets/images/dashboard/endpoints-light.png#only-light)
 ![Endpoints panel - per-endpoint status, priority, success rate and latency, sortable by column](../assets/images/dashboard/endpoints-dark.png#only-dark)
@@ -63,8 +64,8 @@ Polling is jittered so multiple open tabs don't fire in lockstep, backs off whil
 tab is hidden, and flags a panel as stale when its data is older than expected.
 
 Two columns are deliberately absent: circuit-breaker state (the breaker only trips on
-health probes, so it would under-report live failures) and per-model traffic (the proxy
-engines don't record per-model counts).
+health probes, so it would under-report live failures) and per-model traffic in the Models panel
+(the Requests panel has what turns take, for the requests that are remembered).
 
 ### What the fleet is doing
 
@@ -221,7 +222,7 @@ The proxy sends the key as `X-Olla-Viewer-Key`, only for visitors who have logge
 | No key, but forwarding headers (`X-Forwarded-For`, `X-Real-IP`, `Via` and similar) | `403` for the page, `401` for the data |
 | No key and no forwarding headers | The access policy decides, as [without a proxy](#the-two-checks) |
 
-The key is not a client's key and does not work as one, nor the other way round. A visitor who sends the header without knowing the key gains nothing. The paths it opens are `/internal/ui/` and below, `/internal/status`, `/internal/status/endpoints`, `/internal/status/models`, `/internal/stats/queue`, `/internal/stats/sticky`, `/internal/stats/translators`, `/internal/process` and `/olla/places`. A viewer sees everything there: all hosts with their addresses, all clients' names, and the text and path of holds.
+The key is not a client's key and does not work as one, nor the other way round. A visitor who sends the header without knowing the key gains nothing. The paths it opens are `/internal/ui/` and below, `/internal/status`, `/internal/status/endpoints`, `/internal/status/models`, `/internal/stats/queue`, `/internal/stats/requests`, `/internal/stats/sticky`, `/internal/stats/translators`, `/internal/process` and `/olla/places`. A viewer sees everything there: all hosts with their addresses, all clients' names and what their requests take, and the text and path of holds.
 
 Olla refuses to start when the file is missing, empty or too short, when its key is also a client's, or without `clients`. Without them, everybody who reaches Olla may read `/internal/*` anyway.
 

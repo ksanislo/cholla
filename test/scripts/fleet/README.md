@@ -40,6 +40,7 @@ to rejoin. The exit code is non-zero if any check fails, and logs are kept in th
 | `saguaro` | Anthropic and OpenAI requests reach a Saguaro untranslated with the client's identity; a refused one goes elsewhere, translated if need be; loading pauses it without marking it offline; requests from elsewhere count as load; filtered names stay hidden |
 | `saguaro_loaded_only` | With `only_when_loaded`, an unloaded host or one about to unload is never sent anything |
 | `saguaro_clients` | The same with client keys, rank caps, token counting, a llama-swap in front, and what a client may see of a hold |
+| `request_stats` | `/internal/stats/requests` has the state and times that a Saguaro reports, works with one that reports none, shows a client its own requests only, needs a key, and holds no text |
 | `session_ids` | Chats are found by a client's session ID in a header or the body, or by their history |
 | `rank` | With rank routing on, low-rank requests skip overflow and, when all hosts are full, go to the lowest-priority one with the model loaded; others go to the top. Body and header, OpenAI and Anthropic; forwarded unchanged; pins win |
 | `headers` | Priority headers and body fields reach the backend; endpoint headers override the client's |
