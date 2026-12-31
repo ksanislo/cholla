@@ -3461,6 +3461,49 @@ def scenario_live_keys(f):
     f.check("no key, token or hash is in the log", not [s for s in secrets if s in log], [s for s in secrets if s in log])
 
 
+def scenario_peers_all_hosts(f):
+    """Two linked Ollas whose clients need no list of hosts, the one for the other side included."""
+    a, b = Mock(f, "a", ["m", "x-only"], "m"), Mock(f, "b", ["new"], "new")
+    c = Mock(f, "c", ["m", "y-only"], "m")
+    home, away, back, few = "alice-at-x-0123456789", "x-at-y-0123456789", "y-at-x-0123456789", "few-at-x-0123456789"
+    hold_a, hold_c = f.dir / "a.hold", f.dir / "c.hold"
+    y = pair(f, [endpoint(a, 100, 1, ["m"], hold_files=[str(hold_a)])], [endpoint(c, 100, 4, ["m"], hold_files=[str(hold_c)])],
+             x_side={"peer_key": away, "clients": [{"name": "alice", "key": home, "hosts": "all"}, {"name": "y", "key": back, "hosts": "all"},
+                                                   {"name": "few", "key": few, "keychain": {"a": {"shared": True}}}]},
+             y_side={"peer_key": back, "clients": [{"name": "x", "key": away, "hosts": "all"}]})
+    alice, visitor = bearer(home), {**bearer(away), "X-Proxied-By": "Olla/1.0"}
+    wait_for(lambda: "y-only" in listed(f, home), 20, "models listed")
+    time.sleep(2.2)
+    held = f.send([user("fills a")], headers=alice, stream=True)
+    r = f.send([user("second")], headers=alice)
+    f.check("a linked gateway is used without being listed", (held.endpoint, r.status, r.endpoint) == ("a", 200, "peer"), (held.endpoint, r.status, r.endpoint))
+    f.check("a client with a list gets no more than that", "y-only" not in listed(f, few) and f.send([user("few")], "y-only", headers=bearer(few)).status == 404)
+    held.close()
+    r = f.send([user("abroad")], "y-only", headers=alice)
+    f.check("also for a model that only it has", (r.status, r.endpoint) == (200, "peer"), (r.status, r.endpoint))
+
+    report = fleet_report(y, away)[1]
+    f.check("the other side sees only the hosts here", "y-only" in report and "x-only" not in report, set(report))
+    names = lambda headers: [h["name"] for h in get_json(y.port, "/olla/places", headers=headers)[1]["hosts"]]
+    f.check("also in the places", names(visitor) == ["c"], names(visitor))
+    r = y.send([user("bounce")], "x-only", headers=visitor)
+    f.check("what came through an Olla is not sent back", r.status in (404, 503) and ran_on([a, c], "bounce") is None, (r.status, r.endpoint))
+    hold_a.touch()
+    hold_c.touch()
+    wait_for(lambda: fleet_report(y, away)[0] == 503 and fleet_report(f, back)[0] == 503, 10, "both sides to be held")
+    r = f.send([user("circle")], headers=alice)
+    f.check("with all hosts held it does not go in circles", r.status == 503 and ran_on([a, c], "circle") is None, (r.status, r.endpoint))
+    hold_a.unlink()
+    hold_c.unlink()
+
+    def edit(config):
+        config["discovery"]["static"]["endpoints"].append({k: v for k, v in endpoint(b, 90, 4, ["new"]).items() if k != "_models"})
+    f.change(edit)
+    wait_for(lambda: f.send([user("anybody?")], "new", headers=alice).endpoint == "b", 15, "the new host to be used")
+    f.check("a host that is added needs no change of a client", True)
+    f.check("except of one with a list", f.send([user("few")], "new", headers=bearer(few)).status == 404)
+
+
 def scenario_live_hosts(f):
     a, b, s = Mock(f, "a", ["m"], "m"), Mock(f, "b", ["m"], "m"), Saguaro(f, "s", ["m"])
     f.start_olla([])
