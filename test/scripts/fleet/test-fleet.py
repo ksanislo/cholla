@@ -771,7 +771,7 @@ def scenario_peers_clients(f):
     f.check("Anthropic clients cross too", (r.status, seen(c)[0]) == (200, ["Bearer x-main-on-c"]), (r.status, seen(c)))
     f.send([user("claims high")], model="y-only", headers={**batch, "X-Saguaro-Priority": "high"})
     got = seen(c)[1], c.last_request()["headers"].get("X-Saguaro-Rank")
-    f.check("a cap at home holds on the peer's host", got == (None, ["2"]), got)
+    f.check("a cap at home holds on the peer's host, in words too", got == ("low", ["2"]), got)
 
     report = fleet_report(y, key["x-main@y"])[1]
     f.check("a visitor's report covers only the other side's hosts", "y-only" in report and "x-only" not in report, set(report))
