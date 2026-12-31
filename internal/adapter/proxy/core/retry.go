@@ -79,6 +79,8 @@ type ProxyFunc func(ctx context.Context, w http.ResponseWriter, r *http.Request,
 // before delegating, so the signal holds regardless of call order.
 type ResponseStartedWriter struct {
 	http.ResponseWriter
+	// onStart, unless nil, is called when the response starts.
+	onStart func()
 	started bool
 	status  int
 }
@@ -89,8 +91,16 @@ func NewResponseStartedWriter(w http.ResponseWriter) *ResponseStartedWriter {
 	return &ResponseStartedWriter{ResponseWriter: w}
 }
 
-func (rw *ResponseStartedWriter) WriteHeader(code int) {
+func (rw *ResponseStartedWriter) start() {
 	rw.started = true
+	if rw.onStart != nil {
+		rw.onStart()
+		rw.onStart = nil
+	}
+}
+
+func (rw *ResponseStartedWriter) WriteHeader(code int) {
+	rw.start()
 	// 1xx interim responses are not the final status the client sees.
 	if rw.status == 0 && code >= http.StatusOK {
 		rw.status = code
@@ -99,7 +109,7 @@ func (rw *ResponseStartedWriter) WriteHeader(code int) {
 }
 
 func (rw *ResponseStartedWriter) Write(b []byte) (int, error) {
-	rw.started = true
+	rw.start()
 	if rw.status == 0 {
 		rw.status = http.StatusOK
 	}
@@ -510,11 +520,25 @@ func (h *RetryHandler) executeProxyAttempt(ctx context.Context, w *ResponseStart
 
 	defer place.Release()
 
+	if place.Line != nil {
+		ctx = domain.WithPeerWait(ctx, *place.Line)
+		r = r.WithContext(domain.WithPeerWait(r.Context(), *place.Line))
+	}
+	w.onStart = place.Began
+	defer func() { w.onStart = nil }()
+
 	pickLoaded(ctx, place.Endpoint)
 	domain.RequestProgressFrom(ctx).Attempt(place.Endpoint, ResolvedModelName(ctx, place.Endpoint, requestedModel(stats)))
+	if place.Line != nil {
+		domain.RequestProgressFrom(ctx).JoinLine()
+	}
 	err := proxyFunc(ctx, w, r, place.Endpoint, stats)
 	if err != nil && !w.Started() {
 		place.Refused()
+	}
+	if OnlyWaited(err) || place.Line != nil && !w.Started() && IsClientAbort(ctx, err) {
+		// Most likely no host had it, and one that had says so at the peer.
+		domain.RequestProgressFrom(ctx).TakeBack()
 	}
 	noteLoad(ctx, place.Endpoint, requestedModel(stats), err)
 	return err

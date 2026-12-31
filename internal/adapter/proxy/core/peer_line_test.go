@@ -1,0 +1,112 @@
+package core
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/thushan/olla/internal/core/constants"
+	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/core/ports"
+	"github.com/thushan/olla/internal/logger"
+)
+
+func TestCopyHeaders_PeerWait(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", http.NoBody)
+	r.Header.Set(constants.HeaderXOllaPeerWait, "10m; id=made-up")
+	sent := func(r *http.Request, endpoint *domain.Endpoint) string {
+		out := httptest.NewRequest(http.MethodPost, "/", http.NoBody)
+		CopyHeaders(out, r, endpoint)
+		return out.Header.Get(constants.HeaderXOllaPeerWait)
+	}
+	peer, host := &domain.Endpoint{Peer: true}, &domain.Endpoint{}
+	assert.Empty(t, sent(r, peer), "it is not for a client to ask for")
+	r = r.WithContext(domain.WithPeerWait(r.Context(), domain.PeerWait{ID: "x", Longest: 5 * time.Second}))
+	assert.Equal(t, "5s; id=x", sent(r, peer))
+	assert.Empty(t, sent(r, host))
+}
+
+// lineKeeper has no place but in the queue of a peer.
+type lineKeeper struct {
+	domain.EndpointSelector
+	peer    *domain.Endpoint
+	tickets []domain.Ticket
+	began   int
+}
+
+func (*lineKeeper) Queues() bool { return true }
+
+func (l *lineKeeper) Admit(_ context.Context, ticket *domain.Ticket, _ []*domain.Endpoint) (*domain.Place, error) {
+	l.tickets = append(l.tickets, *ticket)
+	line := ticket.JoinLine(l.peer.URLString, 20*time.Second)
+	place := domain.NewPlace(l.peer, func() {})
+	place.Line = &line
+	place.OnBegin(func() { l.began++ })
+	return place, nil
+}
+
+func TestExecuteWithRetry_PeerLine(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		mark    string
+		took    time.Duration
+		decline bool
+	}{
+		{"waited in vain", constants.UnservedWaiting, 20 * time.Second, false},
+		{"its queue is full", "true", 0, true},
+		{"says that it waited but did not", constants.UnservedWaiting, 0, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				peer := &domain.Endpoint{Name: "peer", URLString: "http://peer", Peer: true, Status: domain.StatusHealthy}
+				keeper := &lineKeeper{peer: peer}
+				h := NewRetryHandler(&testDiscoveryService{}, logger.NewPlainStyledLogger(slog.New(slog.DiscardHandler)))
+				r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"stream":true}`))
+				progress := domain.NewRequestProgress(domain.RequestAbout{})
+				ctx := domain.WithRequestProgress(t.Context(), progress)
+				stats := &ports.RequestStats{}
+				var ids []string
+				err := h.ExecuteWithRetry(ctx, httptest.NewRecorder(), r.WithContext(ctx), []*domain.Endpoint{peer}, keeper, stats,
+					func(ctx context.Context, w http.ResponseWriter, r *http.Request, endpoint *domain.Endpoint, stats *ports.RequestStats) error {
+						line, ok := domain.PeerWaitFrom(ctx)
+						require.True(t, ok)
+						onRequest, _ := domain.PeerWaitFrom(r.Context())
+						assert.Equal(t, line, onRequest)
+						ids = append(ids, line.ID)
+						assert.True(t, progress.Snapshot().InLine)
+						if len(ids) < 3 {
+							time.Sleep(tt.took)
+							return &RefusalError{Endpoint: endpoint.Name, Status: 503, Header: http.Header{"X-Olla-Unserved": {tt.mark}}}
+						}
+						began := keeper.began
+						time.Sleep(4 * time.Second)
+						stats.BackendResponseMs = 4000
+						NotePeerQueue(ctx, stats, &http.Response{Header: http.Header{"X-Olla-Queue-Time": {"3000ms"}}}, endpoint)
+						w.WriteHeader(http.StatusOK)
+						assert.Equal(t, began+1, keeper.began, "it does not wait once the answer begins")
+						return nil
+					})
+				require.NoError(t, err)
+				assert.Equal(t, []string{ids[0], ids[0], ids[0]}, ids, "its name stays the same")
+				last := keeper.tickets[2]
+				assert.Equal(t, 2*tt.took, last.Waited)
+				assert.Equal(t, tt.decline, last.DeclinedLine(peer.URLString))
+				assert.Equal(t, (2*tt.took + 3*time.Second).Milliseconds(), stats.QueueMs)
+				assert.True(t, stats.Attempted)
+				at := progress.Snapshot()
+				assert.Equal(t, time.Second, time.Since(at.Sent), "sent once it had a place there")
+				if tt.mark == constants.UnservedWaiting {
+					assert.Equal(t, 1, at.Attempts)
+				}
+			})
+		})
+	}
+}

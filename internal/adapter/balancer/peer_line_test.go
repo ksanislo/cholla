@@ -1,0 +1,298 @@
+package balancer
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/thushan/olla/internal/config"
+	"github.com/thushan/olla/internal/core/domain"
+)
+
+// lineGate is the first Olla: a is its own host with one place, b and c are peers. Those
+// named take requests, and all places are taken.
+func lineGate(t *testing.T, cfg config.QueueConfig, sticky bool, up ...string) *gate {
+	t.Helper()
+	g := newGate(t, cfg, sticky, 1, 4, 4)
+	for _, name := range []string{"a", "b", "c"} {
+		g.set(name, true)
+	}
+	for _, name := range up {
+		g.set(name, false)
+	}
+	g.report("m", "m", "m")
+	for _, peer := range g.endpoints[1:] {
+		peer.Peer = true
+		g.peerSays(peer, 0, true)
+	}
+	return g
+}
+
+func (g *gate) peerSays(peer *domain.Endpoint, free int, waits bool) {
+	loaded := true
+	g.models.SetFleet(peer.URLString, &domain.FleetReport{
+		Free: free, Waits: waits, Revision: time.Now().String(),
+		Models: []domain.FleetModel{{ID: "m", Loaded: &loaded, Slots: domain.FleetSlots{Loaded: free}}},
+	}, time.Now())
+}
+
+// line asks for a place that may be one in a peer's queue, without waiting here.
+func (g *gate) line(ctx context.Context, ticket *domain.Ticket) *domain.Place {
+	g.t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
+	defer cancel()
+	place, _ := g.Admit(ctx, ticket, g.endpoints)
+	return place
+}
+
+func wantLine(t *testing.T, place *domain.Place, endpoint string, longest time.Duration) {
+	t.Helper()
+	if place == nil || place.Line == nil {
+		t.Fatalf("got %+v, want to wait at %s", place, endpoint)
+	}
+	if place.Endpoint.Name != endpoint || place.Line.Longest != longest {
+		t.Errorf("got %s for %s, want %s for %s", place.Endpoint.Name, place.Line.Longest, endpoint, longest)
+	}
+}
+
+func TestPeerLine_WhenItIsJoined(t *testing.T) {
+	limited := queueConfig()
+	limited.MaxWait = 8 * time.Second
+	for _, tt := range []struct {
+		name   string
+		cfg    config.QueueConfig
+		up     []string
+		change func(g *gate, ticket *domain.Ticket)
+		via    bool
+		want   string
+		wait   time.Duration
+	}{
+		{name: "own host is held", cfg: queueConfig(), up: []string{"b"}, want: "b", wait: 20 * time.Second},
+		{name: "own host is free", cfg: queueConfig(), up: []string{"a", "b"}, want: "a"},
+		{name: "peer is free", cfg: queueConfig(), up: []string{"b"}, want: "b",
+			change: func(g *gate, _ *domain.Ticket) { g.peerSays(g.endpoints[1], 1, true) }},
+		{name: "not longer than it may wait here", cfg: limited, up: []string{"b"}, want: "b", wait: 8 * time.Second},
+		{name: "nor than is left of that", cfg: limited, up: []string{"b"}, want: "b", wait: 3 * time.Second,
+			change: func(_ *gate, ticket *domain.Ticket) { ticket.Waited = 5 * time.Second }},
+		{name: "older peer", cfg: queueConfig(), up: []string{"b"},
+			change: func(g *gate, _ *domain.Ticket) { g.peerSays(g.endpoints[1], 0, false) }},
+		{name: "request came through an Olla", cfg: queueConfig(), up: []string{"b"}, via: true},
+		{name: "request has another way", cfg: queueConfig(), up: []string{"b"},
+			change: func(_ *gate, ticket *domain.Ticket) { ticket.NoWait = true }},
+		{name: "best peer", cfg: queueConfig(), up: []string{"b", "c"}, want: "c", wait: 20 * time.Second,
+			change: func(g *gate, _ *domain.Ticket) { g.endpoints[2].Priority = 1000 }},
+		{name: "the peer where it stood", cfg: queueConfig(), up: []string{"b", "c"}, want: "b", wait: 20 * time.Second,
+			change: func(g *gate, ticket *domain.Ticket) {
+				ticket.JoinLine(g.endpoints[1].URLString, time.Minute)
+				g.endpoints[2].Priority = 1000
+			}},
+		{name: "a full peer may still have room in its queue", cfg: queueConfig(), up: []string{"b"}, want: "b", wait: 20 * time.Second,
+			change: func(g *gate, ticket *domain.Ticket) {
+				ticket.Decline(g.endpoints[1].URLString, time.Now().Add(time.Minute))
+			}},
+		{name: "its queue is full, too", cfg: queueConfig(), up: []string{"b", "c"}, want: "c", wait: 20 * time.Second,
+			change: func(g *gate, ticket *domain.Ticket) {
+				time.Sleep(time.Second)
+				g.endpoints[1].Priority = 1000
+				ticket.DeclineLine(g.endpoints[1].URLString, time.Now().Add(time.Minute))
+			}},
+		{name: "own limit for the peer", cfg: queueConfig(), up: []string{"b"},
+			change: func(g *gate, _ *domain.Ticket) { g.running("b", 4) }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				g, ticket, ctx := lineGate(t, tt.cfg, false, tt.up...), &domain.Ticket{}, modelCtx(t, "m")
+				if tt.change != nil {
+					tt.change(g, ticket)
+				}
+				if tt.via {
+					ctx = domain.WithViaOlla(ctx)
+				}
+				place := g.line(ctx, ticket)
+				switch {
+				case tt.wait > 0:
+					wantLine(t, place, tt.want, tt.wait)
+				case tt.want == "" && place != nil, tt.want != "" && (place == nil || place.Line != nil || place.Endpoint.Name != tt.want):
+					t.Errorf("got %+v, want a place on %q", place, tt.want)
+				}
+			})
+		})
+	}
+}
+
+// Hosts here are full but take requests, so one of those that wait has to be here when a
+// place is free.
+func TestPeerLine_FirstStaysForOwnHost(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := lineGate(t, queueConfig(), false, "a", "b")
+		running := g.take(modelCtx(t, "m"), "a")
+		type got struct {
+			place *domain.Place
+			after time.Duration
+		}
+		begin := func(rank int) <-chan got {
+			ch, began := make(chan got, 1), time.Now()
+			go func() {
+				place, _ := g.Admit(ranked(modelCtx(t, "m"), rank), &domain.Ticket{}, g.endpoints)
+				ch <- got{place, time.Since(began)}
+			}()
+			time.Sleep(time.Millisecond)
+			return ch
+		}
+		low := begin(2)
+		high := begin(5)
+		first := <-low
+		wantLine(t, first.place, "b", hostsPeerWait)
+		time.Sleep(time.Second)
+		running.Release()
+		second := <-high
+		if second.place.Endpoint.Name != "a" || second.after > 1100*time.Millisecond {
+			t.Errorf("got %s after %s, want the own host at once", second.place.Endpoint.Name, second.after)
+		}
+		alone := <-begin(5)
+		wantLine(t, alone.place, "b", hostsPeerWait)
+		if alone.after < hostsPeerWait || alone.after > hostsPeerWait+admissionTick {
+			t.Errorf("alone, it left after %s", alone.after)
+		}
+	})
+}
+
+func TestPeerLine_CountsAsWaiting(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		cfg := queueConfig()
+		cfg.MaxQueuedPerClient = 2
+		g := lineGate(t, cfg, false, "b")
+		client := &domain.Client{Name: "k", MaxConcurrent: 5}
+		ctx := as(modelCtx(t, "m"), client)
+		first, second := g.line(ctx, &domain.Ticket{BodyBytes: 100}), g.line(ctx, &domain.Ticket{BodyBytes: 10})
+		wantLine(t, first, "b", 20*time.Second)
+		wantLine(t, second, "b", 20*time.Second)
+		if first.Line.ID == second.Line.ID {
+			t.Error("two requests have the same name at the peer")
+		}
+		g.refused(ctx, 429)
+
+		look := func(running, waiting int, bytes int64) {
+			t.Helper()
+			all := g.Stats(nil, g.endpoints)
+			own := g.Stats(client, g.endpoints).Clients[0]
+			if own.Running != running || own.Waiting != waiting || all.Waiting != waiting || all.QueuedBytes != bytes {
+				t.Errorf("got %+v of %+v, want %d running, %d waiting, %d bytes", own, all, running, waiting, bytes)
+			}
+			for _, load := range all.Endpoints {
+				if load.Name == "b" && load.Running != int64(running) {
+					t.Errorf("%d running at the peer, want %d", load.Running, running)
+				}
+			}
+		}
+		time.Sleep(3 * time.Second)
+		look(0, 2, 110)
+		if got := g.Stats(nil, nil).LongestWaitMs; got < 3000 || got > 3100 {
+			t.Errorf("waiting for %d ms", got)
+		}
+		first.Began()
+		first.Began()
+		look(1, 1, 10)
+		first.Release()
+		look(0, 1, 10)
+		second.Release()
+		look(0, 0, 0)
+	})
+}
+
+func TestPeerLine_ChatStaysWhereItWas(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := lineGate(t, queueConfig(), true, "a", "b")
+		chat := func() context.Context { return session(modelCtx(t, "m"), "chat") }
+		g.take(chat(), "a")
+		if place := g.line(chat(), &domain.Ticket{BodyBytes: 1000}); place != nil {
+			t.Errorf("went to %s although its own host has its cache", place.Endpoint.Name)
+		}
+		g.set("a", true)
+		ticket := &domain.Ticket{}
+		place := g.line(chat(), ticket)
+		wantLine(t, place, "b", 20*time.Second)
+		place.Refused()
+		place.Release()
+		if ticket.SentHome {
+			t.Error("a wait in vain counts against the peer")
+		}
+		if home := g.sticky.pinFor(chat(), g.endpoints); home.url != g.endpoints[0].URLString {
+			t.Errorf("the chat is now at %q", home.url)
+		}
+	})
+}
+
+// handed is a request that another Olla lets wait here.
+func handed(ctx context.Context, id string, longest time.Duration) context.Context {
+	return domain.WithPeerWait(domain.WithViaOlla(ctx), domain.PeerWait{ID: id, Longest: longest})
+}
+
+func TestPeerLine_WaitsByRank(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := newGate(t, queueConfig(), false, 1)
+		g.report("m", "", "")
+		running := g.take(modelCtx(t, "m"), "a")
+		order := g.waitAll(time.Second,
+			ranked(modelCtx(t, "m"), 2), ranked(modelCtx(t, "m"), 2),
+			handed(ranked(modelCtx(t, "m"), 1), "low", 20*time.Second), handed(ranked(modelCtx(t, "m"), 5), "high", 20*time.Second))
+		time.Sleep(time.Second)
+		running.Release()
+		for i, want := range []int{3, 0, 1, 2} {
+			if got := <-order; got != want {
+				t.Errorf("%d: request %d, want %d", i, got, want)
+			}
+		}
+	})
+}
+
+func TestPeerLine_KeepsItsTurn(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := newGate(t, queueConfig(), false, 1)
+		g.report("m", "", "")
+		running := g.take(modelCtx(t, "m"), "a")
+		wait := func(client, id string) (*domain.Ticket, error) {
+			ticket := &domain.Ticket{}
+			place, err := g.Admit(as(handed(modelCtx(t, "m"), id, 20*time.Second), &domain.Client{Name: client}), ticket, g.endpoints)
+			if place != nil {
+				defer place.Release()
+			}
+			return ticket, err
+		}
+		began := time.Now()
+		first, err := wait("k", "x")
+		refusal, _ := err.(*domain.AdmissionError) //nolint:errorlint // what Admit returns
+		if refusal == nil || !refusal.KeepsTurn || time.Since(began) != 20*time.Second {
+			t.Fatalf("got %v after %s", err, time.Since(began))
+		}
+		if other, _ := wait("other", "x"); other.Number == first.Number || !other.Arrived.After(first.Arrived) {
+			t.Error("another client took the turn")
+		}
+		again, _ := wait("k", "x")
+		if again.Number != first.Number || !again.Arrived.Equal(first.Arrived) {
+			t.Errorf("got number %d of %s, want %d of %s", again.Number, again.Arrived, first.Number, first.Arrived)
+		}
+		time.Sleep(turnKept + time.Second)
+		_, _ = wait("k", "y") // clears what is too old
+		if len(g.turns) != 1 {
+			t.Errorf("%d turns are kept", len(g.turns))
+		}
+		running.Release()
+		if _, err := wait("k", "y"); err != nil || len(g.turns) != 0 {
+			t.Errorf("got %v, %d turns are kept", err, len(g.turns))
+		}
+	})
+}
+
+func TestPeerLine_LeavesWithTheClient(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := newGate(t, queueConfig(), false, 1)
+		g.report("m", "", "")
+		g.take(modelCtx(t, "m"), "a")
+		ctx, cancel := context.WithTimeout(handed(modelCtx(t, "m"), "x", 20*time.Second), time.Second)
+		defer cancel()
+		if _, err := g.admit(ctx); err == nil || g.Stats(nil, nil).Waiting != 0 || len(g.turns) != 0 {
+			t.Errorf("got %v, %+v", err, g.Stats(nil, nil))
+		}
+	})
+}

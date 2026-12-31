@@ -64,6 +64,7 @@ type Service struct {
 	*core.BaseProxyComponents
 
 	transport     *http.Transport
+	waitTransport *http.Transport // for requests that wait at a peer before a host has them
 	configuration *Configuration
 	bufferPool    *pool.Pool[*[]byte]
 	retryHandler  *core.RetryHandler
@@ -106,9 +107,13 @@ func NewService(
 		},
 	}
 
+	waitTransport := transport.Clone()
+	waitTransport.ResponseHeaderTimeout = core.HeaderTimeoutWithWait(transport.ResponseHeaderTimeout)
+
 	return &Service{
 		BaseProxyComponents: base,
 		transport:           transport,
+		waitTransport:       waitTransport,
 		configuration:       configuration,
 		bufferPool:          bufferPool,
 		retryHandler:        core.NewRetryHandler(discoveryService, logger, core.WithRetryPolicy(configuration.GetRetryPolicy())),
@@ -172,6 +177,9 @@ func (s *Service) Cleanup() {
 	// Close idle connections in the transport
 	if s.transport != nil {
 		s.transport.CloseIdleConnections()
+	}
+	if s.waitTransport != nil {
+		s.waitTransport.CloseIdleConnections()
 	}
 
 	// Shutdown base components (EventBus, etc)

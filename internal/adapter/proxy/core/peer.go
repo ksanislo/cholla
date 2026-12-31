@@ -1,11 +1,13 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"time"
 
 	"github.com/thushan/olla/internal/adapter/proxy/common"
 	"github.com/thushan/olla/internal/core/constants"
@@ -59,6 +61,41 @@ func (e *RefusalError) Unwrap() error {
 
 // FromHost reports whether the answer is that of one of Olla's own hosts, not a peer's.
 func (e *RefusalError) FromHost() bool { return !errors.Is(e, ErrPeerUnserved) }
+
+// keepsTurn reports whether a peer gave the request back only because it had waited there
+// for as long as it was asked to.
+func keepsTurn(refusal *RefusalError) bool {
+	return !refusal.FromHost() && refusal.Header.Get(constants.HeaderXOllaUnserved) == constants.UnservedWaiting
+}
+
+// OnlyWaited reports whether err ends a wait at a peer without any fault.
+func OnlyWaited(err error) bool {
+	refusal, ok := errors.AsType[*RefusalError](err)
+	return ok && keepsTurn(refusal)
+}
+
+// HeaderTimeoutWithWait is the limit for the wait for a peer's headers when the request may
+// first wait there for a place. 0 is no limit.
+func HeaderTimeoutWithWait(limit time.Duration) time.Duration {
+	if limit <= 0 {
+		return limit
+	}
+	return limit + domain.PeerWaitLongest
+}
+
+// NotePeerQueue adds the time that the request waited at a peer to that spent waiting here.
+func NotePeerQueue(ctx context.Context, stats *ports.RequestStats, resp *http.Response, endpoint *domain.Endpoint) {
+	if !endpoint.Peer {
+		return
+	}
+	waited, err := time.ParseDuration(resp.Header.Get(constants.HeaderXOllaQueueTime))
+	if err != nil || waited <= 0 {
+		return
+	}
+	waited = min(waited, time.Duration(stats.BackendResponseMs)*time.Millisecond)
+	stats.QueueMs += waited.Milliseconds()
+	domain.RequestProgressFrom(ctx).NoteQueued(waited)
+}
 
 // isRefusal reports whether err says that an endpoint did not start the request.
 func isRefusal(err error) bool {

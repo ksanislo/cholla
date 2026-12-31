@@ -66,6 +66,7 @@ func (a *Application) fleetReport(ctx context.Context) *domain.FleetReport {
 	} else {
 		report = balancer.NewPrioritySelector(a.statsCollector).Fleet(ctx, own, offers)
 	}
+	report.Waits = a.Config.Proxy.Queue.Enabled
 	report.Revision = revisionOf(&report)
 	return &report
 }

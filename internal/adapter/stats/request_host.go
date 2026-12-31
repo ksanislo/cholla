@@ -200,7 +200,7 @@ func liveView(at *domain.RequestSnapshot, entry *liveRequest, now time.Time) Liv
 		PromptTokens: at.Answer.Prompt, CachedTokens: at.Answer.Cached, OutputTokens: at.Answer.Output,
 	}
 	switch {
-	case at.Sent.IsZero():
+	case at.Sent.IsZero() || at.InLine:
 		view.State = stateWaiting
 		return view
 	case !at.FirstToken.IsZero():

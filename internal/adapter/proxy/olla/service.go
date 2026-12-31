@@ -202,10 +202,25 @@ func (s *Service) Configuration() *Configuration {
 // LoadOrCompute guarantees the transport is constructed at most once per endpoint key,
 // preventing wasted allocations when multiple goroutines race on first use.
 func (s *Service) getOrCreateEndpointPool(endpoint string) *connectionPool {
+	return s.poolOf(endpoint, createOptimisedTransport)
+}
+
+// poolForWaiting is the pool for requests that wait at a peer before a host has them. They
+// have connections of their own, because the limit for the wait for headers is one of the
+// whole transport.
+func (s *Service) poolForWaiting(peer string) *connectionPool {
+	return s.poolOf(peer+" (waiting)", func(cfg *Configuration) *http.Transport {
+		transport := createOptimisedTransport(cfg)
+		transport.ResponseHeaderTimeout = core.HeaderTimeoutWithWait(transport.ResponseHeaderTimeout)
+		return transport
+	})
+}
+
+func (s *Service) poolOf(key string, transport func(*Configuration) *http.Transport) *connectionPool {
 	cfg := s.configuration.Load()
-	pool, _ := s.endpointPools.LoadOrCompute(endpoint, func() (*connectionPool, bool) {
+	pool, _ := s.endpointPools.LoadOrCompute(key, func() (*connectionPool, bool) {
 		return &connectionPool{
-			transport: createOptimisedTransport(cfg),
+			transport: transport(cfg),
 			lastUsed:  time.Now().UnixNano(),
 			healthy:   1,
 		}, false

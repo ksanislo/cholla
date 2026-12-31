@@ -100,6 +100,9 @@ func (s *Service) proxyToSingleEndpoint(ctx context.Context, w http.ResponseWrit
 
 	// Get endpoint-specific connection pool and transport
 	pool := s.getOrCreateEndpointPool(endpoint.Name)
+	if _, waits := domain.PeerWaitFrom(ctx); waits {
+		pool = s.poolForWaiting(endpoint.Name)
+	}
 	transport := pool.transport
 
 	// Rewrite model name in request body if this is an alias-resolved request
@@ -148,9 +151,12 @@ func (s *Service) proxyToSingleEndpoint(ctx context.Context, w http.ResponseWrit
 	rlog.Debug("round-trip success", "status", resp.StatusCode)
 
 	if refusal := s.retryHandler.Declined(resp, endpoint); refusal != nil {
-		s.RecordUpstreamError(ctx, endpoint, resolvedModel, resp.StatusCode, time.Since(stats.StartTime), 0)
+		if !core.OnlyWaited(refusal) {
+			s.RecordUpstreamError(ctx, endpoint, resolvedModel, resp.StatusCode, time.Since(stats.StartTime), 0)
+		}
 		return refusal
 	}
+	core.NotePeerQueue(ctx, stats, resp, endpoint)
 
 	core.SetResponseHeaders(w, stats, endpoint)
 	core.SetStickySessionHeaders(w, r)

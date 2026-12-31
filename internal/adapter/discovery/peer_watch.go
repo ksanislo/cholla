@@ -128,6 +128,7 @@ func (p *LoadedModelsPoller) follow(ctx context.Context, endpoint *domain.Endpoi
 			return err
 		}
 		patience.lasted(time.Since(asked))
+		report.Patience = patience.wait
 		held := min(time.Duration(max(0, report.HeldMs))*time.Millisecond, time.Since(asked))
 		unsettled = p.sink.SetFleet(endpoint.URLString, report, asked.Add(held))
 		pause := watchPace - time.Since(asked)

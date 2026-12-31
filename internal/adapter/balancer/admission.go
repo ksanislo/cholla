@@ -34,6 +34,16 @@ const (
 	// lateEntryAge is how long after a request ran out of time its next try is recognised.
 	lateEntryAge = 10 * time.Minute
 
+	// hostsPeerWait is how long a request waits at a peer at a time while hosts here run other
+	// requests, and how long the first in line waits here before that. It does not come back
+	// when one of them becomes free, because the peer may have begun. So it must not stay away
+	// for long, and somebody has to be here to take the place.
+	hostsPeerWait = 5 * time.Second
+
+	// turnKept is how long the turn of another Olla's request is kept after it was given
+	// back. That one asks again at once if it has no place.
+	turnKept = 30 * time.Second
+
 	// A conversation waits for its own host about as long as another one would take to read
 	// it again. assumedReadSpeed is in tokens per second, for hosts that do not say, and
 	// bytesPerToken is for requests whose tokens nobody has counted.
@@ -68,7 +78,12 @@ type Admission struct {
 	// the one being dispatched, and the highest rank that one of them came with.
 	waitedFor map[string]int
 	// late remembers when requests that ran out of time first arrived.
-	late        map[string]time.Time
+	late map[string]time.Time
+	// turns holds the turns of requests from other Ollas that waited here and were given back,
+	// by client and PeerWait.ID.
+	turns map[string]keptTurn
+	// handed are the requests that wait at a peer. They count here as waiting, too.
+	handed      map[*handover]struct{}
 	waiting     []*waiter // by number
 	cfg         config.QueueConfig
 	queuedBytes int64
@@ -82,8 +97,23 @@ type clientLoad struct {
 	// limits is the client as last seen; nil without client keys.
 	limits  *domain.Client
 	running map[string]int // by endpoint name
+	handed  map[string]int // those of running that only wait there
 	total   int
 	waiting int
+}
+
+// handover is a request that waits at a peer.
+type handover struct {
+	since    time.Time // when it would have begun to wait if it had never done anything else
+	load     *clientLoad
+	endpoint *domain.Endpoint
+	bytes    int64
+}
+
+// keptTurn is where a request stood.
+type keptTurn struct {
+	arrived, until time.Time
+	number         uint64
 }
 
 // contextPlace is the part of an endpoint's context memory that one request takes.
@@ -94,18 +124,26 @@ type contextPlace struct {
 
 // waiter is a request without a place. Everything in it belongs to Admission's lock.
 type waiter struct {
-	ctx       context.Context
 	since     time.Time
+	ctx       context.Context
+	err       error
 	ticket    *domain.Ticket
 	client    *domain.Client
 	load      *clientLoad
 	endpoints map[string]*domain.Endpoint // that may serve it, by URL, as of its arrival
 	done      chan struct{}               // closed once place or err is set
 	place     *domain.Place
-	err       error
+	// peerWait is set when another Olla handed the request over to wait here.
+	peerWait *domain.PeerWait
+	// line is set when its place is one in the queue of a peer.
+	line *domain.PeerWait
 	// home is where its conversation is, if that is known.
 	home chatHome
 	rank int
+	// passes is set when another Olla sent it and does the waiting.
+	passes bool
+	// hosts is whether a host here could serve it that takes requests now.
+	hosts bool
 	// anywhere lets a pinned conversation leave its endpoint.
 	anywhere bool
 }
@@ -127,6 +165,8 @@ func NewAdmission(selector domain.EndpointSelector, priority *PrioritySelector, 
 		clients:          make(map[string]*clientLoad),
 		contexts:         make(map[string]map[*contextPlace]struct{}),
 		late:             make(map[string]time.Time),
+		turns:            make(map[string]keptTurn),
+		handed:           make(map[*handover]struct{}),
 	}
 	if priority != nil && priority.loadedModels != nil {
 		priority.loadedModels.onFleet = a.wake
@@ -166,7 +206,7 @@ func (a *Admission) load(client *domain.Client) *clientLoad {
 	}
 	load, ok := a.clients[name]
 	if !ok {
-		load = &clientLoad{running: make(map[string]int)}
+		load = &clientLoad{running: make(map[string]int), handed: make(map[string]int)}
 		a.clients[name] = load
 	}
 	load.limits = client
@@ -255,6 +295,11 @@ func (a *Admission) Admit(ctx context.Context, ticket *domain.Ticket, endpoints 
 	if rank, ok := constants.GetRequestRank(ctx); ok {
 		w.rank = rank.Rank
 	}
+	w.passes = domain.PassesThrough(ctx)
+	longest := a.cfg.MaxWait
+	if asked, ok := domain.PeerWaitFrom(ctx); ok && domain.IsViaOlla(ctx) {
+		w.peerWait, longest = &asked, min(longest, asked.Longest)
+	}
 	if a.sticky != nil {
 		w.home = a.sticky.pinFor(ctx, endpoints)
 	}
@@ -270,7 +315,7 @@ func (a *Admission) Admit(ctx context.Context, ticket *domain.Ticket, endpoints 
 		a.mu.Unlock()
 		return w.place, w.err
 	}
-	left := a.cfg.MaxWait - ticket.Waited
+	left := longest - ticket.Waited
 	if refusal := a.refusal(w, left); refusal != nil {
 		a.dequeue(w)
 		a.mu.Unlock()
@@ -295,6 +340,13 @@ func (a *Admission) number(w *waiter) {
 	}
 	a.lastNumber++
 	w.ticket.Number, w.ticket.Arrived = a.lastNumber, w.since
+	if w.peerWait != nil {
+		if kept, ok := a.turns[w.turnKey()]; ok {
+			w.ticket.Number, w.ticket.Arrived = kept.number, kept.arrived
+			delete(a.turns, w.turnKey())
+			return
+		}
+	}
 	if key := constants.GetStickyAffinity(w.ctx).Key; key != "" {
 		if first, ok := a.late[key]; ok {
 			w.ticket.Arrived = first
@@ -312,17 +364,17 @@ func (a *Admission) refusal(w *waiter, left time.Duration) error {
 	switch {
 	case a.closed:
 		busy.Reason, busy.RetryAfter = shuttingDown, limitRetryAfter
-	case domain.IsViaOlla(w.ctx):
+	case w.passes:
 		// The other Olla has the client and its other hosts, so the waiting is done there.
 		busy.RetryAfter = peerRetryAfter
 	case w.ticket.NoWait:
 	case left <= 0:
+		busy.KeepsTurn = w.peerWait != nil
 		a.timedOut(w)
-	case a.cfg.MaxQueuedPerClient > 0 && w.load.waiting > a.cfg.MaxQueuedPerClient:
+	case a.clientCrowded(w):
 		busy.Status = http.StatusTooManyRequests
 		busy.Reason = "this API key has too many requests waiting"
-	case a.cfg.MaxQueued > 0 && len(a.waiting) > a.cfg.MaxQueued,
-		a.queuedBytes > a.cfg.MaxQueuedBytes && len(a.waiting) > 1:
+	case a.crowded():
 		busy.Reason = "too many requests are waiting, try again later"
 	default:
 		return nil
@@ -330,9 +382,40 @@ func (a *Admission) refusal(w *waiter, left time.Duration) error {
 	return busy
 }
 
+// clientCrowded reports whether w's client has more requests waiting than it may, w included.
+func (a *Admission) clientCrowded(w *waiter) bool {
+	return a.cfg.MaxQueuedPerClient > 0 && w.load.waiting > a.cfg.MaxQueuedPerClient
+}
+
+// crowded reports whether more requests wait than may.
+func (a *Admission) crowded() bool {
+	waiting := len(a.waiting) + len(a.handed)
+	return a.cfg.MaxQueued > 0 && waiting > a.cfg.MaxQueued || a.queuedBytes > a.cfg.MaxQueuedBytes && waiting > 1
+}
+
+// turnKey names a request from another Olla. The client is part of it, so that none can
+// take the turn of another's request.
+func (w *waiter) turnKey() string {
+	var client string
+	if w.client != nil {
+		client = w.client.Name
+	}
+	return client + "\x00" + w.peerWait.ID
+}
+
 // timedOut makes the client's next try a better one: it counts as waiting since this one
 // arrived, and a conversation no longer insists on its endpoint. The caller holds the lock.
 func (a *Admission) timedOut(w *waiter) {
+	if w.peerWait != nil {
+		now := time.Now()
+		for key, kept := range a.turns {
+			if now.After(kept.until) {
+				delete(a.turns, key)
+			}
+		}
+		a.turns[w.turnKey()] = keptTurn{arrived: w.ticket.Arrived, number: w.ticket.Number, until: now.Add(turnKept)}
+		return
+	}
 	affinity := constants.GetStickyAffinity(w.ctx)
 	if affinity.Key == "" {
 		return
@@ -375,8 +458,9 @@ func (a *Admission) wait(w *waiter, left time.Duration) (*domain.Place, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !w.finished() {
-		// Out of time: a conversation may go anywhere now.
-		w.anywhere = true
+		// Out of time: a conversation may go anywhere now. One that another Olla sends again
+		// is only out of time once it has been here for that long in all.
+		w.anywhere = w.peerWait == nil || time.Since(w.ticket.Arrived) >= a.cfg.MaxWait
 		a.dispatch(live)
 	}
 	if w.finished() {
@@ -386,7 +470,7 @@ func (a *Admission) wait(w *waiter, left time.Duration) (*domain.Place, error) {
 	a.timedOut(w)
 	return nil, &domain.AdmissionError{
 		Status: http.StatusServiceUnavailable, RetryAfter: a.cfg.RetryAfter, Waited: w.ticket.Waited + time.Since(w.since),
-		Reason: "no host for this request became free in time, try again later",
+		Reason: "no host for this request became free in time, try again later", KeepsTurn: w.peerWait != nil,
 	}
 }
 
@@ -463,10 +547,15 @@ func (a *Admission) dispatch(live []*domain.Endpoint) {
 		if undo != nil {
 			w.place.OnRefusal(func() {
 				undo()
-				w.ticket.SentHome = true
+				// To have waited in vain says nothing against the host.
+				w.ticket.SentHome = w.ticket.SentHome || w.line == nil
 			})
 		}
 		a.dequeue(w)
+		if w.line != nil {
+			w.place.Line = w.line
+			w.place.OnBegin(a.handOver(w, endpoint))
+		}
 		close(w.done)
 	}
 }
@@ -504,6 +593,7 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 			pinned = endpoint
 		}
 	}
+	w.hosts = slices.ContainsFunc(candidates, func(e *domain.Endpoint) bool { return !e.Peer })
 	barred := func(e *domain.Endpoint) bool { return w.load.fullOn(e) || slices.Contains(declined, e.URLString) }
 	blocked := func(e *domain.Endpoint) bool { return barred(e) || !a.contextFits(e, w.ticket.Tokens) }
 	if pinned != nil && !w.anywhere {
@@ -512,7 +602,7 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 			candidates = []*domain.Endpoint{pinned}
 		}
 		if endpoint == nil {
-			a.noteWaiting(w, candidates, barred)
+			endpoint = a.waitElsewhere(w, candidates, barred, now)
 		}
 		return endpoint
 	}
@@ -520,15 +610,80 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 		live: live, arriving: w.modelArrives(), blocked: blocked, filed: w.home.filed,
 		// Another Olla has done its own waiting before it sent this.
 		last:      w.anywhere,
-		evictBusy: w.anywhere || domain.IsViaOlla(w.ctx) || now.Sub(w.ticket.Arrived) >= busyModelPatience,
+		evictBusy: w.anywhere || w.passes || now.Sub(w.ticket.Arrived) >= busyModelPatience,
 	})
 	if endpoint == nil {
 		endpoint = a.priority.overtake(w.ctx, candidates, a.notAhead(w, blocked))
 	}
 	if endpoint == nil {
-		a.noteWaiting(w, candidates, barred)
+		endpoint = a.waitElsewhere(w, candidates, barred, now)
 	}
 	return endpoint
+}
+
+// waitElsewhere is for a request without a place at any of candidates. It returns the peer
+// to wait at, having set w.line, or nil if w goes on waiting here.
+//
+// A request waits in one queue at a time. This one hears at once of a place here or at a
+// peer, but at a full peer others stand in line, and a freed place there is theirs before a
+// request from here can ask for it.
+func (a *Admission) waitElsewhere(w *waiter, candidates []*domain.Endpoint, barred func(*domain.Endpoint) bool, now time.Time) *domain.Endpoint {
+	if endpoint := a.joinLine(w, candidates, now); endpoint != nil {
+		return endpoint
+	}
+	a.noteWaiting(w, candidates, barred)
+	return nil
+}
+
+func (a *Admission) joinLine(w *waiter, candidates []*domain.Endpoint, now time.Time) *domain.Endpoint {
+	longest := a.cfg.MaxWait - w.ticket.Waited - now.Sub(w.since)
+	if w.ticket.NoWait || longest < domain.PeerWaitShortest || a.closed || a.clientCrowded(w) || a.crowded() || domain.IsViaOlla(w.ctx) {
+		return nil
+	}
+	if own := domain.WithoutPeers(candidates); len(own) > 0 && now.Sub(w.since) < hostsPeerWait {
+		first := !slices.ContainsFunc(own, func(e *domain.Endpoint) bool { _, waited := a.waitedFor[e.URLString]; return waited })
+		if first {
+			return nil
+		}
+	}
+	peers := slices.DeleteFunc(slices.Clone(candidates), func(e *domain.Endpoint) bool {
+		// One that just had no place after all may still let the request wait.
+		return !e.Peer || w.load.fullOn(e) || w.ticket.DeclinedLine(e.URLString) && a.declined(w, e, now)
+	})
+	if len(peers) == 0 {
+		return nil
+	}
+	endpoint, patience := a.priority.lineAtPeer(w.ctx, peers, w.ticket.LineURL())
+	if endpoint == nil {
+		return nil
+	}
+	longest = min(longest, patience)
+	if w.hosts {
+		longest = min(longest, hostsPeerWait)
+	}
+	line := w.ticket.JoinLine(endpoint.URLString, longest)
+	w.line = &line
+	return endpoint
+}
+
+// handOver counts w, which has left the queue here, as waiting until the returned function is
+// called. The caller holds the lock.
+func (a *Admission) handOver(w *waiter, endpoint *domain.Endpoint) (began func()) {
+	h := &handover{since: w.since.Add(-w.ticket.Waited), load: w.load, endpoint: endpoint, bytes: w.ticket.BodyBytes}
+	a.handed[h] = struct{}{}
+	a.queuedBytes += h.bytes
+	h.load.waiting++
+	h.load.handed[endpoint.Name]++
+	return func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		delete(a.handed, h)
+		a.queuedBytes -= h.bytes
+		h.load.waiting--
+		if h.load.handed[endpoint.Name]--; h.load.handed[endpoint.Name] == 0 {
+			delete(h.load.handed, endpoint.Name)
+		}
+	}
 }
 
 // noteWaiting notes where w could get its place, for the requests whose turn comes later.
@@ -590,7 +745,7 @@ func (a *Admission) pinTooSlow(w *waiter, pinned *domain.Endpoint, now time.Time
 	if ceiling <= 0 {
 		return false
 	}
-	if domain.IsViaOlla(w.ctx) {
+	if w.passes {
 		return true // it may not wait here at all, and refusing it would move it further away
 	}
 	tokens := w.promptTokens()
@@ -599,7 +754,11 @@ func (a *Admission) pinTooSlow(w *waiter, pinned *domain.Endpoint, now time.Time
 		speed = assumedReadSpeed
 	}
 	reading := time.Duration(float64(tokens) / speed * float64(time.Second))
-	return w.ticket.Waited+now.Sub(w.since) >= min(max(reading, minPinPatience), ceiling)
+	waited := w.ticket.Waited + now.Sub(w.since)
+	if w.peerWait != nil {
+		waited = now.Sub(w.ticket.Arrived) // its earlier tries have tickets of their own
+	}
+	return waited >= min(max(reading, minPinPatience), ceiling)
 }
 
 // promptTokens is the length of the conversation, 0 if unknown.
@@ -711,6 +870,11 @@ func (a *Admission) Stats(client *domain.Client, endpoints []*domain.Endpoint) d
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	longest, now := make(map[*clientLoad]int64), time.Now()
+	linedUp := make(map[string]int64) // by endpoint, of those that it is not running yet
+	for h := range a.handed {
+		longest[h.load] = max(longest[h.load], now.Sub(h.since).Milliseconds())
+		linedUp[h.endpoint.Name]++
+	}
 	for _, w := range a.waiting {
 		longest[w.load] = max(longest[w.load], (w.ticket.Waited + now.Sub(w.since)).Milliseconds())
 	}
@@ -725,14 +889,14 @@ func (a *Admission) Stats(client *domain.Client, endpoints []*domain.Endpoint) d
 		stats.LongestWaitMs = max(stats.LongestWaitMs, longest[load])
 	}
 	slices.SortFunc(stats.Clients, func(x, y domain.ClientLoad) int { return cmp.Compare(x.Name, y.Name) })
-	stats.Waiting, stats.QueuedBytes = len(a.waiting), a.queuedBytes
+	stats.Waiting, stats.QueuedBytes = len(a.waiting)+len(a.handed), a.queuedBytes
 	if a.priority == nil {
 		return stats
 	}
 	for _, endpoint := range endpoints {
 		others := endpoint.Availability.Others()
 		load := domain.EndpointLoad{
-			Name: endpoint.Name, Running: a.priority.activeRequests(endpoint) - others, Others: others,
+			Name: endpoint.Name, Running: a.priority.activeRequests(endpoint) - others - linedUp[endpoint.Name], Others: others,
 			MaxActive: a.priority.activeLimit(endpoint, ""), ReservedSlots: endpoint.ReservedSlots,
 		}
 		if load.MaxActive > 0 {
@@ -748,13 +912,17 @@ func (a *Admission) Stats(client *domain.Client, endpoints []*domain.Endpoint) d
 }
 
 func (c *clientLoad) report(name string, longestWaitMs int64) domain.ClientLoad {
-	load := domain.ClientLoad{Name: name, Running: c.total, Waiting: c.waiting, LongestWaitMs: longestWaitMs}
+	running := c.total
+	for _, handed := range c.handed {
+		running -= handed
+	}
+	load := domain.ClientLoad{Name: name, Running: running, Waiting: c.waiting, LongestWaitMs: longestWaitMs}
 	if c.limits == nil {
 		return load
 	}
 	load.MaxConcurrent = c.limits.MaxConcurrent
 	for endpoint, credential := range c.limits.Keychain {
-		if running := c.running[endpoint]; running > 0 || credential.MaxConcurrent > 0 {
+		if running := c.running[endpoint] - c.handed[endpoint]; running > 0 || credential.MaxConcurrent > 0 {
 			if load.Endpoints == nil {
 				load.Endpoints = make(map[string]domain.ClientEndpointLoad)
 			}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	proxyconfig "github.com/thushan/olla/internal/adapter/proxy/config"
+	"github.com/thushan/olla/internal/core/domain"
 )
 
 // funcName extracts the full symbol name of a function value for comparison.
@@ -72,6 +73,9 @@ func TestSherpaTransport_ResponseHeaderTimeout(t *testing.T) {
 	const want = DefaultResponseHeaderTimeout
 	if svc.transport.ResponseHeaderTimeout != want {
 		t.Errorf("transport.ResponseHeaderTimeout = %v, want %v", svc.transport.ResponseHeaderTimeout, want)
+	}
+	if got := svc.waitTransport.ResponseHeaderTimeout; got != want+domain.PeerWaitLongest {
+		t.Errorf("%v for requests that first wait at a peer", got)
 	}
 }
 
