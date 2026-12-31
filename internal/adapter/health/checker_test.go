@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/thushan/olla/internal/config"
@@ -389,57 +391,48 @@ func TestHTTPHealthChecker_PanicRecovery(t *testing.T) {
 		t.Fatalf("Expected 1 endpoint, got %d", len(endpoints))
 	}
 }
+
+// The clock is simulated, so a busy machine cannot make the checks look slow.
 func TestHTTPHealthChecker_ConcurrentHealthChecks(t *testing.T) {
-	mockRepo := newMockRepository()
-	slowClient := &mockHTTPClient{
-		statusCode: 200,
-		delay:      50 * time.Millisecond, // Slow but not timeout
-	}
+	synctest.Test(t, func(t *testing.T) {
+		const oneCheck = 50 * time.Millisecond
+		mockRepo := newMockRepository()
+		checker := NewHTTPHealthChecker(mockRepo, logger.NewPlainStyledLogger(slog.New(slog.DiscardHandler)),
+			&mockHTTPClient{statusCode: 200, delay: oneCheck})
 
-	loggerCfg := &logger.Config{Level: "error", Theme: "default"}
-	log, cleanup, _ := logger.New(loggerCfg)
-	defer cleanup()
-	styledLogger := logger.NewPlainStyledLogger(log)
-
-	checker := NewHTTPHealthChecker(mockRepo, styledLogger, slowClient)
-
-	configs := make([]config.EndpointConfig, 10)
-	for i := range 10 {
-		configs[i] = config.EndpointConfig{
-			Name:           fmt.Sprintf("endpoint-%d", i),
-			URL:            fmt.Sprintf("http://localhost:%d", 11434+i),
-			HealthCheckURL: "/health",
-			CheckTimeout:   time.Second,
+		configs := make([]config.EndpointConfig, 10)
+		for i := range configs {
+			configs[i] = config.EndpointConfig{
+				Name:           fmt.Sprintf("endpoint-%d", i),
+				URL:            fmt.Sprintf("http://localhost:%d", 11434+i),
+				HealthCheckURL: "/health",
+				CheckTimeout:   time.Second,
+			}
 		}
-	}
-	mockRepo.LoadFromConfig(t.Context(), configs)
+		mockRepo.LoadFromConfig(t.Context(), configs)
 
-	ctx := t.Context()
-	checker.StartChecking(ctx)
-	defer checker.StopChecking(ctx)
+		ctx := t.Context()
+		checker.StartChecking(ctx)
+		defer checker.StopChecking(ctx)
 
-	// Time the health check to ensure concurrency is working
-	start := time.Now()
-	err := checker.RunHealthCheck(ctx, false)
-	duration := time.Since(start)
-
-	if err != nil {
-		t.Fatalf("RunHealthCheck failed: %v", err)
-	}
-
-	// With 10 endpoints taking 50ms each, serial execution would take 500ms+
-	// Concurrent execution should be much faster
-	if duration > 200*time.Millisecond {
-		t.Errorf("Health checks took too long (%v), may not be running concurrently", duration)
-	}
-
-	// Verify all endpoints were checked
-	endpoints, _ := mockRepo.GetAll(ctx)
-	for _, endpoint := range endpoints {
-		if endpoint.Status != domain.StatusHealthy {
-			t.Errorf("Endpoint %s not healthy after check: %v", endpoint.Name, endpoint.Status)
+		start := time.Now()
+		if err := checker.RunHealthCheck(ctx, false); err != nil {
+			t.Fatalf("RunHealthCheck failed: %v", err)
 		}
-	}
+		if took := time.Since(start); took != oneCheck {
+			t.Errorf("%d checks took %v, want the %v of one, as they run at the same time", len(configs), took, oneCheck)
+		}
+
+		endpoints, _ := mockRepo.GetAll(ctx)
+		if len(endpoints) != len(configs) {
+			t.Errorf("got %d endpoints, want %d", len(endpoints), len(configs))
+		}
+		for _, endpoint := range endpoints {
+			if endpoint.Status != domain.StatusHealthy {
+				t.Errorf("Endpoint %s not healthy after check: %v", endpoint.Name, endpoint.Status)
+			}
+		}
+	})
 }
 
 func TestHTTPHealthChecker_ContextCancellation(t *testing.T) {
