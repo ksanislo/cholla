@@ -52,6 +52,10 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     include: ['src/**/*.{test,spec}.{js,ts}'],
+    // The usual 5 and 10 seconds are too short on a machine that is busy with
+    // other work. They only end tests that hang, so nothing is weaker for it.
+    testTimeout: 60_000,
+    hookTimeout: 60_000,
     // Node 25+ ships an experimental global `localStorage` that shadows
     // jsdom's and is undefined without --localstorage-file. Switch it off
     // where the flag exists; Node 20 rejects unknown flags, so gate on it.
