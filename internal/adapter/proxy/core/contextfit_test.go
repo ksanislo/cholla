@@ -121,3 +121,23 @@ func TestExecuteWithRetry_Places(t *testing.T) {
 		})
 	}
 }
+
+func TestAnswersWhole(t *testing.T) {
+	for _, tt := range []struct {
+		path, body string
+		want       bool
+	}{
+		{"/v1/chat/completions", `{"stream":true}`, false},
+		{"/v1/chat/completions", `{"stream":false}`, true},
+		{"/v1/chat/completions", `{"messages":[{"stream":true}]}`, true},
+		{"/v1/messages", ``, true},
+		{"/api/chat", `{}`, false},
+		{"/api/generate/", `{"stream":null}`, false},
+		{"/api/chat", `{"stream":false}`, true},
+		{"/api/v1/chat", `{}`, true},
+	} {
+		if got := answersWhole(tt.path, []byte(tt.body)); got != tt.want {
+			t.Errorf("%s %s: %t", tt.path, tt.body, got)
+		}
+	}
+}

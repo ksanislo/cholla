@@ -70,6 +70,9 @@ type Ticket struct {
 	// SentHome is set when the host that the request's conversation was to move to did not
 	// take it. The conversation then stays where it was, if it can.
 	SentHome bool
+	// Whole is set when the answer is sent in one piece. The client then sees nothing while it
+	// is paused, and the wait for its headers may run out.
+	Whole bool
 	// NoWait refuses the request at once when no place is free.
 	NoWait bool
 }

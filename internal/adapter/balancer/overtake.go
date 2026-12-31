@@ -11,23 +11,31 @@ import (
 )
 
 // rankCounts is how many requests run with each rank, as backends are told it.
-type rankCounts [domain.MaxRank + 1]int
+type rankCounts struct {
+	streamed perRank
+	whole    perRank // answered in one piece, which must not be paused
+}
 
-// below returns how many have a lower rank than rank.
+type perRank [domain.MaxRank + 1]int
+
+// below returns how many can be paused for a request of rank. A backend begins with the
+// lowest, so none from the lowest rank up that must not be paused.
 func (c *rankCounts) below(rank int) int64 {
 	var n int
-	for _, count := range c[:min(max(rank, 0), len(c))] {
+	for _, count := range c.streamed[:min(max(rank, 0), c.whole.lowest())] {
 		n += count
 	}
 	return int64(n)
 }
 
 // lowest returns the lowest rank that is running.
-func (c *rankCounts) lowest() int {
-	if i := slices.IndexFunc(c[:], func(count int) bool { return count > 0 }); i >= 0 {
+func (c *rankCounts) lowest() int { return min(c.streamed.lowest(), c.whole.lowest()) }
+
+func (r *perRank) lowest() int {
+	if i := slices.IndexFunc(r[:], func(count int) bool { return count > 0 }); i >= 0 {
 		return i
 	}
-	return len(c)
+	return len(r)
 }
 
 // runningRanks counts this Olla's own running requests by endpoint URL and rank.
@@ -36,7 +44,7 @@ type runningRanks struct {
 	mu    sync.Mutex
 }
 
-func (r *runningRanks) add(url string, rank, change int) {
+func (r *runningRanks) add(url string, rank int, whole bool, change int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	counts, ok := r.byURL[url]
@@ -47,7 +55,11 @@ func (r *runningRanks) add(url string, rank, change int) {
 		counts = &rankCounts{}
 		r.byURL[url] = counts
 	}
-	counts[min(max(rank, 0), domain.MaxRank)] += change
+	of := &counts.streamed
+	if whole {
+		of = &counts.whole
+	}
+	of[min(max(rank, 0), domain.MaxRank)] += change
 }
 
 func (r *runningRanks) on(url string) rankCounts {

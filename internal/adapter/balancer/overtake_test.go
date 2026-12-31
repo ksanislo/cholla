@@ -286,3 +286,49 @@ func TestOvertake_WhoWaitsElsewhereIsNoHindrance(t *testing.T) {
 		})
 	}
 }
+
+func TestOvertake_WholeAnswersAreNotPaused(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		streamed []int
+		whole    []int
+		want     bool
+	}{
+		{"only whole ones", nil, []int{2, 2}, false},
+		{"the lowest would be paused first", []int{5}, []int{2}, false},
+		{"which of two is not known", []int{2}, []int{2}, false},
+		{"one below them", []int{2}, []int{5}, true},
+		{"an important one", []int{2}, []int{9}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				g := newGate(t, queueConfig(), false, 2)
+				g.report("m")
+				g.saguaro(0, true, 0)
+				var places []*domain.Place
+				ask := func(rank int, whole bool) error {
+					place, err := g.Admit(claims(modelCtx(t, "m"), rank), &domain.Ticket{NoWait: true, Whole: whole}, g.endpoints)
+					if err == nil {
+						places = append(places, place)
+					}
+					return err
+				}
+				for _, rank := range tt.streamed {
+					_ = ask(rank, false)
+				}
+				for _, rank := range tt.whole {
+					_ = ask(rank, true)
+				}
+				if err := ask(8, true); (err == nil) != tt.want {
+					t.Errorf("went ahead: %t, want %t", err == nil, tt.want)
+				}
+				for _, place := range places {
+					place.Release()
+				}
+				if ranks := g.priority.ranks.on(g.endpoints[0].URLString); ranks != (rankCounts{}) {
+					t.Errorf("left over: %v", ranks)
+				}
+			})
+		})
+	}
+}

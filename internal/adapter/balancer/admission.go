@@ -208,10 +208,11 @@ func (a *Admission) contextFits(endpoint *domain.Endpoint, tokens int64) bool {
 
 // occupy counts a request on endpoint until its place is released, and notes then that its
 // conversation's turn has ended. The caller holds the lock.
-func (a *Admission) occupy(load *clientLoad, endpoint *domain.Endpoint, tokens int64, rank int, turn *turnEnd) *domain.Place {
+func (a *Admission) occupy(load *clientLoad, endpoint *domain.Endpoint, ticket *domain.Ticket, rank int, turn *turnEnd) *domain.Place {
+	tokens, whole := ticket.Tokens, ticket.Whole
 	a.IncrementConnections(endpoint)
 	if a.priority != nil {
-		a.priority.ranks.add(endpoint.URLString, rank, 1)
+		a.priority.ranks.add(endpoint.URLString, rank, whole, 1)
 	}
 	part := &contextPlace{since: time.Now(), tokens: tokens}
 	if tokens > 0 {
@@ -232,7 +233,7 @@ func (a *Admission) occupy(load *clientLoad, endpoint *domain.Endpoint, tokens i
 		delete(a.contexts[endpoint.URLString], part)
 		a.mu.Unlock()
 		if a.priority != nil {
-			a.priority.ranks.add(endpoint.URLString, rank, -1)
+			a.priority.ranks.add(endpoint.URLString, rank, whole, -1)
 		}
 		a.DecrementConnections(endpoint)
 	})
@@ -458,7 +459,7 @@ func (a *Admission) dispatch(live []*domain.Endpoint) {
 		if a.sticky != nil {
 			turn, undo = a.sticky.settle(w.ctx, w.home, endpoint.URLString, w.length())
 		}
-		w.place = a.occupy(w.load, endpoint, w.ticket.Tokens, sentRank(w.ctx), turn)
+		w.place = a.occupy(w.load, endpoint, w.ticket, sentRank(w.ctx), turn)
 		if undo != nil {
 			w.place.OnRefusal(func() {
 				undo()
@@ -662,7 +663,7 @@ func (a *Admission) admitNow(ctx context.Context, endpoints []*domain.Endpoint) 
 	if err != nil {
 		return nil, fmt.Errorf("endpoint selection failed: %w", err)
 	}
-	return a.occupy(load, endpoint, 0, sentRank(ctx), nil), nil
+	return a.occupy(load, endpoint, &domain.Ticket{}, sentRank(ctx), nil), nil
 }
 
 func (a *Admission) logWaiting(w *waiter, waiting int) {

@@ -874,6 +874,17 @@ def scenario_overtake(f):
     f.check("an older host only knows urgent requests", got == (200, 503, 200, 503), got)
 
     f.close_streams()
+    time.sleep(2.5)
+    a.post("/_mock/behaviour", {"mode": "slow", "latency_ms": 3000}, settle=False)
+    whole = [Later(f, [user(f"in one piece {n}")], stream=False, headers={"X-Saguaro-Rank": "2"}) for n in range(2)]
+    time.sleep(0.5)
+    got = ask(8).status
+    f.check("answers that are not streamed are not made to pause", got == 503, got)
+    a.post("/_mock/behaviour", {"mode": "ok"}, settle=False)
+    for w in whole:
+        w.thread.join(30)
+
+    f.close_streams()
     a.set(settle=False, capacity=True, advised_slots=1, extra={"priority_range": [0, 9]})
     time.sleep(2.5)
     got = [ask(r).status for r in (2, 8, 9)]
