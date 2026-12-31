@@ -2,7 +2,7 @@
 
 What is new in each version of Cholla. The numbers are explained in [Versions and releases](docs/content/about/versions.md). For Olla, which Cholla is based on, see its [release notes](docs/content/about/release-notes.md).
 
-## 0.10.0 - 2026-12-30
+## 0.10.0 - 2026-12-31
 
 **Before you upgrade:**
 
@@ -18,7 +18,7 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 - **Models page:** the dashboard's Models page now sets every model against every host: loaded, with its free places, installed, loading or not there, and why requests do not get it there. Below it is what each host lists, its filter and the clients that may use it. The data is in `/internal/status/models?catalogue=true`. A client's key shows only its own hosts and models, and nothing that a filter keeps away.
 - **Queue counters:** the Requests page and `/internal/stats/queue` count the requests that were refused, and those given up while they waited, since the start and per client.
 - **Versions:** Cholla introduces itself by its own name and number, with the Olla version it is based on. They are in the log, in `/version`, in `/internal/status` and on the dashboard.
-- **Versions of others:** the dashboard shows the version of linked gateways and of each Saguaro, and warns when a linked gateway is from another release. They keep working together all the same.
+- **Versions of others:** the dashboard shows the version of linked gateways and of each Saguaro, and warns when the first two numbers of a linked gateway's version differ from its own, such as 0.10 and 0.9. They keep working together all the same.
 - **Priority 9** goes ahead of requests that only waited their way up. Keep it for the few requests that somebody is waiting for, such as a voice assistant's.
 - **Waiting at a linked gateway:** a request that has no place at your own hosts now waits in the linked gateway's queue, by its rank there, instead of only at home, where others always got the free place first. After at most 20 seconds it comes back, with nothing begun, and is handed over again if there is still no place at home.
   - Both gateways need 0.10.0 and the queue. With an older one, requests wait at home as before.
