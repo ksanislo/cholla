@@ -15,6 +15,10 @@ const (
 
 	// watchGrace is what an answer may take beyond the time that the peer was asked to wait.
 	watchGrace = 5 * time.Second
+
+	// watchPace is the least time between two requests, however often the peer has news. It
+	// collects changes for as long itself.
+	watchPace = 75 * time.Millisecond
 )
 
 // peerWatch is a peer that has a request of ours open and answers it when something changes.
@@ -89,12 +93,16 @@ func (p *LoadedModelsPoller) follow(ctx context.Context, endpoint *domain.Endpoi
 		}
 		held := min(time.Duration(max(0, report.HeldMs))*time.Millisecond, time.Since(asked))
 		unsettled = p.sink.SetFleet(endpoint.URLString, report, asked.Add(held))
+		pause := watchPace - time.Since(asked)
 		if report.Revision == revision && held < settleWait/2 {
 			// It does not wait, because too many do already or it is shutting down.
+			pause = LoadedModelsPollInterval
+		}
+		if pause > 0 {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case <-time.After(LoadedModelsPollInterval):
+			case <-time.After(pause):
 			}
 		}
 		revision = report.Revision

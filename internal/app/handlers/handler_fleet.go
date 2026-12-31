@@ -50,6 +50,9 @@ func (a *Application) fleetReport(ctx context.Context) *domain.FleetReport {
 	}
 	client := domain.ClientFrom(ctx)
 	own := slices.DeleteFunc(domain.WithoutPeers(healthy), func(e *domain.Endpoint) bool { return !client.Allows(e) })
+	// They come in random order, and the first one decides how a name is spelt. A report that
+	// reads differently each time would count as news.
+	slices.SortFunc(own, func(x, y *domain.Endpoint) int { return strings.Compare(x.Name, y.Name) })
 
 	// Places kept for more important requests are not free for a caller that cannot send any.
 	if limit := rankCap(ctx); limit != nil && a.Config.ReservesSlots() {
@@ -89,8 +92,8 @@ func (a *Application) fleetOffers(ctx context.Context, endpoints []*domain.Endpo
 			add(config.QualityClassPrefix+tier.Name, fleetKindQuality, named.quality.models(0, rank, nil), 0)
 		}
 	}
-	for alias, models := range named.aliases {
-		add(alias, fleetKindAlias, models, named.contextOf(alias))
+	for _, alias := range slices.Sorted(maps.Keys(named.aliases)) {
+		add(alias, fleetKindAlias, named.aliases[alias], named.contextOf(alias))
 	}
 	for _, endpoint := range endpoints {
 		models, err := a.modelRegistry.GetModelsForEndpoint(ctx, endpoint.URLString)

@@ -2,10 +2,12 @@ package discovery
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -125,4 +127,28 @@ func TestWatchPeer_Ends(t *testing.T) {
 	poller.Stop()
 	assert.Less(t, time.Since(start), 2*time.Second)
 	assert.Empty(t, poller.watches)
+}
+
+func watchedPeer(t *testing.T, answer http.HandlerFunc) (*LoadedModelsPoller, *domain.Endpoint) {
+	t.Helper()
+	server := httptest.NewServer(answer)
+	t.Cleanup(server.Close)
+	repo := NewStaticEndpointRepository()
+	require.NoError(t, repo.LoadFromConfig(t.Context(), []config.EndpointConfig{{Name: "p", URL: server.URL, Peer: true}}))
+	endpoints, err := repo.GetAll(t.Context())
+	require.NoError(t, err)
+	return NewLoadedModelsPoller(repo, noSink{}, createTestLogger()), endpoints[0]
+}
+
+func TestFollow_Pace(t *testing.T) {
+	t.Parallel()
+	var asked atomic.Int64
+	poller, endpoint := watchedPeer(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"version":1,"revision":"r%d"}`, asked.Add(1))
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*watchPace)
+	defer cancel()
+	require.Error(t, poller.follow(ctx, endpoint, "r0"))
+	assert.LessOrEqual(t, asked.Load(), int64(10), "a peer that always has news")
+	assert.Greater(t, asked.Load(), int64(1))
 }
