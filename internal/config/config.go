@@ -7,6 +7,7 @@ import (
 	"log"
 	"log/slog"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -346,8 +347,6 @@ func (c *Config) Validate() error {
 }
 
 func Load(flagConfigFile ...string) (*Config, error) {
-	config := DefaultConfig()
-
 	// Simple config file loading - check a few standard locations
 	configPaths := []string{"config/config.local.yaml", "config/config.yaml", "config.yaml", "default.yaml"}
 
@@ -358,9 +357,6 @@ func Load(flagConfigFile ...string) (*Config, error) {
 		configPaths = []string{configFile}
 	}
 
-	var configLoaded bool
-	var configFilename string
-
 	for _, path := range configPaths {
 		data, err := os.ReadFile(path)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
@@ -368,26 +364,31 @@ func Load(flagConfigFile ...string) (*Config, error) {
 			return nil, fmt.Errorf("cannot read config file: %w", err)
 		}
 		if err == nil {
-			if err := yaml.Unmarshal(data, config); err != nil {
-				return nil, fmt.Errorf("failed to parse %s: %w", path, err)
-			}
-			configLoaded = true
-			configFilename = path
-			// Lax decoding is kept so old configs still load; the unknown keys
-			// are surfaced to the operator instead of failing the load.
-			config.UnknownKeys = FindUnknownKeys(data)
-			// Cache any settings so we don't reparse etc
-			ApplyConfigCaches(config)
-			break
+			return Parse(data, path)
 		}
 	}
 
-	if !configLoaded {
-		if len(flagConfigFile) > 0 && flagConfigFile[0] != "" {
-			return nil, fmt.Errorf("specified config file not found: %s", flagConfigFile[0])
-		} else if configFile := os.Getenv("OLLA_CONFIG_FILE"); configFile != "" {
-			return nil, fmt.Errorf("specified config file not found: %s", configFile)
+	if len(flagConfigFile) > 0 && flagConfigFile[0] != "" {
+		return nil, fmt.Errorf("specified config file not found: %s", flagConfigFile[0])
+	} else if configFile := os.Getenv("OLLA_CONFIG_FILE"); configFile != "" {
+		return nil, fmt.Errorf("specified config file not found: %s", configFile)
+	}
+	return Parse(nil, "")
+}
+
+// Parse reads and checks a whole configuration, which came from the file with the given name.
+// Without one it is the built-in one with what the environment says.
+func Parse(data []byte, configFilename string) (*Config, error) {
+	config := DefaultConfig()
+	if configFilename != "" {
+		if err := yaml.Unmarshal(data, config); err != nil {
+			return nil, fmt.Errorf("failed to parse %s: %w", configFilename, withoutValues(err))
 		}
+		// Lax decoding is kept so old configs still load; the unknown keys
+		// are surfaced to the operator instead of failing the load.
+		config.UnknownKeys = FindUnknownKeys(data)
+		// Cache any settings so we don't reparse etc
+		ApplyConfigCaches(config)
 	}
 
 	// Apply essential environment overrides only
@@ -399,6 +400,23 @@ func Load(flagConfigFile ...string) (*Config, error) {
 	}
 
 	return config, nil
+}
+
+// quotedValue is how the YAML package repeats the beginning of a value that it cannot use.
+var quotedValue = regexp.MustCompile("`[^`]*`")
+
+// withoutValues takes the values out of an error about the file, since one may be a key that
+// was put in the wrong place. The line numbers stay.
+func withoutValues(err error) error {
+	wrong, ok := errors.AsType[*yaml.TypeError](err)
+	if !ok {
+		return err
+	}
+	lines := make([]string, 0, len(wrong.Errors))
+	for _, line := range wrong.Errors {
+		lines = append(lines, quotedValue.ReplaceAllString(line, "a value"))
+	}
+	return errors.New(strings.Join(lines, "; "))
 }
 
 func ApplyConfigCaches(config *Config) {

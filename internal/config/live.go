@@ -1,0 +1,122 @@
+package config
+
+import (
+	"fmt"
+	"maps"
+	"reflect"
+	"slices"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Members are the parts of the configuration that can change while Olla runs: who may use it,
+// and the hosts it uses.
+type Members struct {
+	Clients   []ClientConfig
+	Endpoints []EndpointConfig
+}
+
+// Members returns the clients and endpoints of c.
+func (c *Config) Members() Members {
+	return Members{Clients: c.Clients, Endpoints: c.Discovery.Static.Endpoints}
+}
+
+// WithMembers returns a copy of c with other clients and endpoints, checked as at the start.
+func (c *Config) WithMembers(members Members) (*Config, error) {
+	changed := *c
+	changed.Clients, changed.Discovery.Static.Endpoints = members.Clients, members.Endpoints
+	changed.UnknownKeys = nil // about the file as it was at the start
+	checked := changed
+	// A link to a host that is gone leads nowhere, which is no reason to keep the host.
+	checked.Dashboard.Links = nil
+	if err := checked.Validate(); err != nil {
+		return nil, err
+	}
+	return &changed, nil
+}
+
+// SecretFiles lists the files that keys and tokens are read from.
+func (c *Config) SecretFiles() []string {
+	files := map[string]struct{}{}
+	add := func(names ...string) {
+		for _, name := range names {
+			if name != "" {
+				files[name] = struct{}{}
+			}
+		}
+	}
+	add(c.Dashboard.ViewerKeyFile)
+	for i := range c.Clients {
+		add(c.Clients[i].KeyFile)
+		for _, entry := range c.Clients[i].Keychain {
+			add(entry.KeyFile)
+		}
+	}
+	for i := range c.Discovery.Static.Endpoints {
+		if auth := c.Discovery.Static.Endpoints[i].Auth; auth != nil {
+			add(auth.TokenFile, auth.KeyFile, auth.UsernameFile, auth.PasswordFile)
+		}
+	}
+	return slices.Sorted(maps.Keys(files))
+}
+
+// NeedsRestart names the settings that differ between c, which is in force, and next, and
+// that only a restart applies. It never says what they are set to.
+func (c *Config) NeedsRestart(next *Config) ([]string, error) {
+	now, err := c.fixedSettings()
+	if err != nil {
+		return nil, err
+	}
+	then, err := next.fixedSettings()
+	if err != nil {
+		return nil, err
+	}
+	names := differences("", now, then)
+	slices.Sort(names)
+	return names, nil
+}
+
+// fixedSettings returns all but the Members, as the config file would have them.
+func (c *Config) fixedSettings() (map[string]any, error) {
+	fixed := *c
+	fixed.Clients, fixed.Discovery.Static.Endpoints = nil, nil
+	text, err := yaml.Marshal(&fixed)
+	if err != nil {
+		return nil, fmt.Errorf("cannot compare the settings: %w", err)
+	}
+	settings := make(map[string]any)
+	if err := yaml.Unmarshal(text, &settings); err != nil {
+		return nil, fmt.Errorf("cannot compare the settings: %w", err)
+	}
+	return settings, nil
+}
+
+func differences(path string, now, then map[string]any) []string {
+	var names []string
+	for name := range mergedKeys(now, then) {
+		full := name
+		if path != "" {
+			full = path + "." + name
+		}
+		before, isSection := now[name].(map[string]any)
+		after, stillSection := then[name].(map[string]any)
+		switch {
+		case isSection && stillSection:
+			names = append(names, differences(full, before, after)...)
+		case !reflect.DeepEqual(now[name], then[name]):
+			names = append(names, full)
+		}
+	}
+	return names
+}
+
+func mergedKeys(a, b map[string]any) map[string]struct{} {
+	keys := make(map[string]struct{}, len(a))
+	for key := range a {
+		keys[key] = struct{}{}
+	}
+	for key := range b {
+		keys[key] = struct{}{}
+	}
+	return keys
+}

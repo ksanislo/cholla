@@ -23,6 +23,9 @@ type ClientConfig struct {
 	// Key is what the client sends to Olla. ${VAR} is expanded, as in endpoint auth.
 	Key     string `yaml:"key,omitempty"`
 	KeyFile string `yaml:"key_file,omitempty"`
+	// KeyHash takes the place of Key: "sha256:" and the hash, so that who reads the config
+	// does not learn the key.
+	KeyHash string `yaml:"key_hash,omitempty"`
 	// TrustedNetworks lets in requests without a key that connect from these networks. It
 	// takes the place of a key.
 	TrustedNetworks []string `yaml:"trusted_networks,omitempty"`

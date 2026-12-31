@@ -57,7 +57,7 @@ func parseTrustedNetwork(text string) (netip.Prefix, error) {
 // addNetworks registers client for the networks in c instead of for a key.
 func (r *ClientRegistry) addNetworks(c *config.ClientConfig, client *AuthenticatedClient) error {
 	switch {
-	case c.Key != "" || c.KeyFile != "":
+	case c.Key != "" || c.KeyFile != "" || c.KeyHash != "":
 		return errors.New("a client has either a key or trusted_networks; make two clients")
 	case c.AllowAllPaths:
 		return errors.New("allow_all_paths needs a key, it cannot be used with trusted_networks")
@@ -78,6 +78,7 @@ func (r *ClientRegistry) addNetworks(c *config.ClientConfig, client *Authenticat
 		entry.networks = append(entry.networks, network)
 	}
 	r.networks = append(r.networks, entry)
+	r.all = append(r.all, client)
 	return nil
 }
 
@@ -104,6 +105,9 @@ func (r *ClientRegistry) FromNetwork(req *http.Request) (client *AuthenticatedCl
 		}
 		if wrongKey && !entry.acceptWrongKey {
 			return nil, true
+		}
+		if entry.client.Client.Removed() {
+			return nil, wrongKey
 		}
 		return entry.client, wrongKey
 	}

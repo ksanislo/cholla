@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"golang.org/x/time/rate"
 
@@ -31,12 +33,61 @@ type ClientRegistry struct {
 	viewer *[sha256.Size]byte
 	// networks are the clients without a key. No two overlap.
 	networks []networkClient
+	// all has every client, those with a key and those known by their network.
+	all []*AuthenticatedClient
 }
 
 // AuthenticatedClient is a recognised client and its request allowance.
 type AuthenticatedClient struct {
-	Client  *domain.Client
-	limiter *rate.Limiter // nil when unlimited
+	Client *domain.Client
+	// allowance is shared with the earlier and later versions of the client, so that a change
+	// of the configuration does not fill it up again.
+	allowance *allowance
+	perMinute int // 0 when unlimited
+	burst     int
+}
+
+type allowance struct {
+	limiter atomic.Pointer[rate.Limiter] // nil when unlimited
+}
+
+func (a *allowance) set(perMinute, burst int) {
+	limit := rate.Limit(float64(perMinute) / 60)
+	limiter := a.limiter.Load()
+	switch {
+	case perMinute <= 0:
+		a.limiter.Store(nil)
+	case limiter == nil:
+		a.limiter.Store(rate.NewLimiter(limit, burst))
+	default:
+		limiter.SetLimit(limit)
+		limiter.SetBurst(burst)
+	}
+}
+
+// TakeOver makes r the successor of previous, which may be nil, as the set of clients of the
+// given generation. From then on requests that came in through previous go by the clients in
+// r: with their limits and keychains, and not at all where a client is missing. Call it once,
+// before anybody uses r.
+func (r *ClientRegistry) TakeOver(previous *ClientRegistry, generation uint64) {
+	before := make(map[string]*AuthenticatedClient)
+	if previous != nil {
+		for _, client := range previous.all {
+			before[client.Client.Name] = client
+		}
+	}
+	for _, client := range r.all {
+		client.Client.Generation = generation
+		if old := before[client.Client.Name]; old != nil {
+			client.allowance = old.allowance
+			client.allowance.set(client.perMinute, client.burst)
+			old.Client.Account().Update(client.Client)
+			delete(before, client.Client.Name)
+		}
+	}
+	for _, gone := range before {
+		gone.Client.Account().Revoke()
+	}
 }
 
 // NewClientRegistry resolves the configured clients, or returns nil when there are none.
@@ -90,7 +141,7 @@ func (r *ClientRegistry) addViewer(file string) error {
 	if len(key) < minClientKeyLength {
 		return fmt.Errorf("key must be at least %d characters", minClientKeyLength)
 	}
-	hash := sha256.Sum256([]byte(key))
+	hash := hashKey(key)
 	if client, dup := r.clients[hash]; dup {
 		return fmt.Errorf("key is the same as client %q's; it must be one of its own", client.Client.Name)
 	}
@@ -101,7 +152,7 @@ func (r *ClientRegistry) addViewer(file string) error {
 // IsViewer reports whether keys, the values of the viewer key header, are the one viewer
 // key. More than one value means that somebody added to what the proxy sent.
 func (r *ClientRegistry) IsViewer(keys []string) bool {
-	return r.viewer != nil && len(keys) == 1 && sha256.Sum256([]byte(keys[0])) == *r.viewer
+	return r.viewer != nil && len(keys) == 1 && hashKey(keys[0]) == *r.viewer
 }
 
 func (r *ClientRegistry) add(c *config.ClientConfig, endpoints map[string]*config.EndpointConfig, cfg *config.Config) error {
@@ -115,19 +166,34 @@ func (r *ClientRegistry) add(c *config.ClientConfig, endpoints map[string]*confi
 	if c.AcceptWrongKey {
 		return errors.New("accept_wrong_key only matters together with trusted_networks")
 	}
-	key, err := resolveClientSecret(c.Key, c.KeyFile)
+	hash, err := resolveClientKey(c)
 	if err != nil {
 		return err
 	}
-	if len(key) < minClientKeyLength {
-		return fmt.Errorf("key must be at least %d characters", minClientKeyLength)
-	}
-	hash := sha256.Sum256([]byte(key))
 	if other, dup := r.clients[hash]; dup {
 		return fmt.Errorf("key is the same as client %q's", other.Client.Name)
 	}
 	r.clients[hash] = client
+	r.all = append(r.all, client)
 	return nil
+}
+
+// resolveClientKey returns the hash of the key that c is recognised by.
+func resolveClientKey(c *config.ClientConfig) (hash [sha256.Size]byte, err error) {
+	if c.KeyHash != "" {
+		if c.Key != "" || c.KeyFile != "" {
+			return hash, errors.New("key_hash takes the place of key and key_file; use exactly one")
+		}
+		return parseKeyHash(c.KeyHash)
+	}
+	key, err := resolveClientSecret(c.Key, c.KeyFile)
+	if err != nil {
+		return hash, err
+	}
+	if len(key) < minClientKeyLength {
+		return hash, fmt.Errorf("key must be at least %d characters", minClientKeyLength)
+	}
+	return hashKey(key), nil
 }
 
 // newAuthenticatedClient checks everything about a client but how it is recognised.
@@ -179,11 +245,13 @@ func newAuthenticatedClient(c *config.ClientConfig, endpoints map[string]*config
 		client.Keychain[name] = credential
 	}
 
-	authenticated := &AuthenticatedClient{Client: client}
-	if c.RequestsPerMinute > 0 {
+	domain.NewClientAccount(client)
+	authenticated := &AuthenticatedClient{
+		Client: client, allowance: &allowance{}, perMinute: c.RequestsPerMinute,
 		// A burst above the allowance would let a client exceed it in its first minute.
-		authenticated.limiter = rate.NewLimiter(rate.Limit(float64(c.RequestsPerMinute)/60), max(1, min(cfg.Server.RateLimits.BurstSize, c.RequestsPerMinute)))
+		burst: max(1, min(cfg.Server.RateLimits.BurstSize, c.RequestsPerMinute)),
 	}
+	authenticated.allowance.set(authenticated.perMinute, authenticated.burst)
 	return authenticated, nil
 }
 
@@ -241,7 +309,7 @@ func resolveClientSecret(value, file string) (string, error) {
 	case value != "":
 		secret, err = envresolver.ExpandStrict(value)
 	default:
-		return "", errors.New("key or key_file is required")
+		return "", errors.New("key, key_hash or key_file is required")
 	}
 	if err != nil {
 		return "", err
@@ -276,15 +344,81 @@ func (r *ClientRegistry) Authenticate(h http.Header) *AuthenticatedClient {
 	if key == "" {
 		return nil
 	}
-	return r.clients[sha256.Sum256([]byte(key))]
+	client := r.clients[hashKey(key)]
+	if client != nil && client.Client.Removed() {
+		return nil // while a change is being applied, r may no longer be the present one
+	}
+	return client
 }
 
 // Allow takes one request from the client's allowance. When none is left it returns
 // false and how many seconds to wait.
 func (c *AuthenticatedClient) Allow() (retryAfter int, ok bool) {
-	if c.limiter == nil || c.limiter.Allow() {
+	limiter := c.allowance.limiter.Load()
+	if limiter == nil || limiter.Allow() {
 		return 0, true
 	}
-	missing := max(0, 1-c.limiter.Tokens())
-	return int(missing/float64(c.limiter.Limit())) + 1, false
+	missing := max(0, 1-limiter.Tokens())
+	return int(missing/float64(limiter.Limit())) + 1, false
+}
+
+// Changes compares r with previous, which may be nil, and names the clients that were added,
+// changed and removed. same is true if there is no difference at all, the viewer key included.
+func (r *ClientRegistry) Changes(previous *ClientRegistry) (added, changed, removed []string, same bool) {
+	before := make(map[string]string)
+	if previous != nil {
+		before = previous.descriptions()
+	}
+	for name, description := range r.descriptions() {
+		old, known := before[name]
+		delete(before, name)
+		switch {
+		case !known:
+			added = append(added, name)
+		case old != description:
+			changed = append(changed, name)
+		}
+	}
+	for name := range before {
+		removed = append(removed, name)
+	}
+	slices.Sort(added)
+	slices.Sort(changed)
+	slices.Sort(removed)
+	sameViewer := previous != nil && (r.viewer == nil) == (previous.viewer == nil) && (r.viewer == nil || *r.viewer == *previous.viewer)
+	return added, changed, removed, sameViewer && len(added)+len(changed)+len(removed) == 0
+}
+
+// descriptions tells, by the names of the clients, all that makes a difference about them. It
+// holds hashes in the place of keys.
+func (r *ClientRegistry) descriptions() map[string]string {
+	described := make(map[string]string, len(r.all))
+	for _, client := range r.all {
+		described[client.Client.Name] = client.describe()
+	}
+	for hash, client := range r.clients {
+		described[client.Client.Name] += fmt.Sprintf(" key %x", hash)
+	}
+	for i := range r.networks {
+		described[r.networks[i].client.Client.Name] += fmt.Sprintf(" networks %v %t", r.networks[i].networks, r.networks[i].acceptWrongKey)
+	}
+	return described
+}
+
+func (c *AuthenticatedClient) describe() string {
+	var text strings.Builder
+	client := c.Client
+	fmt.Fprintf(&text, "%d %d %d %d %q %t %t %t", c.perMinute, c.burst, client.MaxConcurrent, client.LeaveFree, client.AnyModel,
+		client.OrBetter, client.AllowAllPaths, client.ShowHosts)
+	if client.MaxRank != nil {
+		fmt.Fprintf(&text, " rank %d", *client.MaxRank)
+	}
+	if client.SwapProtect != nil {
+		fmt.Fprintf(&text, " protect %d", *client.SwapProtect)
+	}
+	for _, name := range slices.Sorted(maps.Keys(client.Keychain)) {
+		credential := client.Keychain[name]
+		fmt.Fprintf(&text, " %q %x %d %t", name, hashKey(credential.Key), credential.MaxConcurrent, credential.Shared)
+	}
+	return text.String()
 }
