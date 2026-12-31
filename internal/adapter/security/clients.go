@@ -43,8 +43,14 @@ type AuthenticatedClient struct {
 	// allowance is shared with the earlier and later versions of the client, so that a change
 	// of the configuration does not fill it up again.
 	allowance *allowance
-	perMinute int // 0 when unlimited
-	burst     int
+	// configured is what the config says about the endpoints beside the entries of listed. What
+	// AllHosts adds is no change of the client when an endpoint comes or goes.
+	configured string
+	listed     []string
+	perMinute  int // 0 when unlimited
+	burst      int
+	// without is set for a client that the config gives no endpoint in any way.
+	without bool
 }
 
 type allowance struct {
@@ -233,41 +239,81 @@ func newAuthenticatedClient(c *config.ClientConfig, endpoints map[string]*config
 		AllowAllPaths: c.AllowAllPaths,
 		ShowHosts:     c.ShowHosts,
 	}
-	for name, entry := range c.Keychain {
-		credential, err := resolveKeychainEntry(entry, endpoints[name])
-		if err != nil && endpoints[name] == nil && strings.Contains(name, ":") {
-			// As in {gpu:secret} without the space.
-			return nil, errors.New("keychain: no endpoint has the name of an entry with a colon in it; is a space missing after it?")
-		}
-		if err != nil {
-			return nil, fmt.Errorf("keychain endpoint %q: %w", name, err)
-		}
-		if entry.MaxConcurrent < 0 {
-			return nil, fmt.Errorf("keychain endpoint %q: max_concurrent must be >= 0, got %d", name, entry.MaxConcurrent)
-		}
-		credential.MaxConcurrent = entry.MaxConcurrent
-		client.Keychain[name] = credential
+	if err := fillKeychain(client.Keychain, c, endpoints); err != nil {
+		return nil, err
 	}
 
 	domain.NewClientAccount(client)
 	authenticated := &AuthenticatedClient{
 		Client: client, allowance: &allowance{}, perMinute: c.RequestsPerMinute,
+		without: c.Keychain == nil && c.Hosts == "",
 		// A burst above the allowance would let a client exceed it in its first minute.
 		burst: max(1, min(cfg.Server.RateLimits.BurstSize, c.RequestsPerMinute)),
 	}
+	authenticated.configured = " hosts " + c.Hosts
+	for _, name := range slices.Sorted(maps.Keys(c.Keychain)) {
+		if c.Keychain[name].Excluded {
+			authenticated.configured += fmt.Sprintf(" not %q", name)
+			continue
+		}
+		authenticated.listed = append(authenticated.listed, name)
+	}
 	authenticated.allowance.set(authenticated.perMinute, authenticated.burst)
 	return authenticated, nil
+}
+
+// fillKeychain gives keychain an entry for every endpoint that c may use. With AllHosts these
+// are the ones of now: a set with another endpoint has a registry of its own.
+func fillKeychain(keychain map[string]domain.ClientCredential, c *config.ClientConfig, endpoints map[string]*config.EndpointConfig) error {
+	all := c.Hosts == config.AllHosts
+	if c.Hosts != "" && !all {
+		return fmt.Errorf("hosts can only be %q; for certain hosts list them in the keychain", config.AllHosts)
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Keychain)) {
+		entry := c.Keychain[name]
+		switch {
+		case endpoints[name] == nil && strings.Contains(name, ":"):
+			// As in {gpu:secret} without the space.
+			return errors.New("keychain: no endpoint has the name of an entry with a colon in it; is a space missing after it?")
+		case endpoints[name] == nil:
+			return fmt.Errorf("keychain endpoint %q: no endpoint has this name", name)
+		case entry.MaxConcurrent < 0:
+			return fmt.Errorf("keychain endpoint %q: max_concurrent must be >= 0, got %d", name, entry.MaxConcurrent)
+		case entry.Excluded && !all:
+			return fmt.Errorf("keychain endpoint %q: excluded needs hosts: all; without it, leave the entry out", name)
+		case entry.Excluded && entry != (config.KeychainEntry{Excluded: true}):
+			return fmt.Errorf("keychain endpoint %q: excluded cannot have other settings beside it", name)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(endpoints)) {
+		entry, may := c.Entry(name)
+		if !may {
+			continue
+		}
+		if _, listed := c.Keychain[name]; !listed && forwardsKeys(endpoints[name]) {
+			return fmt.Errorf("hosts: all does not cover endpoint %q, whose forward_client_key leaves it no auth of its own; add a key for it to the keychain, or excluded: true", name)
+		}
+		credential, err := resolveKeychainEntry(entry, endpoints[name])
+		if err != nil {
+			return fmt.Errorf("keychain endpoint %q: %w", name, err)
+		}
+		credential.MaxConcurrent = entry.MaxConcurrent
+		keychain[name] = credential
+	}
+	return nil
+}
+
+func forwardsKeys(endpoint *config.EndpointConfig) bool {
+	return endpoint.Auth != nil && endpoint.Auth.ForwardClientKey
 }
 
 func resolveKeychainEntry(entry config.KeychainEntry, endpoint *config.EndpointConfig) (domain.ClientCredential, error) {
 	var none domain.ClientCredential
 	hasKey := entry.Key != "" || entry.KeyFile != ""
 	switch {
-	case endpoint == nil:
-		return none, errors.New("no endpoint has this name")
 	case hasKey == entry.Shared:
 		return none, errors.New("set either a key or key_file, or shared: true")
-	case entry.Shared && endpoint.Auth != nil && endpoint.Auth.ForwardClientKey:
+	case entry.Shared && forwardsKeys(endpoint):
 		return none, errors.New("shared cannot be used with the endpoint's forward_client_key")
 	case entry.Shared:
 		return domain.ClientCredential{Shared: true}, nil
@@ -340,6 +386,18 @@ func isPrintable(s string) bool {
 // Len returns the number of clients.
 func (r *ClientRegistry) Len() int {
 	return len(r.clients) + len(r.networks)
+}
+
+// WithoutHosts names the clients that have neither a keychain nor AllHosts, and so can use
+// nothing. That is allowed, but seldom meant.
+func (r *ClientRegistry) WithoutHosts() []string {
+	var names []string
+	for _, client := range r.all {
+		if client.without {
+			names = append(names, client.Client.Name)
+		}
+	}
+	return names
 }
 
 // Authenticate returns the client whose key the headers carry, or nil.
@@ -420,7 +478,8 @@ func (c *AuthenticatedClient) describe() string {
 	if client.SwapProtect != nil {
 		fmt.Fprintf(&text, " protect %d", *client.SwapProtect)
 	}
-	for _, name := range slices.Sorted(maps.Keys(client.Keychain)) {
+	text.WriteString(c.configured)
+	for _, name := range c.listed {
 		credential := client.Keychain[name]
 		fmt.Fprintf(&text, " %q %x %d %t", name, hashKey(credential.Key), credential.MaxConcurrent, credential.Shared)
 	}

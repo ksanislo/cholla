@@ -616,3 +616,28 @@ func TestLive_SwapsUnderLoad(t *testing.T) {
 	g.eventually("no goroutines are left behind", func() bool { return runtime.NumGoroutine() <= settled })
 	g.eventually("the counts are right", func() bool { return !strings.Contains(g.queue(aliceKey), `"running":1`) })
 }
+
+// A client with all hosts follows the endpoints without a change of its own.
+func TestLive_AllHosts(t *testing.T) {
+	one, two, three := newHost(t, "token-one"), newHost(t, "token-two"), newHost(t, "token-three")
+	clients := fmt.Sprintf("\n  - {name: alice, key: %q, hosts: all}", aliceKey) + clientEntry("bob", bobKey, "", "one")
+	g := startGateway(t, clients, one.endpoint("one"))
+	g.answers(aliceKey, "one")
+	g.answers(bobKey, "one")
+	require.NoError(t, g.apply(g.text(clients, one.endpoint("one", "priority: 1")+two.endpoint("two", "priority: 100"), "")))
+	g.answers(aliceKey, "two")
+	for range 5 {
+		_, name, _ := g.ask(bobKey, "hello")
+		require.Equal(t, "one", name, "a list stays what it is")
+	}
+	require.NoError(t, g.apply(g.text(clients, one.endpoint("one", "priority: 1")+three.endpoint("two", "priority: 100"), "")))
+	served := two.served.Load()
+	g.answers(aliceKey, "two")
+	require.Positive(t, three.served.Load())
+	require.Equal(t, served, two.served.Load())
+	require.NoError(t, g.apply(g.text(clients, one.endpoint("one"), "")))
+	_, name, _ := g.ask(aliceKey, "hello")
+	require.Equal(t, "one", name)
+	require.Zero(t, one.foreign.Load()+two.foreign.Load()+three.foreign.Load())
+	require.NotContains(t, g.logs.String(), "clients_changed")
+}

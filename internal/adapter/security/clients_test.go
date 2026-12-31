@@ -39,6 +39,10 @@ func TestNewClientRegistry_Errors(t *testing.T) {
 	with := func(entry config.KeychainEntry, endpoint string) config.ClientConfig {
 		return config.ClientConfig{Name: "alice", Key: testClientKey, Keychain: map[string]config.KeychainEntry{endpoint: entry}}
 	}
+	all := func(keychain map[string]config.KeychainEntry) config.ClientConfig {
+		keychain["forwards"] = config.KeychainEntry{Excluded: true}
+		return config.ClientConfig{Name: "alice", Key: testClientKey, Hosts: config.AllHosts, Keychain: keychain}
+	}
 	for name, tt := range map[string]struct {
 		want    []string
 		clients []config.ClientConfig
@@ -61,6 +65,12 @@ func TestNewClientRegistry_Errors(t *testing.T) {
 		"entry key twice":   {[]string{`"alice"`, `"open"`, "both"}, []config.ClientConfig{with(config.KeychainEntry{Key: "host-secret", KeyFile: empty}, "open")}},
 		"key on basic auth": {[]string{`"alice"`, `"basic"`}, []config.ClientConfig{with(config.KeychainEntry{Key: "host-secret"}, "basic")}},
 		"second credential": {[]string{`"alice"`, `"own-header"`, "x-api-key"}, []config.ClientConfig{with(config.KeychainEntry{Key: "host-secret"}, "own-header")}},
+		"excluded alone":    {[]string{`"alice"`, `"open"`, "hosts: all"}, []config.ClientConfig{with(config.KeychainEntry{Excluded: true}, "open")}},
+		"other hosts":       {[]string{`"alice"`, `"all"`}, []config.ClientConfig{{Name: "alice", Key: testClientKey, Hosts: "secret-host"}}},
+		"all but forwards":  {[]string{`"alice"`, `"forwards"`, "excluded"}, []config.ClientConfig{{Name: "alice", Key: testClientKey, Hosts: "all"}}},
+		"excluded and more": {[]string{`"alice"`, `"open"`, "beside"}, []config.ClientConfig{all(map[string]config.KeychainEntry{"open": {Excluded: true, Shared: true}})}},
+		"excluded nothing":  {[]string{`"alice"`, `"nowhere"`}, []config.ClientConfig{all(map[string]config.KeychainEntry{"nowhere": {Excluded: true}})}},
+		"all, empty entry":  {[]string{`"alice"`, `"open"`, "either"}, []config.ClientConfig{all(map[string]config.KeychainEntry{"open": {}})}},
 		"shared forwards":   {[]string{`"alice"`, `"forwards"`}, []config.ClientConfig{with(config.KeychainEntry{Shared: true}, "forwards")}},
 	} {
 		t.Run(name, func(t *testing.T) {

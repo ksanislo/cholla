@@ -660,6 +660,10 @@ func TestUsableEndpoints(t *testing.T) {
 	assert.Equal(t, []string{"a", "b"}, names(&domain.RequestProfile{ViaOlla: true}))
 	assert.Equal(t, []string{"a", "peer"}, names(&domain.RequestProfile{Client: user}))
 	assert.Equal(t, []string{"a"}, names(&domain.RequestProfile{Client: user, ViaOlla: true}))
+	// So nobody has to exclude the link at a client for the other side.
+	everything := &domain.Client{Keychain: map[string]domain.ClientCredential{"a": {Shared: true}, "b": {Shared: true}, "peer": {Shared: true}}}
+	assert.Equal(t, []string{"a", "b", "peer"}, names(&domain.RequestProfile{Client: everything}))
+	assert.Equal(t, []string{"a", "b"}, names(&domain.RequestProfile{Client: everything, ViaOlla: true}))
 }
 
 func TestClients_TrustedNetworkAndRootRoutes(t *testing.T) {

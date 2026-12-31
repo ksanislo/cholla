@@ -11,8 +11,11 @@ import (
 // a client's key.
 type ClientConfig struct {
 	// Keychain says which endpoints the client may use and what to present there, by
-	// endpoint name. An endpoint that is not listed is never used for this client.
+	// endpoint name. An endpoint that is not listed is never used for this client, unless
+	// Hosts is AllHosts.
 	Keychain map[string]KeychainEntry `yaml:"keychain"`
+	// Hosts is AllHosts or empty. See Entry.
+	Hosts string `yaml:"hosts,omitempty"`
 	// MaxRank caps the rank the client's requests may claim, 0 to 9. Nil means no cap.
 	MaxRank *int `yaml:"max_rank,omitempty"`
 	// SwapProtect replaces proxy.model_affinity.swap_protect for the client's chats.
@@ -51,6 +54,10 @@ type ClientConfig struct {
 }
 
 const clientsKey = "clients"
+
+// AllHosts lets a client use every endpoint, also those that are added later and linked
+// gateways.
+const AllHosts = "all"
 
 // validateClients fails on what would silently leave Olla more open than its config says.
 // Elsewhere an unknown key only loses a setting, and is reported as a warning.
@@ -103,4 +110,23 @@ type KeychainEntry struct {
 	// MaxConcurrent is the client's max_concurrent on this endpoint alone.
 	MaxConcurrent int  `yaml:"max_concurrent,omitempty"`
 	Shared        bool `yaml:"shared,omitempty"`
+	// Excluded keeps a client with AllHosts away from this endpoint.
+	Excluded bool `yaml:"excluded,omitempty"`
+}
+
+// Entry returns what c has for a configured endpoint, and false if it may not use that one.
+// This is the one place that says what AllHosts means: the endpoint's own auth, unless the
+// keychain says otherwise.
+func (c *ClientConfig) Entry(endpoint string) (KeychainEntry, bool) {
+	entry, listed := c.Keychain[endpoint]
+	if c.Hosts != AllHosts {
+		return entry, listed
+	}
+	switch {
+	case !listed:
+		entry.Shared = true
+	case entry.Key == "" && entry.KeyFile == "" && entry.MaxConcurrent > 0:
+		entry.Shared = true // it is there for the limit
+	}
+	return entry, !entry.Excluded
 }

@@ -47,6 +47,10 @@ func (a *Application) SetMembers(members *Members) {
 	if before == nil || before.Clients == nil {
 		a.logger.Info("Client keys required", "clients", members.Clients.Len(), "dashboard_reads_status_without_key", a.Config.Dashboard.Enabled)
 	}
+	idle := members.Clients.WithoutHosts()
+	if len(idle) > 0 && (before == nil || before.Clients == nil || !slices.Equal(idle, before.Clients.WithoutHosts())) {
+		a.logger.Warn("These clients can use no host. Give them hosts: all, or a keychain with the hosts they may use", "clients", strings.Join(idle, ", "))
+	}
 	networks := members.Clients.Networks()
 	if len(networks) > 0 && (before == nil || before.Clients == nil || !slices.Equal(networks, before.Clients.Networks())) {
 		a.logger.Warn("Requests from these networks need NO KEY. Do not run a proxy, tunnel or port forward on them that lets others reach this port",
