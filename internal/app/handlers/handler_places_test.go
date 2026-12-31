@@ -68,10 +68,15 @@ func TestPlaces(t *testing.T) {
 			}}}, true
 		},
 	}
+	via := false
 	ask := func(client *domain.Client) (PlacesResponse, map[string]HostPlaces, string) {
 		r := httptest.NewRequest("GET", placesPath, nil)
+		ctx := r.Context()
+		if via {
+			ctx = domain.WithViaOlla(ctx)
+		}
 		if client != nil {
-			r = r.WithContext(domain.WithClient(r.Context(), client))
+			r = r.WithContext(domain.WithClient(ctx, client))
 		}
 		w := httptest.NewRecorder()
 		app.placesHandler(w, r)
@@ -110,6 +115,11 @@ func TestPlaces(t *testing.T) {
 	for _, secret := range []string{"hidden", "secret", "example", hold} {
 		assert.NotContains(t, body, secret)
 	}
+	via = true
+	response, hosts, _ = ask(client)
+	assert.NotContains(t, hosts, "peer", "what came through an Olla does not go on to another")
+	assert.EqualValues(t, 8+2+3, response.PlacesTotal)
+	via = false
 	client.LeaveFree = 50
 	response, _, _ = ask(client)
 	assert.Zero(t, response.PlacesForYou, "not below nothing")
