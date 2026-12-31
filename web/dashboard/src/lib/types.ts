@@ -119,10 +119,44 @@ export interface EndpointSummary {
   loaded_models?: LoadedModel[];
   // What a request could make the endpoint load, without the loaded ones.
   installed_models?: InstalledModel[];
+  host?: HostReport;
+}
+
+export interface LoadError {
+  at?: string;
+  code?: string;
+  message?: string;
+}
+
+// What the backend says about itself and its machine. Sizes are in bytes.
+export interface HostReport {
+  started_at?: string;
+  error?: LoadError;
+  load?: { since?: string; eta_s?: number; share?: number };
+  blocked?: { since?: string; reason?: string };
+  hardware?: { cards?: HostGpu[]; ram_total?: number; ram_available?: number };
+  priority_range?: number[];
+}
+export interface HostGpu {
+  name?: string;
+  vram_total?: number;
+  vram_used?: number;
+  vram_other?: number;
+}
+
+// What a backend says about running a model, beyond its places.
+export interface ModelAbilities {
+  video?: boolean;
+  tools?: boolean;
+  thinking?: string;
+  thinking_levels?: string[];
+  read_tps?: number;
+  write_tps?: number;
+  error?: LoadError;
 }
 
 // What the backend does not say is left out.
-export interface InstalledModel {
+export interface InstalledModel extends ModelAbilities {
   model: string;
   quant?: string;
   images?: boolean;
@@ -202,7 +236,7 @@ export interface ModelSummary {
 }
 
 // What one endpoint says about a model. id matches endpoint_ids.
-export interface ModelHost {
+export interface ModelHost extends ModelAbilities {
   name: string;
   id: string;
   state?: 'loaded' | 'installed' | 'loading' | 'offline';

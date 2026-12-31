@@ -116,6 +116,8 @@ const (
 	HeaderXOllaQueueTime = "X-Olla-Queue-Time"
 
 	// Quality floor headers
+	// HeaderXSaguaroClient names the client to a Saguaro, for display only.
+	HeaderXSaguaroClient  = "X-Saguaro-Client"
 	HeaderXOllaTask       = "X-Olla-Task"        // to a peer: the task that the request was for
 	HeaderXOllaMinQuality = "X-Olla-Min-Quality" // request: lowest acceptable quality tier
 	// HeaderXOllaUnserved tells a calling Olla that no host was given the request, so it is

@@ -1221,7 +1221,7 @@ func (a *Application) writeTranslatorError(
 // endpoint's refusal keeps its status and text, like on the routes that do not translate.
 func (a *Application) writeTranslatedProxyError(w http.ResponseWriter, trans translator.RequestTranslator, pr *proxyRequest, err error) {
 	if refusal, ok := errors.AsType[*core.RefusalError](err); ok {
-		if errors.Is(err, core.ErrUnavailable) {
+		if refusal.FromHost() {
 			if pr.translatorMode == constants.TranslatorModePassthrough {
 				pr.hadError = true
 				writeRefusal(w, refusal) // already in the client's format
@@ -1291,6 +1291,16 @@ func (a *Application) respondTranslatorError(
 
 // token counting handler, only for translators that implement TokenCounter
 func (a *Application) tokenCountHandler(trans translator.RequestTranslator) http.HandlerFunc {
+	estimate := a.tokenEstimateHandler(trans)
+	return func(w http.ResponseWriter, r *http.Request) {
+		// A host that has the model knows better than an estimate.
+		if !a.writeHostCount(w, r) {
+			estimate(w, r)
+		}
+	}
+}
+
+func (a *Application) tokenEstimateHandler(trans translator.RequestTranslator) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// Check if translator implements token counting
 		counter, ok := trans.(translator.TokenCounter)

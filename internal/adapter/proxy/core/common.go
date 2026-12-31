@@ -108,6 +108,9 @@ func CopyHeaders(proxyReq, originalReq *http.Request, endpoint *domain.Endpoint)
 			// The model says nothing about the task, for which the peer may prefer some hosts.
 			proxyReq.Header.Set(constants.HeaderXOllaTask, task)
 		}
+	}
+	setSaguaroHeaders(originalReq.Context(), proxyReq.Header, endpoint)
+	if endpoint != nil {
 		for name, value := range endpoint.Headers {
 			proxyReq.Header.Set(name, value)
 		}

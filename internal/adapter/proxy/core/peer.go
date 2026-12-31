@@ -28,7 +28,7 @@ const maxRefusalBody = 64 << 10
 // RefusalError is an endpoint's answer that it did not start the request. It is what the
 // client gets if nothing else can serve the request.
 type RefusalError struct {
-	// Cause is ErrUnavailable, or ErrPeerUnserved if nil.
+	// Cause is why the endpoint did not, ErrPeerUnserved if nil.
 	Cause    error
 	Header   http.Header
 	Endpoint string
@@ -57,9 +57,17 @@ func (e *RefusalError) Unwrap() error {
 	return ErrPeerUnserved
 }
 
+// FromHost reports whether the answer is that of one of Olla's own hosts, not a peer's.
+func (e *RefusalError) FromHost() bool { return !errors.Is(e, ErrPeerUnserved) }
+
 // isRefusal reports whether err says that an endpoint did not start the request.
 func isRefusal(err error) bool {
-	return errors.Is(err, ErrPeerUnserved) || errors.Is(err, ErrUnavailable)
+	for _, cause := range []error{ErrPeerUnserved, ErrUnavailable, ErrNotStarted, ErrNoSuchModel, ErrTooLong} {
+		if errors.Is(err, cause) {
+			return true
+		}
+	}
+	return false
 }
 
 // moreUseful picks which of two failures to report when several endpoints refuse. One that
@@ -69,7 +77,7 @@ func moreUseful(kept, latest error) error {
 	if !ok {
 		return latest
 	}
-	if refusal.Status == http.StatusTooManyRequests || (errors.Is(kept, ErrUnavailable) && !errors.Is(latest, ErrUnavailable)) {
+	if errors.Is(latest, ErrNoSuchModel) || refusal.Status == http.StatusTooManyRequests || (errors.Is(kept, ErrUnavailable) && !errors.Is(latest, ErrUnavailable)) {
 		return kept
 	}
 	return latest

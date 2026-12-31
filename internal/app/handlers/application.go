@@ -166,6 +166,7 @@ type Application struct {
 	server    *http.Server
 	errCh     chan error
 	wildcards wildcardLog
+	counts    tokenCounts
 }
 
 // NewApplication creates a new Application instance with all required dependencies

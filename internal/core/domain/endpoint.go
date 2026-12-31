@@ -88,6 +88,12 @@ type Endpoint struct {
 	PreservePath     bool
 }
 
+// IsSaguaro reports whether requests to the endpoint reach a Saguaro, directly or through a
+// server such as llama-swap that passes them on as they are.
+func (e *Endpoint) IsSaguaro() bool {
+	return !e.Peer && (e.Type == ProfileSaguaro || e.LoadedModelsFormat == LoadedModelsSaguaro)
+}
+
 func (e *Endpoint) GetURLString() string {
 	return e.URLString
 }

@@ -20,6 +20,8 @@ type ModelChoice struct {
 	limited map[string][]string
 	// levels is set when the models differ in how well they suit the request.
 	levels *ModelLevels
+	// avoided lists, by endpoint, loaded models that suit the request less than any other.
+	avoided map[string][]string
 	// kept is the model that answered the conversation before.
 	kept string
 	// mu guards everything but candidates and degraded: selection may run on another
@@ -57,6 +59,16 @@ func (c *ModelChoice) WithLevels(levels *ModelLevels) *ModelChoice {
 	c.levels = levels
 	return c
 }
+
+// Avoid makes models, listed by endpoint, the last ones to use among those loaded. The caller
+// must not change them afterwards.
+func (c *ModelChoice) Avoid(models map[string][]string) *ModelChoice {
+	c.avoided = models
+	return c
+}
+
+// avoidedCost is more than any number of levels.
+const avoidedCost = 1 << 20
 
 // Levels returns nil when the choice has none.
 func (c *ModelChoice) Levels() *ModelLevels {
@@ -107,7 +119,11 @@ func (c *ModelChoice) PickAmong(endpointURL string, loaded, mayLoad func(model s
 		if !loaded(name) {
 			continue
 		}
-		if own := c.cost(name); !hot || own < cost {
+		own := c.cost(name)
+		if name != c.kept && slices.Contains(c.avoided[endpointURL], name) {
+			own += avoidedCost
+		}
+		if !hot || own < cost {
 			model, hot, cost = name, true, own
 		}
 	}

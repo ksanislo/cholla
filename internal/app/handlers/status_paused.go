@@ -12,6 +12,8 @@ import (
 
 // PausedStatus is why an endpoint takes no new requests although it may be healthy.
 type PausedStatus struct {
+	// Host is what the backend says about itself and its machine.
+	Host *HostStatus `json:"host,omitempty"`
 	// Paused is "held", or what the backend says it is doing, such as "loading".
 	Paused string `json:"paused,omitempty"`
 	// ComingModel is the model that the backend is loading meanwhile.
@@ -24,9 +26,10 @@ type PausedStatus struct {
 // InstalledModelStatus is a model that a request may make the endpoint load. What the
 // backend does not say is left out.
 type InstalledModelStatus struct {
-	Images  *bool   `json:"images,omitempty"`
-	Model   string  `json:"model"`
-	Quant   string  `json:"quant,omitempty"`
+	Images *bool  `json:"images,omitempty"`
+	Model  string `json:"model"`
+	Quant  string `json:"quant,omitempty"`
+	ModelAbilities
 	Context int64   `json:"context,omitempty"`
 	Slots   int64   `json:"slots,omitempty"`
 	LoadS   float64 `json:"load_s,omitempty"`
@@ -49,10 +52,11 @@ func pausedStatus(ctx context.Context, endpoint *domain.Endpoint) PausedStatus {
 	if domain.ClientFrom(ctx) != nil {
 		return status
 	}
-	status.ComingModel = endpoint.Availability.Coming()
+	status.ComingModel, status.Host = endpoint.Availability.Coming(), hostStatus(endpoint)
 	for _, model := range endpoint.Availability.NotLoaded() {
 		status.InstalledModels = append(status.InstalledModels, InstalledModelStatus{
-			Model: model.Name, Images: model.Images, Quant: model.Quant, Context: model.Context, Slots: model.Slots,
+			ModelAbilities: abilitiesOf(&model.ModelTraits),
+			Model:          model.Name, Images: model.Images, Quant: model.Quant, Context: model.Context, Slots: model.Slots,
 			LoadS: model.LoadTime.Seconds(), LoadFailed: model.LoadFailed,
 		})
 	}
@@ -71,8 +75,10 @@ func pausedStatus(ctx context.Context, endpoint *domain.Endpoint) PausedStatus {
 func hashPausedStatus(h hash.Hash, status *PausedStatus) {
 	hashEtagString(h, status.Paused)
 	hashEtagString(h, status.ComingModel)
+	hashHostStatus(h, status.Host)
 	for i := range status.InstalledModels {
 		model := &status.InstalledModels[i]
+		hashReport(h, model.ModelAbilities)
 		hashEtagString(h, model.Model)
 		hashEtagString(h, model.Quant)
 		hashEtagInt64(h, model.Context)

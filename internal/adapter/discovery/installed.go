@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/tidwall/gjson"
 
@@ -33,11 +32,15 @@ func askInstalled(endpoint *domain.Endpoint, listURL string) string {
 
 // learnInstalled keeps what a Saguaro's list says about its models. One without any "loaded"
 // comes from an older version, which lists only what it runs.
-func learnInstalled(endpoint *domain.Endpoint, body []byte) {
+//
+// It returns models with the names that the list has inside other entries.
+func learnInstalled(endpoint *domain.Endpoint, models []*domain.ModelInfo, body []byte, clock hostClock) []*domain.ModelInfo {
 	if endpoint.LoadedModelsFormat != domain.LoadedModelsSaguaro {
-		return
+		return models
 	}
-	endpoint.Availability.SetInstalled(parseInstalled(body))
+	installed := parseInstalled(body, clock)
+	endpoint.Availability.SetInstalled(installed)
+	return withAliases(models, installed)
 }
 
 // paramCount is a number of parameters, sent as a count or as text such as "35B". Anything
@@ -67,19 +70,17 @@ func (p *paramCount) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func parseInstalled(body []byte) []domain.InstalledModel {
+func parseInstalled(body []byte, clock hostClock) []domain.InstalledModel {
 	var listing struct {
 		Data []struct {
-			Loaded  *bool      `json:"loaded"`
-			Images  *bool      `json:"images"`
-			ID      string     `json:"id"`
-			Quant   string     `json:"quant"`
-			Params  paramCount `json:"params"`
-			LoadS   float64    `json:"load_s"`
-			Size    float64    `json:"size_bytes"`
-			Length  int64      `json:"context_length"`
-			Advised int64      `json:"context_advised"`
-			Slots   int64      `json:"slots"`
+			reportedTraits
+			Loaded  *bool              `json:"loaded"`
+			ID      string             `json:"id"`
+			Aliases optional[[]string] `json:"aliases"`
+			LoadS   float64            `json:"load_s"`
+			Length  int64              `json:"context_length"`
+			Advised int64              `json:"context_advised"`
+			Slots   int64              `json:"slots"`
 		} `json:"data"`
 	}
 	if json.Unmarshal(body, &listing) != nil {
@@ -92,10 +93,14 @@ func parseInstalled(body []byte) []domain.InstalledModel {
 			continue
 		}
 		model := domain.InstalledModel{
-			Name: entry.ID, Loaded: *entry.Loaded, Images: entry.Images, Quant: entry.Quant,
-			Params: string(entry.Params), Size: int64(max(0, entry.Size)),
-			Context: max(0, entry.Advised), Slots: max(0, entry.Slots),
-			LoadTime: time.Duration(max(0, entry.LoadS) * float64(time.Second)),
+			ModelTraits: entry.traits(), Name: entry.ID, Loaded: *entry.Loaded,
+			Context: max(0, entry.Advised), Slots: max(0, entry.Slots), LoadTime: reportedDuration(entry.LoadS),
+		}
+		model.Error = entry.loadError(clock)
+		for _, alias := range entry.Aliases.or(nil) {
+			if alias != "" && len(model.Aliases) < maxReportedNames {
+				model.Aliases = append(model.Aliases, alias)
+			}
 		}
 		if model.Context == 0 {
 			model.Context, model.Unproven = max(0, entry.Length), true

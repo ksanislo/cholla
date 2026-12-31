@@ -222,7 +222,7 @@ func (c *HTTPModelDiscoveryClient) discoverWithProfile(ctx context.Context, endp
 		return nil, NewDiscoveryError(discoveryURL, platformProfile.GetName(), "parse_response", resp.StatusCode, duration, &ParseError{Format: platformProfile.GetName(), Err: err})
 	}
 
-	learnInstalled(endpoint, body)
+	models = learnInstalled(endpoint, models, body, clockOf(resp.Header))
 
 	c.updateMetrics(func(m *DiscoveryMetrics) {
 		atomic.AddInt64(&m.SuccessfulRequests, 1)

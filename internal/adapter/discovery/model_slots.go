@@ -39,6 +39,7 @@ type slotReport struct {
 	busy      int64
 	total     int64
 	queued    int64
+	waiting   int64 // begun or not, but in no slot
 	// counted is set when busy is an answer rather than a default.
 	counted bool
 	// unproven is set when context is only the most that may be asked for.
@@ -175,7 +176,7 @@ func (p *LoadedModelsPoller) pollModelSlots(ctx context.Context, endpoint *domai
 			state.Contexts[strings.ToLower(running[i].Model)] = report.context
 		}
 		if report.busy > 0 {
-			busy += report.busy
+			busy += report.busy + report.waiting
 			used = append(used, running[i].Model)
 		}
 	}

@@ -33,7 +33,7 @@ func TestModelsStatus_Extras(t *testing.T) {
 	a, b, c, off := host("a", domain.StatusHealthy, 0), host("b", domain.StatusHealthy, 100000), host("c", domain.StatusHealthy, 0), host("off", domain.StatusOffline, 0)
 	images := true
 	a.Availability.SetInstalled([]domain.InstalledModel{
-		{Name: big, Loaded: true, Quant: "Q4_K", Context: 262144, Slots: 4, Images: &images, Size: 21_000_000_000},
+		{Name: big, Loaded: true, Context: 262144, Slots: 4, Images: &images, Size: 21_000_000_000, Quant: "Q4_K"},
 		{Name: small, Context: 8192, Slots: 8, LoadTime: 12 * time.Second, Params: "8B"},
 	})
 	b.Availability.SetInstalled([]domain.InstalledModel{{Name: big, Quant: "Q8_0", Context: 131072, Slots: 2}, {Name: small}})

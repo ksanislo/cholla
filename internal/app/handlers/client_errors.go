@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -54,7 +53,7 @@ func (a *Application) writeProxyFailure(w http.ResponseWriter, pr *proxyRequest,
 // request: it says more than a general failure, such as when to try again after a 429.
 func writeRefusal(w http.ResponseWriter, refusal *core.RefusalError) {
 	copyRetryAfter(w, refusal)
-	if errors.Is(refusal, core.ErrUnavailable) {
+	if refusal.FromHost() {
 		// Olla's own host: its answer is relayed in full, as if it had been the first tried.
 		for name, values := range refusal.Header {
 			if name != "Content-Length" && name != "Transfer-Encoding" && name != "Connection" {

@@ -15,22 +15,23 @@ const (
 	// swapStart is how long a backend may take to report a load that it has announced.
 	swapStart = 30 * time.Second
 
-	// failedLoadPause is how long a backend is not asked again for a model it could not load.
-	failedLoadPause = 5 * time.Minute
+	// FailedLoadPause is how long a backend is not asked again for a model it could not load.
+	FailedLoadPause = 5 * time.Minute
 
 	switchingModel = "switching"
 	failedLoad     = "failed"
+
+	// PausedBlocked is why an endpoint is paused that has nothing loaded and cannot load.
+	PausedBlocked = "blocked"
 )
 
 // InstalledModel is a model that a backend can load by itself when a request names it.
 type InstalledModel struct {
-	// Images is whether it reads pictures, or nil if the backend does not say.
-	Images   *bool
-	Name     string
-	Quant    string
-	Params   string        // how many parameters it has, such as "35B"
+	Name string
+	// Aliases are other names that the backend takes for it.
+	Aliases []string
+	ModelTraits
 	LoadTime time.Duration // 0 is unknown, as in the numbers below
-	Size     int64         // of its files, in bytes
 	Context  int64
 	Slots    int64
 	Loaded   bool
@@ -40,19 +41,13 @@ type InstalledModel struct {
 	LoadFailed bool
 }
 
-// ModelTraits is what a backend says about a model apart from its numbers.
-type ModelTraits struct {
-	Images *bool
-	Quant  string
-	Params string
-	Size   int64
-}
-
 // modelSwap is a load that a request of this Olla has caused. It is never changed.
 type modelSwap struct {
 	asked time.Time
 	seen  time.Time // when the backend last said that it is busy with it
 	model string    // in lower case
+	// patience is for how long the backend may be silent.
+	patience time.Duration
 }
 
 // SetInstalled records every model that the backend has, or nil if it only tells what it has
@@ -63,8 +58,10 @@ func (a *Availability) SetInstalled(models []InstalledModel) {
 	}
 	if models == nil {
 		a.installed.Store(nil)
+		a.aliases.Store(nil)
 		return
 	}
+	a.aliases.Store(new(aliasesOf(models)))
 	state := a.backendState(backendMaxAge)
 	for i := range models {
 		model := &models[i]
@@ -79,7 +76,11 @@ func (a *Availability) SetInstalled(models []InstalledModel) {
 			if model.Context > 0 && (facts.context == 0 || (!running && (!model.Unproven || !promised))) {
 				facts.context, facts.unproven = model.Context, model.Unproven
 			}
-			facts.learnTraits(ModelTraits{Images: model.Images, Quant: model.Quant, Params: model.Params, Size: model.Size})
+			facts.learnTraits(model.ModelTraits)
+			facts.Error = model.Error
+			if running {
+				facts.Error = nil // the list may be older than the load
+			}
 			if model.LoadTime > 0 {
 				facts.loadTime = model.LoadTime
 			}
@@ -117,6 +118,7 @@ func (a *Availability) NotLoaded() []InstalledModel {
 			continue
 		}
 		facts := a.factsOf(key)
+		model.ModelTraits = facts.ModelTraits
 		model.Context, model.Unproven, model.Slots = facts.context, facts.unproven, facts.slots
 		model.Loaded, model.LoadFailed = false, a.loadFailed(key)
 		rest = append(rest, model)
@@ -131,7 +133,7 @@ func (a *Availability) About(model string) InstalledModel {
 		return about
 	}
 	facts := a.factsOf(model)
-	about.Images, about.Quant, about.Params, about.Size = facts.images, facts.quant, facts.params, facts.size
+	about.ModelTraits = facts.ModelTraits
 	about.Context, about.Unproven, about.Slots, about.LoadTime = facts.context, facts.unproven, facts.slots, facts.loadTime
 	about.LoadFailed = a.loadFailed(model)
 	return about
@@ -142,35 +144,12 @@ func (a *Availability) ListsInstalled() bool {
 	return a != nil && a.installed.Load() != nil
 }
 
-// ReadsImages reports whether model can read pictures here. known is false if the backend
-// does not say.
-func (a *Availability) ReadsImages(model string) (can, known bool) {
-	if a == nil {
-		return false, false
-	}
-	images := a.factsOf(model).images
-	return images != nil && *images, images != nil
-}
-
-// HasBlindModel reports whether the backend has said of any model that it reads no pictures.
-func (a *Availability) HasBlindModel() bool {
-	blind := false
-	if a != nil {
-		a.facts.Range(func(_, known any) bool {
-			facts, _ := known.(modelFacts)
-			blind = facts.images != nil && !*facts.images
-			return !blind
-		})
-	}
-	return blind
-}
-
 // Quant is the format of model's weights, or "" if the backend does not say.
 func (a *Availability) Quant(model string) string {
 	if a == nil {
 		return ""
 	}
-	return a.factsOf(model).quant
+	return a.factsOf(model).Quant
 }
 
 // LoadTime is how long loading model takes here, or 0 if that is not known.
@@ -207,21 +186,32 @@ func (a *Availability) Queued() int64 {
 // nothing if the refusal must have had another reason.
 func (a *Availability) ExpectLoad(model string) {
 	installed := a.installedModels()
-	key := strings.ToLower(model)
+	key := a.canonicalOf(model)
 	if !slices.ContainsFunc(installed, func(m InstalledModel) bool { return strings.ToLower(m.Name) == key }) {
 		return
 	}
 	if state := a.backendState(backendMaxAge); state != nil &&
-		(slices.Contains(state.Loaded, key) || (state.Coming != "" && !strings.EqualFold(state.Coming, key))) {
+		(slices.Contains(state.Loaded, key) || (state.Coming != "" && a.canonicalOf(state.Coming) != key)) {
 		return
 	}
 	a.swapMu.Lock()
 	defer a.swapMu.Unlock()
 	if a.expectedSwap() == nil {
 		now := time.Now()
-		a.swap.Store(&modelSwap{model: key, asked: now, seen: now})
+		a.swap.Store(&modelSwap{model: key, asked: now, seen: now, patience: patienceFor(a.factsOf(key).loadTime)})
 	}
 }
+
+// canonicalOf is canonical for a name in any case, and safe to call on nil.
+func (a *Availability) canonicalOf(name string) string {
+	if a == nil {
+		return strings.ToLower(name)
+	}
+	return a.canonical(strings.ToLower(name))
+}
+
+// patienceFor is how long a load that should take eta may be silent.
+func patienceFor(eta time.Duration) time.Duration { return max(swapSilence, 2*eta) }
 
 func (a *Availability) installedModels() []InstalledModel {
 	if a == nil {
@@ -248,7 +238,7 @@ func (a *Availability) expectedSwap() *modelSwap {
 	if a == nil {
 		return nil
 	}
-	if swap := a.swap.Load(); swap != nil && time.Since(swap.seen) <= swapSilence {
+	if swap := a.swap.Load(); swap != nil && time.Since(swap.seen) <= swap.patience {
 		return swap
 	}
 	return nil
@@ -261,10 +251,11 @@ func (a *Availability) Swapping() bool { return a.expectedSwap() != nil }
 // settleSwap compares a report with the load that is expected.
 func (a *Availability) settleSwap(state *BackendState) {
 	if state.Paused == failedLoad && state.Coming != "" {
-		a.noteFailedLoad(state.Coming)
+		a.noteFailedLoad(state.Coming, state)
 	}
 	for _, model := range state.Loaded {
-		a.failedLoads.Delete(model)
+		a.failedLoads.Delete(a.canonical(model))
+		a.noteLoadError(model, nil)
 	}
 
 	a.swapMu.Lock()
@@ -275,9 +266,13 @@ func (a *Availability) settleSwap(state *BackendState) {
 	}
 	switch {
 	case state.Paused == failedLoad:
-		a.noteFailedLoad(swap.model)
-	case state.Paused != "" && (state.Coming == "" || strings.EqualFold(state.Coming, swap.model)):
-		a.swap.Store(&modelSwap{model: swap.model, asked: swap.asked, seen: state.At})
+		a.noteFailedLoad(swap.model, state)
+	case state.Paused != "" && (state.Coming == "" || a.canonicalOf(state.Coming) == swap.model):
+		next := &modelSwap{model: swap.model, asked: swap.asked, seen: state.At, patience: swap.patience}
+		if state.Load != nil && state.Load.ETA > 0 {
+			next.patience = patienceFor(state.Load.ETA)
+		}
+		a.swap.Store(next)
 		return
 	case state.Paused != "", slices.Contains(state.Loaded, swap.model):
 		// Somebody else's load took its place, or it is done.
@@ -285,19 +280,39 @@ func (a *Availability) settleSwap(state *BackendState) {
 		return // it has not begun yet
 	default:
 		// Back to work without the model.
-		a.noteFailedLoad(swap.model)
+		a.noteFailedLoad(swap.model, state)
 	}
 	a.swap.Store(nil)
 }
 
-func (a *Availability) noteFailedLoad(model string) {
-	a.failedLoads.Store(strings.ToLower(model), time.Now())
+// noteFailedLoad records that the backend could not load model, as state says.
+func (a *Availability) noteFailedLoad(model string, state *BackendState) {
+	at := time.Now()
+	if state.Paused == failedLoad && state.Error != nil {
+		a.noteLoadError(model, state.Error)
+		if !state.Error.At.IsZero() {
+			// The backend goes on saying so until a load works, which must not put off the
+			// next try each time.
+			at = state.Error.At
+		}
+	}
+	a.failedLoads.Store(a.canonicalOf(model), at)
 }
 
 func (a *Availability) loadFailed(model string) bool {
-	at, _ := a.failedLoads.Load(strings.ToLower(model))
-	failed, ok := at.(time.Time)
-	return ok && time.Since(failed) < failedLoadPause
+	at, _ := a.failedLoads.Load(a.canonicalOf(model))
+	failed, _ := at.(time.Time)
+	if said := a.factsOf(model).Error; said != nil {
+		failed = latest(failed, said.At)
+	}
+	return !failed.IsZero() && time.Since(failed) < FailedLoadPause
+}
+
+func latest(x, y time.Time) time.Time {
+	if x.After(y) {
+		return x
+	}
+	return y
 }
 
 // MayLoad reports whether the backend may be asked for model although it is not loaded: not
@@ -322,8 +337,8 @@ func (a *Availability) Arriving() string {
 	if coming == "" || len(a.Holds()) > 0 {
 		return ""
 	}
-	if state := a.backendState(backendMaxAge); state != nil && state.Paused == failedLoad {
-		return ""
+	if state := a.backendState(backendMaxAge); state != nil && (state.Paused == failedLoad || state.Blocked != nil) {
+		return "" // a load that waits for another program may never come
 	}
 	return coming
 }

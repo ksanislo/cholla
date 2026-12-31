@@ -31,37 +31,31 @@ func (h *RetryHandler) fitting(ctx context.Context, endpoints []*domain.Endpoint
 	if h.policy.ContextBytesPerToken <= 0 || len(body) == 0 || !Generates(r.Method, r.URL.Path) {
 		return endpoints
 	}
-	var smallest, largest int64
+	answer := answerTokens(body)
+	var largest int64
+	tight := false
 	for _, endpoint := range endpoints {
 		for _, name := range wantedModels(ctx, endpoint, model) {
 			if size := contextOf(endpoint, name); size > 0 {
 				largest = max(largest, size)
-				if smallest == 0 || size < smallest {
-					smallest = size
-				}
+				tight = tight || int64(float64(len(body))/h.bytesPerToken(endpoint, name))+answer > size
 			}
 		}
 	}
-	if smallest == 0 {
+	if !tight {
 		return endpoints
 	}
 
-	perToken := h.policy.ContextBytesPerToken
-	answer := answerTokens(body)
-	need := int64(float64(len(body))/perToken) + answer
-	if need > smallest {
-		// Reading the body properly is only worth it when it is this long.
-		need = int64(textTokens(gjson.ParseBytes(body), perToken)) + answer
-	}
-	if need <= smallest {
-		return endpoints
-	}
-
+	// Reading the body properly is only worth it when it is this long.
+	text := h.measureText(body)
+	need := text.tokens(h.policy.ContextBytesPerToken) + answer
 	mayLoad := nearestLevel(ctx, endpoints, model)
-	kept := keepContexts(ctx, endpoints, model, func(size int64) bool { return size == 0 || size >= need })
+	kept := keepContexts(ctx, endpoints, model, func(endpoint *domain.Endpoint, name string, size int64) bool {
+		return size == 0 || size >= text.tokens(h.bytesPerToken(endpoint, name))+answer
+	})
 	if len(kept) == 0 {
 		h.logger.Debug("Request looks too long for every endpoint, trying the largest", "estimated_tokens", need, "context", largest)
-		kept = keepContexts(ctx, endpoints, model, func(size int64) bool { return size == largest })
+		kept = keepContexts(ctx, endpoints, model, func(_ *domain.Endpoint, _ string, size int64) bool { return size == largest })
 		allowNearest(ctx, kept, model, mayLoad)
 		return kept
 	}
@@ -99,14 +93,14 @@ func nearestLevel(ctx context.Context, endpoints []*domain.Endpoint, model strin
 	return nearest
 }
 
-func keepContexts(ctx context.Context, endpoints []*domain.Endpoint, model string, fits func(size int64) bool) []*domain.Endpoint {
+func keepContexts(ctx context.Context, endpoints []*domain.Endpoint, model string, fits func(endpoint *domain.Endpoint, model string, size int64) bool) []*domain.Endpoint {
 	choice := constants.GetModelChoice(ctx)
 	kept := make([]*domain.Endpoint, 0, len(endpoints))
 	for _, endpoint := range endpoints {
 		wanted := wantedModels(ctx, endpoint, model)
 		models := make([]string, 0, len(wanted))
 		for _, name := range wanted {
-			if fits(contextOf(endpoint, name)) {
+			if fits(endpoint, name, contextOf(endpoint, name)) {
 				models = append(models, name)
 			}
 		}
@@ -132,12 +126,19 @@ func contextOf(endpoint *domain.Endpoint, model string) int64 {
 
 // tokensToPlace estimates how much of a host's context memory the request will take, or
 // returns 0 when no endpoint says how full its memory is.
-func (h *RetryHandler) tokensToPlace(endpoints []*domain.Endpoint, body []byte) (prompt, total int64) {
+func (h *RetryHandler) tokensToPlace(ctx context.Context, endpoints []*domain.Endpoint, model string, body []byte) (prompt, total int64) {
 	if h.policy.ContextBytesPerToken <= 0 || len(body) == 0 ||
 		!slices.ContainsFunc(endpoints, func(e *domain.Endpoint) bool { return e.Availability.ContextUse() != nil }) {
 		return 0, 0
 	}
-	prompt = int64(textTokens(gjson.ParseBytes(body), h.policy.ContextBytesPerToken))
+	// It is one number for all of them, so the most careful one.
+	perToken := math.Inf(1)
+	for _, endpoint := range endpoints {
+		for _, name := range wantedModels(ctx, endpoint, model) {
+			perToken = min(perToken, h.bytesPerToken(endpoint, name))
+		}
+	}
+	prompt = h.measureText(body).tokens(perToken)
 	return prompt, prompt + answerTokens(body)
 }
 
@@ -152,21 +153,48 @@ func answerTokens(body []byte) int64 {
 	return most
 }
 
-// textTokens adds up the text in a JSON value, keys included because tool definitions are
-// mostly keys.
-func textTokens(value gjson.Result, perToken float64) float64 {
+// measuredShare is taken off a ratio that a host has measured. It is a median, so half of all
+// requests have fewer bytes for each token.
+const measuredShare = 0.9
+
+// bytesPerToken is what a token of model takes in a request to endpoint, as measured there
+// or else as configured.
+func (h *RetryHandler) bytesPerToken(endpoint *domain.Endpoint, model string) float64 {
+	if measured := endpoint.Availability.BytesPerToken(model); measured > 0 {
+		return measured * measuredShare
+	}
+	return h.policy.ContextBytesPerToken
+}
+
+// textSize is how long a request is.
+type textSize struct {
+	bytes int64
+	// blobs is what images and other encoded data count for, in tokens.
+	blobs float64
+}
+
+func (s textSize) tokens(perToken float64) int64 { return int64(float64(s.bytes)/perToken + s.blobs) }
+
+func (h *RetryHandler) measureText(body []byte) textSize {
+	var size textSize
+	size.add(gjson.ParseBytes(body), h.policy.ContextBytesPerToken)
+	return size
+}
+
+// add counts the text in a JSON value, keys included because tool definitions are mostly
+// keys.
+func (s *textSize) add(value gjson.Result, perToken float64) {
 	switch {
 	case value.IsObject() || value.IsArray():
-		var total float64
 		value.ForEach(func(key, item gjson.Result) bool {
-			total += float64(len(key.Raw))/perToken + textTokens(item, perToken)
+			s.bytes += int64(len(key.Raw))
+			s.add(item, perToken)
 			return true
 		})
-		return total
 	case value.Type == gjson.String && isOpaque(value.Raw):
-		return min(float64(len(value.Raw))/perToken, opaqueTokens)
+		s.blobs += min(float64(len(value.Raw))/perToken, opaqueTokens)
 	default:
-		return float64(len(value.Raw)) / perToken
+		s.bytes += int64(len(value.Raw))
 	}
 }
 

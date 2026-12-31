@@ -57,16 +57,36 @@ func (h *RetryHandler) Declined(resp *http.Response, endpoint *domain.Endpoint) 
 		return NewPeerRefusal(resp, endpoint)
 	}
 	// A peer that did not set its mark did send the request to a host.
-	if h.policy.Disabled || endpoint.Peer || resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get(headerRetryAfter) == "" {
+	if h.policy.Disabled || endpoint.Peer {
+		return nil
+	}
+	if endpoint.IsSaguaro() {
+		if refusal, known := saguaroRefusal(resp, endpoint); known {
+			return refusal
+		}
+	}
+	if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get(headerRetryAfter) == "" {
 		return nil
 	}
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxRefusalBody+1))
-	if err != nil || len(body) > maxRefusalBody || !mayRunElsewhere(body) {
-		resp.Body = &peekedBody{Reader: io.MultiReader(bytes.NewReader(body), resp.Body), Closer: resp.Body}
-		return nil //nolint:nilerr // whoever passes the body on meets the same error
+	body, ok := peekError(resp)
+	if !ok || !mayRunElsewhere(body) {
+		return nil
 	}
-	refusal := &RefusalError{Cause: ErrUnavailable, Endpoint: endpoint.Name, Status: resp.StatusCode, Header: http.Header{}, Body: body}
+	return hostRefusal(ErrUnavailable, resp, endpoint, body)
+}
+
+// peekError reads the body of an error, which stays there to be passed on. ok is false if
+// it is too long to be one.
+func peekError(resp *http.Response) (body []byte, ok bool) {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxRefusalBody+1))
+	// Whoever passes the body on meets the same error.
+	resp.Body = &peekedBody{Reader: io.MultiReader(bytes.NewReader(body), resp.Body), Closer: resp.Body}
+	return body, err == nil && len(body) <= maxRefusalBody
+}
+
+func hostRefusal(cause error, resp *http.Response, endpoint *domain.Endpoint, body []byte) *RefusalError {
+	refusal := &RefusalError{Cause: cause, Endpoint: endpoint.Name, Status: resp.StatusCode, Header: http.Header{}, Body: body}
 	CopyResponseHeaders(refusal.Header, resp.Header, endpoint)
 	return refusal
 }

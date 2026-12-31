@@ -463,6 +463,29 @@ func TestAdmission_PinnedChats(t *testing.T) {
 	})
 }
 
+// Leaving a host costs reading the chat again, which takes as long as the host says.
+func TestAdmission_PinPatienceByReadSpeed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newGate(t, queueConfig(), true, 1, 1)
+		g.sticky.cfg.MaxWaitSeconds = 60
+		w := &waiter{ctx: context.WithValue(t.Context(), constants.ContextModelKey, "m"), since: time.Now(), ticket: &domain.Ticket{PromptTokens: 30_000}}
+		leavesAfter := func(speed float64) time.Duration {
+			host := &domain.Endpoint{Availability: domain.NewAvailability(nil, false, 0)}
+			host.Availability.SetBackend(domain.BackendState{At: time.Now(), Loaded: []string{"m"}, Traits: map[string]domain.ModelTraits{"m": {ReadTPS: speed}}})
+			for waited := time.Second; ; waited += time.Second {
+				if g.pinTooSlow(w, host, w.since.Add(waited)) {
+					return waited
+				}
+			}
+		}
+		for speed, want := range map[float64]time.Duration{0: 20 * time.Second, 3000: 10 * time.Second, 300: time.Minute, 30_000: 5 * time.Second} {
+			if got := leavesAfter(speed); got != want {
+				t.Errorf("at %v tokens/s it leaves after %v, want %v", speed, got, want)
+			}
+		}
+	})
+}
+
 // A host was away for a while and its chats settled on smaller ones. They must not queue
 // there for long once it is back with free places.
 func TestAdmission_PinnedChatsMoveToFreeHost(t *testing.T) {

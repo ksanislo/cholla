@@ -19,8 +19,8 @@ routing:
 api:
   openai_compatible: true
 
-  # /v1/messages is native. There is no /v1/messages/count_tokens; Olla answers that
-  # itself on /olla/anthropic, as it does for every backend.
+  # /v1/messages is native. Saguaro counts tokens from 1.4.5 on. Olla finds that out by
+  # asking, and estimates them for older ones, so token_count stays off here.
   anthropic_support:
     enabled: true
     messages_path: /v1/messages

@@ -74,7 +74,11 @@ func (p *LoadedModelsPoller) pollSaguaro(ctx context.Context, endpoint *domain.E
 	}
 
 	state := domain.BackendState{At: time.Now(), Paused: report.paused, Coming: report.coming}
-	if report.paused != "" {
+	if capacity != nil {
+		capacity.describe(&state)
+		noteNewError(endpoint, state.Error)
+	}
+	if state.Paused != "" {
 		// Loading, switching or failed: requests get a 503 until it is over.
 		endpoint.Availability.SetBackend(state)
 		return nil
@@ -82,7 +86,13 @@ func (p *LoadedModelsPoller) pollSaguaro(ctx context.Context, endpoint *domain.E
 
 	var names []string
 	if model != "" && (loaded || capacity != nil) {
-		names = p.saguaroNames(ctx, endpoint, model)
+		// The list of installed models may know other names than the plain one.
+		names = slices.Clone(p.saguaroNames(ctx, endpoint, model))
+		for _, alias := range endpoint.Availability.AliasesOf(model) {
+			if !slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, alias) }) {
+				names = append(names, alias)
+			}
+		}
 	}
 	if loaded && report.traits.Quant == "" {
 		report.traits.Quant = p.healthQuant(ctx, endpoint, model)
@@ -110,12 +120,25 @@ func (p *LoadedModelsPoller) pollSaguaro(ctx context.Context, endpoint *domain.E
 	} else {
 		p.sink.SetLoaded(endpoint.URLString, nil, asOf)
 	}
-	state.Others, state.OthersKnown = p.othersOf(endpoint, report.busy, own, asOf), report.counted
-	if len(state.Loaded) > 0 && endpoint.Availability.OnlyWhenLoaded() {
+	state.Others, state.OthersKnown = p.othersOf(endpoint, report.busy+report.waiting, own, asOf), report.counted
+	if (capacity == nil || !capacity.expiry(&state)) && len(state.Loaded) > 0 && endpoint.Availability.OnlyWhenLoaded() {
 		p.readSaguaroExpiry(ctx, endpoint, &state)
 	}
 	endpoint.Availability.SetBackend(state)
 	return nil
+}
+
+// noteNewError asks for a new list of models when a load has failed or worked since the last
+// report, because only the list says for certain which model that was.
+func noteNewError(endpoint *domain.Endpoint, failed *domain.LoadError) {
+	last := endpoint.Availability.Report()
+	if last == nil {
+		return
+	}
+	// The time comes with a moved clock, which makes it jump by a second now and then.
+	if (last.Error == nil) != (failed == nil) || (failed != nil && failed.At.Sub(last.Error.At).Abs() > 2*clockTolerance) {
+		endpoint.Availability.WantListing()
+	}
 }
 
 // olderSaguaro puts together what a Saguaro without /capacity says about its model.
@@ -310,7 +333,7 @@ func (p *LoadedModelsPoller) serverModels(ctx context.Context, endpoint *domain.
 	return all
 }
 
-// othersOf returns how many of the busy slots are not for this Olla's own requests.
+// othersOf returns how many of the requests there are not for this Olla's own requests.
 //
 // Own requests are counted before and after, and the larger number is taken off: one that
 // started or ended in between is then never mistaken for somebody else's.

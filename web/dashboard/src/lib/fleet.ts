@@ -1,7 +1,8 @@
 // Pure view logic for the fleet cards: hosts, clients and the model ranking.
 // Every name in here comes from a host or a file, so it is only ever rendered
 // as text, and links are checked again although the backend has done so.
-import type { ClientLoad, DashboardSettings, EndpointLoad, EndpointSummary, InstalledModel, ModelRanking, QueueStats, SiteLink } from './types';
+import type { ClientLoad, DashboardSettings, EndpointLoad, EndpointSummary, HostReport, InstalledModel, ModelRanking, QueueStats, SiteLink } from './types';
+import { fmtBytes } from './format';
 import { guarded, isObj, num, str } from './runtime';
 
 const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter(isObj) : []);
@@ -158,13 +159,53 @@ export function contextText(tokens: number): string {
 /** What is known about a model that is not loaded, for its tooltip. */
 export function installedText(m: InstalledModel): string {
   const parts: string[] = [];
-  if (m.load_failed) parts.push('could not be loaded just now');
+  if (m.error?.message || m.error?.code) parts.push(`last load failed: ${m.error.message || m.error.code}`);
+  else if (m.load_failed) parts.push('could not be loaded just now');
   if (m.context) parts.push(`${contextText(m.context)} context`);
   if (m.slots) parts.push(`${m.slots} places`);
   if (m.images !== undefined) parts.push(m.images ? 'reads images' : 'no images');
+  if (m.tools === false) parts.push('no tools');
+  if (m.thinking === 'always') parts.push('always thinks');
   if (m.quant) parts.push(m.quant);
+  if (m.read_tps) parts.push(`reads ${Math.round(m.read_tps)} tokens/s`);
+  if (m.write_tps) parts.push(`writes ${speedText(m.write_tps)} tokens/s`);
   if (m.load_s) parts.push(`loads in ${Math.round(m.load_s)}s`);
   return parts.join(' · ');
+}
+
+/** Tokens per second, with a decimal only where it matters. */
+export function speedText(speed: number): string {
+  return speed < 10 ? String(Number(speed.toFixed(1))) : String(Math.round(speed));
+}
+
+/** The memory of a host's machine in one line, or "" if it does not say. */
+export function hardwareText(host: HostReport | undefined): string {
+  const hw = host?.hardware;
+  const cards = (hw?.cards ?? []).filter((c) => (c.vram_total ?? 0) > 0);
+  const sum = (key: 'vram_total' | 'vram_used' | 'vram_other') => cards.reduce((n, c) => n + (c[key] ?? 0), 0);
+  const parts: string[] = [];
+  if (cards.length) {
+    const other = sum('vram_other');
+    parts.push(`cards ${fmtBytes(sum('vram_used'))} of ${fmtBytes(sum('vram_total'))}${other > 0 ? `, ${fmtBytes(other)} by others` : ''}`);
+  }
+  if (hw?.ram_total) parts.push(`memory ${fmtBytes(Math.max(0, hw.ram_total - (hw.ram_available ?? 0)))} of ${fmtBytes(hw.ram_total)}`);
+  return parts.join(' · ');
+}
+
+/** The same for each card, for a tooltip. */
+export function cardsText(host: HostReport | undefined): string {
+  return (host?.hardware?.cards ?? [])
+    .map((c) => `${c.name || 'card'}: ${fmtBytes(c.vram_used ?? 0)} of ${fmtBytes(c.vram_total ?? 0)}`)
+    .join('\n');
+}
+
+/** How far a load is, as "35%" or "about 20s left", or "". */
+export function loadText(host: HostReport | undefined, now: number): string {
+  const load = host?.load;
+  if (!load) return '';
+  if (load.share !== undefined) return `${Math.round(load.share * 100)}%`;
+  const left = (load.eta_s ?? 0) - (load.since ? (now - Date.parse(load.since)) / 1000 : 0);
+  return load.eta_s && left > 0 ? `about ${Math.ceil(left)}s left` : '';
 }
 
 /** "10m0s" as Go prints it, without the zeros nobody needs. */

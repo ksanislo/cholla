@@ -52,7 +52,7 @@ func TestExpectLoad(t *testing.T) {
 				}
 				if !tt.mayLoad {
 					assert.Equal(t, []string{"Old"}, a.Loaded([]string{"New", "Old"}))
-					time.Sleep(failedLoadPause)
+					time.Sleep(FailedLoadPause)
 					assert.True(t, a.MayLoad("New"), "it is tried again some time")
 				}
 			})
@@ -73,11 +73,54 @@ func TestSetInstalled_FactsBeforeALoad(t *testing.T) {
 	assert.EqualValues(t, 8, a.Limit(0, "Rest"))
 	assert.EqualValues(t, 700, a.ContextOf("rest"))
 	assert.True(t, a.ContextProven("rest"))
-	can, known := a.ReadsImages("Rest")
+	can, known := a.Can("Rest", NeedVision)
 	assert.Equal(t, []bool{false, true}, []bool{can, known})
-	assert.True(t, a.HasBlindModel())
+	assert.True(t, a.AnyWithout(NeedVision))
 	rest := a.NotLoaded()
 	assert.Len(t, rest, 1)
 	a.KeepInstalled(func(name string) bool { return name == "Run" })
 	assert.Empty(t, a.NotLoaded())
+}
+
+func TestLoadError_ByItsOwnTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := NewAvailability(nil, false, 0)
+		a.SetInstalled([]InstalledModel{{Name: "Old", Loaded: true}, {Name: "New", Aliases: []string{"Nick"}}})
+		fail := func(ago time.Duration) {
+			a.SetBackend(BackendState{At: time.Now(), Paused: "failed", Coming: "New", Error: &LoadError{Message: "no room", At: time.Now().Add(-ago)}})
+		}
+		fail(0)
+		assert.False(t, a.MayLoad("NICK"))
+		for range 40 {
+			// The host repeats it for as long as nothing has been loaded.
+			time.Sleep(10 * time.Second)
+			a.SetBackend(BackendState{At: time.Now(), Loaded: []string{"old"}, Error: a.About("new").Error})
+		}
+		assert.True(t, a.MayLoad("New"))
+		assert.Equal(t, "no room", a.About("nick").Error.Message, "still shown")
+		fail(4 * time.Minute)
+		assert.False(t, a.MayLoad("New"))
+		time.Sleep(time.Minute)
+		assert.True(t, a.MayLoad("New"))
+		fail(0)
+		a.SetBackend(BackendState{At: time.Now(), Loaded: []string{"nick"}})
+		assert.True(t, a.MayLoad("New"), "it works now")
+		assert.Nil(t, a.About("New").Error)
+	})
+}
+
+func TestExpectLoad_WaitsForASlowLoad(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := NewAvailability(nil, false, 0)
+		a.SetInstalled([]InstalledModel{{Name: "Old", Loaded: true}, {Name: "New", Aliases: []string{"Nick"}, LoadTime: 4 * time.Minute}})
+		a.ExpectLoad("nick")
+		assert.Equal(t, "New", a.Arriving())
+		time.Sleep(7 * time.Minute)
+		assert.True(t, a.Swapping())
+		a.SetBackend(BackendState{At: time.Now(), Paused: "loading", Coming: "New", Load: &LoadProgress{ETA: 10 * time.Minute}})
+		time.Sleep(19 * time.Minute)
+		assert.True(t, a.Swapping())
+		time.Sleep(2 * time.Minute)
+		assert.False(t, a.Swapping())
+	})
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contextRange, hostState, hostText, paramCount, slotRange } from './models';
+import { contextRange, hostState, hostText, paramCount, slotRange, speedRange } from './models';
 import type { ModelSummary } from './types';
 
 const model = (hosts: ModelSummary['hosts']): ModelSummary => ({ name: 'm', last_seen: '', endpoints: [], hosts });
@@ -27,6 +27,8 @@ describe('host details', () => {
     expect(contextRange(m)).toBe('256K–1M');
     expect(slotRange(m)).toBe('4');
     expect(contextRange(model(undefined))).toBe('');
+    expect(speedRange(m)).toBe('');
+    expect(speedRange(model([{ name: 'a', id: '1', read_tps: 900, write_tps: 9.5 }, { name: 'b', id: '2', write_tps: 40 }]))).toBe('900 / 9.5–40');
   });
 
   it('says what a host has of the model', () => {
@@ -36,6 +38,10 @@ describe('host details', () => {
     expect(hostState({ ...h, state: 'loaded', paused: 'held' })).toBe('loaded, on hold');
     expect(hostState({ ...h, state: 'loading', paused: 'loading' })).toBe('loading');
     expect(hostState({ ...h, state: 'installed', load_failed: true })).toBe('load failed');
+    expect(hostState({ ...h, state: 'installed', error: { message: 'no room' } })).toBe('load failed');
+    expect(hostText({ ...h, error: { message: 'no room' }, load_failed: true, tools: false, thinking: 'always', read_tps: 2400.4, write_tps: 7.25 })).toBe(
+      'last load failed: no room · no tools · always thinks · reads 2400 tokens/s · writes 7.3 tokens/s'
+    );
     expect(hostText({ ...h, quant: 'Q8_0', slots: 2, images: false })).toBe('2 places · no images · Q8_0');
   });
 });

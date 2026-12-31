@@ -220,7 +220,7 @@ func (h *RetryHandler) ExecuteWithRetry(
 	declined := declinedEndpoints{deadline: time.Now().Add(h.policy.UnavailableWait)}
 	turn := newTurn(ctx, r, selector, len(bodyBytes))
 	availableEndpoints = h.fitting(ctx, availableEndpoints, requestedModel(stats), r, bodyBytes)
-	turn.measure(h, availableEndpoints, bodyBytes)
+	turn.measure(ctx, h, availableEndpoints, requestedModel(stats), bodyBytes)
 
 	for {
 		availableEndpoints = turn.accepting(ctx, availableEndpoints, requestedModel(stats))
@@ -303,7 +303,7 @@ func (h *RetryHandler) ExecuteWithRetry(
 		if isRefusal(lastErr) {
 			refusal = moreUseful(refusal, lastErr)
 			var refunded int
-			availableEndpoints, refunded = h.afterRefusal(&turn, &declined, availableEndpoints, endpoint, lastErr)
+			availableEndpoints, refunded = h.afterRefusal(ctx, &turn, &declined, availableEndpoints, endpoint, requestedModel(stats), lastErr)
 			attemptCount -= refunded
 			continue
 		}
@@ -471,7 +471,12 @@ func (h *RetryHandler) resetRequestBodyForRetry(r *http.Request, bodyBytes []byt
 }
 
 // afterRefusal returns the endpoints left to try, and the attempts that did not count.
-func (h *RetryHandler) afterRefusal(turn *turn, declined *declinedEndpoints, endpoints []*domain.Endpoint, endpoint *domain.Endpoint, err error) (left []*domain.Endpoint, refunded int) {
+func (h *RetryHandler) afterRefusal(ctx context.Context, turn *turn, declined *declinedEndpoints, endpoints []*domain.Endpoint,
+	endpoint *domain.Endpoint, model string, err error,
+) (left []*domain.Endpoint, refunded int) {
+	if errors.Is(err, ErrTooLong) {
+		return roomier(ctx, h.removeFailedEndpoint(endpoints, endpoint), model, err), 0
+	}
 	if turn.decline(endpoint, err) {
 		// Turned away at the door, so it costs no attempt and may ask again later.
 		h.logger.Debug("Endpoint did not take the request, waiting for a place again",

@@ -1400,3 +1400,26 @@ func TestTransformStreamingResponse_ReadErrorBeforeAnyChunk(t *testing.T) {
 	require.ErrorIs(t, err, io.ErrClosedPipe)
 	assert.NotContains(t, recorder.Body.String(), "message_stop")
 }
+
+// A Saguaro keeps the connection of a waiting request open with comments.
+func TestTransformStreamingResponse_CommentsWhileWaiting(t *testing.T) {
+	translator := newTestTranslator()
+	const answer = `data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"Hello"}}]}
+
+data: {"id":"c","model":"m","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+
+`
+	const waiting = ": saguaro waiting started=false; 2 ahead\n\n: saguaro waiting started=true\n\n: saguaro running\n\n"
+	translate := func(stream string) string {
+		recorder := httptest.NewRecorder()
+		require.NoError(t, translator.TransformStreamingResponse(t.Context(), strings.NewReader(stream), recorder, nil))
+		return recorder.Body.String()
+	}
+	got := translate(waiting + answer)
+	assert.NotContains(t, got, "saguaro")
+	assert.Equal(t, 1, strings.Count(got, "event: message_start"))
+	assert.Contains(t, got, "Hello")
+	assert.Contains(t, got, "event: message_stop")
+}

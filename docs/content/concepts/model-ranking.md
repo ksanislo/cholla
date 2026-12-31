@@ -60,7 +60,7 @@ lacks:                        # models that cannot do something
   tools: [small-chat]
 ```
 
-`lacks` applies to every task. A request with an image skips the models listed under `vision`, and one that offers tools those under `tools`. If that leaves nothing on the task's own level, the nearest better level takes its place. A [Saguaro](../integrations/backend/saguaro.md#installed-models) says itself which of its models read pictures; `lacks` counts even if the host says otherwise.
+`lacks` applies to every task. A request with an image skips the models listed under `vision`, and one that offers tools those under `tools`. If that leaves nothing on the task's own level, the nearest better level takes its place. A [Saguaro](../integrations/backend/saguaro.md#installed-models) says itself what its models [can do](../integrations/backend/saguaro.md#abilities), and that counts before `lacks` on that host.
 
 **Models that are not in the ranking** are never chosen for a task. They still answer when asked for by name, so leave embedding and reranking models out.
 

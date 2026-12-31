@@ -15,6 +15,8 @@ const roleAssistant = "assistant"
 type inferenceRequest struct {
 	Stream *bool  `json:"stream"`
 	Model  string `json:"model"`
+	// MaxTokens is the longest answer asked for.
+	MaxTokens int `json:"max_tokens"`
 }
 
 // streamBool is true if stream==nil (use given default) or stream==value.

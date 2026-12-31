@@ -4,7 +4,7 @@
   import type { Column, SortState } from '../components/SortableTable.svelte';
   import StatusBanner from '../components/StatusBanner.svelte';
   import { fmtAgo } from '../lib/format';
-  import { contextRange, hostState, hostText, largest, paramCount, slotRange } from '../lib/models';
+  import { contextRange, hostState, speedRange, hostText, largest, paramCount, slotRange } from '../lib/models';
   import { stableId } from '../lib/dom-id';
   import { jumpToEndpoint } from '../lib/jump-to-endpoint';
   import { getNow as liveNow } from '../lib/clock.svelte';
@@ -22,6 +22,7 @@
     context_max: number;
     images_known: number;
     slots_max: number;
+    write_max: number;
     level_order: number;
     endpoints_count: number;
   };
@@ -51,6 +52,7 @@
   // them, so they would always read zero and mislead the operator. Wiring
   // that up on the proxy path is deferred to a later change.
   const ranked = $derived([...groups.flatMap((g) => g.models), ...flatRecent].some((m) => m.level));
+  const timed = $derived([...groups.flatMap((g) => g.models), ...flatRecent].some((m) => speedRange(m)));
   const columns: Column[] = $derived([
     { key: 'name', label: 'Model', sortable: true, sticky: true },
     { key: 'params_count', label: 'Params', sortable: true, num: true },
@@ -59,6 +61,7 @@
     { key: 'context_max', label: 'Context', sortable: true, num: true, align: 'right', title: 'The longest chat in tokens, as a range where hosts differ' },
     { key: 'images_known', label: 'Images', sortable: true, num: true, hideNarrow: true, title: 'Whether it reads pictures' },
     { key: 'slots_max', label: 'Slots', sortable: true, num: true, align: 'right', hideNarrow: true, title: 'Requests at once per host, as a range where hosts differ' },
+    ...(timed ? [{ key: 'write_max', label: 'Tokens/s', sortable: true, num: true, align: 'right', hideNarrow: true, title: 'Read / written for one chat, as ranges where hosts differ' } as Column] : []),
     ...(ranked ? [{ key: 'level_order', label: 'Level', sortable: true, num: true, align: 'right', hideNarrow: true, title: 'Place in the model ranking, 1 is the best' } as Column] : []),
     { key: 'endpoints_count', label: 'Endpoints', sortable: true, num: true, align: 'right' },
     { key: 'last_seen_at', label: 'Last seen', sortable: false, hideNarrow: true },
@@ -84,6 +87,7 @@
       context_max: largest(m.hosts, 'context'),
       images_known: m.images === undefined ? 0 : m.images ? 2 : 1,
       slots_max: largest(m.hosts, 'slots'),
+      write_max: largest(m.hosts, 'write_tps'),
       level_order: m.level || Number.MAX_SAFE_INTEGER, // unranked after the last level
       size_bytes: sizeBytesOf(m),
       endpoints_count: m.endpoints?.length ?? 0,
@@ -155,6 +159,7 @@
   <td class={cellClass('context_max')}>{contextRange(m) || '—'}</td>
   <td class={cellClass('images_known')}>{m.images === undefined ? '—' : m.images ? 'yes' : 'no'}</td>
   <td class={cellClass('slots_max')}>{slotRange(m) || '—'}</td>
+  {#if timed}<td class={cellClass('write_max')}>{speedRange(m) || '—'}</td>{/if}
   {#if ranked}<td class={cellClass('level_order')}>{m.level || '—'}</td>{/if}
   <td class={cellClass('endpoints_count')}>
     {#if m.endpoints?.length}

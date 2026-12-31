@@ -1,6 +1,6 @@
 // Pure view logic for the Models page. Names and labels come from hosts, so they are only
 // ever rendered as text.
-import { contextText, installedText } from './fleet';
+import { contextText, installedText, speedText } from './fleet';
 import type { ModelHost, ModelSummary } from './types';
 
 /** "35B" as a number to sort by, 0 if unknown. A mixture such as "8x7B" is the product. */
@@ -11,8 +11,10 @@ export function paramCount(params: string | undefined): number {
   return Number(m[1] ?? 1) * parseFloat(m[2]) * unit || 0;
 }
 
+type HostNumber = 'context' | 'slots' | 'read_tps' | 'write_tps';
+
 /** The known values of the hosts, as one or as "least–most". */
-export function hostRange(hosts: ModelHost[] | undefined, key: 'context' | 'slots', show: (n: number) => string): string {
+export function hostRange(hosts: ModelHost[] | undefined, key: HostNumber, show: (n: number) => string): string {
   const known = (hosts ?? []).map((h) => Number(h[key]) || 0).filter((n) => n > 0);
   if (!known.length) return '';
   const [least, most] = [show(Math.min(...known)), show(Math.max(...known))];
@@ -22,14 +24,21 @@ export function hostRange(hosts: ModelHost[] | undefined, key: 'context' | 'slot
 export const contextRange = (m: ModelSummary): string => hostRange(m.hosts, 'context', contextText);
 export const slotRange = (m: ModelSummary): string => hostRange(m.hosts, 'slots', String);
 
-export function largest(hosts: ModelHost[] | undefined, key: 'context' | 'slots'): number {
+/** "1500 / 42" tokens per second read and written, or "" if no host says. */
+export function speedRange(m: ModelSummary): string {
+  const read = hostRange(m.hosts, 'read_tps', speedText);
+  const write = hostRange(m.hosts, 'write_tps', speedText);
+  return read || write ? `${read || '—'} / ${write || '—'}` : '';
+}
+
+export function largest(hosts: ModelHost[] | undefined, key: HostNumber): number {
   return Math.max(0, ...(hosts ?? []).map((h) => Number(h[key]) || 0));
 }
 
 /** What an endpoint's pill says after its name. */
 export function hostState(h: ModelHost | undefined): string {
   if (!h) return '';
-  const parts = [h.load_failed ? 'load failed' : h.state, h.paused && h.state !== 'loading' && h.state !== 'offline' ? (h.paused === 'held' ? 'on hold' : h.paused) : ''];
+  const parts = [h.load_failed || (h.error && h.state === 'installed') ? 'load failed' : h.state, h.paused && h.state !== 'loading' && h.state !== 'offline' ? (h.paused === 'held' ? 'on hold' : h.paused) : ''];
   return parts.filter(Boolean).join(', ');
 }
 

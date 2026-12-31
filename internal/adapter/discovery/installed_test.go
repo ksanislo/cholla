@@ -11,12 +11,12 @@ import (
 )
 
 func TestParseInstalled(t *testing.T) {
-	assert.Nil(t, parseInstalled([]byte(saguaroModels)), "an older version")
-	assert.Nil(t, parseInstalled([]byte(`<html>`)))
+	assert.Nil(t, parseInstalled([]byte(saguaroModels), 0), "an older version")
+	assert.Nil(t, parseInstalled([]byte(`<html>`), 0))
 	got := parseInstalled([]byte(`{"object":"list","data":[
 		{"id":"A","loaded":true,"context_length":1000,"context_advised":800,"slots":4,"images":true,"quant":"q4","load_s":61.5,"new":{}},
 		{"id":"B","loaded":false,"context_length":2000,"params":" 7B ","size_bytes":4000},
-		{"id":"C","loaded":false,"params":1530000000},{"id":"D","loaded":false,"params":{"odd":1}}]}`))
+		{"id":"C","loaded":false,"params":1530000000},{"id":"D","loaded":false,"params":{"odd":1}}]}`), 0)
 	assert.Equal(t, []domain.InstalledModel{
 		{Name: "A", Loaded: true, Context: 800, Slots: 4, Images: new(true), Quant: "q4", LoadTime: 61500 * time.Millisecond},
 		{Name: "B", Context: 2000, Unproven: true, Params: "7B", Size: 4000},

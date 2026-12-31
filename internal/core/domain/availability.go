@@ -63,6 +63,15 @@ type BackendState struct {
 	Traits map[string]ModelTraits
 	// ContextUse is nil if the backend does not say how full its context memory is.
 	ContextUse *ContextUse
+	// Error, Load, Blocked and Hardware are nil if the backend has nothing to say.
+	Error    *LoadError
+	Load     *LoadProgress
+	Blocked  *Blocked
+	Hardware *Hardware
+	// StartedAt is when the backend's process began, zero if it did not say.
+	StartedAt time.Time
+	// PriorityRange is the range of ranks that also count for running answers, if they do.
+	PriorityRange []int
 	// Paused is why the backend refuses requests for now, such as "loading"; empty if it
 	// does not.
 	Paused string
@@ -96,29 +105,11 @@ type ContextUse struct {
 // modelFacts is what a backend last said about running a model. It outlives the model's
 // stay in memory, because it decides whether to load it again.
 type modelFacts struct {
-	images   *bool
-	quant    string
-	params   string
+	ModelTraits
 	loadTime time.Duration
-	size     int64
 	context  int64
 	slots    int64
 	unproven bool
-}
-
-func (f *modelFacts) learnTraits(traits ModelTraits) {
-	if traits.Images != nil {
-		f.images = traits.Images
-	}
-	if traits.Quant != "" {
-		f.quant = traits.Quant
-	}
-	if traits.Params != "" {
-		f.params = traits.Params
-	}
-	if traits.Size > 0 {
-		f.size = traits.Size
-	}
 }
 
 // Availability is whether an endpoint may be given new requests right now, apart from
@@ -129,6 +120,7 @@ type Availability struct {
 	holds          atomic.Pointer[holdCheck]
 	backend        atomic.Pointer[BackendState]
 	installed      atomic.Pointer[[]InstalledModel]
+	aliases        atomic.Pointer[map[string]string] // of installed models, in lower case
 	swap           atomic.Pointer[modelSwap]
 	facts          sync.Map     // modelFacts by model name in lower case
 	failedLoads    sync.Map     // time.Time by model name in lower case
@@ -139,6 +131,7 @@ type Availability struct {
 	factsMu        sync.Mutex // held to change facts
 	swapMu         sync.Mutex // held to change swap
 	onlyWhenLoaded bool
+	listingWanted  atomic.Bool
 }
 
 type holdCheck struct {
@@ -253,11 +246,11 @@ func (a *Availability) updateFacts(model string, change func(*modelFacts)) {
 	defer a.factsMu.Unlock()
 	facts := a.factsOf(model)
 	change(&facts)
-	a.facts.Store(model, facts)
+	a.facts.Store(a.canonical(model), facts)
 }
 
 func (a *Availability) factsOf(model string) modelFacts {
-	known, _ := a.facts.Load(strings.ToLower(model))
+	known, _ := a.facts.Load(a.canonical(strings.ToLower(model)))
 	facts, _ := known.(modelFacts)
 	return facts
 }

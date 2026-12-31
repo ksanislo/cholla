@@ -47,8 +47,9 @@ type ModelHost struct {
 	// State is empty if the endpoint does not say what it has loaded.
 	State string `json:"state,omitempty"`
 	// Paused is why the endpoint takes no new requests, if it does not.
-	Paused  string  `json:"paused,omitempty"`
-	Quant   string  `json:"quant,omitempty"`
+	Paused string `json:"paused,omitempty"`
+	Quant  string `json:"quant,omitempty"`
+	ModelAbilities
 	Context int64   `json:"context,omitempty"`
 	Slots   int64   `json:"slots,omitempty"`
 	LoadS   float64 `json:"load_s,omitempty"`
@@ -119,7 +120,8 @@ func addHosts(model *ModelSummary, byID map[string]*domain.Endpoint, loaded map[
 		}
 		about := endpoint.Availability.About(model.Name)
 		host := ModelHost{
-			Name: model.Endpoints[i], ID: id, State: loaded[id].state(endpoint, model.Name), Paused: endpoint.Availability.Paused(),
+			ModelAbilities: abilitiesOf(&about.ModelTraits),
+			Name:           model.Endpoints[i], ID: id, State: loaded[id].state(endpoint, model.Name), Paused: endpoint.Availability.Paused(),
 			Images: about.Images, Quant: about.Quant, Context: about.Context, Slots: about.Slots,
 			LoadS: about.LoadTime.Seconds(), LoadFailed: about.LoadFailed,
 		}
@@ -136,6 +138,12 @@ func addHosts(model *ModelSummary, byID map[string]*domain.Endpoint, loaded map[
 		}
 		if model.Params == "" {
 			model.Params = about.Params
+		}
+		if model.ActiveParams == "" {
+			model.ActiveParams = about.ActiveParams
+		}
+		if model.Family == "" {
+			model.Family = about.Family
 		}
 		if model.Size == "" && about.Size > 0 {
 			model.Size = format.Bytes(uint64(about.Size))
@@ -199,6 +207,7 @@ func hashModelExtras(h hash.Hash, extras *ModelExtras) {
 	for i := range extras.Hosts {
 		host := &extras.Hosts[i]
 		hashBool(host.Images)
+		hashReport(h, host.ModelAbilities)
 		for _, text := range []string{host.Name, host.ID, host.State, host.Paused, host.Quant, strconv.FormatBool(host.LoadFailed)} {
 			hashEtagString(h, text)
 		}

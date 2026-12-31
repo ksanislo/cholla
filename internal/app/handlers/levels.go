@@ -104,27 +104,22 @@ func (a *Application) taskOf(r *http.Request, pr *proxyRequest) *domain.RequestT
 // needsOf reads what a request needs of a model beyond text, of the things that some models
 // are listed as lacking, or that a host says one lacks.
 func (a *Application) needsOf(r *http.Request, lacks map[string][]string) []string {
-	vision := len(lacks[config.NeedVision]) > 0 || a.anyModelIsBlind(r.Context())
-	if len(lacks[config.NeedTools]) == 0 && !vision {
+	matters := func(need string) bool {
+		return len(lacks[need]) > 0 || a.anyHost(r.Context(), func(said *domain.Availability) bool { return said.AnyWithout(need) })
+	}
+	tools, vision := matters(config.NeedTools), matters(config.NeedVision)
+	if !tools && !vision {
 		return nil
 	}
 	body := a.bufferBody(r)
 	var needs []string
-	if len(lacks[config.NeedTools]) > 0 && gjson.GetBytes(body, "tools.#").Int() > 0 {
+	if tools && gjson.GetBytes(body, "tools.#").Int() > 0 {
 		needs = append(needs, config.NeedTools)
 	}
 	if vision && hasImage(body) {
 		needs = append(needs, config.NeedVision)
 	}
 	return needs
-}
-
-func (a *Application) anyModelIsBlind(ctx context.Context) bool {
-	if a.repository == nil {
-		return false
-	}
-	endpoints, err := a.repository.GetAll(ctx)
-	return err == nil && slices.ContainsFunc(endpoints, func(e *domain.Endpoint) bool { return e.Availability.HasBlindModel() })
 }
 
 // hasImage looks through the messages of any API, tool results included.
@@ -160,16 +155,15 @@ func hasImage(body []byte) bool {
 // of them answers, and where, is left to the balancer.
 func (a *Application) resolveLevelEndpoints(ctx context.Context, profile *domain.RequestProfile, floor *qualityFloor, candidates []*domain.Endpoint, log logger.StyledLogger) []*domain.Endpoint {
 	quality, rule, needs := floor.ranking, floor.rule, append(slices.Clone(floor.rule.Requires), floor.needs...)
-	room := contextRoom{tokens: rule.Context, vision: slices.Contains(needs, config.NeedVision) && a.anyModelIsBlind(ctx)}
+	room := contextRoom{tokens: rule.Context, needs: needs, listed: quality.ranking.Lacking}
 	fit := func(models []string) []string {
-		models = slices.DeleteFunc(slices.Clone(models), func(m string) bool { return quality.ranking.Lacking(m, needs) })
-		return a.modelsWithRoom(ctx, models, &room)
+		return a.modelsWithRoom(ctx, slices.Clone(models), &room)
 	}
 	route := func(models []string, levels *domain.ModelLevels, action, reason string) []*domain.Endpoint {
 		if len(models) == 0 {
 			return nil
 		}
-		endpointModels := a.candidatesWithRoom(ctx, models, &room)
+		endpointModels := a.candidatesWithRoom(ctx, candidates, models, &room)
 		endpoints := endpointsWithModels(candidates, endpointModels)
 		if len(endpoints) == 0 {
 			return nil
@@ -181,7 +175,8 @@ func (a *Application) resolveLevelEndpoints(ctx context.Context, profile *domain
 				degraded[model] = "min=" + quality.tiers[floor.rank].Name + " got=" + quality.tierOf(model)
 			}
 		}
-		storeModelChoice(profile, domain.NewModelChoice(endpointModels, degraded).WithLevels(levels))
+		storeModelChoice(profile, domain.NewModelChoice(endpointModels, degraded).WithLevels(levels).
+			Avoid(alwaysThinking(endpoints, endpointModels, floor.noThinking)))
 		profile.RoutingDecision = ports.NewRoutingDecision(qualityStrategy, action, reason)
 		log.Debug("Model level resolved", "name", profile.ModelName, "models", models, "action", action, "matched_endpoints", len(endpoints))
 		return endpoints
@@ -197,7 +192,7 @@ func (a *Application) resolveLevelEndpoints(ctx context.Context, profile *domain
 	if rule.LoadBetter {
 		levels.Loadable = len(rule.Models)
 	}
-	if a.mayKeep(floor, needs) && !slices.Contains(good, floor.kept) {
+	if a.mayKeep(ctx, floor, needs) && !slices.Contains(good, floor.kept) {
 		// The ranking has changed under a conversation, which goes on as it was.
 		levels.Level = maps.Clone(levels.Level)
 		levels.Level[floor.kept] = 0
@@ -225,44 +220,41 @@ func (a *Application) resolveLevelEndpoints(ctx context.Context, profile *domain
 // contextRoom is what a request needs of a host for its model, and what looking for one with
 // enough context has found.
 type contextRoom struct {
+	// listed reports whether the ranking says that model lacks any of needs.
+	listed   func(model string, needs []string) bool
+	needs    []string
 	tokens   int64 // 0 is any
-	vision   bool
-	enough   bool // one has it, or may have it once it is back
-	tooSmall bool // one has the model, but not the context
+	enough   bool  // one has it, or may have it once it is back
+	tooSmall bool  // one has the model, but not the context
 }
 
 // anything reports whether every host with the model will do.
-func (r *contextRoom) anything() bool { return r.tokens <= 0 && !r.vision }
+func (r *contextRoom) anything() bool { return r.tokens <= 0 && len(r.needs) == 0 }
 
-// blind reports whether endpoint says that model cannot read the pictures that are needed.
-func (r *contextRoom) blind(endpoint *domain.Endpoint, model string) bool {
-	if !r.vision {
-		return false
-	}
-	can, known := endpoint.Availability.ReadsImages(model)
-	return known && !can
-}
-
-// modelsWithRoom leaves out the models that no host can give so much context or show
-// pictures to, whether it takes requests at the moment or not. One that may still say how
+// modelsWithRoom leaves out the models that no host can give so much context, or that can do
+// what is needed on none, whether it takes requests at the moment or not. One that may still say how
 // much it has counts as able.
 func (a *Application) modelsWithRoom(ctx context.Context, models []string, room *contextRoom) []string {
-	if room.anything() || a.repository == nil {
+	if room.anything() {
 		return models
+	}
+	lacking := func(model string) bool { return room.listed != nil && room.listed(model, room.needs) }
+	if a.repository == nil {
+		return slices.DeleteFunc(models, lacking)
 	}
 	endpoints, err := a.repository.GetHealthy(domain.WithUnavailableEndpoints(ctx))
 	if err != nil {
-		return models
+		return slices.DeleteFunc(models, lacking)
 	}
 	candidates := registry.ModelCandidates(ctx, models, a.modelRegistry, a.logger)
 	return slices.DeleteFunc(models, func(model string) bool {
-		has, blind := false, false
+		has, unable := false, false
 		for _, endpoint := range usableEndpoints(ctx, endpoints) {
 			if !slices.Contains(candidates[endpoint.URLString], model) {
 				continue
 			}
-			if room.blind(endpoint, model) {
-				blind = true
+			if room.lacks(endpoint, model) {
+				unable = true
 				continue
 			}
 			size := endpoint.ReliableContext(model)
@@ -272,7 +264,7 @@ func (a *Application) modelsWithRoom(ctx context.Context, models []string, room 
 				room.tooSmall = true
 			}
 		}
-		return !has && (blind || room.tokens > 0)
+		return !has && (unable || room.tokens > 0 || lacking(model))
 	})
 }
 
@@ -282,21 +274,17 @@ func mayStillSay(endpoint *domain.Endpoint) bool {
 		(endpoint.ReportsLoaded() && !endpoint.Availability.Reported())
 }
 
-// candidatesWithRoom is registry.ModelCandidates for hosts that have what the request needs
-// for the model.
-func (a *Application) candidatesWithRoom(ctx context.Context, models []string, room *contextRoom) map[string][]string {
+// candidatesWithRoom is registry.ModelCandidates for those of endpoints that have what the
+// request needs for the model.
+func (a *Application) candidatesWithRoom(ctx context.Context, endpoints []*domain.Endpoint, models []string, room *contextRoom) map[string][]string {
 	candidates := registry.ModelCandidates(ctx, models, a.modelRegistry, a.logger)
-	if room.anything() || a.repository == nil {
+	if room.anything() {
 		return candidates
-	}
-	endpoints, err := a.repository.GetHealthy(domain.WithUnavailableEndpoints(ctx))
-	if err != nil {
-		return nil
 	}
 	able := make(map[string][]string, len(candidates))
 	for _, endpoint := range endpoints {
 		fitting := slices.DeleteFunc(slices.Clone(candidates[endpoint.URLString]), func(model string) bool {
-			return room.blind(endpoint, model) || (room.tokens > 0 && endpoint.ReliableContext(model) < room.tokens)
+			return room.lacks(endpoint, model) || (room.tokens > 0 && endpoint.ReliableContext(model) < room.tokens)
 		})
 		if len(fitting) > 0 {
 			able[endpoint.URLString] = fitting
@@ -315,8 +303,8 @@ func (n *modelNaming) contextOf(name string) int64 {
 
 // mayKeep reports whether the model that a conversation has had may go on answering it. It
 // may not when this turn asks for more than the model can do or is.
-func (a *Application) mayKeep(floor *qualityFloor, needs []string) bool {
-	if floor.kept == "" || floor.ranking.ranking.Lacking(floor.kept, needs) {
+func (a *Application) mayKeep(ctx context.Context, floor *qualityFloor, needs []string) bool {
+	if floor.kept == "" || len(a.modelsWithRoom(ctx, []string{floor.kept}, &contextRoom{needs: needs, listed: floor.ranking.ranking.Lacking})) == 0 {
 		return false
 	}
 	rank, ranked := floor.ranking.modelRank[config.QualityModelKey(floor.kept)]

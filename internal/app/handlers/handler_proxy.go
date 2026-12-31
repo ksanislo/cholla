@@ -925,7 +925,7 @@ func (a *Application) answerProxyError(w *core.ResponseStartedWriter, pr *proxyR
 	status := http.StatusBadGateway
 	if refusal, ok := errors.AsType[*core.RefusalError](err); ok {
 		// A 5xx of one of Olla's own hosts is relayed as ever; a peer's may name its hosts.
-		if refusal.Status < http.StatusInternalServerError || errors.Is(err, core.ErrUnavailable) {
+		if refusal.Status < http.StatusInternalServerError || refusal.FromHost() {
 			a.handleProxyError(w, err)
 			return
 		}

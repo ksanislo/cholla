@@ -298,7 +298,7 @@ curl -X GET http://localhost:40114/internal/status/endpoints
 }
 ```
 
-An endpoint that reports its loaded models also has `loaded_models`, which is empty when none is loaded, and with a ranking file the response has `model_ranking`: the ranking and tasks in force, and what is wrong with the file, if anything. See [Model Ranking and Tasks](../concepts/model-ranking.md#seeing-what-happens). A Saguaro that [lists its models](../integrations/backend/saguaro.md#installed-models) has `installed_models`: those it could load, with what is known of them. Clients with a key see none of these.
+An endpoint that reports its loaded models also has `loaded_models`, which is empty when none is loaded, and with a ranking file the response has `model_ranking`: the ranking and tasks in force, and what is wrong with the file, if anything. See [Model Ranking and Tasks](../concepts/model-ranking.md#seeing-what-happens). A Saguaro that [lists its models](../integrations/backend/saguaro.md#installed-models) has `installed_models`: those it could load, with what is known of them. From 1.4.5 on it also has `host`: `started_at`, the last load `error`, a `load` under way, why it is `blocked`, its `hardware` (cards and memory in bytes, `vram_other` is what other programs use) and `priority_range`. Clients with a key see none of these.
 
 ### Response Fields
 
@@ -421,7 +421,7 @@ Query parameters:
 | `images` | boolean \| omitted | Whether an endpoint reads images with it |
 | `level` | integer \| omitted | Place in the ranking, 1 for the best |
 | `tasks` | []string \| omitted | Tasks that the model may answer |
-| `hosts` | array \| omitted | Per endpoint: `name`, `id` (as in `endpoint_ids`), `state` (`loaded`, `installed`, `loading` or `offline`; omitted if the endpoint does not say), `paused`, `quant`, `context`, `slots`, `images`, `load_s`, `load_failed` |
+| `hosts` | array \| omitted | Per endpoint: `name`, `id` (as in `endpoint_ids`), `state` (`loaded`, `installed`, `loading` or `offline`; omitted if the endpoint does not say), `paused`, `quant`, `context`, `slots`, `images`, `video`, `tools`, `thinking`, `thinking_levels`, `read_tps`, `write_tps`, `load_s`, `load_failed`, `error` |
 
 A [client](../configuration/clients.md) sees only its own endpoints, without `images`, `level`, `tasks` and `hosts`, and `params`, `quant` and `size` only from discovery or the name.
 

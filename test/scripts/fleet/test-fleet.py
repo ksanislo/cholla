@@ -1538,6 +1538,65 @@ def scenario_installed_models(f):
     f.check("with one try each", swaps() == (1, 2), swaps())
 
 
+def scenario_saguaro_reports(f):
+    """What a newer Saguaro says about its models and refusals, beside an older one."""
+    GIB = 1 << 30
+    about = {"slots": 4, "context": 1000}
+    always = {"abilities": {"images": True, "tools": False, "thinking": "always"}, "read_tps": 2000, "write_tps": 40, "params_active": "3B", "family": "fam"}
+    a, b, old = Saguaro(f, "a", ["deep"]), Saguaro(f, "b", ["quick"]), Saguaro(f, "old", ["quick"])
+    a.set(settle=False, capacity=True, count_tokens=True, strict_context=True, context=1000,
+          installed={"deep": {**about, "extra": always, "aliases": ["nick"]}},
+          extra={"priority_range": [0, 9], "hardware": {"cards": [{"name": "card", "vram_total": 16 * GIB, "vram_used": 8 * GIB, "vram_other": GIB}]}})
+    b.set(settle=False, capacity=True, context=4000, installed={"quick": {
+        **about, "context": 4000, "extra": {"abilities": {"images": False, "tools": True, "thinking": "switchable"}}}})
+    ranking = "ranking: [[deep, quick]]\ntasks: {chat: deep}\nlacks: {vision: [deep]}\n"
+    f.start_olla([saguaro_endpoint(a, 100, 0, ["deep"]), saguaro_endpoint(b, 90, 0, ["quick"]), saguaro_endpoint(old, 80, 2, ["quick"])],
+                 model_ranking_file=ranking_file(f, ranking), translators={"anthropic": {"enabled": True, "passthrough_enabled": True}})
+
+    def ask(model="chat", content=None, **kw):
+        return f.send([user(content or f"a new chat {time.monotonic()}")], model, **kw)
+
+    image = [{"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]
+    got = ask().endpoint, ask(content=image).endpoint
+    f.check("the host's word on pictures beats the list", got == ("a", "a"), got)
+    got = ask(tools=[{"type": "function", "function": {"name": "x"}}]).endpoint
+    f.check("tools go to a model that calls them", got == "b", got)
+    got = ask(chat_template_kwargs={"enable_thinking": False}).endpoint, ask(reasoning_effort="none").endpoint
+    f.check("no thinking goes to a model that can do without", got == ("b", "b"), got)
+
+    r = ask("nick", "word " * 900)
+    f.check("too long everywhere else, the refusal is passed on", (r.endpoint, r.status) == ("a", 400) and b"context_length_exceeded" in r.body, (host_and_status(r), r.body))
+    r = ask("chat", "word " * 1200)
+    f.check("a longer request goes where it fits", (r.endpoint, r.status) == ("b", 200), (host_and_status(r), r.body))
+    r = f.send([user("x" * 400)], "deep", path="/olla/anthropic/v1/messages/count_tokens")
+    asked = json.loads(r.body)["input_tokens"]
+    size = len(json.dumps({"model": "deep", "messages": [user("x" * 400)], "stream": False, "max_tokens": 64}))
+    f.check("the host counts tokens", r.status == 200 and abs(asked - size // 4) <= 8, (asked, size // 4))
+
+    a.set(settle=False, fail={"status": 500, "error": {"message": "x", "started": False}})
+    got = host_and_status(ask())
+    f.check("a request that was not started goes elsewhere", got == ("b", 200), got)
+    a.set(settle=False, fail={"status": 500, "error": {"message": "x", "started": True}})
+    got = host_and_status(ask())
+    f.check("one that was is not repeated", got == ("a", 500), got)
+    a.set(settle=False, fail={"status": 404, "error": {"code": "model_not_found", "message": "x"}})
+    got = host_and_status(ask())
+    f.check("nor does a missing model make the host unhealthy", got == ("b", 200) and "a" in f.healthy(), got)
+
+    a.set(settle=False, fail=None, waiting=True)
+    r = ask(stream=True)
+    f.check("comments of a waiting stream pass", r.endpoint == "a" and b": saguaro waiting" in r.resp.read(60), r.endpoint)
+    r.close()
+    a.set(settle=False, waiting=False)
+
+    a.set(extra={"error": {"code": "no_vram", "message": "no room", "at": time.time()}, "blocked": {"reason": "busy cards"}}, status="unloaded", unloaded=True)
+    host = next(e for e in get_json(f.port, "/internal/status/endpoints")[1]["endpoints"] if e["name"] == "a")
+    f.check("the status shows what the host says", host.get("paused") == "blocked" and host["host"]["blocked"]["reason"] == "busy cards"
+            and host["host"]["error"]["message"] == "no room", host)
+    page = get_json(f.port, "/internal/status/models?detailed=true")[1]
+    f.check("and what its models can do", '"thinking": "always"' in json.dumps(page) and '"read_tps": 2000' in json.dumps(page), page)
+
+
 def listed_models(f):
     return {m["id"] for m in get_json(f.port, "/olla/proxy/v1/models")[1]["data"]}
 

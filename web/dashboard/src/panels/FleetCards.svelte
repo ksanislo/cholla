@@ -6,7 +6,7 @@
   import { endpoints } from '../lib/stores/endpoints.svelte';
   import { queue } from '../lib/stores/queue.svelte';
   import { settings } from '../lib/stores/settings.svelte';
-  import { clientLabel, hostCards, installedText, levelText, looseLinks, places, rankingLevels, shortWait } from '../lib/fleet';
+  import { cardsText, clientLabel, hardwareText, hostCards, installedText, levelText, loadText, looseLinks, places, rankingLevels, shortWait } from '../lib/fleet';
   import { fmtAgo, fmtDuration, fmtInt } from '../lib/format';
   import { issueList } from '../lib/herd';
   import { jumpToEndpoint } from '../lib/jump-to-endpoint';
@@ -55,13 +55,18 @@
 
           {#if e.paused}
             <div class="card-pause">
-              <strong>{e.paused === 'held' ? 'on hold' : e.paused}</strong>{#if e.coming_model}{' '}{e.coming_model}{/if}, takes no new requests
+              <strong>{e.paused === 'held' ? 'on hold' : e.paused}</strong>{#if e.coming_model}{' '}{e.coming_model}{/if}{#if loadText(e.host, now)}{' '}({loadText(e.host, now)}){/if}, takes no new requests
+              {#if e.host?.blocked?.reason}<div class="card-hold">{e.host.blocked.reason}{#if e.host.blocked.since}{' · '}since {fmtAgo(e.host.blocked.since, now)}{/if}</div>{/if}
               {#each e.holds ?? [] as hold}
                 <div class="card-hold" title={hold.path}>
                   {hold.note || 'no reason given'}{#if hold.since}{' · '}since {fmtAgo(hold.since, now)}{/if}
                 </div>
               {/each}
             </div>
+          {/if}
+
+          {#if e.host?.error}
+            <div class="card-hold">last load failed{#if e.host.error.at}{' '}{fmtAgo(e.host.error.at, now)}{/if}: {e.host.error.message || e.host.error.code || 'no reason given'}</div>
           {/if}
 
           {#if e.loaded_models}
@@ -97,6 +102,10 @@
               {/if}
               {#if p.detail}<span class="card-dim">{p.detail}</span>{/if}
             </div>
+          {/if}
+
+          {#if hardwareText(e.host)}
+            <div class="card-dim" title={cardsText(e.host)}>{hardwareText(e.host)}</div>
           {/if}
 
           {#if pages.length > 0}

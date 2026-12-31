@@ -203,16 +203,21 @@ func holdNote(text []byte) string {
 			first = strings.TrimSpace(first + " (until " + hold.Until + ")")
 		}
 	}
-	first = strings.Map(func(r rune) rune {
+	return cleanNote(first)
+}
+
+// cleanNote makes text from outside fit for a log line or a page.
+func cleanNote(text string) string {
+	text = strings.Map(func(r rune) rune {
 		if !unicode.IsPrint(r) {
 			return ' '
 		}
 		return r
-	}, strings.ToValidUTF8(first, " "))
-	if runes := []rune(first); len(runes) > maxHoldNote {
-		first = string(runes[:maxHoldNote]) + "..."
+	}, strings.ToValidUTF8(text, " "))
+	if runes := []rune(text); len(runes) > maxHoldNote {
+		text = string(runes[:maxHoldNote]) + "..."
 	}
-	return strings.TrimSpace(first)
+	return strings.TrimSpace(text)
 }
 
 // holdPathWarnings describes hold_files that look as if they could never be seen.

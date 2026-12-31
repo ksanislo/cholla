@@ -35,8 +35,8 @@ const (
 	lateEntryAge = 10 * time.Minute
 
 	// A conversation waits for its own host about as long as another one would take to read
-	// it again. assumedReadSpeed is in tokens per second, and bytesPerToken is for requests
-	// whose tokens nobody has counted.
+	// it again. assumedReadSpeed is in tokens per second, for hosts that do not say, and
+	// bytesPerToken is for requests whose tokens nobody has counted.
 	assumedReadSpeed = 1500
 	bytesPerToken    = 4
 	minPinPatience   = 5 * time.Second
@@ -472,7 +472,7 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 		// Its host holds the conversation's cache, which is worth waiting for. One that is
 		// held, down or declining is not in this place, and the conversation moves on.
 		if w.load.fullOn(pinned) || !a.contextFits(pinned, w.ticket.Tokens) || !a.priority.takePinned(w.ctx, pinned) {
-			if !a.pinTooSlow(w, now) {
+			if !a.pinTooSlow(w, pinned, now) {
 				return nil
 			}
 			// Another host with the model has to be free now. A move is not worth a load,
@@ -495,7 +495,7 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 
 // pinTooSlow reports whether w has waited for its conversation's host for longer than
 // reading the conversation again elsewhere is likely to take.
-func (a *Admission) pinTooSlow(w *waiter, now time.Time) bool {
+func (a *Admission) pinTooSlow(w *waiter, pinned *domain.Endpoint, now time.Time) bool {
 	ceiling := time.Duration(a.sticky.cfg.MaxWaitSeconds) * time.Second
 	if ceiling <= 0 {
 		return false
@@ -507,7 +507,11 @@ func (a *Admission) pinTooSlow(w *waiter, now time.Time) bool {
 	if tokens == 0 {
 		tokens = w.ticket.BodyBytes / bytesPerToken
 	}
-	reading := time.Duration(tokens) * time.Second / assumedReadSpeed
+	speed := pinned.Availability.ReadSpeed(modelCandidates(w.ctx, pinned))
+	if speed <= 0 {
+		speed = assumedReadSpeed
+	}
+	reading := time.Duration(float64(tokens) / speed * float64(time.Second))
 	return w.ticket.Waited+now.Sub(w.since) >= min(max(reading, minPinPatience), ceiling)
 }
 

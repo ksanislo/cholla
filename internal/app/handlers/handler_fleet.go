@@ -69,7 +69,7 @@ func (a *Application) fleetOffers(ctx context.Context, endpoints []*domain.Endpo
 	add := func(id, kind string, models []string, tokens int64) {
 		key := strings.ToLower(id)
 		if _, taken := offers[key]; !taken {
-			offers[key] = balancer.FleetOffer{ID: id, Kind: kind, Candidates: a.candidatesWithRoom(ctx, models, &contextRoom{tokens: tokens})}
+			offers[key] = balancer.FleetOffer{ID: id, Kind: kind, Candidates: a.candidatesWithRoom(ctx, endpoints, models, &contextRoom{tokens: tokens})}
 		}
 	}
 

@@ -34,24 +34,25 @@ type saguaroCapacity struct {
 		// 0, when the backend cannot tell.
 		Active *int64 `json:"active"`
 	} `json:"context"`
-	Images *bool `json:"images"`
 	// IdleS is how long ago the last request ended, in seconds.
-	IdleS *float64 `json:"idle_s"`
-	State string   `json:"state"`
-	Model string   `json:"model"`
-	Quant string   `json:"quant"`
-	// Params and Size describe the model, like Quant.
-	Params paramCount `json:"params"`
+	IdleS  *float64 `json:"idle_s"`
+	Paused *int64   `json:"paused"`
+	reportedTraits
+	State string `json:"state"`
+	Model string `json:"model"`
 	// Target is the model that is coming, while loading or switching.
 	Target string `json:"target"`
-	Slots  struct {
+	reportedHost
+	Slots struct {
 		Total   int64 `json:"total"`
 		Busy    int64 `json:"busy"`
 		Advised int64 `json:"advised"`
 	} `json:"slots"`
-	Size   float64 `json:"size_bytes"`
-	Queued int64   `json:"queued"`
-	Format int     `json:"format"`
+	// Queued requests have not begun, and Paused ones make way for more important ones.
+	// Neither is in Slots.Busy. A server that does not send Paused never pauses any.
+	Queued int64 `json:"queued"`
+	Format int   `json:"format"`
+	clock  hostClock
 }
 
 func parseCapacity(status int, body []byte) (*saguaroCapacity, error) {
@@ -80,8 +81,9 @@ func (c *saguaroCapacity) report(asOf time.Time) slotReport {
 	if report.context == 0 && c.Context.PerChat > 0 {
 		report.context, report.unproven = c.Context.PerChat, true
 	}
-	report.queued, report.traits = max(0, c.Queued), domain.ModelTraits{
-		Images: c.Images, Quant: c.Quant, Params: string(c.Params), Size: int64(max(0, c.Size)),
+	report.queued, report.traits = max(0, c.Queued), c.traits()
+	if c.Paused != nil {
+		report.waiting = report.queued + max(0, *c.Paused)
 	}
 	if c.IdleS != nil && *c.IdleS >= 0 {
 		report.idleSince = asOf.Add(-time.Duration(*c.IdleS * float64(time.Second)))
@@ -115,5 +117,6 @@ func (p *LoadedModelsPoller) readCapacity(key string, get func() (*pollReply, er
 		return nil, nil //nolint:nilnil // as above
 	}
 	p.noCapacity.Delete(key)
+	capacity.clock = clockOf(reply.header)
 	return capacity, nil
 }

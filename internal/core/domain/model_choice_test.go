@@ -5,6 +5,8 @@ import (
 	"slices"
 	"sync"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
 )
 
 func TestModelChoice(t *testing.T) {
@@ -46,4 +48,24 @@ func TestModelChoice_ConcurrentUse(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+func TestModelChoice_Avoid(t *testing.T) {
+	levels := &ModelLevels{Level: map[string]int{"near": 0, "far": 3}}
+	choice := NewModelChoice(map[string][]string{"a": {"near", "far"}, "b": {"near"}}, nil).WithLevels(levels).Avoid(map[string][]string{"a": {"near"}, "b": {"near"}})
+	is := func(names ...string) func(string) bool {
+		return func(model string) bool {
+			return slices.Contains(names, model)
+		}
+	}
+	all := func(string) bool { return true }
+	model, hot, cost := choice.PickAmong("a", is("near", "far"), all)
+	assert.Equal(t, []any{"far", true, 3}, []any{model, hot, cost})
+	model, hot, more := choice.PickAmong("b", is("near"), all)
+	assert.True(t, hot && model == "near" && more > cost, "better than nothing, but worse than any other")
+	model, hot, _ = choice.PickAmong("a", is(), all)
+	assert.Equal(t, []any{"near", false}, []any{model, hot}, "the model to load stays the same")
+	choice.Keep("near")
+	model, _, _ = choice.PickAmong("a", is("near", "far"), all)
+	assert.Equal(t, "near", model, "a conversation keeps its model")
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"maps"
 	"net/http"
 	"slices"
@@ -20,13 +21,15 @@ const saguaroStatusOK = "ok"
 
 // saguaroState is what a test can change on /_mock/saguaro.
 type saguaroState struct {
+	// Installed makes it a version that switches models by name. The first of --models is
+	// loaded at first and should be in here.
+	Installed map[string]mockInstalled `json:"installed"`
+	// Fail is an answer that replaces those to inference requests, or nil.
+	Fail *mockFailure `json:"fail"`
 	// Status is what /health reports. Anything but "ok" also turns requests away.
 	Status string `json:"status"`
 	// Refuse is one of the constants above, or empty.
 	Refuse string `json:"refuse"`
-	// Installed makes it a version that switches models by name. The first of --models is
-	// loaded at first and should be in here.
-	Installed map[string]mockInstalled `json:"installed"`
 	mockCapacity
 	// ExpiresIn is the seconds until the idle unload that /api/ps reports, 0 for never.
 	ExpiresIn int `json:"expires_in"`
@@ -35,11 +38,25 @@ type saguaroState struct {
 	Slots    int  `json:"slots"`
 	Context  int  `json:"context"`
 	Unloaded bool `json:"unloaded"`
+	// StrictContext refuses requests that do not fit, with a token for every four bytes.
+	StrictContext bool `json:"strict_context"`
+	// CountTokens makes it a version that counts tokens.
+	CountTokens bool `json:"count_tokens"`
+	// Waiting sends comments before the answer to a stream, as for a request in line.
+	Waiting bool `json:"waiting"`
+}
+
+// mockFailure is an error answer. Error is what goes under that name in its body.
+type mockFailure struct {
+	Error  map[string]any `json:"error"`
+	Status int            `json:"status"`
 }
 
 // mockCapacity is what GET /capacity says beyond the slots. Without Capacity there is no such
 // path, as in older versions. A number that is 0 is left out, which means unknown.
 type mockCapacity struct {
+	// Extra is added to the answer as it is, for all that a router only passes on or reads.
+	Extra map[string]any `json:"extra"`
 	// IdleS is left out when it is not set.
 	IdleS *float64 `json:"idle_s"`
 	// Target is the model that is coming, while the state is loading or switching.
@@ -54,10 +71,14 @@ type mockCapacity struct {
 
 // mockInstalled is a model that the mock can load.
 type mockInstalled struct {
-	Slots    int  `json:"slots"`
-	Context  int  `json:"context"`
-	LoadMS   int  `json:"load_ms"`
-	NoImages bool `json:"no_images"`
+	// Extra is added to the model's entry, and while it is loaded to /capacity as well.
+	Extra map[string]any `json:"extra"`
+	// Aliases are listed in the entry, and requests may use them.
+	Aliases  []string `json:"aliases"`
+	Slots    int      `json:"slots"`
+	Context  int      `json:"context"`
+	LoadMS   int      `json:"load_ms"`
+	NoImages bool     `json:"no_images"`
 	// Fails makes its load end in the state "failed".
 	Fails bool `json:"fails"`
 }
@@ -85,6 +106,17 @@ func (c *mockCapacity) write(w http.ResponseWriter, state, model string, slots, 
 	if c.ContextTotal > 0 {
 		memory["total"], memory["active"], memory["kept"] = c.ContextTotal, c.ContextActive, 0
 	}
+	if _, pauses := c.Extra["priority_range"]; pauses {
+		// More requests than slots are taken, and those left over wait.
+		slotCounts["busy"], body["paused"] = min(busy, slots), max(0, busy-slots)
+	}
+	for name, value := range c.Extra {
+		if value == nil && name != "unloads_in_s" {
+			delete(body, name)
+			continue
+		}
+		body[name] = value
+	}
 	writeJSON(w, http.StatusOK, body)
 }
 
@@ -109,6 +141,7 @@ func newSaguaro(model string, slots int) *saguaro {
 func (srv *mockServer) saguaroHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("GET /slots", srv.wrap(srv.handleSaguaroSlots))
 	mux.HandleFunc("GET /capacity", srv.wrap(srv.handleSaguaroCapacity))
+	mux.HandleFunc("POST /v1/messages/count_tokens", srv.wrap(srv.handleSaguaroCount))
 	mux.HandleFunc("POST /_mock/saguaro", srv.handleSetSaguaro)
 	mux.HandleFunc("GET /_mock/last-request", srv.handleSaguaroLastRequest)
 }
@@ -127,13 +160,19 @@ func (srv *mockServer) saguaroInference(w http.ResponseWriter, r *http.Request, 
 	s.mu.Lock()
 	s.lastReq = rec
 	s.seen++
+	req.Model = s.realName(req.Model)
+	if status, detail := s.failure(&req, len(body)); detail != nil {
+		s.mu.Unlock()
+		writeJSON(w, status, map[string]any{"error": detail})
+		return
+	}
 	if s.startSwap(req.Model) {
 		s.mu.Unlock()
 		w.Header().Set("Retry-After", "30")
 		writeSaguaroError(w, map[string]any{"message": "loading model " + req.Model, "type": "server_error", "code": "model_loading"})
 		return
 	}
-	status, refuse := s.state.Status, s.state.Refuse
+	status, refuse, waiting := s.state.Status, s.state.Refuse, s.state.Waiting
 	if status == saguaroStatusOK && refuse == "" {
 		if s.state.Unloaded {
 			s.loads++
@@ -157,7 +196,50 @@ func (srv *mockServer) saguaroInference(w http.ResponseWriter, r *http.Request, 
 		s.active--
 		s.mu.Unlock()
 	}()
+	if waiting && resolveStream(req.Stream, false) {
+		sendWaiting(w)
+	}
 	inner(w, r)
+}
+
+// sendWaiting begins a stream as Saguaro does for a request that has to wait.
+func sendWaiting(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.WriteHeader(http.StatusOK)
+	for _, comment := range []string{"waiting started=false; 1 ahead", "waiting started=true", "running"} {
+		_, _ = io.WriteString(w, ": saguaro "+comment+"\n\n")
+		_ = http.NewResponseController(w).Flush()
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// realName resolves an alias. The caller holds the lock.
+func (s *saguaro) realName(name string) string {
+	for model, about := range s.state.Installed {
+		if slices.Contains(about.Aliases, name) {
+			return model
+		}
+	}
+	return name
+}
+
+// failure is the error that a request gets instead of an answer, or nil. The caller holds
+// the lock.
+func (s *saguaro) failure(req *inferenceRequest, size int) (status int, detail map[string]any) {
+	if s.state.Fail != nil {
+		return s.state.Fail.Status, s.state.Fail.Error
+	}
+	limit := s.state.Context
+	if own, ok := s.state.Installed[s.model]; ok {
+		limit = own.Context
+	}
+	if prompt := size / 4; s.state.StrictContext && prompt+req.MaxTokens > limit {
+		return http.StatusBadRequest, map[string]any{
+			"message": "the request is too long", "type": "invalid_request_error", "code": "context_length_exceeded",
+			"prompt_tokens": prompt, "max_tokens": req.MaxTokens, "limit": limit,
+		}
+	}
+	return 0, nil
 }
 
 // startSwap begins to load an installed model that is not the loaded one. The caller holds
@@ -215,6 +297,11 @@ func (s *saguaro) current() (state saguaroState, model string, busy int) {
 	state = s.state
 	if own, ok := state.Installed[s.model]; ok {
 		state.Slots, state.Context, state.AdvisedContext, state.NoImages = own.Slots, own.Context, own.Context, own.NoImages
+		state.Extra = maps.Clone(state.Extra)
+		if state.Extra == nil {
+			state.Extra = make(map[string]any, len(own.Extra))
+		}
+		maps.Copy(state.Extra, own.Extra)
 	}
 	return state, s.model, s.active + state.Busy
 }
@@ -258,6 +345,10 @@ func installedList(state *saguaroState, loaded string, all bool) []map[string]an
 			entry["loaded"], entry["context_length"], entry["context_advised"] = name == loaded && !state.Unloaded, model.Context, model.Context
 			entry["slots"], entry["images"], entry["quant"], entry["load_s"] = model.Slots, !model.NoImages, "mock-q4", float64(model.LoadMS)/1000
 			entry["params"], entry["size_bytes"] = 35_000_000_000, 21_000_000_000
+			if len(model.Aliases) > 0 {
+				entry["aliases"] = model.Aliases
+			}
+			maps.Copy(entry, model.Extra)
 		} else if name != loaded {
 			continue
 		}
@@ -294,6 +385,22 @@ func (srv *mockServer) handleSaguaroCapacity(w http.ResponseWriter, _ *http.Requ
 		status = "ready"
 	}
 	state.write(w, status, model, state.Slots, busy, state.Context)
+}
+
+// handleSaguaroCount counts a token for every four bytes.
+func (srv *mockServer) handleSaguaroCount(w http.ResponseWriter, r *http.Request) {
+	srv.saguaro.mu.Lock()
+	able := srv.saguaro.state.CountTokens
+	srv.saguaro.mu.Unlock()
+	if !able {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": map[string]string{"message": "not found"}})
+		return
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"input_tokens": len(body) / 4})
 }
 
 func (srv *mockServer) handleSaguaroPS(w http.ResponseWriter, _ *http.Request) {

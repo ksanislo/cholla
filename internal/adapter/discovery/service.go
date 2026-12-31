@@ -106,12 +106,17 @@ func (s *ModelDiscoveryService) Stop(ctx context.Context) error {
 func (s *ModelDiscoveryService) discoveryLoop(ctx context.Context) {
 	defer s.isRunning.Store(false)
 
+	wanted := time.NewTicker(wantedListingCheck)
+	defer wanted.Stop()
+	refreshed := make(map[string]time.Time)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-s.stopCh:
 			return
+		case <-wanted.C:
+			s.refreshWanted(ctx, refreshed)
 		case <-s.ticker.C:
 			if err := s.DiscoverAll(ctx); err != nil {
 				s.LogErrorsWithContext(err)
@@ -119,6 +124,32 @@ func (s *ModelDiscoveryService) discoveryLoop(ctx context.Context) {
 		}
 	}
 }
+
+const (
+	// wantedListingCheck is how soon a new list is read after one turned out to be wrong,
+	// and wantedListingPause how long the next one of the same endpoint has to wait.
+	wantedListingCheck = time.Second
+	wantedListingPause = 10 * time.Second
+)
+
+// refreshWanted reads the models of endpoints again that asked for it. refreshed holds when
+// each was last read here.
+func (s *ModelDiscoveryService) refreshWanted(ctx context.Context, refreshed map[string]time.Time) {
+	endpoints, err := s.endpointRepo.GetHealthy(domain.WithPausedEndpoints(ctx))
+	if err != nil {
+		return
+	}
+	for _, endpoint := range endpoints {
+		if time.Since(refreshed[endpoint.URLString]) < wantedListingPause || !endpoint.Availability.TakeListingWanted() {
+			continue
+		}
+		refreshed[endpoint.URLString] = time.Now()
+		if err := s.DiscoverEndpoint(ctx, endpoint); err != nil {
+			s.logger.Debug("Could not read an endpoint's models again", "endpoint", endpoint.Name, "error", err)
+		}
+	}
+}
+
 func (s *ModelDiscoveryService) LogErrorsWithContext(err error) {
 	userMsg := GetUserFriendlyMessage(err)
 	logCtx := logger.LogContext{

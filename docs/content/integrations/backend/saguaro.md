@@ -13,7 +13,7 @@ Saguaro serves one model at a time on one machine. It speaks the OpenAI and Anth
 | **Type** | `saguaro` |
 | **Profile** | `config/profiles/saguaro.yaml` |
 | **Prefix** | `/olla/saguaro/` |
-| **Anthropic Messages** | Passthrough. Olla counts tokens itself, because Saguaro has no `/v1/messages/count_tokens` |
+| **Anthropic Messages** | Passthrough. `count_tokens` is answered by a host that has the model loaded, from Saguaro 1.4.5 on, and estimated otherwise |
 | **Not available** | Embeddings, legacy `/v1/completions` |
 
 The type comes from the profile file, so `config/profiles/saguaro.yaml` must be in the deployed `config/profiles`. It is not auto-detected.
@@ -65,9 +65,17 @@ A Saguaro with `GET /capacity` declares what it can take. Olla then asks only th
 | `context.advised` | Relies on it for [tasks with a context](../../concepts/model-ranking.md#context-size) and [long requests](../../concepts/load-balancing.md#context-fit), or on `context_size` if that is lower |
 | `context.per_chat` | Without `advised`: skips the host for longer requests, but does not rely on it for tasks unless `context_size` is set |
 | `context.total`, `context.active` | Holds back a request that does not fit in the rest. Chats that are only kept (`context.kept`) make way, so they do not count |
-
 | `images`, `quant` | Keeps pictures away from a model that cannot read them (see [Installed models](#installed-models)), and shows the format of the weights in the status |
-| `idle_s`, `queued` | Knows for how long nobody has used the host, when one has to load another model |
+| `idle_s` | Knows for how long nobody has used the host, when one has to load another model |
+| `queued`, `paused` | Counts requests that wait there as load too |
+| `unloads_in_s` | Uses it for [`only_when_loaded`](#a-desktop-that-must-not-be-woken) instead of asking `/api/ps` |
+| `abilities` | Knows what the model can do, see [Abilities](#abilities) |
+| `read_tps`, `write_tps` | Uses the reading speed to judge how long a chat may wait for the host that has it cached, and shows both |
+| `bytes_per_token` | Estimates the length of a request more closely |
+| `load.eta_s`, `load.share` | Waits longer for a load that needs it, and shows how far it is |
+| `error` | Shows why the last load failed. The host is not asked for that model again for 5 minutes after `error.at` |
+| `blocked` | Pauses the host while it has no room to load anything, and shows the reason. A model that is loaded goes on answering |
+| `hardware`, `started_at`, `priority_range` | Shows them as `host` in the [status](../../api-reference/system.md) and the memory on the dashboard |
 
 What is missing counts as unknown. A host that answers in another way, or with a later format, is read as before and asked again after a minute.
 
@@ -87,6 +95,15 @@ Without the queue the client gets the `503` with `Retry-After`, or its request g
 [Which host loads a model](../../concepts/load-balancing.md#which-host-loads) is decided across all of them. A chat whose model is gone from its host does not bring it back at any price: it counts like a new one.
 
 The status API and the dashboard show per host what else it could load, as `installed_models`.
+
+### Abilities {#abilities}
+
+From 1.4.5 on a Saguaro says of each model whether it reads images, calls tools and thinks. For a [task](../../concepts/model-ranking.md) this decides, host by host:
+
+- A request with images skips models that do not read them, and one with tools those that do not call them. The host's own word counts before `lacks` in the ranking file, which covers what no host says.
+- A request that wants no thinking (`chat_template_kwargs.enable_thinking: false`, `reasoning_effort: none`, `thinking.type: disabled`, `think: false`, or a task that sets one of them) prefers loaded models that can do without over those that always think. It never causes a load that would not have happened otherwise, and a running chat keeps its model.
+
+A request that names a model gets that model, whatever it can do.
 
 ## Behind llama-swap
 
@@ -125,7 +142,12 @@ Olla then sends requests only while the wanted model is loaded, and stops a minu
 
 ## When a host says no
 
-A `503` with a `Retry-After` header, such as while Saguaro loads a model, sends the request to another host. Two are passed on instead: `wait_expired`, because the client's own `X-Saguaro-Max-Wait` ran out, and an engine that stopped unexpectedly, because the same request might stop the next one. See [Retry Behaviour](../../configuration/reference.md#retry-behaviour).
+A `503` with a `Retry-After` header, such as while Saguaro loads a model, sends the request to another host. From 1.4.5 on Saguaro also says with every `5xx` whether it had `started` on the request: if not, another host gets it, and if so the client gets the error, because it may be the request's fault. Olla also tries another host when
+
+- the host does not have the model after all (`404` `model_not_found`). Its list is then read again, and it stays healthy.
+- the request is too long (`400` `context_length_exceeded`) and another host is known to have room for it. Otherwise the client gets the `400`.
+
+Two are passed on instead: `wait_expired`, because the client's own `X-Saguaro-Max-Wait` ran out, and an engine that stopped unexpectedly, because the same request might stop the next one. See [Retry Behaviour](../../configuration/reference.md#retry-behaviour).
 
 ## Keeping chats on one host
 
@@ -139,5 +161,7 @@ proxy:
     session_headers: ["X-Olla-Session-ID", "X-Session-Id", "X-Session-Affinity"]
     session_body_fields: ["prompt_cache_key"]
 ```
+
+Saguaro is also told the [client's](../../configuration/clients.md) configured name as `X-Saguaro-Client`, for its own overview. What a client sends under that name is dropped, and it does not go to peers.
 
 These, `X-Parent-Session-Id`, `X-Title`, `User-Agent`, `X-Saguaro-Max-Wait`, `user` and `metadata` reach the host unchanged. When Olla has to translate an Anthropic request, `metadata.user_id` becomes `user`.

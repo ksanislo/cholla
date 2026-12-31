@@ -51,6 +51,9 @@ type qualityFloor struct {
 	ranking *qualityRanking
 	// rule is set for a name that means "this model or a better one".
 	rule *config.LevelRule
+	// noThinking reports whether the request asks model not to think; nil if that makes no
+	// difference.
+	noThinking func(model string) bool
 	// kept is the model that the conversation has had so far.
 	kept string
 	// preferred are ranked models the client named, in its order of preference.
@@ -196,6 +199,7 @@ func (a *Application) readQualityFloor(r *http.Request, pr *proxyRequest) error 
 			floor.rank = own
 		}
 		floor.rule, floor.needs = rule, a.needsOf(r, quality.ranking.Lacks)
+		floor.noThinking = a.noThinkingFor(r, rule.Task)
 	case isClass:
 		// One spelling, so every turn of a conversation gets the same sticky key.
 		pr.model = config.QualityClassPrefix + quality.tiers[floor.rank].Name
