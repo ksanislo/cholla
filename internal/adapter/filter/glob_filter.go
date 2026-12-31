@@ -95,6 +95,15 @@ func (f *GlobFilter) ApplyToMap(ctx context.Context, config *domain.FilterConfig
 
 // Matches checks if a single item matches the filter configuration
 func (f *GlobFilter) Matches(config *domain.FilterConfig, itemName string) bool {
+	return passes(config, itemName, f.matchesPattern)
+}
+
+// Passes is Matches for callers without a filter of their own. It remembers nothing.
+func Passes(config *domain.FilterConfig, itemName string) bool {
+	return passes(config, itemName, pattern.MatchesGlob)
+}
+
+func passes(config *domain.FilterConfig, itemName string, matches func(name, pattern string) bool) bool {
 	if config == nil || config.IsEmpty() {
 		// No filter means everything matches
 		return true
@@ -109,7 +118,7 @@ func (f *GlobFilter) Matches(config *domain.FilterConfig, itemName string) bool 
 	} else {
 		// Check if item matches any include pattern
 		for _, pattern := range config.Include {
-			if f.matchesPattern(itemName, pattern) {
+			if matches(itemName, pattern) {
 				included = true
 				break
 			}
@@ -124,7 +133,7 @@ func (f *GlobFilter) Matches(config *domain.FilterConfig, itemName string) bool 
 	// check if item matches any exclude pattern
 	// exclude takes precedence over include
 	for _, pattern := range config.Exclude {
-		if f.matchesPattern(itemName, pattern) {
+		if matches(itemName, pattern) {
 			return false
 		}
 	}

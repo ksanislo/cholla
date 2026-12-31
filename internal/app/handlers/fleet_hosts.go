@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thushan/olla/internal/adapter/filter"
 	"github.com/thushan/olla/internal/core/domain"
 )
 
@@ -103,19 +104,26 @@ func (a *Application) fleetHosts(ctx context.Context, client *domain.Client) dom
 	return hosts
 }
 
+// hiddenModels tells which names must not leave this Olla for endpoint.
+func hiddenModels(endpoint *domain.Endpoint) func(name string) bool {
+	said := endpoint.Availability
+	names, kept := said.ModelNames(), make(map[string]struct{})
+	for _, model := range said.KeptAway() {
+		kept[strings.ToLower(model.Name)] = struct{}{}
+	}
+	hides := func(name string) bool {
+		_, away := kept[strings.ToLower(name)]
+		// A host may run what it does not list, and so nothing has filtered that yet.
+		return away || !filter.Passes(endpoint.ModelFilter, name)
+	}
+	return func(name string) bool { return name != "" && (hides(name) || hides(names.Of(name))) }
+}
+
 // fleetHost leaves out the names that model_filter keeps from requests, as clients are not
 // told those, and when a request last needed a model.
 func (a *Application) fleetHost(endpoint *domain.Endpoint, listed *domain.EndpointModels) domain.FleetHost {
 	said := endpoint.Availability
-	names := said.ModelNames()
-	hidden := make(map[string]struct{})
-	for _, model := range said.KeptAway() {
-		hidden[strings.ToLower(model.Name)] = struct{}{}
-	}
-	hides := func(name string) bool {
-		_, hide := hidden[strings.ToLower(name)]
-		return hide
-	}
+	names, hides := said.ModelNames(), hiddenModels(endpoint)
 
 	host := domain.FleetHost{
 		Name: endpoint.Name, Type: endpoint.Type, Status: endpoint.Status.String(), Paused: said.Paused(),

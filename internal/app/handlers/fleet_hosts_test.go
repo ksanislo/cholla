@@ -165,6 +165,46 @@ func TestFleetHosts(t *testing.T) {
 	assert.Contains(t, body, `"hosts":[]`)
 }
 
+// What model_filter keeps away has no name in the report, whichever way the host tells of it.
+func TestFleetHosts_HidesFilteredModels(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		filter  *domain.FilterConfig
+		kept    []*domain.ModelInfo
+		running []string
+	}{
+		"by another name":          {nil, []*domain.ModelInfo{{Name: "hush-70b"}}, []string{"Big", "nick", "hush-70b", "HushAlias"}},
+		"not listed by the host":   {&domain.FilterConfig{Include: []string{"Big", "nick", "Small"}}, nil, []string{"Big", "nick", "hush-9b"}},
+		"excluded, not listed yet": {&domain.FilterConfig{Exclude: []string{"hush-70b"}}, nil, []string{"Big", "nick", "hushalias"}},
+	} {
+		f := newFleetOfHosts()
+		said := f.ready.Availability
+		said.SetInstalled([]domain.InstalledModel{{Name: "Big", Loaded: true, Aliases: []string{"nick"}}, {Name: "Small"}, {Name: "hush-70b", Loaded: true, Aliases: []string{"hushalias"}}})
+		if tt.kept != nil {
+			said.KeepInstalled(func(model string) bool { return model != "hush-70b" })
+		}
+		said.SetKeptAway(tt.kept)
+		said.SetBackend(domain.BackendState{At: time.Now(), Loaded: []string{"big"}, Paused: "loading", Coming: "hushalias"})
+		f.ready.ModelFilter = tt.filter
+		f.modelsOnFn = func(e *domain.Endpoint) (models []balancer.ModelStatus) {
+			for _, model := range tt.running {
+				if e != f.ready {
+					break
+				}
+				models = append(models, balancer.ModelStatus{Model: model})
+			}
+			return models
+		}
+		report, body, _ := f.ask(t.Context(), gateway(true), "?hosts=")
+		assert.NotContains(t, strings.ToLower(body), "hush", name)
+		require.Len(t, report.Hosts, 2, name)
+		ready := report.Hosts[1]
+		assert.Len(t, ready.LoadedModels, 2, name)
+		require.Len(t, ready.Details.Models, 2, name)
+		assert.Equal(t, []string{"nick"}, ready.Details.Models[0].Aliases, name)
+	}
+}
+
 // Many hosts with much to say come one after the other, so that the report stays readable.
 func TestFleetHosts_LargeReport(t *testing.T) {
 	t.Parallel()
