@@ -5,16 +5,18 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 // ClientConfig is one user of Olla. Once any client is configured, every request needs
 // a client's key.
 type ClientConfig struct {
 	// Keychain says which endpoints the client may use and what to present there, by
-	// endpoint name. An endpoint that is not listed is never used for this client, unless
-	// Hosts is AllHosts.
+	// endpoint name. An endpoint that is not listed is never used for this client, except as
+	// MayUseAll says: nil means all endpoints, and an empty one none.
 	Keychain map[string]KeychainEntry `yaml:"keychain"`
-	// Hosts is AllHosts or empty. See Entry.
+	// Hosts is AllHosts or empty. It is needed beside a Keychain that holds only exceptions.
 	Hosts string `yaml:"hosts,omitempty"`
 	// MaxRank caps the rank the client's requests may claim, 0 to 9. Nil means no cap.
 	MaxRank *int `yaml:"max_rank,omitempty"`
@@ -110,16 +112,57 @@ type KeychainEntry struct {
 	// MaxConcurrent is the client's max_concurrent on this endpoint alone.
 	MaxConcurrent int  `yaml:"max_concurrent,omitempty"`
 	Shared        bool `yaml:"shared,omitempty"`
-	// Excluded keeps a client with AllHosts away from this endpoint.
+	// Excluded keeps a client that MayUseAll away from this endpoint.
 	Excluded bool `yaml:"excluded,omitempty"`
 }
 
+// MayUseAll reports whether c may use every endpoint that its keychain does not exclude. A
+// client that says nothing about them may, so that a name and a key are enough.
+func (c *ClientConfig) MayUseAll() bool {
+	return c.Hosts == AllHosts || c.Hosts == "" && c.Keychain == nil
+}
+
+// checkClientsAreClear refuses a keychain or hosts without a value. Decoded they look like
+// missing ones, which open every host, and may be the rest of a list that somebody took out.
+func checkClientsAreClear(data []byte) error {
+	var file struct {
+		Clients []struct {
+			Name     string    `yaml:"name"`
+			Keychain yaml.Node `yaml:"keychain"`
+			Hosts    yaml.Node `yaml:"hosts"`
+		} `yaml:"clients"`
+	}
+	if err := yaml.Unmarshal(data, &file); err != nil {
+		return withoutValues(err)
+	}
+	for i := range file.Clients {
+		c := &file.Clients[i]
+		for _, setting := range []struct {
+			node *yaml.Node
+			name string
+		}{{&c.Keychain, "keychain"}, {&c.Hosts, "hosts"}} {
+			if isBlank(setting.node) {
+				return fmt.Errorf("client %q: %s has no value, which is unclear; leave the line out to let the client use all hosts, or write keychain: {} for none", c.Name, setting.name)
+			}
+		}
+	}
+	return nil
+}
+
+// isBlank reports whether a setting is there without a value.
+func isBlank(node *yaml.Node) bool {
+	for node.Kind == yaml.AliasNode && node.Alias != nil {
+		node = node.Alias
+	}
+	return node.Kind == yaml.ScalarNode && (node.ShortTag() == "!!null" || node.Value == "")
+}
+
 // Entry returns what c has for a configured endpoint, and false if it may not use that one.
-// This is the one place that says what AllHosts means: the endpoint's own auth, unless the
+// This is the one place that says what MayUseAll means: the endpoint's own auth, unless the
 // keychain says otherwise.
 func (c *ClientConfig) Entry(endpoint string) (KeychainEntry, bool) {
 	entry, listed := c.Keychain[endpoint]
-	if c.Hosts != AllHosts {
+	if !c.MayUseAll() {
 		return entry, listed
 	}
 	switch {

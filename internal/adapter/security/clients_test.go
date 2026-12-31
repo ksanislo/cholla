@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -25,8 +26,14 @@ func clientsConfig(clients ...config.ClientConfig) *config.Config {
 		{Name: "own-header", Headers: map[string]string{"x-api-key": "own"}},
 		{Name: "replaced", Headers: map[string]string{"authorization": "own", "X-Team": "a"}},
 		{Name: "replaced-key", Auth: &config.AuthConfig{Type: "api_key", Key: "own"}, Headers: map[string]string{"X-API-Key": "own"}},
-		{Name: "forwards", Auth: &config.AuthConfig{Type: "bearer", Token: "own", ForwardClientKey: true}},
 	}
+	return cfg
+}
+
+// withForwards adds an endpoint that has no auth for a client that may use all of them.
+func withForwards(cfg *config.Config) *config.Config {
+	cfg.Discovery.Static.Endpoints = append(cfg.Discovery.Static.Endpoints,
+		config.EndpointConfig{Name: "forwards", Auth: &config.AuthConfig{Type: "bearer", Token: "own", ForwardClientKey: true}})
 	return cfg
 }
 
@@ -68,13 +75,18 @@ func TestNewClientRegistry_Errors(t *testing.T) {
 		"excluded alone":    {[]string{`"alice"`, `"open"`, "hosts: all"}, []config.ClientConfig{with(config.KeychainEntry{Excluded: true}, "open")}},
 		"other hosts":       {[]string{`"alice"`, `"all"`}, []config.ClientConfig{{Name: "alice", Key: testClientKey, Hosts: "secret-host"}}},
 		"all but forwards":  {[]string{`"alice"`, `"forwards"`, "excluded"}, []config.ClientConfig{{Name: "alice", Key: testClientKey, Hosts: "all"}}},
+		"no list, forwards": {[]string{`"alice"`, `"forwards"`, "excluded"}, []config.ClientConfig{{Name: "alice", Key: testClientKey}}},
 		"excluded and more": {[]string{`"alice"`, `"open"`, "beside"}, []config.ClientConfig{all(map[string]config.KeychainEntry{"open": {Excluded: true, Shared: true}})}},
 		"excluded nothing":  {[]string{`"alice"`, `"nowhere"`}, []config.ClientConfig{all(map[string]config.KeychainEntry{"nowhere": {Excluded: true}})}},
 		"all, empty entry":  {[]string{`"alice"`, `"open"`, "either"}, []config.ClientConfig{all(map[string]config.KeychainEntry{"open": {}})}},
 		"shared forwards":   {[]string{`"alice"`, `"forwards"`}, []config.ClientConfig{with(config.KeychainEntry{Shared: true}, "forwards")}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := NewClientRegistry(clientsConfig(tt.clients...))
+			cfg := clientsConfig(tt.clients...)
+			if tt.clients[0].Keychain != nil || slices.Contains(tt.want, `"forwards"`) {
+				cfg = withForwards(cfg)
+			}
+			_, err := NewClientRegistry(cfg)
 			require.Error(t, err)
 			for _, want := range tt.want {
 				assert.ErrorContains(t, err, want)
@@ -105,12 +117,12 @@ func TestClientRegistry_Authenticate(t *testing.T) {
 	t.Setenv("OLLA_TEST_KEY", testClientKey)
 	t.Setenv("OLLA_TEST_HOST_KEY", "host-key")
 
-	registry, err := NewClientRegistry(clientsConfig(
+	registry, err := NewClientRegistry(withForwards(clientsConfig(
 		config.ClientConfig{Name: "alice", Key: "${OLLA_TEST_KEY}", Keychain: map[string]config.KeychainEntry{
 			"bearer": {Key: "${OLLA_TEST_HOST_KEY}"}, "basic": {Shared: true}, "forwards": {Key: "k"},
 		}},
-		config.ClientConfig{Name: "bob", KeyFile: file},
-	))
+		config.ClientConfig{Name: "bob", KeyFile: file, Keychain: map[string]config.KeychainEntry{}},
+	)))
 	require.NoError(t, err)
 
 	for name, tt := range map[string]struct {

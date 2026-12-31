@@ -620,8 +620,11 @@ func TestLive_SwapsUnderLoad(t *testing.T) {
 // A client with all hosts follows the endpoints without a change of its own.
 func TestLive_AllHosts(t *testing.T) {
 	one, two, three := newHost(t, "token-one"), newHost(t, "token-two"), newHost(t, "token-three")
-	clients := fmt.Sprintf("\n  - {name: alice, key: %q, hosts: all}", aliceKey) + clientEntry("bob", bobKey, "", "one")
+	clients := fmt.Sprintf("\n  - {name: alice, key: %q}", aliceKey) + clientEntry("bob", bobKey, "", "one")
 	g := startGateway(t, clients, one.endpoint("one"))
+	const said = `msg="Client may use all hosts, also those added later" client=`
+	require.Contains(t, g.logs.String(), said+"alice")
+	require.NotContains(t, g.logs.String(), said+"bob")
 	g.answers(aliceKey, "one")
 	g.answers(bobKey, "one")
 	require.NoError(t, g.apply(g.text(clients, one.endpoint("one", "priority: 1")+two.endpoint("two", "priority: 100"), "")))
@@ -640,4 +643,14 @@ func TestLive_AllHosts(t *testing.T) {
 	require.Equal(t, "one", name)
 	require.Zero(t, one.foreign.Load()+two.foreign.Load()+three.foreign.Load())
 	require.NotContains(t, g.logs.String(), "clients_changed")
+	require.Equal(t, 1, strings.Count(g.logs.String(), said))
+
+	// What is left of a list that somebody took out opens nothing, and changes nothing.
+	unclear := strings.Replace(clients, "keychain: {one: {shared: true}}", "keychain: ", 1)
+	require.NotEqual(t, clients, unclear)
+	require.ErrorContains(t, g.apply(g.text(unclear, one.endpoint("one")+two.endpoint("two"), "")), `client "bob": keychain has no value`)
+	_, name, _ = g.ask(bobKey, "hello")
+	require.Equal(t, "one", name)
+	require.NoError(t, g.apply(g.text(strings.Replace(clients, ", keychain: {one: {shared: true}}", "", 1), one.endpoint("one"), "")))
+	require.Contains(t, g.logs.String(), said+"bob")
 }

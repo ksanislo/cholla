@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"hash"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -47,14 +48,31 @@ func (a *Application) SetMembers(members *Members) {
 	if before == nil || before.Clients == nil {
 		a.logger.Info("Client keys required", "clients", members.Clients.Len(), "dashboard_reads_status_without_key", a.Config.Dashboard.Enabled)
 	}
-	idle := members.Clients.WithoutHosts()
-	if len(idle) > 0 && (before == nil || before.Clients == nil || !slices.Equal(idle, before.Clients.WithoutHosts())) {
-		a.logger.Warn("These clients can use no host. Give them hosts: all, or a keychain with the hosts they may use", "clients", strings.Join(idle, ", "))
-	}
+	a.logAllHosts(before, members)
 	networks := members.Clients.Networks()
 	if len(networks) > 0 && (before == nil || before.Clients == nil || !slices.Equal(networks, before.Clients.Networks())) {
 		a.logger.Warn("Requests from these networks need NO KEY. Do not run a proxy, tunnel or port forward on them that lets others reach this port",
 			"networks", networks)
+	}
+}
+
+// logAllHosts says which clients may use every host, where that is new. It needs no more than a
+// client without a keychain, which had no host at all before 0.14.0.
+func (a *Application) logAllHosts(before, now *Members) {
+	var known map[string][]string
+	if before != nil && before.Clients != nil {
+		known = before.Clients.AllHosts()
+	}
+	clients := now.Clients.AllHosts()
+	for _, name := range slices.Sorted(maps.Keys(clients)) {
+		if excluded, was := known[name]; was && slices.Equal(excluded, clients[name]) {
+			continue
+		}
+		fields := []any{"client", name}
+		if len(clients[name]) > 0 {
+			fields = append(fields, "except", strings.Join(clients[name], ", "))
+		}
+		a.logger.Info("Client may use all hosts, also those added later", fields...)
 	}
 }
 

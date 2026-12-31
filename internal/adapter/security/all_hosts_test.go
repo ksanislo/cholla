@@ -22,15 +22,15 @@ func allHostsRegistry(t *testing.T, endpoints []config.EndpointConfig, clients .
 }
 
 func TestAllHosts_Keychain(t *testing.T) {
-	r := registry(t,
+	r, err := NewClientRegistry(withForwards(clientsConfig(
 		config.ClientConfig{Name: "all", Key: testClientKey, Hosts: config.AllHosts, Keychain: map[string]config.KeychainEntry{
 			"bearer": {Key: "own-key"}, "open": {MaxConcurrent: 2}, "basic": {Excluded: true}, "forwards": {Key: "forwarded", MaxConcurrent: 1},
 		}},
 		config.ClientConfig{Name: "lan", TrustedNetworks: []string{"192.0.2.0/24"}, Hosts: config.AllHosts, Keychain: map[string]config.KeychainEntry{"forwards": {Excluded: true}}},
 		config.ClientConfig{Name: "list", Key: testClientKey + "2", Keychain: map[string]config.KeychainEntry{"open": {Shared: true}}},
 		config.ClientConfig{Name: "empty", Key: testClientKey + "3", Keychain: map[string]config.KeychainEntry{}},
-		config.ClientConfig{Name: "missing", Key: testClientKey + "4"},
-	)
+	)))
+	require.NoError(t, err)
 	shared := domain.ClientCredential{Shared: true}
 	assert.Equal(t, map[string]domain.ClientCredential{
 		"bearer": {Key: "own-key"}, "open": {Shared: true, MaxConcurrent: 2}, "forwards": {Key: "forwarded", MaxConcurrent: 1},
@@ -39,8 +39,14 @@ func TestAllHosts_Keychain(t *testing.T) {
 	assert.Equal(t, []string{"basic", "bearer", "open", "own-header", "replaced", "replaced-key"}, slices.Sorted(maps.Keys(r.all[1].Client.Keychain)))
 	assert.Equal(t, map[string]domain.ClientCredential{"open": shared}, r.all[2].Client.Keychain, "a list is all that there is")
 	assert.Empty(t, r.all[3].Client.Keychain)
-	assert.Empty(t, r.all[4].Client.Keychain, "no keychain has always meant no host")
-	assert.Equal(t, []string{"missing"}, r.WithoutHosts(), "an empty one is meant")
+	assert.Equal(t, map[string][]string{"all": {"basic"}, "lan": {"forwards"}}, r.AllHosts())
+
+	short := registry(t, config.ClientConfig{Name: "short", Key: testClientKey}, config.ClientConfig{Name: "long", Key: testClientKey + "2", Hosts: config.AllHosts},
+		config.ClientConfig{Name: "none", Key: testClientKey + "3", Keychain: map[string]config.KeychainEntry{}})
+	assert.Len(t, short.all[0].Client.Keychain, 6, "a name and a key are enough")
+	assert.Equal(t, short.all[1].Client.Keychain, short.all[0].Client.Keychain)
+	assert.Empty(t, short.all[2].Client.Keychain)
+	assert.Equal(t, map[string][]string{"short": nil, "long": nil}, short.AllHosts())
 }
 
 func TestAllHosts_EndpointsChange(t *testing.T) {

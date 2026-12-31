@@ -396,6 +396,9 @@ func parse(data []byte, configFilename string, live bool) (*Config, error) {
 		if err := yaml.Unmarshal(data, config); err != nil {
 			return nil, fmt.Errorf("failed to parse %s: %w", configFilename, withoutValues(err))
 		}
+		if err := checkClientsAreClear(data); err != nil {
+			return nil, fmt.Errorf("failed to parse %s: %w", configFilename, err)
+		}
 		// Lax decoding is kept so old configs still load; the unknown keys
 		// are surfaced to the operator instead of failing the load.
 		config.UnknownKeys = FindUnknownKeys(data)

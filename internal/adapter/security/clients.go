@@ -44,13 +44,14 @@ type AuthenticatedClient struct {
 	// of the configuration does not fill it up again.
 	allowance *allowance
 	// configured is what the config says about the endpoints beside the entries of listed. What
-	// AllHosts adds is no change of the client when an endpoint comes or goes.
+	// MayUseAll adds is no change of the client when an endpoint comes or goes.
 	configured string
 	listed     []string
 	perMinute  int // 0 when unlimited
 	burst      int
-	// without is set for a client that the config gives no endpoint in any way.
-	without bool
+	// all is set for a client that may use every endpoint but those in excluded.
+	all      bool
+	excluded []string
 }
 
 type allowance struct {
@@ -246,14 +247,15 @@ func newAuthenticatedClient(c *config.ClientConfig, endpoints map[string]*config
 	domain.NewClientAccount(client)
 	authenticated := &AuthenticatedClient{
 		Client: client, allowance: &allowance{}, perMinute: c.RequestsPerMinute,
-		without: c.Keychain == nil && c.Hosts == "",
+		all: c.MayUseAll(),
 		// A burst above the allowance would let a client exceed it in its first minute.
 		burst: max(1, min(cfg.Server.RateLimits.BurstSize, c.RequestsPerMinute)),
 	}
-	authenticated.configured = " hosts " + c.Hosts
+	authenticated.configured = fmt.Sprintf(" all %t", authenticated.all)
 	for _, name := range slices.Sorted(maps.Keys(c.Keychain)) {
 		if c.Keychain[name].Excluded {
 			authenticated.configured += fmt.Sprintf(" not %q", name)
+			authenticated.excluded = append(authenticated.excluded, name)
 			continue
 		}
 		authenticated.listed = append(authenticated.listed, name)
@@ -262,11 +264,11 @@ func newAuthenticatedClient(c *config.ClientConfig, endpoints map[string]*config
 	return authenticated, nil
 }
 
-// fillKeychain gives keychain an entry for every endpoint that c may use. With AllHosts these
+// fillKeychain gives keychain an entry for every endpoint that c may use. With MayUseAll these
 // are the ones of now: a set with another endpoint has a registry of its own.
 func fillKeychain(keychain map[string]domain.ClientCredential, c *config.ClientConfig, endpoints map[string]*config.EndpointConfig) error {
-	all := c.Hosts == config.AllHosts
-	if c.Hosts != "" && !all {
+	all := c.MayUseAll()
+	if c.Hosts != "" && c.Hosts != config.AllHosts {
 		return fmt.Errorf("hosts can only be %q; for certain hosts list them in the keychain", config.AllHosts)
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Keychain)) {
@@ -291,7 +293,7 @@ func fillKeychain(keychain map[string]domain.ClientCredential, c *config.ClientC
 			continue
 		}
 		if _, listed := c.Keychain[name]; !listed && forwardsKeys(endpoints[name]) {
-			return fmt.Errorf("hosts: all does not cover endpoint %q, whose forward_client_key leaves it no auth of its own; add a key for it to the keychain, or excluded: true", name)
+			return fmt.Errorf("it may use all hosts, but endpoint %q has forward_client_key and so no auth of its own; with hosts: all, give the client a key for it in its keychain, or excluded: true there", name)
 		}
 		credential, err := resolveKeychainEntry(entry, endpoints[name])
 		if err != nil {
@@ -388,16 +390,16 @@ func (r *ClientRegistry) Len() int {
 	return len(r.clients) + len(r.networks)
 }
 
-// WithoutHosts names the clients that have neither a keychain nor AllHosts, and so can use
-// nothing. That is allowed, but seldom meant.
-func (r *ClientRegistry) WithoutHosts() []string {
-	var names []string
+// AllHosts returns the clients that may use every endpoint, also those added later, by name
+// with the ones that they are kept away from.
+func (r *ClientRegistry) AllHosts() map[string][]string {
+	clients := make(map[string][]string)
 	for _, client := range r.all {
-		if client.without {
-			names = append(names, client.Client.Name)
+		if client.all {
+			clients[client.Client.Name] = client.excluded
 		}
 	}
-	return names
+	return clients
 }
 
 // Authenticate returns the client whose key the headers carry, or nil.
