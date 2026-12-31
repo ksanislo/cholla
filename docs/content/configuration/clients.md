@@ -87,10 +87,11 @@ clients:
 - An entry for an endpoint that does not exist is an error here too, so a misspelt exclusion cannot open a host. Remove it in the same change as the endpoint.
 - An endpoint with `forward_client_key` has no `auth` for this. Olla refuses the config until the client has a key for it or excludes it.
 - At a linked gateway all such clients share this Olla's account there, with its limits. For an account of its own, give the client a key in its keychain.
-- **The client for a linked gateway may have it too.** Nothing that came through an Olla goes on to another one, and its report and places have only your own hosts, so there is no way round in a circle. Only somebody who uses that key directly, without the other gateway, would reach the link. Exclude it if that matters.
+- **The client for a linked gateway may have it too.** Nothing that came through an Olla goes on to another one, and its report and places have only your own hosts, so there is no way round in a circle. But whoever uses that key directly, without the other gateway, reaches your other links, on your account there. If somebody else runs that gateway, exclude your links for its client.
 - It works with `trusted_networks`. Everybody on them then reaches each new host without a key, so think of that when you add one.
 - A client with a keychain and no `hosts` gets exactly what is listed, and with `keychain: {}` nothing. A `keychain:` line without a value is an error, because it could mean either.
-- The log names each client that may use all hosts, at the start and when a change makes it so.
+- `keychain`, `hosts` and `excluded` anywhere but under a client are an error, since a client that has lost its keychain to a wrong indentation could use everything. Shared parts can be in a top-level key that begins with `x-`.
+- The log names each client that may use all hosts, at the start and when a change makes it so, with a warning if it needs no key. `--validate-config` lists them too.
 
 ## Keys as Hashes {#key-hash}
 
