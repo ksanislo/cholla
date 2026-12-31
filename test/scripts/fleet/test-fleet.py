@@ -1404,6 +1404,35 @@ def scenario_peers_wait_proxy(f):
     f.check("and an agent that came later is behind", agent.waits(1))
 
 
+def scenario_peers_wait_refused(f):
+    """The host at the peer turns down a request that has waited for it there."""
+    a, s = Mock(f, "a", ["mid"], "mid"), Saguaro(f, "s", ["big"], 2)
+    s.set(settle=False, capacity=True, refuse="switch", installed={m: {"slots": 2, "context": 131072, "load_ms": 500} for m in ("big", "mid")})
+    hold = f.dir / "a.hold"
+    queue = {"proxy": {"queue": {**QUEUE, "max_wait": "60s"}}}
+    y = pair(f, [endpoint(a, 100, 1, ["mid"], hold_files=[str(hold)])], [saguaro_endpoint(s, 100, 0, ["big", "mid"])], x_side=queue, y_side=queue)
+    hold.touch()
+    time.sleep(2.5)
+    held = [y.send([user(f"agent {i}")], "big", stream=True, headers=RANK[2]) for i in range(2)]
+    f.check("the peer's host is full", [host_and_status(r) for r in held] == [("s", 200)] * 2, held)
+    asked = s.stats()["requests"]
+    mine = Later(f, [user("wants the other model")], model="mid", headers=RANK[5])
+    wait_for(lambda: (queue_stats(f)["waiting"], queue_stats(y)["waiting"]) == (1, 1), 5, "it to wait at both")
+    y.close_streams()
+    wait_for(lambda: queue_stats(y)["waiting"] == 0 and s.stats()["requests"] > asked, 10, "the host to be asked")
+    f.check("it waits at home then, and the host is asked once", mine.waits(3) and queue_stats(y)["waiting"] == 0
+            and s.stats()["requests"] == asked + 1, (mine.result(0), queue_stats(y), s.stats()))
+    known = lambda g: next((v["loaded"] for m, v in fleet_report(g)[1].items() if m == "mid"), None)
+    f.check("no load is expected there", known(y) is False and s.stats()["swaps"] == 0, known(y))
+    hold.unlink()
+    f.check("and it gets the own host when that is back", mine.result(10) == ("a", 200), mine.result(0))
+    mine.reply.close()
+    time.sleep(2.1)  # sums are kept for two seconds
+    counts = [(q["refused"], q["given_up"]) for q in (queue_stats(f), queue_stats(y))]
+    recent = [r for r in get_json(f.port, "/internal/stats/requests")[1]["recent"] if r["model"] == "mid"]
+    f.check("it is counted once, where it came from", counts == [(0, 0)] * 2 and [r["host"] for r in recent] == ["a"], (counts, recent))
+
+
 def scenario_peers_wait_older(f):
     """One side does not know of the wait."""
     if not f.old_peer:

@@ -116,6 +116,29 @@ func TestExecuteWithRetry_PeerLine(t *testing.T) {
 	}
 }
 
+// A host at the peer may turn the request down for good, such as with a 409.
+func TestExecuteWithRetry_PeerLineRefuses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		peer := &domain.Endpoint{Name: "peer", URLString: "http://peer", Peer: true, Status: domain.StatusHealthy}
+		own := &domain.Endpoint{Name: "own", URLString: "http://own", Status: domain.StatusHealthy}
+		keeper := &lineKeeper{peer: peer}
+		h := NewRetryHandler(&testDiscoveryService{}, logger.NewPlainStyledLogger(slog.New(slog.DiscardHandler)))
+		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{}`))
+		tries := 0
+		err := h.ExecuteWithRetry(t.Context(), httptest.NewRecorder(), r, []*domain.Endpoint{peer, own}, keeper, &ports.RequestStats{},
+			func(context.Context, http.ResponseWriter, *http.Request, *domain.Endpoint, *ports.RequestStats) error {
+				if tries++; tries > 1 {
+					return nil
+				}
+				time.Sleep(15 * time.Second)
+				return &RefusalError{Endpoint: "peer", Status: http.StatusConflict}
+			})
+		require.NoError(t, err)
+		require.Len(t, keeper.tickets, 2)
+		assert.Equal(t, 15*time.Second, keeper.tickets[1].Waited)
+	})
+}
+
 // An answer in one piece shows nothing until it is complete.
 func TestExecuteWithRetry_PeerLineIsOver(t *testing.T) {
 	for _, tt := range []struct {

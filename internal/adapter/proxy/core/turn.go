@@ -106,6 +106,12 @@ func (t *turn) decline(endpoint *domain.Endpoint, err error) bool {
 	if !t.queues || !ok {
 		return false
 	}
+	var waited time.Duration
+	if t.line != nil {
+		// Whatever the peer says after that, the request may not wait as long again here.
+		waited = time.Since(t.sent)
+		t.ticket.Waited += waited
+	}
 	// A peer refuses for many reasons. Only these pass with time.
 	if !errors.Is(err, ErrUnavailable) && refusal.Status != http.StatusServiceUnavailable && refusal.Status != http.StatusTooManyRequests {
 		return false
@@ -119,8 +125,6 @@ func (t *turn) decline(endpoint *domain.Endpoint, err error) bool {
 		t.ticket.Decline(endpoint.URLString, until)
 		return true
 	}
-	waited := time.Since(t.sent)
-	t.ticket.Waited += waited
 	// One that says so without having waited would be asked again without a pause.
 	if !keepsTurn(refusal) || waited < minUnavailableWait {
 		t.ticket.DeclineLine(endpoint.URLString, until)
