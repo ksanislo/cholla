@@ -17,11 +17,36 @@ const (
 	peerHostsMaxAge = FleetWait + 15*time.Second
 )
 
+// FleetAbilityHost is the FleetReport.Abilities entry of an Olla that takes requests for one of
+// its hosts, or for the first of several that has a place.
+const FleetAbilityHost = "host"
+
+// FleetShare is what the reader of a report may use of one host. It is advice: whether a request
+// may run is decided when it arrives.
+type FleetShare struct {
+	// Overtake is how many requests of each rank, 0 to 9, the host would take although it is
+	// full. It is absent when none would.
+	Overtake []int `json:"overtake,omitempty"`
+	// Free is how many more requests of the reader could begin there now, and Places how many
+	// it could have there at most. Both are FleetNoLimit without a limit, and count what the
+	// reader's key is limited to.
+	Free   int `json:"free"`
+	Places int `json:"places"`
+	// Queued counts requests that wait inside the host, whoever sent them.
+	Queued int64 `json:"queued,omitempty"`
+	// ContextTotal and ContextActive are the tokens that fit in the host's memory and those
+	// that running requests take. They come with other news and make none by themselves.
+	ContextTotal  int64 `json:"context_total,omitempty"`
+	ContextActive int64 `json:"context_active,omitempty"`
+}
+
 // FleetHost is one of the hosts behind an Olla, as that one sees it. It never has an address,
 // and nothing of what the operator there wrote about a hold.
 type FleetHost struct {
 	// Places is absent when nothing counts them there.
 	Places *EndpointLoad `json:"places,omitempty"`
+	// ForYou is only for a reader that routes by host, and absent when nothing counts places.
+	ForYou *FleetShare `json:"for_you,omitempty"`
 	// Details is absent when the reader has those of this Revision, or gets them later.
 	Details *FleetHostDetails `json:"details,omitempty"`
 	Name    string            `json:"name"`
@@ -32,6 +57,8 @@ type FleetHost struct {
 	ComingModel string `json:"coming_model,omitempty"`
 	// Lists is what the host's list of models covers, as in the catalogue of models.
 	Lists string `json:"lists,omitempty"`
+	// State names all but Details, for a reader that routes by host.
+	State string `json:"state,omitempty"`
 	// Revision names what Details says.
 	Revision string `json:"revision"`
 	// LoadedModels is absent for a host that does not report them.

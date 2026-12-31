@@ -544,6 +544,15 @@ func (s *ProxyServiceWrapper) AdmissionStats(ctx context.Context, client *domain
 	return s.admission.Stats(client, endpoints), true
 }
 
+// Shares returns what the client in ctx may use of each of endpoints, by name, or nil when
+// places are not counted.
+func (s *ProxyServiceWrapper) Shares(ctx context.Context, endpoints []*domain.Endpoint) map[string]*domain.FleetShare {
+	if s.admission == nil || !s.config.Queue.Enabled && !s.limitsClients.Load() {
+		return nil
+	}
+	return s.admission.Shares(ctx, endpoints)
+}
+
 // applyStickySessions wraps the current load balancer with KV-cache affinity routing
 // when sticky sessions are enabled. It also wires the purge function into the discovery
 // service immediately after the wrapper is assigned, ensuring the write of stickyWrapper

@@ -127,6 +127,7 @@ func isPeerRevision(revision string) bool {
 // cleanPeerHost bounds what a peer says about a host, or returns ok false if that is of no use.
 func cleanPeerHost(host domain.FleetHost) (clean domain.FleetHost, ok bool) {
 	host.Name = cleanNote(host.Name)
+	host.ForYou, host.State = nil, "" // not asked for yet
 	if host.Name == "" || !isPeerRevision(host.Revision) {
 		return host, false
 	}

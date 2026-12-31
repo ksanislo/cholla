@@ -96,3 +96,35 @@ With `?hosts=<hosts_revision>` a client with [`show_hosts`](../concepts/peers.md
 | `hosts[].details` | `host`, what it says about itself, and `models`, up to 200. Absent when the caller has them |
 
 Name the details that you have in `details=<revision>.<revision>`, and only those of hosts that have changed are sent. One report has at most about 128 KiB of them; the others follow when you ask again. With `wait`, news that is only about hosts is held back until 2 seconds after the request began.
+
+### For choosing a host
+
+With `states=` next to `hosts`, also empty the first time, the same client gets what it needs to choose among these hosts itself. All of it is as things are for its own key:
+
+| Field | Description |
+|---|---|
+| `abilities` | What this version can do for such a caller. `host`: it takes requests [for named hosts](#named-hosts) |
+| `host_names` | All hosts that the client may use, since `hosts` has only those that have changed. One that is not in it is gone |
+| `hosts[].state` | Names all that is said about the host but its `details` |
+| `hosts[].for_you.free` | How many more requests of this client could begin there now: free places without those kept for more important requests than it may send, within the `max_concurrent` of the client and of its keychain entry. `-1` for no limit, `0` while the host is on hold, loading or down |
+| `hosts[].for_you.places` | How many it could have there at most, busy or not |
+| `hosts[].for_you.overtake` | How many of each rank, 0 to 9, the full host would take by letting less important ones wait. Absent when none |
+| `hosts[].for_you.queued` | Requests that wait inside the host |
+| `hosts[].for_you.context_total`, `context_active` | Tokens that fit in its memory, and those of running requests |
+
+`for_you` is absent when places are not counted. The limit of the client counts for all its hosts together, so do not add up `free`.
+
+Name the states that you have in `states=<state>.<state>`, and only hosts that have changed since are sent. The `revision` of this report also changes with places, holds, loaded models and the queue of each host, so a request with `wait` ends at once then. Memory, context and the progress of a load change all the time. They come with the next answer, and context only when it has moved by about a sixteenth.
+
+## Requests for named hosts {#named-hosts}
+
+A client with `show_hosts` can say which hosts may answer a request:
+
+```
+X-Olla-Host: gpu-1, gpu-2
+```
+
+- One header with 1 to 64 names from its keychain, separated by commas. Write a comma, a space, `%` or anything but printable ASCII in a name as `%2C` and so on.
+- Names that it may not use are ignored as long as one is left. The request stands in the queue once, and the first of the hosts that has a place for it takes it.
+- If none is left, the answer is a `404` with `X-Olla-Unserved: no-host`, the same for a host that does not exist and one that is outside the keychain. A list that cannot be read is a `400`. A linked Olla is never one of these hosts.
+- For any other client, and without `clients`, the header is dropped and changes nothing. It is never passed on to a host or another Olla.

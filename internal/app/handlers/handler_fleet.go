@@ -54,16 +54,12 @@ func (a *Application) fleetReport(ctx context.Context) *domain.FleetReport {
 	if err != nil {
 		a.logger.Error("Failed to list endpoints for the fleet report", "error", err)
 	}
-	client := domain.ClientFrom(ctx)
-	own := slices.DeleteFunc(domain.WithoutPeers(healthy), func(e *domain.Endpoint) bool { return !client.Allows(e) })
+	own := domain.AllowedEndpoints(ctx, domain.WithoutPeers(healthy))
 	// They come in random order, and the first one decides how a name is spelt. A report that
 	// reads differently each time would count as news.
 	slices.SortFunc(own, func(x, y *domain.Endpoint) int { return strings.Compare(x.Name, y.Name) })
 
-	// Places kept for more important requests are not free for a caller that cannot send any.
-	if limit := rankCap(ctx); limit != nil && a.config(ctx).ReservesSlots() {
-		ctx = constants.WithRequestRank(ctx, domain.RequestRank{Rank: *limit})
-	}
+	ctx = a.withHighestRank(ctx)
 
 	offers := a.fleetOffers(ctx, own)
 	var report domain.FleetReport
@@ -77,6 +73,15 @@ func (a *Application) fleetReport(ctx context.Context) *domain.FleetReport {
 	report.Cholla = version.Version // nothing new to anyone who may ask: /version says it to the same keys
 	report.Revision = revisionOf(&report)
 	return &report
+}
+
+// withHighestRank has places kept for more important requests not count as free for a caller
+// that cannot send any.
+func (a *Application) withHighestRank(ctx context.Context) context.Context {
+	if limit := rankCap(ctx); limit != nil && a.config(ctx).ReservesSlots() {
+		return constants.WithRequestRank(ctx, domain.RequestRank{Rank: *limit})
+	}
+	return ctx
 }
 
 // fleetOffers lists every name a request may use with the models behind it on endpoints.

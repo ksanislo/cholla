@@ -236,22 +236,37 @@ func (p *PrioritySelector) overtakingAtPeer(ctx context.Context, l *LoadedModels
 // addOvertaking adds the places that a request of each rank could get on a full endpoint,
 // if the caller may claim that rank.
 func (p *PrioritySelector) addOvertaking(ctx context.Context, model *domain.FleetModel, c *swapCandidate) {
-	if !p.queued || !c.hot {
+	if !c.hot {
 		return
+	}
+	for rank, more := range p.overtakers(ctx, c.endpoint, c.active, c.limit) {
+		if model.Overtake == nil {
+			model.Overtake = make([]int, domain.MaxRank+1)
+		}
+		model.Overtake[rank] += more
+	}
+}
+
+// overtakers returns how many more requests of each rank a full endpoint takes from the caller,
+// or nil if none.
+func (p *PrioritySelector) overtakers(ctx context.Context, endpoint *domain.Endpoint, active, limit int64) (byRank []int) {
+	if !p.queued {
+		return nil
 	}
 	highest := domain.MaxRank
 	if client := domain.ClientFrom(ctx); client != nil && client.MaxRank != nil {
 		highest = *client.MaxRank
 	}
-	running := p.ranks.on(c.endpoint.URLString)
+	running := p.ranks.on(endpoint.URLString)
 	for rank := range domain.MaxRank + 1 {
-		more := beyond(c.endpoint, &running, max(domain.MinSentRank, min(rank, highest)), c.active, c.limit)
+		more := beyond(endpoint, &running, max(domain.MinSentRank, min(rank, highest)), active, limit)
 		if more == 0 {
 			continue
 		}
-		if model.Overtake == nil {
-			model.Overtake = make([]int, domain.MaxRank+1)
+		if byRank == nil {
+			byRank = make([]int, domain.MaxRank+1)
 		}
-		model.Overtake[rank] += int(more)
+		byRank[rank] = int(more)
 	}
+	return byRank
 }

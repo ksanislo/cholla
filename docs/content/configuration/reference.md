@@ -809,7 +809,7 @@ Require a key to use Olla, and decide which endpoints each user may reach. Empty
 | `clients[].any_model` | string | | Task for requests without a model, or with one that nothing here knows. See [Any Model Name](clients.md#any-model) |
 | `clients[].or_better` | bool | `false` | Let a better model answer for a [ranked](../concepts/model-ranking.md) one that the client names |
 | `clients[].swap_protect` | duration | general | Replaces `proxy.model_affinity.swap_protect` for the client's chats |
-| `clients[].show_hosts` | bool | `false` | Let a linked gateway with this key [show the hosts](../concepts/peers.md#hosts) in this keychain |
+| `clients[].show_hosts` | bool | `false` | Let a linked gateway with this key [show the hosts](../concepts/peers.md#hosts) in this keychain and ask for one by name |
 | `clients[].allow_all_paths` | bool | `false` | Allow paths beyond inference and model information, such as unloading models |
 
 Changes to clients and endpoints [need no restart](clients.md#changes).

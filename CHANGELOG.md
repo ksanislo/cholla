@@ -2,6 +2,11 @@
 
 What is new in each version of Cholla. The numbers are explained in [Versions and releases](docs/content/about/versions.md). For Olla, which Cholla is based on, see its [release notes](docs/content/about/release-notes.md).
 
+## 0.13.0 - unreleased
+
+- **A gateway that shows its hosts can be asked for one of them.** A client with `show_hosts` may send a request for a host in its keychain, or for the first of several that has a place, with the header `X-Olla-Host`. No other host gets it then, and keys, limits, ranks, filters and holds count as before. The report about the hosts can say what each has left for that key. This is the first step towards treating hosts behind a linked gateway like your own: Cholla does not send such requests itself yet. See [Requests for named hosts](docs/content/api-reference/fleet.md#named-hosts).
+- A request that is asked back from a linked gateway before it has arrived there is asked for again after 50 milliseconds instead of a second, so it falls less behind younger ones.
+
 ## 0.12.1 - 2026-12-31
 
 - The icons of the dashboard have new file names. Safari kept showing the old one, since it does not ask again for an address that it knows.

@@ -157,6 +157,7 @@ func (s *HTTPService) Start(ctx context.Context) error {
 		s.application.SetGiveBackFn(s.proxySvc.GiveBack)
 		s.application.SetRoomForFn(s.proxySvc.RoomFor)
 		s.application.SetAdmissionStatsFn(s.proxySvc.AdmissionStats)
+		s.application.SetSharesFn(s.proxySvc.Shares)
 		s.application.SetModelsOnFn(s.proxySvc.ModelsOn)
 		s.application.SetPinnedModelFn(s.proxySvc.PinnedModel)
 		s.application.SetRequestLog(s.proxySvc.RequestLog())

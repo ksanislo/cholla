@@ -157,6 +157,7 @@ type Application struct {
 	giveBackFn       GiveBackFn
 	roomForFn        RoomForFn
 	admissionStatsFn AdmissionStatsFn
+	sharesFn         SharesFn
 	modelsOnFn       ModelsOnFn
 	aliasResolver    *registry.AliasResolver
 	quality          *qualityRanking // nil without a ranking
@@ -341,6 +342,12 @@ func (a *Application) SetStickyStatsFn(fn func() *balancer.StickyStats) {
 func (a *Application) SetAdmissionStatsFn(fn AdmissionStatsFn) {
 	a.admissionStatsFn = fn
 }
+
+// SharesFn returns what the client in ctx may use of each of endpoints, by name.
+type SharesFn func(ctx context.Context, endpoints []*domain.Endpoint) map[string]*domain.FleetShare
+
+// SetSharesFn wires in what each client may use of every host.
+func (a *Application) SetSharesFn(fn SharesFn) { a.sharesFn = fn }
 
 // SetModelsOnFn wires in what the balancer knows of each endpoint's loaded models.
 func (a *Application) SetModelsOnFn(fn ModelsOnFn) {

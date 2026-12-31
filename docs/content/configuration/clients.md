@@ -47,7 +47,7 @@ Clients send their key as `Authorization: Bearer <key>` or `X-Api-Key: <key>`, s
 | `or_better` | `true` lets a better model answer when the client names one from the [ranking](../concepts/model-ranking.md). Default: `false` |
 | `any_model` | The task that answers [unknown and missing model names](#any-model). Default: they get a `404` |
 | `swap_protect` | Replaces [`proxy.model_affinity.swap_protect`](../concepts/load-balancing.md#avoid-swapping-models-that-are-in-use) for this client's chats, for example longer for agents that pause between turns |
-| `show_hosts` | `true` lets a linked gateway that uses this key [show the hosts in this keychain](../concepts/peers.md#hosts), with their models, hardware and errors. Needs a key. Default: `false` |
+| `show_hosts` | `true` lets a linked gateway that uses this key [show the hosts in this keychain](../concepts/peers.md#hosts), with their models, hardware and errors, and ask for one of them by name. Needs a key. Default: `false` |
 | `allow_all_paths` | `true` lifts the [restriction on paths](#what-a-client-can-call). Default: `false` |
 
 `${VAR}` and `_file` work as in [endpoint auth](endpoint-auth.md#environment-variable-interpolation). Changes count [without a restart](#changes).

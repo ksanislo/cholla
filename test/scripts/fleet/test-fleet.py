@@ -855,6 +855,79 @@ def scenario_peers_hosts(f):
     f.check(f"nothing is claimed about the hosts of a peer that is gone ({took:.1f}s)", not gpu.get("loaded_models") and not gpu.get("places"), gpu)
 
 
+def scenario_peers_named_hosts(f):
+    """What a gateway may ask of another that shows it its hosts: one of them, or one of several."""
+    y, hosts, hold, key = saguaro_pair(f)
+
+    def ask(names, who=key["x"], stream=False, model="deep", **headers):
+        return y.send([user(f"for {names}")], model=model, stream=stream, headers={"Via": "1.1 olla/v1", "X-Olla-Host": names, **bearer(who), **headers})
+
+    def told(r):
+        return r.status, r.endpoint, r.headers.get("X-Olla-Unserved")
+
+    def report(query="?hosts=&states="):
+        return get_json(y.port, f"/olla/fleet{query}", headers=bearer(key["x"]))[1]
+
+    f.check("the named host answers", told(ask("gpu")) == (200, "gpu", None))
+    for names in ("spare", "nowhere", "peer", "peer/gpu", "x/gpu"):
+        r = ask(names)
+        f.check(f"{names} is refused, with a mark that no such host is there", told(r) == (404, None, "no-host"), (told(r), r.body))
+    for names in ("", "gpu,", "gp\u00fc", "gpu%0", "gpu," * 3000 + "gpu"):
+        r = ask(names)
+        f.check(f"a bad list is refused ({names[:8]!r})", told(r) == (400, None, "true"), told(r))
+    r = ask("nowhere", who="user-of-y-0123456789")
+    f.check("for a client without show_hosts the header does not exist", r.status == 200, told(r))
+
+    first = report()
+    f.check("the report says what may be used", first.get("abilities") == ["host"] and first.get("host_names") == ["gpu"]
+            and first["hosts"][0]["for_you"]["free"] == 4 == first["hosts"][0]["for_you"]["places"], first)
+    f.check("and only to one that asks", "for_you" not in json.dumps(report("?hosts=")) and "abilities" not in report("?hosts="))
+
+    # From now on that client may use both hosts, and there only one at a time.
+    def both(config):
+        config["clients"][0]["keychain"] = {"gpu": {"key": "x-on-gpu", "max_concurrent": 1}, "spare": {"key": "x-on-spare", "max_concurrent": 1}}
+    y.change(both)
+    wait_for(lambda: report().get("host_names") == ["gpu", "spare"], 10, "the second host in the report")
+    known = report()
+    have = f"&states={'.'.join(h['state'] for h in known['hosts'])}&details={'.'.join(h['revision'] for h in known['hosts'])}"
+    got = {}
+
+    def listen():
+        query = f"/olla/fleet?wait=5s&hosts=x&after={known['revision']}{have}"
+        got["report"] = get_json(y.port, query, headers=bearer(key["x"]), timeout=10)[1]
+        got["at"] = time.monotonic()
+
+    news = threading.Thread(target=listen, daemon=True)
+    news.start()
+    time.sleep(0.5)
+    began = time.monotonic()
+    busy = ask("gpu", stream=True)
+    news.join(8)
+    changed = got["report"].get("hosts", [])
+    f.check(f"a taken place is told at once, and only of that host ({got['at'] - began:.2f}s)", got["at"] - began < 1
+            and [(h["name"], h["for_you"]["free"], "details" in h) for h in changed] == [("gpu", 0, False)], changed)
+
+    wait = {"X-Olla-Peer-Wait": "15s; id=one"}
+    mine = Later(y, [user("waits")], model="deep", headers={"Via": "1.1 olla/v1", "X-Olla-Host": "gpu", **wait, **bearer(key["x"])})
+    f.check("a request for a full host waits there, though another is free", mine.waits(1.5), mine.result(0))
+    r = ask("spare, gpu")
+    f.check("one of several takes the host that is free", told(r) == (200, "spare", None), told(r))
+    conn = http.client.HTTPConnection("127.0.0.1", y.port, timeout=5)
+    conn.request("POST", "/olla/fleet?recall=one", headers=bearer(key["x"]))
+    back = json.loads(conn.getresponse().read())
+    conn.close()
+    f.check("it can be asked back", back == {"given_back": True} and mine.result(3)[1] == 503 and mine.reply.headers.get("X-Olla-Unserved") == "waiting", (back, mine.result(0)))
+    busy.close()
+
+    hold.touch()
+    wait_for(lambda: next(h for h in report()["hosts"] if h["name"] == "gpu").get("paused") == "held", 10, "the hold in the report")
+    held = next(h for h in report()["hosts"] if h["name"] == "gpu")
+    r = ask("gpu")
+    f.check("a held host is not used, and no other instead", r.status >= 500 and told(r)[2] and held["for_you"]["free"] == 0, (told(r), held))
+    counts = {n: get_json(hosts[n].port, "/_mock/stats")[1]["by_path"] for n in ("xgpu", "xspare")}
+    f.check("nothing went on to the other gateway", not any("completions" in p for c in counts.values() for p in c), counts)
+
+
 def scenario_peers_hosts_off(f):
     y, _, _, key = saguaro_pair(f, allow=False)
     time.sleep(4)
@@ -1584,7 +1657,8 @@ def scenario_peers_wait_return(f):
         f.check(f"{name} peer: the places of the host that is back are taken", after[5] < soon and idle < (3 if name == "new" else 9), (after, idle))
         same = sorted((r for r in left if r.rank == 2), key=lambda r: r.start)
         # The order is not strict. A place at the peer goes to whoever stands in its line already, and
-        # a request that is asked back before it has got there is left alone for a second (recallPause).
+        # a request that is asked back before it has got there is asked for again after 50 ms, then
+        # less and less often, up to once a second (longestRecallPause).
         # At an older peer, which cannot be asked, it stands for 5 seconds (hostsPeerWait). After that
         # it is the first of its rank here, and gets a place within the two seconds that a chat takes.
         # The rest is for a tick of the queue (admissionTick), the way there and back, and a busy machine.

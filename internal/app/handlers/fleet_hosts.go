@@ -26,17 +26,24 @@ const (
 type hostsSeen struct {
 	revision string
 	details  []string // the revisions of the details that it holds
+	states   []string // for one that routes by host: the FleetHost.State of what it holds
 	asked    bool
+	// routes is set by a caller that wants to choose among the hosts itself. All that is only
+	// for that is left out for others, so that an older Olla gets what it always got.
+	routes bool
 }
 
 func seenHosts(r *http.Request) hostsSeen {
 	query := r.URL.Query()
-	return hostsSeen{asked: query.Has("hosts"), revision: query.Get("hosts"), details: strings.Split(query.Get("details"), ".")}
+	return hostsSeen{
+		asked: query.Has("hosts"), revision: query.Get("hosts"), details: strings.Split(query.Get("details"), "."),
+		routes: query.Has("states"), states: strings.Split(query.Get("states"), "."),
+	}
 }
 
 // addFleetHosts puts into report what the caller does not have yet of the hosts behind this
 // Olla, and returns whether there is any. That does not change the report's own revision,
-// which stands for what routing depends on.
+// which stands for what routing depends on, unless the caller routes by host.
 func (a *Application) addFleetHosts(ctx context.Context, report *domain.FleetReport, seen hostsSeen) bool {
 	ctx = a.present(ctx)
 	client := domain.ClientFrom(ctx)
@@ -44,7 +51,10 @@ func (a *Application) addFleetHosts(ctx context.Context, report *domain.FleetRep
 	if !seen.asked || client == nil || !client.ShowHosts {
 		return false
 	}
-	hosts := a.fleetHosts(ctx, client)
+	hosts := a.fleetHosts(ctx, seen.routes)
+	if seen.routes {
+		return addRoutedHosts(report, hosts, &seen)
+	}
 	revisions := make([]domain.FleetHost, len(hosts))
 	for i := range hosts {
 		revisions[i] = hosts[i]
@@ -52,9 +62,19 @@ func (a *Application) addFleetHosts(ctx context.Context, report *domain.FleetRep
 	}
 	report.HostsRevision = domain.HostsRevision(revisionOf(revisions))
 
-	missing, size := false, 0
+	if !keepNewDetails(hosts, seen.details) && string(report.HostsRevision) == seen.revision {
+		return false
+	}
+	report.Hosts = hosts
+	return true
+}
+
+// keepNewDetails takes out the details that the caller has, and those that are too much for one
+// report. It returns whether any are left.
+func keepNewDetails(hosts domain.FleetHosts, seen []string) (left bool) {
+	size := 0
 	for i := range hosts {
-		if slices.Contains(seen.details, hosts[i].Revision) {
+		if slices.Contains(seen, hosts[i].Revision) {
 			hosts[i].Details = nil
 			continue
 		}
@@ -63,30 +83,66 @@ func (a *Application) addFleetHosts(ctx context.Context, report *domain.FleetRep
 			hosts[i].Details = nil
 			continue
 		}
-		missing, size = true, size+len(text)
+		left, size = true, size+len(text)
 	}
-	if !missing && string(report.HostsRevision) == seen.revision {
-		return false
-	}
-	report.Hosts = hosts
-	return true
+	return left
 }
 
-// fleetHosts describes this Olla's own hosts that client may use. Those of its peers are never
+// addRoutedHosts is addFleetHosts for a caller that routes by host. What decides about that is
+// part of the report's revision then, and so ends a wait at once.
+func addRoutedHosts(report *domain.FleetReport, hosts domain.FleetHosts, seen *hostsSeen) (news bool) {
+	news = keepNewDetails(hosts, seen.details)
+	report.Abilities = []string{domain.FleetAbilityHost}
+	report.HostNames = make([]string, len(hosts))
+	decides := make([]domain.FleetHost, len(hosts))
+	for i := range hosts {
+		host := hosts[i]
+		host.Details = nil
+		if host.ForYou != nil {
+			share := *host.ForYou
+			share.ContextActive = toSixteenth(share.ContextActive, share.ContextTotal)
+			host.ForYou = &share
+		}
+		hosts[i].State = revisionOf(&host)
+
+		// A chat's memory grows with every token, and what a host says about itself is for display.
+		if host.Revision = ""; host.ForYou != nil {
+			host.ForYou.ContextActive, host.ForYou.ContextTotal = 0, 0
+		}
+		report.HostNames[i], decides[i] = host.Name, host
+	}
+	report.Hosts = slices.DeleteFunc(hosts, func(h domain.FleetHost) bool { return h.Details == nil && slices.Contains(seen.states, h.State) })
+	report.HostsRevision = domain.HostsRevision(revisionOf(report.HostNames))
+	report.Revision = revisionOf([]any{report.Revision, decides})
+	return news
+}
+
+// toSixteenth rounds part, so that only a change that matters is one.
+func toSixteenth(part, whole int64) int64 {
+	step := max(1, whole/16)
+	return part / step * step
+}
+
+// fleetHosts describes this Olla's own hosts that the client in ctx may use, with its share of
+// them for one that routes by host. Those of its peers are never
 // among them, so that two Ollas do not show each other their own ones.
-func (a *Application) fleetHosts(ctx context.Context, client *domain.Client) domain.FleetHosts {
+func (a *Application) fleetHosts(ctx context.Context, routes bool) domain.FleetHosts {
 	endpoints, err := a.repository.GetAll(ctx)
 	if err != nil {
 		a.logger.Error("Failed to list endpoints for the hosts in the fleet report", "error", err)
 		return domain.FleetHosts{}
 	}
-	own := slices.DeleteFunc(domain.WithoutPeers(endpoints), func(e *domain.Endpoint) bool { return !client.Allows(e) })
+	own := domain.AllowedEndpoints(ctx, domain.WithoutPeers(endpoints))
 	slices.SortFunc(own, func(x, y *domain.Endpoint) int { return strings.Compare(x.Name, y.Name) })
 	own = own[:min(len(own), domain.MaxFleetHosts)]
 
 	var load domain.AdmissionStats
 	if a.admissionStatsFn != nil {
 		load, _ = a.admissionStatsFn(ctx, nil)
+	}
+	var shares map[string]*domain.FleetShare
+	if routes && a.sharesFn != nil {
+		shares = a.sharesFn(a.withHighestRank(ctx), own)
 	}
 	listed, err := a.modelRegistry.GetEndpointModelMap(ctx)
 	if err != nil {
@@ -99,6 +155,12 @@ func (a *Application) fleetHosts(ctx context.Context, client *domain.Client) dom
 			places := load.Endpoints[i]
 			places.ContextTotal, places.ContextActive = 0, 0 // nothing shows them, and they change all the time
 			host.Places = &places
+		}
+		if share := shares[endpoint.Name]; share != nil {
+			if host.Paused != "" || !endpoint.Status.IsRoutable() {
+				share.Free, share.Overtake = 0, nil
+			}
+			host.ForYou = share
 		}
 		hosts = append(hosts, host)
 	}

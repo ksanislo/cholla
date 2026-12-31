@@ -294,3 +294,145 @@ func TestFleetHosts_ClientChanges(t *testing.T) {
 	assert.Empty(t, report.Hosts)
 	assert.Equal(t, []int{2}, ranks)
 }
+
+// What a caller that routes by host gets, and that nobody else gets any of it.
+func TestFleetHosts_Routed(t *testing.T) {
+	t.Parallel()
+	f := newFleetOfHosts()
+	taken, free := int64(16_000), 2
+	f.SetSharesFn(func(_ context.Context, endpoints []*domain.Endpoint) map[string]*domain.FleetShare {
+		shares := map[string]*domain.FleetShare{}
+		for _, e := range endpoints {
+			shares[e.Name] = &domain.FleetShare{Free: free, Places: 3, Overtake: []int{0, 1}, ContextTotal: 160_000, ContextActive: taken}
+		}
+		return shares
+	})
+	old, body, _ := f.ask(t.Context(), gateway(true), "?hosts=")
+	for _, word := range []string{"for_you", "abilities", "host_names", `"state"`} {
+		assert.NotContains(t, body, word)
+	}
+	for _, client := range []*domain.Client{nil, gateway(false)} {
+		report, body, _ := f.ask(t.Context(), client, "?hosts=&states=")
+		assert.Equal(t, old.Revision, report.Revision)
+		for _, word := range []string{"for_you", "abilities", "host_names", "hosts"} {
+			assert.NotContains(t, body, word)
+		}
+	}
+
+	first, body, _ := f.ask(t.Context(), gateway(true), "?hosts=&states=")
+	assert.NotContains(t, body, "secret")
+	assert.Equal(t, []string{domain.FleetAbilityHost}, first.Abilities)
+	assert.Equal(t, []string{"held", "ready"}, first.HostNames)
+	require.Len(t, first.Hosts, 2)
+	assert.Equal(t, &domain.FleetShare{Free: 2, Places: 3, Overtake: []int{0, 1}, ContextTotal: 160_000, ContextActive: 16_000}, first.Hosts[1].ForYou)
+	assert.Equal(t, &domain.FleetShare{Free: 0, Places: 3, ContextTotal: 160_000, ContextActive: 16_000}, first.Hosts[0].ForYou, "it is on hold")
+
+	have := "?hosts=x&states=" + first.Hosts[0].State + "." + first.Hosts[1].State + "&details=" + first.Hosts[0].Revision + "." + first.Hosts[1].Revision
+	same, _, _ := f.ask(t.Context(), gateway(true), have)
+	assert.Equal(t, first.Revision, same.Revision)
+	assert.Empty(t, same.Hosts)
+	assert.Equal(t, first.HostNames, same.HostNames)
+
+	taken += 1_000
+	same, _, _ = f.ask(t.Context(), gateway(true), have)
+	assert.Empty(t, same.Hosts, "too little to be worth a word")
+	taken = 90_000
+	more, _, _ := f.ask(t.Context(), gateway(true), have)
+	assert.Equal(t, first.Revision, more.Revision, "no news by itself")
+	require.Len(t, more.Hosts, 2, "but told when asked")
+	assert.Nil(t, more.Hosts[1].Details)
+
+	taken, free = 16_000, 1
+	moved, _, _ := f.ask(t.Context(), gateway(true), have)
+	assert.NotEqual(t, first.Revision, moved.Revision)
+	require.Len(t, moved.Hosts, 1, "the held one has not changed")
+	assert.Equal(t, 1, moved.Hosts[0].ForYou.Free)
+	assert.Nil(t, moved.Hosts[0].Details)
+}
+
+func TestFleetHosts_RoutedNewsEndsTheWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFleetOfHosts()
+		f.ready.Availability.SetBackend(domain.BackendState{})
+		share := domain.FleetShare{Free: 2, Places: 3, ContextTotal: 1600}
+		f.SetSharesFn(func(context.Context, []*domain.Endpoint) map[string]*domain.FleetShare {
+			return map[string]*domain.FleetShare{"ready": new(share)}
+		})
+		first, _, _ := f.ask(t.Context(), gateway(true), "?hosts=&states=")
+		have := "?wait=20s&hosts=x&after=" + first.Revision + "&states=" + first.Hosts[0].State + "." + first.Hosts[1].State +
+			"&details=" + first.Hosts[0].Revision + "." + first.Hosts[1].Revision
+		go func() { time.Sleep(5 * time.Second); share.ContextActive = 800 }()
+		quiet, _, took := f.ask(t.Context(), gateway(true), have)
+		assert.Equal(t, 20*time.Second, took)
+		require.Len(t, quiet.Hosts, 1, "it comes along in the end")
+		assert.Equal(t, int64(800), quiet.Hosts[0].ForYou.ContextActive)
+
+		go func() { time.Sleep(5 * time.Second); share.Queued = 1 }()
+		_, _, took = f.ask(t.Context(), gateway(true), have)
+		assert.LessOrEqual(t, took, 5*time.Second+fleetLook)
+	})
+}
+
+// The cost of a look at 64 hosts with 20 models each, which a waiting caller causes with every
+// change, and the size of an answer after one host has changed.
+func BenchmarkFleetHosts_Routed(b *testing.B) {
+	f := newFleetOfHosts()
+	client := &domain.Client{Name: "gateway", ShowHosts: true, Keychain: map[string]domain.ClientCredential{}}
+	var endpoints []*domain.Endpoint
+	for i := range domain.MaxFleetHosts {
+		host := &domain.Endpoint{Name: "gpu-" + strconv.Itoa(100+i), URLString: "http://h" + strconv.Itoa(i), Status: domain.StatusHealthy, Availability: domain.NewAvailability(nil, false, 0)}
+		var models []domain.InstalledModel
+		for j := range 20 {
+			models = append(models, domain.InstalledModel{Name: "some-model-of-usual-length-" + strconv.Itoa(j), Context: 131072, Slots: 4})
+		}
+		host.Availability.SetInstalled(models)
+		endpoints = append(endpoints, host)
+		client.Keychain[host.Name] = domain.ClientCredential{}
+	}
+	f.repository = &mockStatusEndpointRepository{endpoints: endpoints}
+	busy := 0
+	f.SetSharesFn(func(_ context.Context, endpoints []*domain.Endpoint) map[string]*domain.FleetShare {
+		shares := map[string]*domain.FleetShare{}
+		for _, e := range endpoints {
+			shares[e.Name] = &domain.FleetShare{Free: 4, Places: 4, ContextTotal: 262144}
+		}
+		shares["gpu-100"].Free -= busy
+		return shares
+	})
+	var states, details []string
+	for len(details) < domain.MaxFleetHosts {
+		report, _, _ := f.ask(b.Context(), client, "?hosts=&states=&details="+strings.Join(details, "."))
+		states = states[:0]
+		for _, host := range report.Hosts {
+			states = append(states, host.State)
+			if host.Details != nil {
+				details = append(details, host.Revision)
+			}
+		}
+	}
+	for name, have := range map[string]string{
+		"one changed":        "?hosts=x&states=" + strings.Join(states, ".") + "&details=" + strings.Join(details, "."),
+		"display, as before": "?hosts=x&details=" + strings.Join(details, "."),
+	} {
+		b.Run(name, func(b *testing.B) {
+			busy = 1
+			var size int
+			for b.Loop() {
+				_, body, _ := f.ask(b.Context(), client, have)
+				size = len(body)
+			}
+			b.ReportMetric(float64(size), "bytes/report")
+			busy = 0
+		})
+	}
+}
+
+// The header counts for all that is about hosts, not only for requests to a model.
+func TestNamedHosts_Report(t *testing.T) {
+	t.Parallel()
+	f := newFleetOfHosts()
+	ctx := domain.WithNamedHosts(t.Context(), []string{"held", "other", "peer"})
+	report, _, _ := f.ask(ctx, gateway(true), "?hosts=")
+	require.Len(t, report.Hosts, 1)
+	assert.Equal(t, "held", report.Hosts[0].Name)
+}

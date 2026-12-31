@@ -60,8 +60,12 @@ type FleetReport struct {
 	Models []FleetModel `json:"data"`
 	// Hosts describes the hosts behind the reporting Olla, for a client that may see them and
 	// asks for it. It is absent when the caller has that already, which HostsRevision tells.
-	Hosts   FleetHosts `json:"hosts,omitzero"`
-	Version int        `json:"version"`
+	Hosts FleetHosts `json:"hosts,omitzero"`
+	// HostNames lists all hosts for a reader that routes by host, since Hosts has only those then
+	// that have changed. Abilities is what such a reader may count on here.
+	HostNames []string `json:"host_names,omitzero"`
+	Abilities []string `json:"abilities,omitempty"`
+	Version   int      `json:"version"`
 	// HeldMs is how long the request had been waiting when the report was written.
 	HeldMs int64 `json:"held_ms,omitempty"`
 	// Free is the free slots over all hosts, or FleetNoLimit.

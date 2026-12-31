@@ -103,6 +103,8 @@ It is off by default, and without `clients` nothing is sent. Both sides need ver
 - The models it could load, with their other names, size, format, context, places, abilities, speed and load time.
 - What it says about itself: program, version, start time, memory and cards with their use, the progress of a load, why it cannot load, and its last errors in its own words, without addresses and with only the last part of absolute paths. A text that names a filtered model is left out, and only the error's code is sent.
 
+**What the other side may ask for.** With `show_hosts` that client may also send a request for one of these hosts by name, or for the first of several that has a place. It gets no host that it could not get before: its keychain, limits, `max_rank`, `model_filter` and your holds count as always. If none of the named hosts may take the request, it waits or is refused, and no other host gets it. Cholla does not send such requests itself yet. The format is in [the API reference](../api-reference/fleet.md#named-hosts).
+
 **What is never sent:** addresses, keys, headers, the files and notes of holds, names of clients, anything about single requests, when a model was last needed, and models that a [`model_filter`](../configuration/filters.md) keeps away. Whoever has the client's key can read all this, not only the other gateway's dashboard.
 
 - **Only one gateway deep.** A gateway passes on its own hosts, never those of its peers, so two that list each other do not get their own back.
