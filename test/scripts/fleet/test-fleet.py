@@ -790,7 +790,8 @@ def saguaro_pair(f, allow=True, y_bin=None):
 
 def scenario_peers_hosts(f):
     y, hosts, hold, key = saguaro_pair(f)
-    wait_for(lambda: shown_behind(f).get("gpu", {}).get("host"), 15, "the host behind the peer")
+    for side in (f, y):  # each hears of the other's hosts by an open request of its own
+        wait_for(lambda: shown_behind(side).get("gpu", {}).get("host"), 15, "the host behind the peer")
     gpu = shown_behind(f)["gpu"]
     f.check("only hosts that the client may use are shown, and no peer of the peer", set(shown_behind(f)) == {"gpu"} == set(shown_behind(y)), shown_behind(f))
     own = {e["name"]: e for e in get_json(y.port, "/internal/status/endpoints")[1]["endpoints"]}["gpu"]
