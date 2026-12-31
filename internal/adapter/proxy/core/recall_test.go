@@ -23,11 +23,14 @@ type recallKeeper struct {
 	domain.EndpointSelector
 	peer, own *domain.Endpoint
 	recall    chan struct{}
+	left      int
 	tickets   []domain.Ticket
 	outcomes  chan domain.RecallOutcome
 }
 
 func (*recallKeeper) Queues() bool { return true }
+
+func (k *recallKeeper) Leave(*domain.Ticket) { k.left++ }
 
 func (k *recallKeeper) Admit(_ context.Context, ticket *domain.Ticket, _ []*domain.Endpoint) (*domain.Place, error) {
 	k.tickets = append(k.tickets, *ticket)
@@ -99,6 +102,7 @@ func TestExecuteWithRetry_Recall(t *testing.T) {
 					return nil
 				})
 			require.NoError(t, err)
+			assert.Equal(t, 1, keeper.left, "what is kept for it here is for others now")
 			if tt.key == "" {
 				assert.Empty(t, asked, "it gets no more questions, and no key")
 				return

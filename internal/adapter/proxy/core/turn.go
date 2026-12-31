@@ -91,6 +91,13 @@ func (t *turn) take(ctx context.Context, endpoints []*domain.Endpoint, stats *po
 	return place, err
 }
 
+// leave is for the end of the request, whatever became of it.
+func (t *turn) leave() {
+	if t.admitter != nil {
+		t.admitter.Leave(t.ticket)
+	}
+}
+
 // ended picks what to answer when the wait for a place ends. That the request was too large
 // for a peer says more than that the hosts left did not become free in time.
 func (t *turn) ended(err, refusal error) error {

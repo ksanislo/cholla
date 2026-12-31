@@ -21,6 +21,9 @@ type Admitter interface {
 	// Queues reports whether Admit waits for a free place. It then looks for itself which
 	// endpoints take requests, so the ones given may include some that do not right now.
 	Queues() bool
+	// Leave says that the request with this ticket does not ask for another place, so that
+	// nothing is kept for it any longer.
+	Leave(ticket *Ticket)
 }
 
 // Place is a request's occupation of one endpoint.

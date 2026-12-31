@@ -947,6 +947,17 @@ func (a *Admission) recalled(h *handover, outcome domain.RecallOutcome) {
 	a.unreserve(h.w.ticket.Number)
 }
 
+// Leave implements domain.Admitter: a request that was asked back may end without coming for its
+// place here, for example because the peer has cut the connection.
+func (a *Admission) Leave(ticket *domain.Ticket) {
+	if ticket.Number == 0 {
+		return // it was never in the queue
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.unreserve(ticket.Number)
+}
+
 // unreserve gives up the place that is kept for a request, if there is one. The caller holds
 // the lock.
 func (a *Admission) unreserve(number uint64) {
@@ -997,9 +1008,6 @@ func (a *Admission) handOver(w *waiter, endpoint *domain.Endpoint, turn *turnEnd
 	place := domain.NewPlace(endpoint, func() {
 		a.mu.Lock()
 		waited := a.leaveLine(h)
-		if h.running != nil || w.ctx.Err() != nil {
-			a.unreserve(ticket.Number) // otherwise it is about to come for it
-		}
 		a.mu.Unlock()
 		if waited && w.ctx.Err() != nil {
 			a.countNotStarted(w.ctx, w.ticket, w.ctx.Err())

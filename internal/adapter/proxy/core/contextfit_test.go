@@ -75,6 +75,8 @@ type gateKeeper struct {
 
 func (g *gateKeeper) Queues() bool { return g.waits }
 
+func (*gateKeeper) Leave(*domain.Ticket) {}
+
 func (g *gateKeeper) Admit(_ context.Context, ticket *domain.Ticket, endpoints []*domain.Endpoint) (*domain.Place, error) {
 	for _, endpoint := range endpoints {
 		if !ticket.Declined(endpoint.URLString, time.Now()) {

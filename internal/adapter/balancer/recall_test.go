@@ -365,6 +365,56 @@ func TestRecall_HostRemoved(t *testing.T) {
 	})
 }
 
+// A request may end while its place here is kept: the answer of the peer is an error that is
+// final, or its client is removed. The place goes to the next one at once.
+func TestRecall_EndsOnTheWay(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		then func(t *testing.T, g *gate, l *inLine)
+	}{
+		{"the peer cuts the connection", func(*testing.T, *gate, *inLine) {}},
+		{"the client is removed", func(t *testing.T, g *gate, l *inLine) {
+			domain.ClientFrom(l.ctx).Account().Revoke()
+			g.MembersChanged()
+			if l.Closing.Err() == nil || !l.GiveUp() {
+				t.Error("goes on waiting at the peer")
+			}
+		}},
+		{"the client is removed, and the peer has given it back", func(_ *testing.T, g *gate, l *inLine) {
+			l.Recalled(domain.RecallGivenBack)
+			domain.ClientFrom(l.ctx).Account().Revoke()
+			g.MembersChanged()
+			if l.comesBack(g) != nil {
+				g.t.Error("a removed client got a place")
+			}
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				g := lineGate(t, queueConfig(), false, "b")
+				defer g.Close()
+				g.canBeRemoved()
+				g.endpoints[1].MaxActive = 1
+				away := g.inLine(as(modelCtx(t, "m"), account(&domain.Client{Name: "k"})), &domain.Ticket{})
+				here := g.waitAll(0, modelCtx(t, "m"))
+				g.set("a", false)
+				time.Sleep(aMoment)
+				if !away.asked() || len(here) > 0 {
+					t.Fatal("not asked for, or the place was given away")
+				}
+				tt.then(t, g, away)
+				away.Release()
+				g.Leave(away.ticket)
+				time.Sleep(time.Millisecond)
+				if len(here) != 1 {
+					t.Error("the place is still kept")
+				}
+				g.assertIdle()
+			})
+		})
+	}
+}
+
 // A peer that comes back under its name with another address starts with an empty line.
 func TestRecall_PeerMoves(t *testing.T) {
 	inBubble(t, func(t *testing.T) {

@@ -49,6 +49,8 @@ type lineKeeper struct {
 
 func (*lineKeeper) Queues() bool { return true }
 
+func (*lineKeeper) Leave(*domain.Ticket) {}
+
 func (l *lineKeeper) Admit(_ context.Context, ticket *domain.Ticket, _ []*domain.Endpoint) (*domain.Place, error) {
 	l.tickets = append(l.tickets, *ticket)
 	line := ticket.JoinLine(l.peer.URLString, 20*time.Second)
@@ -248,6 +250,8 @@ type noPlace struct {
 }
 
 func (*noPlace) Queues() bool { return true }
+
+func (*noPlace) Leave(*domain.Ticket) {}
 
 func (n *noPlace) Admit(context.Context, *domain.Ticket, []*domain.Endpoint) (*domain.Place, error) {
 	if peer := n.peer; peer != nil {

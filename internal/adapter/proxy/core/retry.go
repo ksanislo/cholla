@@ -235,6 +235,7 @@ func (h *RetryHandler) ExecuteWithRetry(
 	var refusal error // from an endpoint that did not take the request
 	declined := declinedEndpoints{deadline: time.Now().Add(h.policy.UnavailableWait)}
 	turn := newTurn(ctx, r, selector, bodyBytes)
+	defer turn.leave()
 	availableEndpoints = h.fitting(ctx, availableEndpoints, requestedModel(stats), r, bodyBytes)
 	turn.measure(ctx, h, availableEndpoints, requestedModel(stats), bodyBytes)
 
