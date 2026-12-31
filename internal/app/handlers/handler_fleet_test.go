@@ -47,7 +47,7 @@ func TestFleetHandler(t *testing.T) {
 	}
 	log := &mockStyledLogger{}
 	cfg := config.DefaultConfig()
-	cfg.ModelAliases = map[string][]string{"default": {"Small", "Big"}, "elsewhere": {"Theirs"}}
+	cfg.ModelAliases = map[string][]string{"default": {"Small", "Big"}, "elsewhere": {"Theirs"}, "Big": {"Big", "big-mlx"}}
 	app := &Application{
 		Config:         cfg,
 		logger:         log,
@@ -83,6 +83,7 @@ func TestFleetHandler(t *testing.T) {
 	assert.Equal(t, 2, models["Big"].Free)
 	assert.Equal(t, 4, models["default"].Free)
 	assert.Equal(t, fleetKindAlias, models["default"].Kind)
+	assert.Equal(t, fleetKindModel, models["Big"].Kind, "an alias that lists itself is still that model")
 	assert.Equal(t, 2, models["min:top"].Free)
 	assert.Equal(t, 4, models["min:any"].Free)
 

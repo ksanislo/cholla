@@ -60,6 +60,27 @@ func newModelNaming(cfg *config.Config, ranking *config.ModelRanking, log logger
 	return named
 }
 
+// owns reports whether name has a meaning here that a peer's use of it must not change.
+// nameOnly is set for one that is no model at the peer, but stands for others there.
+//
+// A model of the peer remains usable under its name unless a task or alias here has that name,
+// and also then if the alias lists it. A mere name there gives way to ranked models and to
+// patterns too: it would otherwise answer for them.
+func (n *modelNaming) owns(name string, nameOnly bool) bool {
+	if _, isClass := config.CutQualityClass(name); isClass && n.quality != nil {
+		return true // levels are always those of the ranking here
+	}
+	if n.resolver != nil && n.resolver.IsAlias(name) {
+		lists := slices.ContainsFunc(n.resolver.GetActualModels(name), func(m string) bool { return strings.EqualFold(m, name) })
+		return nameOnly || !lists
+	}
+	if !nameOnly || n.quality == nil {
+		return false
+	}
+	_, ranked := n.quality.modelRank[config.QualityModelKey(name)]
+	return ranked || n.quality.patternTask(name) != ""
+}
+
 // levelRuleFor returns what may answer for a name that stands for "this model or a better
 // one", or nil when it means exactly what it says.
 func (n *modelNaming) levelRuleFor(ctx context.Context, name string) *config.LevelRule {

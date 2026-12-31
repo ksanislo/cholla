@@ -170,6 +170,10 @@ func (s *HTTPService) Start(ctx context.Context) error {
 		}
 	}
 
+	if s.discoverySvc != nil {
+		// Before the first request, and again whenever the ranking file changes them.
+		s.application.WatchOwnNames(func(own func(name string, nameOnly bool) bool) { s.discoverySvc.SetOwnNames(ctx, own) })
+	}
 	s.watchRanking(ctx)
 
 	s.application.RegisterRoutes()

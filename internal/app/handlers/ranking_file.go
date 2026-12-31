@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/thushan/olla/internal/config"
+	"github.com/thushan/olla/internal/core/domain"
 )
 
 const (
@@ -117,13 +118,18 @@ func (w *rankingWatch) change(ctx context.Context, data []byte) error {
 		return err
 	}
 	for _, name := range ranking.TaskNames() {
-		if w.onHost(ctx, name) {
+		// Only a model of an own host. A peer's names must not decide what is valid here.
+		if w.onOwnHost(ctx, name) {
 			return fmt.Errorf("tasks: %q is the name of a model", name)
 		}
 	}
 	w.use(ranking)
 	w.app.logger.Info("Model ranking changed", "file", w.status.File, "levels", len(ranking.Tiers), "tasks", len(ranking.Tasks))
-	w.app.liveNaming.Store(newModelNaming(w.app.Config, ranking, w.app.logger))
+	named := newModelNaming(w.app.Config, ranking, w.app.logger)
+	w.app.liveNaming.Store(named)
+	if w.app.ownNamesFn != nil {
+		w.app.ownNamesFn(named.owns)
+	}
 	w.onChange(ranking)
 	return nil
 }
@@ -151,7 +157,7 @@ func (w *rankingWatch) checkHosts(ctx context.Context) {
 		}
 	}
 	for _, name := range w.ranking.TaskNames() {
-		if w.onHost(ctx, name) {
+		if w.onOwnHost(ctx, name) {
 			w.status.ShadowedModels = append(w.status.ShadowedModels, name)
 		}
 	}
@@ -188,6 +194,19 @@ func (w *rankingWatch) warnOnce(message, kind string, names []string) {
 func (w *rankingWatch) onHost(ctx context.Context, model string) bool {
 	endpoints, err := w.app.modelRegistry.GetEndpointsForModel(ctx, model)
 	return err == nil && len(endpoints) > 0
+}
+
+// onOwnHost is onHost without the peers.
+func (w *rankingWatch) onOwnHost(ctx context.Context, model string) bool {
+	urls, err := w.app.modelRegistry.GetEndpointsForModel(ctx, model)
+	if err != nil || len(urls) == 0 || w.app.repository == nil {
+		return err == nil && len(urls) > 0
+	}
+	endpoints, err := w.app.repository.GetAll(ctx)
+	if err != nil {
+		return false // no more than a warning is lost, and the file must load
+	}
+	return slices.ContainsFunc(domain.WithoutPeers(endpoints), func(e *domain.Endpoint) bool { return slices.Contains(urls, e.URLString) })
 }
 
 func hashRankingStatus(h hash.Hash, status *RankingStatus) {

@@ -127,3 +127,27 @@ func TestLifecycleUnifiedRegistry_RemoveEndpointCleansLifecycleUnifier(t *testin
 	assert.Empty(t, all, "lifecycle catalogue must be empty")
 	assert.Nil(t, lu.GetEndpointState("http://a:11434"))
 }
+
+// A model that an endpoint no longer lists is not looked for there, however the two
+// unifications of a quick change take turns.
+func TestUnifiedRegistry_ShorterListForgetsTheRest(t *testing.T) {
+	t.Parallel()
+	const a, b = "http://a:11434", "http://b:11434"
+	for range 50 {
+		r := NewUnifiedMemoryModelRegistry(createTestLogger(), nil, nil, nil)
+		both := []*domain.ModelInfo{{Name: "keep"}, {Name: "gone"}, {Name: "shared"}}
+		require.NoError(t, r.RegisterModelsWithEndpoint(t.Context(), raceEndpoint("b", b), []*domain.ModelInfo{{Name: "shared"}}))
+		require.NoError(t, r.RegisterModelsWithEndpoint(t.Context(), raceEndpoint("a", a), both))
+		require.NoError(t, r.RegisterModelsWithEndpoint(t.Context(), raceEndpoint("a", a), both[:1]))
+		r.WaitForUnification()
+
+		for name, want := range map[string][]string{"keep": {a}, "KEEP": {a}, "gone": {}, "GONE": {}, "shared": {b}, "SHARED": {b}} {
+			got, err := r.GetEndpointsForModel(t.Context(), name)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, want, got, name)
+		}
+		models, err := r.GetUnifiedModels(t.Context())
+		require.NoError(t, err)
+		assert.Len(t, models, 2)
+	}
+}

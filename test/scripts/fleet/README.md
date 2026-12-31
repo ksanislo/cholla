@@ -33,6 +33,7 @@ to rejoin. The exit code is non-zero if any check fails, and logs are kept in th
 | `peers_down` | A request the peer had no host for is retried at home; a peer without hosts goes down, and two such Ollas do not keep each other up |
 | `peers_sticky` | OpenAI and Anthropic chats stay on one host behind the peer |
 | `peers_clients` | The same with client keys: every host sees the right user's key, caps hold across both, visitors are never sent back, and a limit or refused key at the peer sends work elsewhere |
+| `peers_names` | Both sides use the same names: a peer's tasks and aliases neither stop the ranking file from loading nor answer for a task, pattern or model here, at the start and after a change; other names and shared models still go through the peer; one warning for each name |
 | `peers_rank_hosts` | With a peer configured, a client's `max_rank` holds at hosts that read only the older rank headers or body fields, and an endpoint's own rank header is the only one it gets |
 | `client_keys` | With `forward_client_key`, a host gets each client's own key (OpenAI and Anthropic) and none when the client sent none; other hosts get Olla's |
 | `clients` | Each user needs a key and reaches only the hosts in their keychain, with the right credential at each, even on overflow and failover; lists and status show only their own; `max_rank` holds however a claim is written; only inference paths are open; a hidden model looks like none; errors name no addresses; request limits and pins are per user; no key is logged |

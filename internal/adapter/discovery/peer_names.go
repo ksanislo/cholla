@@ -1,0 +1,179 @@
+package discovery
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/tidwall/gjson"
+
+	"github.com/thushan/olla/internal/config"
+	"github.com/thushan/olla/internal/core/domain"
+)
+
+// fleetKindModel is the kind of a name in a fleet report that is a model there.
+const fleetKindModel = "model"
+
+// maxHeldNames bounds how many names of one peer are remembered as warned about, since the
+// peer chooses them.
+const maxHeldNames = 256
+
+// OwnNameFn reports whether name has a meaning here that a peer must not change. nameOnly is
+// set for one that is no model at the peer, but stands for others there.
+type OwnNameFn func(name string, nameOnly bool) bool
+
+// listings holds what every endpoint lists, so that it can be decided again which of a peer's
+// names count when the names here or the models of another endpoint change.
+type listings struct {
+	own    OwnNameFn // nil until it is known
+	byURL  map[string]*listing
+	warned map[string]map[string]struct{} // names by endpoint URL
+	mu     sync.Mutex
+}
+
+type listing struct {
+	endpoint *domain.Endpoint
+	models   []*domain.ModelInfo
+	// offered is what the registry was last given.
+	offered []string
+}
+
+// markNamesOnly notes which names of a peer's report are aliases, tasks or levels there. A peer
+// that does not say so only lists models.
+func markNamesOnly(endpoint *domain.Endpoint, models []*domain.ModelInfo, body []byte) {
+	if !endpoint.Peer {
+		return
+	}
+	kinds := make(map[string]string)
+	gjson.GetBytes(body, "data").ForEach(func(_, entry gjson.Result) bool {
+		kinds[entry.Get("id").String()] = entry.Get("kind").String()
+		return true
+	})
+	for _, model := range models {
+		kind := kinds[model.Name]
+		model.NameOnly = kind != "" && kind != fleetKindModel
+	}
+}
+
+// SetOwnNames says which names have a meaning here, and applies that to what peers offer. Call
+// it again whenever the names change.
+func (s *ModelDiscoveryService) SetOwnNames(ctx context.Context, own OwnNameFn) {
+	s.listings.mu.Lock()
+	defer s.listings.mu.Unlock()
+	s.listings.own = own
+	s.settlePeers(ctx, "")
+}
+
+// register gives the registry what endpoint lists, without the names of a peer that mean
+// something else here. Its models may in turn take a name from a peer.
+func (s *ModelDiscoveryService) register(ctx context.Context, endpoint *domain.Endpoint, models []*domain.ModelInfo) error {
+	s.listings.mu.Lock()
+	defer s.listings.mu.Unlock()
+	if s.listings.byURL == nil {
+		s.listings.byURL = make(map[string]*listing)
+	}
+	l := &listing{endpoint: endpoint, models: models}
+	s.listings.byURL[endpoint.URLString] = l
+	if err := s.offer(ctx, l, s.usable(l)); err != nil {
+		return err
+	}
+	s.settlePeers(ctx, endpoint.URLString)
+	return nil
+}
+
+// settlePeers decides again about the names of all peers but the one at except.
+func (s *ModelDiscoveryService) settlePeers(ctx context.Context, except string) {
+	for url, l := range s.listings.byURL {
+		if !l.endpoint.Peer || url == except {
+			continue
+		}
+		models := s.usable(l)
+		if slices.Equal(namesOf(models), l.offered) {
+			continue
+		}
+		if err := s.offer(ctx, l, models); err != nil {
+			s.logger.ErrorWithEndpoint("Failed to register discovered models", l.endpoint.Name, "error", err)
+		}
+	}
+}
+
+// offer replaces what the registry has for an endpoint. Registries that take the endpoint
+// object also learn its type, which scopes per-platform name rules such as Ollama's default tag.
+func (s *ModelDiscoveryService) offer(ctx context.Context, l *listing, models []*domain.ModelInfo) error {
+	var err error
+	if registrar, ok := s.modelRegistry.(endpointModelRegistrar); ok {
+		err = registrar.RegisterModelsWithEndpoint(ctx, l.endpoint, models)
+	} else {
+		err = s.modelRegistry.RegisterModels(ctx, l.endpoint.URLString, models)
+	}
+	if err != nil {
+		return fmt.Errorf("failed to register models: %w", err)
+	}
+	l.offered = namesOf(models)
+	return nil
+}
+
+func namesOf(models []*domain.ModelInfo) []string {
+	names := make([]string, 0, len(models))
+	for _, model := range models {
+		names = append(names, model.Name)
+	}
+	return names
+}
+
+// usable leaves out the names of a peer that mean something else here: what the config and the
+// ranking file define, and for a name that is no model there, a model of another endpoint.
+func (s *ModelDiscoveryService) usable(l *listing) []*domain.ModelInfo {
+	if !l.endpoint.Peer {
+		return l.models
+	}
+	var held []string
+	kept := make([]*domain.ModelInfo, 0, len(l.models))
+	for _, model := range l.models {
+		if (s.listings.own != nil && s.listings.own(model.Name, model.NameOnly)) || (model.NameOnly && s.modelElsewhere(l, model.Name)) {
+			held = append(held, model.Name)
+		} else {
+			kept = append(kept, model)
+		}
+	}
+	s.warnHeld(l.endpoint, held)
+	return kept
+}
+
+func (s *ModelDiscoveryService) modelElsewhere(peer *listing, name string) bool {
+	key := config.QualityModelKey(name)
+	for _, l := range s.listings.byURL {
+		if l != peer && l.endpoint.URLString != peer.endpoint.URLString && slices.ContainsFunc(l.models, func(m *domain.ModelInfo) bool {
+			return !m.NameOnly && config.QualityModelKey(m.Name) == key
+		}) {
+			return true
+		}
+	}
+	return false
+}
+
+// warnHeld names each held back name once, however often the peer lists it.
+func (s *ModelDiscoveryService) warnHeld(peer *domain.Endpoint, names []string) {
+	known := s.listings.warned[peer.URLString]
+	if known == nil {
+		known = make(map[string]struct{})
+		if s.listings.warned == nil {
+			s.listings.warned = make(map[string]map[string]struct{})
+		}
+		s.listings.warned[peer.URLString] = known
+	}
+	var news []string
+	for _, name := range names {
+		if _, told := known[name]; told || len(known) >= maxHeldNames {
+			continue
+		}
+		known[name] = struct{}{}
+		news = append(news, cleanNote(name))
+	}
+	if len(news) > 0 {
+		s.logger.Warn("Names that a peer offers already mean something here, so the peer is not asked for them",
+			"peer", peer.Name, "names", strings.Join(news, ", "))
+	}
+}

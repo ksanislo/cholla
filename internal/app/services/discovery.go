@@ -299,6 +299,13 @@ func (s *DiscoveryService) SetPurgeDeadEndpointsFn(fn func([]*domain.Endpoint)) 
 	s.purgeDeadFn.Store(&fn)
 }
 
+// SetOwnNames says which names mean something here, whatever peers call theirs.
+func (s *DiscoveryService) SetOwnNames(ctx context.Context, own discovery.OwnNameFn) {
+	if s.modelDiscovery != nil {
+		s.modelDiscovery.SetOwnNames(ctx, own)
+	}
+}
+
 // UpdateEndpointStatus updates the status of an endpoint in the repository
 func (s *DiscoveryService) UpdateEndpointStatus(ctx context.Context, endpoint *domain.Endpoint) error {
 	if s.endpointRepo == nil {

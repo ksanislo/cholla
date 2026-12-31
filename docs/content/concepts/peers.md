@@ -40,6 +40,22 @@ Between reports Olla subtracts what it has sent since, so a burst does not all g
 
 If the report cannot be read, the peer is treated like any endpoint that does not say what it has loaded.
 
+## Names that both sides use {#names}
+
+A peer also offers its [tasks](model-ranking.md), [aliases](model-aliases.md) and `min:` levels, so you can use one that you have not defined. It never changes what a name means at your side:
+
+| The peer offers | It is left out when your side has |
+|---|---|
+| A task or alias | A task, alias or ranked model of that name, an alias with `*` that it fits, or the name as a model on another host or peer |
+| A `min:` level | Any ranking: levels are then always yours |
+| A real model | A task or alias of that name, unless the alias lists the model itself |
+
+So a real model that both sides have works through the peer as before. An alias there that [lists itself](model-aliases.md#self-referencing-aliases) counts as that model, if the peer is new enough to say so (after 0.10.0).
+
+The log names each name that is left out once per peer. Requests for it are answered by your own definition, which may still use the peer for the models behind it. A name that you give up is the peer's again within seconds. If two peers have a task of the same name and you do not, either may answer.
+
+Which models a host here has is only known once it has been reached. Until then a peer's task of the same name can answer, unless your ranking lists the model.
+
 ## Different versions
 
 Each side shows the other's version in the hosts section of its [dashboard](../configuration/dashboard.md), with a warning when the first two numbers differ. That is only a hint: two gateways never refuse to work together because of their versions, and one that is too old to tell its version simply shows none. See [Versions and Releases](../about/versions.md).

@@ -1,0 +1,131 @@
+package discovery
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/thushan/olla/internal/config"
+	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/logger"
+)
+
+// listRegistry keeps the last list of each endpoint.
+type listRegistry struct {
+	*mockModelRegistry
+	names map[string][]string
+	calls int
+}
+
+func (r *listRegistry) RegisterModels(_ context.Context, url string, models []*domain.ModelInfo) error {
+	r.calls++
+	r.names[url] = namesOf(models)
+	return nil
+}
+
+func TestPeerNames(t *testing.T) {
+	entry := func(name, kind string) string { return fmt.Sprintf(`{"id":%q,"object":"model","kind":%q}`, name, kind) }
+	bodies := map[string]string{}
+	repo := NewStaticEndpointRepository()
+	var configs []config.EndpointConfig
+	for _, name := range []string{"own", "north", "south"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"object":"list","version":1,"data":[` + bodies[name] + `]}`))
+		}))
+		defer srv.Close()
+		configs = append(configs, config.EndpointConfig{Name: name, URL: srv.URL, Type: "openai-compatible", Peer: name != "own"})
+	}
+	if err := repo.LoadFromConfig(t.Context(), configs); err != nil {
+		t.Fatal(err)
+	}
+	all, err := repo.GetAll(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoints := map[string]*domain.Endpoint{}
+	for _, e := range all {
+		endpoints[e.Name] = e
+	}
+	var log bytes.Buffer
+	registry := &listRegistry{mockModelRegistry: &mockModelRegistry{}, names: map[string][]string{}}
+	styled := logger.NewPlainStyledLogger(slog.New(slog.NewTextHandler(&log, nil)))
+	service := NewModelDiscoveryService(NewHTTPModelDiscoveryClient(createTestProfileFactory(t), createTestLogger(), http.DefaultClient), repo, registry, DiscoveryConfig{Timeout: DefaultTimeout}, styled)
+	list := func(name string, entries ...string) {
+		t.Helper()
+		bodies[name] = strings.Join(entries, ",")
+		if err := service.DiscoverEndpoint(t.Context(), endpoints[name]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(when, name string, want ...string) {
+		t.Helper()
+		if got := registry.names[endpoints[name].URLString]; !slices.Equal(slices.Sorted(slices.Values(got)), want) {
+			t.Errorf("%s: %s offers %v, want %v", when, name, got, want)
+		}
+	}
+	north := []string{entry("default", "alias"), entry("Big", "alias"), entry("small", "model"), entry("min:big", "quality")}
+
+	list("north", north...)
+	check("nothing else known", "north", "Big", "default", "min:big", "small")
+	list("own", entry("big:latest", ""), entry("small", ""))
+	check("an own host has the model", "north", "default", "min:big", "small")
+	check("an own host", "own", "big:latest", "small")
+
+	tasks := func(names ...string) OwnNameFn {
+		return func(name string, nameOnly bool) bool { return slices.Contains(names, name) }
+	}
+	service.SetOwnNames(t.Context(), tasks("default", "chat"))
+	check("a task here", "north", "min:big", "small")
+	list("north", append(north, entry("chat", "model"))...)
+	check("the report changes", "north", "min:big", "small")
+
+	list("south", entry("chat", "model"), entry("far", "model"), entry("small", "alias"))
+	check("a second peer", "south", "far")
+	list("north", append(north, entry("far", "alias"))...)
+	check("a model of another peer", "north", "min:big", "small")
+
+	calls := registry.calls
+	for range 3 {
+		list("north", append(north, entry("chat", "model"), entry("far", "alias"))...)
+	}
+	service.SetOwnNames(t.Context(), tasks("default", "chat"))
+	if got := registry.calls - calls; got != 3 {
+		t.Errorf("%d registrations for three lists", got)
+	}
+	for name, want := range map[string]int{"Big": 1, "default": 1, "chat": 2, "far": 1} {
+		told := 0
+		for line := range strings.Lines(log.String()) {
+			if _, names, ok := strings.Cut(line, "names="); ok && slices.Contains(strings.Split(strings.Trim(names, "\"\n"), ", "), name) {
+				told++
+			}
+		}
+		if told != want {
+			t.Errorf("%s was warned about %d times, want %d, once for each peer:\n%s", name, told, want, log.String())
+		}
+	}
+
+	service.SetOwnNames(t.Context(), tasks())
+	check("given up here", "north", "chat", "default", "min:big", "small")
+
+	many := make([]string, 0, 2*maxHeldNames)
+	for i := range 2 * maxHeldNames {
+		many = append(many, entry(fmt.Sprintf("x%d", i), "alias"))
+	}
+	service.SetOwnNames(t.Context(), func(string, bool) bool { return true })
+	list("south", many...)
+	if got := len(service.listings.warned[endpoints["south"].URLString]); got > maxHeldNames {
+		t.Errorf("%d names of a peer are remembered", got)
+	}
+
+	service.modelRegistry = &mockModelRegistry{registerError: errors.New("full")}
+	if err := service.DiscoverEndpoint(t.Context(), endpoints["own"]); err == nil {
+		t.Error("a failed registration must be reported")
+	}
+}

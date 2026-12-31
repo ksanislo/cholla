@@ -86,7 +86,7 @@ If every host that qualifies is full, held or down, the request waits or gets a 
 
 ### Several Names for One Task {#aliases}
 
-Programs often have a model name built in. `aliases` makes old names mean the task, without repeating it. They may contain `:`, `/` and `.`, and are listed like tasks. A name that a host's model has is refused.
+Programs often have a model name built in. `aliases` makes old names mean the task, without repeating it. They may contain `:`, `/` and `.`, and are listed like tasks. A name that a model on one of your own hosts has is refused.
 
 An alias may end in `*` and then stands for every name that begins like it, in any case:
 
@@ -141,7 +141,7 @@ Of the hosts that would do equally well by the steps below, the first of these w
 
 ### Through a Peer {#through-a-peer}
 
-The first Olla settles the model and the fields, and sends both to a [peer](peers.md). It sends the task's name along in `X-Olla-Task`, and if the peer has a task of that name, its own `prefer_hosts` apply. The peer's `set`, `force`, `rank` and levels do not. A task's `rank` crosses with the request, and the [peer's own limit](peers.md#priority) applies to it.
+The first Olla settles the model and the fields, and sends both to a [peer](peers.md). It sends the task's name along in `X-Olla-Task`, and if the peer has a task of that name, its own `prefer_hosts` apply. The peer's `set`, `force`, `rank` and levels do not. When both have a task of the same name, [yours counts](peers.md#names). A task's `rank` crosses with the request, and the [peer's own limit](peers.md#priority) applies to it.
 
 ## Which Model Answers
 
@@ -199,7 +199,7 @@ A file that is missing or has an error is **not used**: the last good version st
 - no task with the name that a client's `any_model` has
 - an unknown setting
 
-A ranked model that no host has is only a warning, because its host may be off. The status lists it under `missing_models`. Whether a task has the name of an unranked model can only be known once the hosts have been asked. A changed file is then refused; one read at startup stays in use, with a warning and the name under `shadowed_models`.
+A ranked model that no host has is only a warning, because its host may be off. The status lists it under `missing_models`. Whether a task has the name of an unranked model can only be known once the hosts have been asked. A changed file is then refused; one read at startup stays in use, with a warning and the name under `shadowed_models`. This is about your own hosts only. What a [peer](peers.md#names) calls its models and tasks never makes a file invalid: your names count, and the log says which of the peer's are left out.
 
 Olla only needs permission to read the file. In a container, mount its directory rather than the file itself, or an editor that replaces the file goes unnoticed.
 

@@ -205,8 +205,9 @@ class Fleet:
         self.procs.append(proc)
         return proc
 
-    def start_olla(self, endpoints, proxy=None, key=None, port=None, wait=True, server=None, **extra):
-        """key is that of a client who may use every endpoint, when clients are configured."""
+    def start_olla(self, endpoints, proxy=None, key=None, port=None, wait=True, server=None, listing="1m", **extra):
+        """key is that of a client who may use every endpoint, when clients are configured.
+        listing is how often the models of each endpoint are read."""
         self.port = port or free_port()
         config = {
             "server": {
@@ -227,7 +228,7 @@ class Fleet:
             "translators": {"anthropic": {"enabled": True, "passthrough_enabled": False}},
             "discovery": {
                 "type": "static", "health_tick_interval": "1s",
-                "model_discovery": {"enabled": True, "interval": "1m"},
+                "model_discovery": {"enabled": True, "interval": listing},
                 "static": {"endpoints": endpoints},
             },
             "logging": {"level": "debug", "format": "json"},
@@ -893,6 +894,65 @@ def scenario_peers_rank_plain(f):
     ]:
         got = rank_there(headers, extra)
         f.check(f"{label} arrives within the limit", got == (200, want), got)
+
+
+def scenario_peers_names(f):
+    """What a peer calls its tasks and aliases never changes what a name means here."""
+    a, c = Mock(f, "a", ["big", "small", "tiny"], "big"), Mock(f, "c", ["big", "far", "chat"], "far")
+    there = f.dir / "there.yaml"
+    there.write_text("ranking: [big, far]\ntasks: {default: far, old-name: far, theirs: far}\n")
+    plain = "ranking: [big, small]\ntasks: {quick: small}\n"
+    y = pair(f, [endpoint(a, 100, 1, ["big"])], [endpoint(c, 100, 4, ["big"])],
+             x_side={"listing": "2s", "model_ranking_file": ranking_file(f, plain)},
+             y_side={"model_ranking_file": str(there), "model_aliases": {"small": ["far"], "tiny": ["far"], "big": ["big"]}})
+    wait_for(lambda: {"theirs", "default"} <= listed(f), 20, "the peer's names listed")
+
+    def ask(model):
+        n = f"names {time.monotonic()}"
+        r = f.send([user(n)], model)
+        return r.status, ran_on([a, c], n), r.model
+
+    def warnings():
+        lines = [json.loads(line) for line in (f.dir / "olla.log").read_text().splitlines() if '"WARN"' in line]
+        return [e for e in lines if "already mean something here" in e["msg"]]
+
+    got = ask("default"), ask("theirs")
+    f.check("a peer's task can be used where nothing has its name", [g[:2] for g in got] == [(200, "c")] * 2, got)
+    got = ask("small"), ask("tiny")
+    f.check("a peer's alias does not answer for a model of a host here", got == ((200, "a", "small"), (200, "a", "tiny")), got)
+    got = [n for n in listed(f) if n.startswith("min:")]
+    f.check("levels are those of the ranking here", not got, got)
+
+    ranking_file(f, "ranking: [big, small]\ntasks: {default: {at_least: small, exclude: [big], aliases: ['old-*']}, chat: {at_least: small, exclude: [big]}}\n")
+    wait_for(lambda: "default" in ranking_status(f)["tasks"] or ranking_status(f).get("error"), 10, "the new ranking")
+    f.check("a peer's names do not stop the file from loading", not ranking_status(f).get("error"), ranking_status(f))
+    got = ask("default"), ask("old-name"), ask("chat")
+    f.check("the names here count, for a task, a pattern and a model of the peer", got == ((200, "a", "small"),) * 3, got)
+    got = [ask("theirs")[:2]]
+    y.send([user("load it there")], "big", headers={"Via": "1.1 olla/v1"})
+    wait_for(lambda: fleet_report(y)[1]["big"]["step"] == "loaded", 5, "big loaded at the peer")
+    time.sleep(0.5)
+    f.send([user("hold a")], "big", stream=True)
+    got.append(ask("big"))
+    f.check("other names and a model that both have still go through the peer", got == [(200, "c"), (200, "c", "big")], got)
+    f.close_streams()
+    time.sleep(6)  # several listings and reports
+    got = [n for e in warnings() for n in e["names"].split(", ")]
+    f.check("each name is warned about once", sorted(got) == ["chat", "default", "min:big", "min:far", "old-name", "small", "tiny"]
+            and all(e["peer"] == "peer" for e in warnings()), warnings())
+
+    ranking_file(f, plain)
+    wait_for(lambda: "quick" in ranking_status(f)["tasks"], 10, "the old ranking")
+    got = ask("default")[:2], ask("chat")[:2]
+    f.check("a name given up here is the peer's again", got == ((200, "c"), (200, "c")), got)
+
+    ranking_file(f, "ranking: [big, small]\ntasks: {default: {at_least: small, exclude: [big]}}\n")
+    f.proc.terminate()
+    f.proc.wait(40)
+    f.proc = f.spawn(f.proc.args, "olla")
+    wait_for(lambda: {"a", "peer"} <= f.healthy() and "theirs" in listed(f), 25, "the restart")
+    got = ask("default")
+    f.check("the same after a start", got == (200, "a", "small") and not ranking_status(f).get("shadowed_models"), (got, ranking_status(f)))
 
 
 def scenario_peers_rank_hosts(f):
