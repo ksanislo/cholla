@@ -2,11 +2,11 @@
 
 What is new in each version of Cholla. The numbers are explained in [Versions and releases](docs/content/about/versions.md). For Olla, which Cholla is based on, see its [release notes](docs/content/about/release-notes.md).
 
-## 0.10.2 - unreleased
+## 0.10.2 - 2026-12-31
 
 - When a Saguaro has no room to load a model, the status, the dashboard and the log say why in a sentence, also with newer versions that send a code such as `cards_in_use`. The log only said `blocked` until now.
 - A request during which a Saguaro's engine crashed is not sent to another host, also when the newer versions say so only with the code `engine_crashed`. The same request might bring that host down, too.
-- With many requests waiting for busy hosts, a free place is given out about five times as fast. With 600 waiting and 20 hosts it took almost a tenth of a second each time. Who comes first has not changed.
+- With many requests waiting for busy hosts, a free place is given out three to six times as fast. With 600 waiting and 20 hosts it took almost a tenth of a second each time. Who comes first has not changed.
 - A key for a Saguaro that may not load models there no longer makes requests fail that another host can answer. The log warns about it, since the key needs `"manage": "load"`. The [Saguaro page](docs/content/integrations/backend/saguaro.md#key) says what the key must be allowed to do.
 
 ## 0.10.1 - 2026-12-31
