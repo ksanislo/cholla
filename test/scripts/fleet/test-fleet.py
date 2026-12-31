@@ -968,9 +968,9 @@ def other_name(f, y_bin=None):
          y_side={"model_aliases": {"big-long-name": ["big"]}}, y_bin=y_bin)
     wait_for(lambda: "big" in listed(f), 20, "the peer's models listed")
 
-    def told():
-        lines = [json.loads(line) for line in (f.dir / "olla.log").read_text().splitlines() if '"WARN"' in line]
-        return [e for e in lines if "already mean something here" in e["msg"]]
+    def told(what="already mean something here"):
+        lines = [json.loads(line) for line in (f.dir / "olla.log").read_text().splitlines() if line.startswith("{")]
+        return [e for e in lines if what in e["msg"]]
 
     wait_for(told, 10, "the warning")
     line = "'big-long-name': ['big-long-name', 'NAME-THERE']"
@@ -987,6 +987,9 @@ def other_name(f, y_bin=None):
     f.proc = f.spawn(f.proc.args, "olla")
     wait_for(lambda: {"a", "peer"} <= f.healthy() and {"big", "chat"} <= listed(f), 25, "the restart")
     time.sleep(2.5)  # the peer's report and the loaded models
+    listed_too = [(e["level"], e["names"]) for e in told("aliases here list as well")]
+    f.check("once that is done the log no longer asks for it", (len(told()), listed_too) == (1, [("INFO", "big-long-name")]), (told(), listed_too))
+    f.check("nor takes the name for a mistake in the ranking", "lists a model alias" not in (f.dir / "olla.log").read_text())
 
     def ask(model):
         n = f"other name {time.monotonic()}"

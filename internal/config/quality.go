@@ -105,7 +105,7 @@ func (c *Config) warnQualityClashes(models map[string]string) {
 			slog.Warn("Quality tier has the name of a model alias; requests for that name get the alias, not the tier", "tier", tier.Name)
 		}
 		for _, model := range tier.Models {
-			if members, isAlias := c.ModelAliases[model]; isAlias && !slices.Contains(members, model) {
+			if c.onlyAlias(model) {
 				slog.Warn("Quality tier lists a model alias; list the model names the backends report instead", "tier", tier.Name, "alias", model)
 			}
 		}
@@ -118,6 +118,13 @@ func (c *Config) warnQualityClashes(models map[string]string) {
 			slog.Warn("Model alias is unreachable because names starting with \"min:\" ask for a quality tier", "alias", alias)
 		}
 	}
+}
+
+// onlyAlias reports whether name is an alias that is not also the name of a model, as it is if
+// it lists itself.
+func (c *Config) onlyAlias(name string) bool {
+	members, isAlias := c.ModelAliases[name]
+	return isAlias && !slices.ContainsFunc(members, func(member string) bool { return strings.EqualFold(member, name) })
 }
 
 // CutQualityClass splits "min:<tier>" and reports whether model has that form.

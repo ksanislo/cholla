@@ -171,3 +171,24 @@ func TestCheckRanking_TaskFieldsAndAliases(t *testing.T) {
 		t.Errorf("task = %+v", task)
 	}
 }
+
+func TestLoad_RankedAliasIsAMistakeUnlessItListsItself(t *testing.T) {
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"ranking.yaml": "ranking: [[long-name, short], other]\n",
+		"config.yaml": "proxy: {load_balancer: priority}\nmodel_ranking_file: ranking.yaml\n" +
+			"model_aliases: {long-name: [long-name, short], other: [short]}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log, restore := captureSlog(t)
+	defer restore()
+	if _, err := Load(filepath.Join(dir, "config.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if got := log.String(); strings.Count(got, "lists a model alias") != 1 || !strings.Contains(got, "alias=other") {
+		t.Errorf("want one warning, about other:\n%s", got)
+	}
+}

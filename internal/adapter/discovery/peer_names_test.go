@@ -155,6 +155,47 @@ func TestPeerNames(t *testing.T) {
 	}
 }
 
+// What the log asks for must not be there already, whatever was known when the lists were read.
+func TestPeerNames_AliasThatListsTheName(t *testing.T) {
+	var log bytes.Buffer
+	styled := logger.NewPlainStyledLogger(slog.New(slog.NewTextHandler(&log, nil)))
+	registry := &listRegistry{mockModelRegistry: &mockModelRegistry{}, names: map[string][]string{}}
+	service := NewModelDiscoveryService(nil, nil, registry, DiscoveryConfig{}, styled)
+	peer := &domain.Endpoint{Name: "north", URLString: "http://north", Peer: true}
+	for endpoint, models := range map[*domain.Endpoint][]*domain.ModelInfo{
+		{Name: "own", URLString: "http://own"}: {{Name: "big-long-name"}, {Name: "other"}},
+		peer:                                   {{Name: "big-long-name", NameOnly: true}, {Name: "other", NameOnly: true}, {Name: "big"}},
+	} {
+		if err := service.register(t.Context(), endpoint, models); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if log.Len() > 0 {
+		t.Errorf("told before the names here are known: %s", log.String())
+	}
+	for range 2 {
+		service.SetOwnNames(t.Context(), func(name string) domain.NameUse {
+			if name == "big-long-name" {
+				return domain.NameListed
+			}
+			return domain.NameUnused
+		})
+	}
+	if got := registry.names[peer.URLString]; !slices.Equal(got, []string{"big"}) {
+		t.Errorf("the peer offers %v", got)
+	}
+	lines := slices.Sorted(strings.Lines(log.String()))
+	if len(lines) != 2 {
+		t.Fatalf("want one line for each name:\n%s", log.String())
+	}
+	for _, line := range lines {
+		listed := strings.Contains(line, "names=big-long-name")
+		if strings.Contains(line, "level=INFO") != listed || strings.Contains(line, "model_aliases") == listed {
+			t.Errorf("wrong level or hint: %s", line)
+		}
+	}
+}
+
 // A pattern stands for every name that is no model here, also for those a peer has.
 func TestPeerNames_Patterns(t *testing.T) {
 	uses := map[string]domain.NameUse{"p-ranked": domain.NameRanked, "p-far": domain.NamePattern, "p-own": domain.NamePattern}

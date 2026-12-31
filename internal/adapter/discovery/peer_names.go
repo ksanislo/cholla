@@ -137,7 +137,7 @@ func (s *ModelDiscoveryService) usable(l *listing, owners map[string]owner) []*d
 	if !l.endpoint.Peer {
 		return l.models
 	}
-	var held, renamed []string
+	var held, renamed, listed []string
 	var leftOut []*domain.ModelInfo
 	kept := make([]*domain.ModelInfo, 0, len(l.models))
 	for _, model := range l.models {
@@ -163,13 +163,25 @@ func (s *ModelDiscoveryService) usable(l *listing, owners map[string]owner) []*d
 			kept = append(kept, model)
 			continue
 		}
-		held, leftOut = append(held, model.Name), append(leftOut, model)
+		leftOut = append(leftOut, model)
+		if use == domain.NameListed {
+			listed = append(listed, model.Name)
+			continue
+		}
+		held = append(held, model.Name)
 		if isModel && model.NameOnly {
 			renamed = append(renamed, model.Name)
 		}
 	}
 	l.endpoint.Availability.SetLeftOut(leftOut)
-	s.warnHeld(l.endpoint, held, renamed)
+	if s.listings.useOf != nil {
+		// Before the names here are known, it would be the wrong reason that is given once.
+		s.warnHeld(l.endpoint, held, renamed)
+		if news := s.untold(l.endpoint, listed); len(news) > 0 {
+			s.logger.Info("A peer has names that aliases here list as well, so it is only asked for the other models of those aliases",
+				"peer", l.endpoint.Name, "names", cleanNames(news))
+		}
+	}
 	return kept
 }
 
@@ -210,9 +222,8 @@ func (s *ModelDiscoveryService) modelOwners() map[string]owner {
 	return owners
 }
 
-// warnHeld names each held back name once, however often the peer lists it. Those in renamed are
-// models here. The peer may well have the same model under another name, which it does not tell.
-func (s *ModelDiscoveryService) warnHeld(peer *domain.Endpoint, names, renamed []string) {
+// untold returns those of a peer's names that the log has not mentioned yet, and remembers them.
+func (s *ModelDiscoveryService) untold(peer *domain.Endpoint, names []string) []string {
 	known := s.listings.warned[peer.URLString]
 	if known == nil {
 		known = make(map[string]struct{})
@@ -221,13 +232,31 @@ func (s *ModelDiscoveryService) warnHeld(peer *domain.Endpoint, names, renamed [
 		}
 		s.listings.warned[peer.URLString] = known
 	}
-	var news, lines []string
+	var news []string
 	for _, name := range names {
 		if _, told := known[name]; told || len(known) >= maxHeldNames {
 			continue
 		}
 		known[name] = struct{}{}
-		news = append(news, cleanNote(name))
+		news = append(news, name)
+	}
+	return news
+}
+
+func cleanNames(names []string) string {
+	clean := make([]string, 0, len(names))
+	for _, name := range names {
+		clean = append(clean, cleanNote(name))
+	}
+	return strings.Join(clean, ", ")
+}
+
+// warnHeld names each held back name once, however often the peer lists it. Those in renamed are
+// models here. The peer may well have the same model under another name, which it does not tell.
+func (s *ModelDiscoveryService) warnHeld(peer *domain.Endpoint, names, renamed []string) {
+	news := s.untold(peer, names)
+	var lines []string
+	for _, name := range news {
 		if slices.Contains(renamed, name) {
 			// In YAML's single quotes, which a log does not escape again.
 			quoted := "'" + strings.ReplaceAll(cleanNote(name), "'", "''") + "'"
@@ -237,7 +266,7 @@ func (s *ModelDiscoveryService) warnHeld(peer *domain.Endpoint, names, renamed [
 	if len(news) == 0 {
 		return
 	}
-	fields := []any{"peer", peer.Name, "names", strings.Join(news, ", ")}
+	fields := []any{"peer", peer.Name, "names", cleanNames(news)}
 	if len(lines) > 0 {
 		fields = append(fields, "fix", "if the peer has the same model under another name, add to the config here: model_aliases: {"+strings.Join(lines, ", ")+"}")
 	}

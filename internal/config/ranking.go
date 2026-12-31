@@ -535,7 +535,7 @@ func (c *Config) loadRanking() error {
 	}
 	for _, tier := range c.ranking.Tiers {
 		for _, model := range tier.Models {
-			if _, isAlias := c.ModelAliases[model]; isAlias {
+			if c.onlyAlias(model) {
 				slog.Warn("Model ranking lists a model alias; list the model names the backends report instead", "alias", model)
 			}
 		}
