@@ -109,10 +109,3 @@ func (a *Application) fleetOffers(ctx context.Context, endpoints []*domain.Endpo
 	// Sorted so that a reader comparing reports sees only real changes.
 	return slices.SortedFunc(maps.Values(offers), func(x, y balancer.FleetOffer) int { return strings.Compare(x.ID, y.ID) })
 }
-
-// markUnserved tells a calling Olla that no host here was given the request.
-func markUnserved(w http.ResponseWriter, r *http.Request) {
-	if domain.IsViaOlla(r.Context()) {
-		w.Header().Set(constants.HeaderXOllaUnserved, "true")
-	}
-}

@@ -14,6 +14,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/thushan/olla/internal/adapter/proxy/core"
+	"github.com/thushan/olla/internal/adapter/security"
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
@@ -114,7 +115,7 @@ func (a *Application) injectRankFromBody(ctx context.Context, w http.ResponseWri
 	if err != nil {
 		status := unreadableRankStatus(err)
 		a.logRequestRejected(pr, status, err.Error())
-		markUnserved(w, r)
+		security.MarkUnserved(w, r)
 		writeAPIError(w, pr.targetPath, status, "", err.Error())
 		return ctx, r, false
 	}
