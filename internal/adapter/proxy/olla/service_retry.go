@@ -70,12 +70,8 @@ func (s *Service) proxyToSingleEndpoint(ctx context.Context, w http.ResponseWrit
 	cb := s.GetCircuitBreaker(endpoint.Name)
 	var attempt int64
 	if cb != nil {
-		if endpoint.Availability.RecoveredSince(time.Unix(0, cb.LastFailureNanos())) {
-			// The outage that opened it is over, so it need not wait to try the endpoint.
-			cb.EndWait()
-		}
 		var open bool
-		open, attempt = cb.IsOpen(HalfOpenStaleness)
+		open, attempt = breakerOpen(cb, endpoint)
 		if open {
 			rlog.Warn("Circuit breaker is open for endpoint", "endpoint", endpoint.Name)
 			// Wrap the typed sentinel so ExecuteWithRetry can recognise this as
@@ -272,6 +268,15 @@ func (s *Service) ProxyRequestWithRetry(ctx context.Context, w http.ResponseWrit
 		return err
 	}
 	return s.ProxyRequestToEndpointsWithRetry(ctx, w, r, endpoints, stats, rlog)
+}
+
+// breakerOpen asks the breaker whether it blocks requests to endpoint. If the outage that
+// opened it is over, it need not wait to try the endpoint.
+func breakerOpen(cb *circuitBreaker, endpoint *domain.Endpoint) (open bool, attempt int64) {
+	if endpoint.Availability.RecoveredSince(time.Unix(0, cb.LastFailureNanos())) {
+		cb.EndWait()
+	}
+	return cb.IsOpen(HalfOpenStaleness)
 }
 
 // handleRoundTripError settles the breaker and stats for a failed round trip

@@ -298,9 +298,7 @@ func (c *HTTPHealthChecker) checkEndpoint(ctx context.Context, endpoint *domain.
 	}
 
 	isSuccess := result.Status == domain.StatusHealthy
-	if isSuccess && oldStatus != domain.StatusUnknown && (endpoint.ConsecutiveFailures > 0 || !oldStatus.IsRoutable()) {
-		endpoint.Availability.NoteRecovered(now)
-	}
+	noteRecovery(endpoint, isSuccess, now)
 	nextInterval, newMultiplier := calculateBackoff(&endpointCopy, keepsPace(endpoint, &result))
 
 	if !isSuccess {
@@ -374,6 +372,15 @@ func (c *HTTPHealthChecker) checkEndpoint(ctx context.Context, endpoint *domain.
 	}
 
 	c.logHealthCheckResult(endpoint, oldStatus, newStatus, statusChanged, result, nextInterval, err)
+}
+
+// noteRecovery tells those who wait for endpoint that a check begun at the given time was
+// answered, if the last one was not.
+func noteRecovery(endpoint *domain.Endpoint, answered bool, began time.Time) {
+	missed := endpoint.ConsecutiveFailures > 0 || !endpoint.Status.IsRoutable()
+	if answered && missed && endpoint.Status != domain.StatusUnknown {
+		endpoint.Availability.NoteRecovered(began)
+	}
 }
 
 // toleratesMiss reports whether a failed check still leaves the endpoint in use, because
