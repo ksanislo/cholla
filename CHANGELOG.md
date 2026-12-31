@@ -10,13 +10,17 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 - Requests of priority 9 go ahead of those that only came that far by waiting.
 - Which model a host loads next goes by priority, also between hosts that share a `join_at_percent` rule.
 - A log warning when `join_at_percent` cannot work because a host does not report what it has loaded.
-- A request that an older Saguaro may have begun is not sent a second time.
-- Linked gateways ask for shorter waits when a proxy between them cuts long ones off.
-- Requests go to hosts with their length instead of in chunks, for servers that need that.
 - Deeply nested JSON is refused, where it could bring the gateway down.
 - A request that is refused while its client leaves is counted as an error.
 
 For programs that read `/version`: `name` is now `Cholla`, and `version` has no `v` in front. Headers and paths have not changed.
+
+## 0.9.1 - 2026-12-30
+
+- A request that an older Saguaro may have begun is not sent a second time.
+- Linked gateways ask for shorter waits when a proxy between them cuts long ones off.
+- Requests go to hosts with their length instead of in chunks, for servers that need that.
+- A report from a linked gateway only counts as new when something in it has changed.
 
 ## 0.9.0 - 2026-12-30
 
