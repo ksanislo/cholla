@@ -66,12 +66,12 @@ describe('ModelsPanel banner isolation from panel dim', () => {
 });
 
 describe('ModelsPanel hosts behind a linked gateway', () => {
-  it('gives each a column of its own that says where it is', async () => {
+  it('gives each a column of its own that says where it is, also when all have one name', async () => {
     component = mount(ModelsPanel, { target: document.body });
     const hosts = [
       { name: 'gpu', id: 'i1', status: 'healthy', lists: 'installed', clients: ['agents'] },
-      { name: 'site', id: 'i2', status: 'healthy', lists: 'offered', peer: true, clients: ['agents'] },
-      { name: 'gpu', id: 'i3', status: 'healthy', lists: 'installed', paused: 'held', via: 'site', via_id: 'i2' },
+      { name: 'gpu', id: 'i2', status: 'healthy', lists: 'offered', peer: true, clients: ['agents'] },
+      { name: 'gpu', id: 'i3', status: 'healthy', lists: 'installed', paused: 'held', via: 'gpu', via_id: 'i2' },
     ];
     const marks = [{ state: 'absent' }, { state: 'loaded', free: 1 }, { state: 'loaded' }];
     await refreshWith(
@@ -79,13 +79,15 @@ describe('ModelsPanel hosts behind a linked gateway', () => {
       () => expect(models.data?.catalogue?.models[0]?.name).toBe('behind')
     );
     const heads = [...document.querySelectorAll('table.models th')].map((h) => h.textContent!.replace(/\s+/g, ' ').trim());
-    expect(heads.at(-1)).toContain('via site, on hold');
+    expect(heads.at(-1)).toContain('via peer gpu, on hold');
+    expect(heads.at(-2)).toMatch(/^gpu.* peer$/);
     const cells = [...document.querySelectorAll('td.model-host')];
     expect(cells.map((c) => (c as HTMLElement).dataset.mark)).toEqual(['absent', 'loaded', 'loaded']);
     expect(cells[2].getAttribute('title')).toContain('256K');
     const rows = [...document.querySelectorAll('[data-testid="models-hosts"] tbody tr')].map((r) => r.textContent!.replace(/\s+/g, ' '));
-    expect(rows[2]).toContain('gpu via site');
-    expect(rows[2]).toContain('those of site');
+    expect(rows[1]).toContain('gpu peer');
+    expect(rows[2]).toContain('gpu via peer gpu');
+    expect(rows[2]).toContain('those of peer gpu');
     expect([...document.querySelectorAll<HTMLElement>('.host-link')].map((l) => l.dataset.endpointId)).toEqual(['i1', 'i2', 'i2']);
   });
 });

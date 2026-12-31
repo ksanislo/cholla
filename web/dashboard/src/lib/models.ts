@@ -84,8 +84,11 @@ export function hostNote(h: CatalogueHost): string {
   return h.paused ? pausedText(h.paused) : '';
 }
 
+/** What tells a linked gateway, and a host behind one, from an own host of the same name, or "". */
+export const placeNote = (h: CatalogueHost): string => (h.via ? `via peer ${h.via}` : h.peer ? 'peer' : '');
+
 /** The line below the host's name in the table. */
-export const columnNote = (h: CatalogueHost): string => [h.via && `via ${h.via}`, hostNote(h)].filter(Boolean).join(', ');
+export const columnNote = (h: CatalogueHost): string => [placeNote(h), hostNote(h)].filter(Boolean).join(', ');
 
 const COVERS = {
   installed: 'all that it has',

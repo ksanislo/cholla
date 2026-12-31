@@ -7,6 +7,7 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 - **A request that waits at a linked gateway comes back as soon as a host here has a place for it.** Until now it stayed there for up to 20 seconds. When a big host was held and came back, most of the waiting requests stood in line at a small linked gateway while the big host had free places. Now your gateway asks for a request back when its turn has come here, and keeps the place for it meanwhile. The other side gives it back only if it has not started it, so nothing is answered twice. Both sides need this version. With an older one on the other side, up to three requests at a time come back every 5 seconds, now also while your own host is held.
 - Only as many requests stand in line at a linked gateway as it has places for them. The rest waits here, where any place that comes free can take them. A more important request still joins the line there. An older version does not say how many places it has, so what your requests take there counts, and at least one.
 - A free place here goes to the most important request, then to the one that came first, no matter whether it waits here or at a linked gateway.
+- Linked gateways have a section of their own on the dashboard's Overview, "Peers", below the hosts. The hosts behind them stay among your own, now marked "via peer other-site", so that a gateway and one of its hosts may have the same name. The tables of endpoints call a linked gateway `peer` instead of `openai-compatible`.
 
 ## 0.11.0 - 2026-12-31
 

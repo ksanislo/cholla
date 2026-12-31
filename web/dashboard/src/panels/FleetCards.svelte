@@ -7,7 +7,7 @@
   import { overview } from '../lib/stores/overview.svelte';
   import { queue } from '../lib/stores/queue.svelte';
   import { settings } from '../lib/stores/settings.svelte';
-  import { cardsText, clientLabel, hardwareText, hostCards, installedText, levelText, loadText, looseLinks, nameVia, places, rankingLevels, shortWait, versionWarning, viaText } from '../lib/fleet';
+  import { cardsText, clientLabel, hardwareText, hostCards, hostsTellModels, installedText, levelText, loadText, looseLinks, nameVia, places, rankingLevels, shortWait, versionWarning, viaText } from '../lib/fleet';
   import { fmtAgo, fmtDuration, fmtInt } from '../lib/format';
   import { issueList } from '../lib/herd';
   import { jumpToEndpoint } from '../lib/jump-to-endpoint';
@@ -24,6 +24,13 @@
   const list = $derived(endpoints.data?.endpoints ?? []);
   const links = $derived(settings.data?.links ?? []);
   const cards = $derived(hostCards(list, queue.data, links));
+  // A linked gateway is no host, and may have the name of one behind it.
+  const sections = $derived(
+    [
+      { id: 'hosts', title: 'Hosts', cards: cards.filter((c) => !c.endpoint.peer) },
+      { id: 'peers', title: 'Peers', cards: cards.filter((c) => c.endpoint.peer) },
+    ].filter((s) => s.cards.length > 0)
+  );
   const otherRelease = $derived(versionWarning(list, overview.data?.system?.version));
   const loose = $derived(looseLinks(links, cards));
   const ranking = $derived(endpoints.data?.model_ranking);
@@ -44,17 +51,17 @@
   </nav>
 {/if}
 
-{#if cards.length > 0}
-  <div class="section" data-testid="fleet-hosts">
-    <div class="section-head"><h3>Hosts</h3></div>
-    {#if otherRelease}
+{#each sections as section (section.id)}
+  <div class="section" data-testid="fleet-{section.id}">
+    <div class="section-head"><h3>{section.title}</h3></div>
+    {#if otherRelease && section.id === 'peers'}
       <div class="banner stale" role="status" data-testid="version-warning">
         <span class="glyph" aria-hidden="true">◐</span>
         <span class="banner-message">{otherRelease}</span>
       </div>
     {/if}
     <div class="card-grid" data-state={degraded(endpoints.status)}>
-      {#each cards as { endpoint: e, load, links: pages, via }, i (`${e.id}-${i}`)}
+      {#each section.cards as { endpoint: e, load, links: pages, via }, i (`${e.id}-${i}`)}
         <article class="fleet-card" aria-label={via ? nameVia(e, via) : e.name}>
           <header>
             <button type="button" class="card-name" title="Open {(via ?? e).name} in the Endpoints panel" onclick={() => jumpToEndpoint((via ?? e).id ?? (via ?? e).url ?? (via ?? e).name)}>{e.name}</button>
@@ -81,7 +88,7 @@
             <div class="card-hold">last load failed{#if e.host.error.at}{' '}{fmtAgo(e.host.error.at, now)}{/if}: {e.host.error.message || e.host.error.code || 'no reason given'}</div>
           {/if}
 
-          {#if e.loaded_models}
+          {#if e.loaded_models && !hostsTellModels(e)}
             <ul class="card-models">
               {#each e.loaded_models as m}
                 {@const level = levelText(m.model, m.tier, ranking)}
@@ -118,7 +125,7 @@
 
           {#if e.hosts?.length}
             <div class="card-dim">
-              gateway to {e.hosts.map((h) => h.name).join(', ')}{#if load && load.max_active > 0}. The places above are what you may use there, over all of them together{/if}
+              its hosts: {e.hosts.map((h) => h.name).join(', ')}{#if load && load.max_active > 0}. The places above are what you may use there, over all of them together{/if}
             </div>
           {/if}
 
@@ -141,7 +148,7 @@
       {/each}
     </div>
   </div>
-{/if}
+{/each}
 
 {#if showClients && queue.data}
   <div class="section" data-testid="fleet-clients">

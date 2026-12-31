@@ -56,6 +56,8 @@ type EndpointSummary struct {
 	MinLatencyMs      int64 `json:"min_latency_ms"`
 	MaxLatencyMs      int64 `json:"max_latency_ms"`
 	ActiveConnections int64 `json:"active_connections"`
+	// Peer marks a linked gateway, which stands for all its hosts.
+	Peer bool `json:"peer,omitempty"`
 }
 
 type EndpointStatusResponse struct {
@@ -168,6 +170,7 @@ func (a *Application) buildEndpointSummaryOptimised(endpoint *domain.Endpoint, s
 		Priority:          endpoint.Priority,
 		ID:                endpointID,
 		URL:               sanitiseDisplayURL(url),
+		Peer:              endpoint.Peer,
 		ActiveConnections: connectionStats[url],
 	}
 
@@ -379,6 +382,7 @@ func hashEndpointSummary(h hash.Hash, s *EndpointSummary) {
 	hashEtagString(h, s.SuccessRate)
 	hashEtagString(h, s.ResponseTime)
 	hashEtagString(h, s.Issues)
+	hashEtagString(h, strconv.FormatBool(s.Peer))
 	hashPausedStatus(h, &s.PausedStatus)
 	hashLoadedModels(h, s.LoadedModels)
 	hashPeerHosts(h, s.Hosts)

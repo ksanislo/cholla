@@ -12,6 +12,7 @@
   import { fmtAgo, fmtUntil } from '../lib/format';
   import { stableId } from '../lib/dom-id';
   import { getNow as liveNow } from '../lib/clock.svelte';
+  import { typeText } from '../lib/fleet';
   import type { EndpointSummary } from '../lib/types';
 
   // View-model row: the contract row plus the numeric variants the table sorts
@@ -54,6 +55,7 @@
   const allRows: EndpointRow[] = $derived(
     data.map((e) => ({
       ...e,
+      type: typeText(e),
       success_rate_num: parseFloat(e.success_rate) || 0,
       avg_latency_ms: typeof e.avg_latency_ms === 'number' ? e.avg_latency_ms : null,
     }))

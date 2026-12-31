@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { hostCards, isWebUrl, levelText, looseLinks, parseQueue, parseSettings, places, rankingLevels, shortWait } from './fleet';
+import { hostCards, isWebUrl, levelText, looseLinks, parseQueue, parseSettings, places, rankingLevels, shortWait, typeText } from './fleet';
 import type { EndpointSummary, ModelRanking } from './types';
 
 const host = (name: string, extra: Partial<EndpointSummary> = {}): EndpointSummary => ({
@@ -27,6 +27,12 @@ describe('hostCards', () => {
   it('shows nothing when no feature has anything to say', () => {
     expect(hostCards([host('a')], null, [])).toEqual([]);
     expect(hostCards([host('a')], parseQueue({ enabled: false, endpoints: [load('a', { max_active: 0 })] }), [])).toEqual([]);
+  });
+
+  it('always shows linked gateways, and calls them so', () => {
+    const peer = host('p', { peer: true });
+    expect(hostCards([host('a'), peer], null, []).map((c) => c.endpoint.name)).toEqual(['p']);
+    expect([typeText(peer), typeText(host('a'))]).toEqual(['peer', 'openai']);
   });
 
   it('does not guess which of two namesakes a load belongs to', () => {

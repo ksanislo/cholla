@@ -60,20 +60,26 @@ export const parseSettings = guarded((raw: unknown): DashboardSettings | null =>
 
 export interface HostCard {
   // A host behind a linked gateway says the same as an own one, but for holds and issues.
-  endpoint: PeerHost & Partial<Pick<EndpointSummary, 'issues' | 'holds' | 'url' | 'join_at_percent' | 'hosts'>>;
+  endpoint: PeerHost & Partial<Pick<EndpointSummary, 'issues' | 'holds' | 'url' | 'join_at_percent' | 'hosts' | 'peer'>>;
   load: EndpointLoad | null;
   links: SiteLink[];
   // The linked gateway that the host is behind.
   via?: EndpointSummary;
 }
 
+/** An endpoint's type. A linked gateway speaks like any other server, but is something else. */
+export const typeText = (e: Pick<EndpointSummary, 'type' | 'peer'>): string => (e.peer ? 'peer' : e.type);
+
+/** Whether a linked gateway's hosts say themselves which models they have loaded. */
+export const hostsTellModels = (e: Pick<EndpointSummary, 'hosts'>): boolean => !!e.hosts?.some((h) => h.loaded_models);
+
 /** What to call a host behind a linked gateway where there is only room for a name. */
-export const nameVia = (host: PeerHost, via: EndpointSummary): string => `${host.name} (via ${via.name})`;
+export const nameVia = (host: PeerHost, via: EndpointSummary): string => `${host.name} (via peer ${via.name})`;
 
 /** The marker on such a host's card, with what keeps requests from its gateway. */
 export function viaText(via: EndpointSummary): string {
   const why = via.paused === 'held' ? 'on hold here' : (via.paused ?? (via.status === 'healthy' ? '' : via.status));
-  return `via ${via.name}${why ? ` (${why})` : ''}`;
+  return `via peer ${via.name}${why ? ` (${why})` : ''}`;
 }
 
 function peerHostCard(host: PeerHost, via: EndpointSummary, links: SiteLink[]): HostCard {
@@ -86,7 +92,7 @@ function peerHostCard(host: PeerHost, via: EndpointSummary, links: SiteLink[]): 
   };
 }
 
-/** The hosts, or none when nothing is known of them beyond what the herd table shows. */
+/** The hosts, unless nothing is known of them beyond what the herd table shows, and the linked gateways. */
 export function hostCards(endpoints: EndpointSummary[], queue: QueueStats | null, links: SiteLink[]): HostCard[] {
   const cards = endpoints.flatMap((endpoint): HostCard[] => {
     // Loads carry only a name, which without client keys need not be unique.
@@ -102,7 +108,7 @@ export function hostCards(endpoints: EndpointSummary[], queue: QueueStats | null
   const known = cards.some(
     (c) => c.via || c.endpoint.loaded_models || c.endpoint.host?.version || c.endpoint.paused || c.links.length > 0 || (c.load && c.load.max_active > 0)
   );
-  return known ? cards : [];
+  return known ? cards : cards.filter((c) => c.endpoint.peer);
 }
 
 /** Which linked gateways are from another release than this one, in words, or "". */
@@ -170,7 +176,7 @@ export function rankingLevels(ranking: ModelRanking, endpoints: EndpointSummary[
   const missing = new Set((ranking.missing_models ?? []).map(modelKey));
   const tasks = Object.entries(ranking.tasks ?? {}).sort(([a], [b]) => a.localeCompare(b));
   const hosts = endpoints.flatMap((e) => [
-    { name: e.name, loaded: e.loaded_models },
+    { name: e.peer ? `peer ${e.name}` : e.name, loaded: hostsTellModels(e) ? [] : e.loaded_models },
     ...(e.hosts ?? []).map((h) => ({ name: nameVia(h, e), loaded: h.loaded_models })),
   ]);
   return (ranking.ranking ?? []).map((models) => ({
