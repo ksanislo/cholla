@@ -80,6 +80,10 @@ type LoadedModelsPoller struct {
 	warned  map[string]bool
 	// answered remembers which endpoints have ever answered. Only the poll loop touches it.
 	answered map[string]bool
+	// known are the endpoints of the last round, by URL. Only the poll loop touches it.
+	known map[string]*domain.Endpoint
+	// kick starts the next round at once.
+	kick chan struct{}
 	// revisions remembers which report of a peer was read last, by endpoint URL.
 	revisions sync.Map
 	// aliases remembers the names of a Saguaro's model by endpoint URL.
@@ -132,6 +136,8 @@ func NewLoadedModelsPoller(repo domain.EndpointRepository, sink LoadedModelsSink
 		warned:      make(map[string]bool),
 		answered:    make(map[string]bool),
 		paused:      make(map[string]string),
+		known:       make(map[string]*domain.Endpoint),
+		kick:        make(chan struct{}, 1),
 		ownRequests: func(string) int64 { return 0 },
 	}
 }
@@ -168,9 +174,57 @@ func (p *LoadedModelsPoller) Start() {
 				p.looking.Wait()
 				return
 			case <-ticker.C:
+			case <-p.kick:
 			}
 		}
 	}()
+}
+
+// MembersChanged makes the poller look at once at which endpoints there are.
+func (p *LoadedModelsPoller) MembersChanged() {
+	select {
+	case p.kick <- struct{}{}:
+	default: // it will
+	}
+}
+
+// followMembers ends what concerns endpoints that have been removed since the last round. An
+// open request to a peer goes on with the credentials and the address that it began with, so
+// it ends too when those have changed.
+func (p *LoadedModelsPoller) followMembers(endpoints []*domain.Endpoint) {
+	present := make(map[string]*domain.Endpoint, len(endpoints))
+	for _, endpoint := range endpoints {
+		present[endpoint.URLString] = endpoint
+	}
+	for url, before := range p.known {
+		now := present[url]
+		switch {
+		case now == nil || now.Availability != before.Availability || !now.ReportsLoaded():
+			p.endWatch(url)
+			p.forget(url)
+		case credentialsDiffer(before, now) || before.LoadedModelsURLString != now.LoadedModelsURLString:
+			p.endWatch(url)
+			p.noCapacity.Delete(url) // it may only have refused the key
+			p.noRequests.Delete(url)
+		}
+	}
+	p.known = present
+}
+
+// forget drops all that is remembered about the endpoint with this URL.
+func (p *LoadedModelsPoller) forget(url string) {
+	p.sink.Forget(url)
+	delete(p.patience, url)
+	delete(p.looked, url)
+	delete(p.paused, url)
+	delete(p.failing, url)
+	delete(p.warned, url)
+	delete(p.answered, url)
+	for _, remembered := range []*sync.Map{
+		&p.revisions, &p.aliases, &p.quants, &p.served, &p.slotFailures, &p.noCapacity, &p.chatRevs, &p.requestRevs, &p.noRequests, &p.cards,
+	} {
+		remembered.Delete(url)
+	}
 }
 
 // Stop ends polling and waits for the current poll. Safe to call more than once, or
@@ -240,6 +294,8 @@ func (p *LoadedModelsPoller) pollAll(ctx context.Context) {
 		p.logger.Debug("Failed to list endpoints for loaded model polling", "error", err)
 		return
 	}
+
+	p.followMembers(endpoints)
 
 	errs := make([]error, len(endpoints))
 	polled := make([]bool, len(endpoints))

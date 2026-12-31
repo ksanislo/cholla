@@ -99,7 +99,7 @@ type endpointData struct {
 	failedRequests     *xsync.Counter
 	totalBytes         *xsync.Counter
 	totalLatency       *xsync.Counter
-	name               string
+	name               atomic.Pointer[string]
 	url                string
 	activeConnections  atomic.Int64
 	minLatency         atomic.Int64
@@ -273,7 +273,7 @@ func (c *Collector) GetEndpointStats() map[string]ports.EndpointStats {
 		}
 
 		stats[url] = ports.EndpointStats{
-			Name:               data.name,
+			Name:               *data.name.Load(),
 			URL:                data.url,
 			ActiveConnections:  data.activeConnections.Load(),
 			TotalRequests:      total,
@@ -429,13 +429,13 @@ func (c *Collector) getOrInitEndpoint(endpoint *domain.Endpoint, now int64) *end
 	data, _ := c.endpoints.LoadOrCompute(key, func() (newValue *endpointData, cancel bool) {
 		d := &endpointData{
 			url:                key,
-			name:               endpoint.Name,
 			totalRequests:      xsync.NewCounter(),
 			successfulRequests: xsync.NewCounter(),
 			failedRequests:     xsync.NewCounter(),
 			totalBytes:         xsync.NewCounter(),
 			totalLatency:       xsync.NewCounter(),
 		}
+		d.name.Store(&endpoint.Name)
 		// Set inside the creation callback, before the entry is published:
 		// a zero lastUsed would let TTL cleanup evict an endpoint whose first
 		// update was connection-only, and minLatency needs the -1 sentinel
@@ -445,6 +445,14 @@ func (c *Collector) getOrInitEndpoint(endpoint *domain.Endpoint, now int64) *end
 		return d, false
 	})
 	return data
+}
+
+// SetEndpointName says which endpoint has the given URL now. The counts of that URL go on,
+// since requests of the one before may still be running there.
+func (c *Collector) SetEndpointName(url, name string) {
+	if data, ok := c.endpoints.Load(url); ok {
+		data.name.Store(&name)
+	}
 }
 
 func (c *Collector) tryCleanup(now int64) {

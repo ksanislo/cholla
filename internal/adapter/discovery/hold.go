@@ -322,3 +322,9 @@ func applySaguaroDefaults(cfg *config.EndpointConfig) {
 		cfg.SlotsURL = "/slots"
 	}
 }
+
+// pauseSettings puts the settings that make up an endpoint's Availability in one text, to
+// compare them.
+func pauseSettings(cfg *config.EndpointConfig) string {
+	return fmt.Sprintf("%q %t %v", cfg.HoldFiles, cfg.OnlyWhenLoaded, cfg.IdleUnload)
+}

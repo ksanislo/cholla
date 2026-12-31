@@ -41,6 +41,7 @@ type ModelDiscoveryService struct {
 	listings          listings
 	config            DiscoveryConfig
 	mu                sync.RWMutex
+	filtering         sync.Mutex
 	isRunning         atomic.Bool
 }
 
@@ -215,6 +216,39 @@ func (s *ModelDiscoveryService) DiscoverEndpoint(ctx context.Context, endpoint *
 	// What the filter kept away before is part of the list, and is kept away again below.
 	models = keepWhileAway(endpoint, slices.Concat(s.lastListed(endpoint), endpoint.Availability.KeptAway()), models)
 
+	if err := s.registerFiltered(ctx, endpoint, func() []*domain.ModelInfo { return models }); err != nil {
+		return err
+	}
+	s.resetFailureCount(endpoint.URLString)
+	return nil
+}
+
+// presentSettings returns endpoint as it is configured now, which may have changed while its
+// models were being read.
+func (s *ModelDiscoveryService) presentSettings(ctx context.Context, endpoint *domain.Endpoint) *domain.Endpoint {
+	if endpoint.Availability == nil {
+		return endpoint // nothing to recognise it by
+	}
+	endpoints, err := s.endpointRepo.GetAll(ctx)
+	if err != nil {
+		return endpoint
+	}
+	if i := slices.IndexFunc(endpoints, func(e *domain.Endpoint) bool { return e.Availability == endpoint.Availability }); i >= 0 {
+		return endpoints[i]
+	}
+	return endpoint
+}
+
+// registerFiltered gives the registry those of the listed models that the endpoint's filter
+// lets through.
+func (s *ModelDiscoveryService) registerFiltered(ctx context.Context, endpoint *domain.Endpoint, listed func() []*domain.ModelInfo) error {
+	// Reading the filter and using it is one step. Else a list that is just being registered
+	// could undo a filter that has changed meanwhile.
+	s.filtering.Lock()
+	defer s.filtering.Unlock()
+	endpoint = s.presentSettings(ctx, endpoint)
+	models := listed()
+	var err error
 	// Apply model filtering if configured for this endpoint
 	filteredModels := models
 	var keptAway []*domain.ModelInfo
@@ -242,7 +276,6 @@ func (s *ModelDiscoveryService) DiscoverEndpoint(ctx context.Context, endpoint *
 		return err
 	}
 
-	s.resetFailureCount(endpoint.URLString)
 	s.logger.InfoWithEndpoint(" ", endpoint.Name, "models", len(filteredModels))
 	return nil
 }

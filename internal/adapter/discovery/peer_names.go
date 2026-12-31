@@ -67,6 +67,9 @@ func (s *ModelDiscoveryService) SetOwnNames(ctx context.Context, useOf NameUseFn
 func (s *ModelDiscoveryService) register(ctx context.Context, endpoint *domain.Endpoint, models []*domain.ModelInfo) error {
 	s.listings.mu.Lock()
 	defer s.listings.mu.Unlock()
+	if endpoint.Availability.Removed() {
+		return nil // while its list was being read
+	}
 	if s.listings.byURL == nil {
 		s.listings.byURL = make(map[string]*listing)
 	}

@@ -72,10 +72,9 @@ func (r *StaticEndpointRepository) GetAll(ctx context.Context) ([]*domain.Endpoi
 		return []*domain.Endpoint{}, nil
 	}
 
-	client := domain.ClientFrom(ctx)
 	endpoints := make([]*domain.Endpoint, 0, len(r.endpoints))
 	for _, endpoint := range r.endpoints {
-		if !client.Allows(endpoint) {
+		if !domain.MayUse(ctx, endpoint) {
 			continue
 		}
 		endpointCopy := *endpoint
@@ -89,11 +88,10 @@ func (r *StaticEndpointRepository) GetHealthy(ctx context.Context) ([]*domain.En
 	defer r.mu.RUnlock()
 
 	// Pre-allocate with capacity of all endpoints (worst case)
-	client := domain.ClientFrom(ctx)
 	unavailable := domain.IncludesUnavailable(ctx)
 	healthy := make([]*domain.Endpoint, 0, len(r.endpoints))
 	for _, endpoint := range r.endpoints {
-		if (unavailable || endpoint.Status == domain.StatusHealthy) && client.Allows(endpoint) && endpoint.Availability.UsableFor(ctx) {
+		if (unavailable || endpoint.Status == domain.StatusHealthy) && domain.MayUse(ctx, endpoint) && endpoint.Availability.UsableFor(ctx) {
 			healthyCopy := *endpoint
 			healthy = append(healthy, &healthyCopy)
 		}
@@ -107,10 +105,9 @@ func (r *StaticEndpointRepository) GetRoutable(ctx context.Context) ([]*domain.E
 	defer r.mu.RUnlock()
 
 	// Pre-allocate with capacity of all endpoints (worst case)
-	client := domain.ClientFrom(ctx)
 	routable := make([]*domain.Endpoint, 0, len(r.endpoints))
 	for _, endpoint := range r.endpoints {
-		if endpoint.Status.IsRoutable() && client.Allows(endpoint) && endpoint.Availability.UsableFor(ctx) {
+		if endpoint.Status.IsRoutable() && domain.MayUse(ctx, endpoint) && endpoint.Availability.UsableFor(ctx) {
 			routableCopy := *endpoint
 			routable = append(routable, &routableCopy)
 		}
@@ -125,7 +122,8 @@ func (r *StaticEndpointRepository) UpdateEndpoint(ctx context.Context, endpoint 
 
 	key := endpoint.URL.String()
 	existing, exists := r.endpoints[key]
-	if !exists {
+	if !exists || endpoint.Availability.Removed() {
+		// With the same URL there may be a new one, which this says nothing about.
 		return &domain.EndpointNotFoundError{URL: key}
 	}
 	if endpoint.LastChecked.Before(existing.LastChecked) {
@@ -164,38 +162,45 @@ func (r *StaticEndpointRepository) warnHoldPaths(cfg config.EndpointConfig) {
 	}
 }
 
+// LoadFromConfig replaces all endpoints and what is known about them. Prepare changes them
+// while they are in use.
 func (r *StaticEndpointRepository) LoadFromConfig(ctx context.Context, configs []config.EndpointConfig) error {
-	if len(configs) == 0 {
-		r.mu.Lock()
-		r.endpoints = make(map[string]*domain.Endpoint)
-		r.mu.Unlock()
-		return nil
+	endpoints, err := r.build(configs)
+	if err != nil {
+		return err
 	}
+	r.mu.Lock()
+	r.endpoints = endpoints
+	r.mu.Unlock()
+	return nil
+}
 
+// build checks configs and makes endpoints of them, by URL.
+func (r *StaticEndpointRepository) build(configs []config.EndpointConfig) (map[string]*domain.Endpoint, error) {
 	now := time.Now()
 	newEndpoints := make(map[string]*domain.Endpoint, len(configs))
 	firstNameByURL := make(map[string]string, len(configs))
 
 	for _, cfg := range configs {
 		if err := r.completeEndpointConfig(&cfg); err != nil {
-			return err
+			return nil, err
 		}
 
 		var resolved resolvedAuth
 		if cfg.Auth != nil {
 			if err := validateAuth(cfg.Name, cfg.Auth); err != nil {
-				return err
+				return nil, err
 			}
 			var rerr error
 			resolved, rerr = resolveAuth(cfg.Name, cfg.Auth)
 			if rerr != nil {
-				return rerr
+				return nil, rerr
 			}
 		}
 
 		endpointURL, err := url.Parse(cfg.URL)
 		if err != nil {
-			return fmt.Errorf("endpoint %q: url could not be parsed", cfg.Name)
+			return nil, fmt.Errorf("endpoint %q: url could not be parsed", cfg.Name)
 		}
 
 		urlString := endpointURL.String()
@@ -211,12 +216,12 @@ func (r *StaticEndpointRepository) LoadFromConfig(ctx context.Context, configs [
 
 		healthCheckURL, err := url.Parse(healthCheckURLString)
 		if err != nil {
-			return fmt.Errorf("invalid health check URL %q: %w", healthCheckURLString, err)
+			return nil, fmt.Errorf("invalid health check URL %q: %w", healthCheckURLString, err)
 		}
 
 		modelURL, err := url.Parse(modelURLString)
 		if err != nil {
-			return fmt.Errorf("invalid model URL %q: %w", modelURLString, err)
+			return nil, fmt.Errorf("invalid model URL %q: %w", modelURLString, err)
 		}
 
 		newEndpoint := &domain.Endpoint{
@@ -250,6 +255,7 @@ func (r *StaticEndpointRepository) LoadFromConfig(ctx context.Context, configs [
 			ContextSize:           cfg.ContextSize,
 			ModelSlots:            cfg.ModelSlots,
 			Peer:                  cfg.Peer,
+			Pauses:                pauseSettings(&cfg),
 		}
 
 		if cfg.Auth != nil {
@@ -262,7 +268,7 @@ func (r *StaticEndpointRepository) LoadFromConfig(ctx context.Context, configs [
 			for k, v := range cfg.Headers {
 				expanded, herr := envresolver.ExpandStrict(v)
 				if herr != nil {
-					return fmt.Errorf("endpoint %q: header %q: %w", cfg.Name, k, herr)
+					return nil, fmt.Errorf("endpoint %q: header %q: %w", cfg.Name, k, herr)
 				}
 				resolvedHeaders[k] = expanded
 			}
@@ -278,11 +284,7 @@ func (r *StaticEndpointRepository) LoadFromConfig(ctx context.Context, configs [
 	r.warnJoinsNobody(newEndpoints)
 	r.warnJoinsUnseen(newEndpoints)
 
-	r.mu.Lock()
-	r.endpoints = newEndpoints
-	r.mu.Unlock()
-
-	return nil
+	return newEndpoints, nil
 }
 
 // warnJoinsNobody warns about endpoints that wait for others to fill, when there are none.

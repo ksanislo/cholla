@@ -390,6 +390,8 @@ func (c *HTTPHealthChecker) checkEndpoint(ctx context.Context, endpoint *domain.
 func (c *HTTPHealthChecker) store(ctx context.Context, checked *domain.Endpoint) bool {
 	err := c.repository.UpdateEndpoint(ctx, checked)
 	switch {
+	case checked.Availability.Removed():
+		c.logger.Debug("Health check left out, the endpoint has been removed", "endpoint", checked.Name)
 	case errors.Is(err, domain.ErrOutdatedCheck):
 		c.logger.Debug("Health check left out, something newer is known", "endpoint", checked.Name, "found", checked.Status.String())
 	case err != nil:
@@ -567,6 +569,12 @@ func (c *HTTPHealthChecker) RunHealthCheck(ctx context.Context, initial bool) er
 
 	wg.Wait()
 	return nil
+}
+
+// CheckNow checks endpoint, whenever its next check would be, and returns when that is done.
+// If it is being checked already, it does nothing.
+func (c *HTTPHealthChecker) CheckNow(ctx context.Context, endpoint *domain.Endpoint) {
+	c.checkWithSlot(ctx, endpoint, c.checkSlots)
 }
 
 func (c *HTTPHealthChecker) logEndpointsTable(endpoints []*domain.Endpoint) {
