@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -261,6 +262,19 @@ func TestClients_GiveBack(t *testing.T) {
 	assert.Equal(t, 401, sendAs(h, "POST", path, "wrong", "").Code)
 	assert.NotContains(t, sendAs(h, "GET", path, aliceKey, "").Body.String(), "given_back")
 	assert.Equal(t, []string{"alice x", "alice x", "alice x", "bob x"}, asked)
+
+	// The request that waits is still hers when her key is another one. Bob is gone.
+	asked = nil
+	changed := *f.app.Config
+	changed.Clients = slices.Clone(changed.Clients[:1])
+	changed.Clients[0].Key = "alice-has-a-new-key"
+	clients, err := security.NewClientRegistry(&changed)
+	require.NoError(t, err)
+	f.app.SetMembers(&Members{Config: &changed, Clients: clients})
+	assert.Equal(t, 401, sendAs(h, "POST", path, aliceKey, "").Code)
+	assert.Equal(t, 401, sendAs(h, "POST", path, bobKey, "").Code)
+	assert.Equal(t, 200, sendAs(h, "POST", path, "alice-has-a-new-key", "").Code)
+	assert.Equal(t, []string{"alice x"}, asked)
 }
 
 func TestClients_VisibleModels(t *testing.T) {

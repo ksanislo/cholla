@@ -62,14 +62,21 @@ func (h *RetryHandler) recall(ctx context.Context, r *http.Request, place *domai
 	if err != nil {
 		return domain.RecallFailed
 	}
-	// With the key of the request itself, or it would be another client's there.
+	// With the key of the request's own client, or it would be another's there. If it has been
+	// replaced since, the new one: the peer goes by whose it is.
 	setOwnHeaders(ctx, req.Header, place.Endpoint)
 	SetEndpointAuth(ctx, req.Header, r.Header, place.Endpoint)
+	if StillAllowed(ctx, place.Endpoint) != nil {
+		return domain.RecallFailed
+	}
 	resp, err := h.recalls.Do(req)
 	if err != nil {
 		return domain.RecallFailed
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		return domain.RecallRefused
+	}
 	var said domain.FleetRecalled
 	if err = json.NewDecoder(io.LimitReader(resp.Body, maxRecallAnswer)).Decode(&said); err != nil ||
 		resp.StatusCode != http.StatusOK || said.GivenBack == nil {

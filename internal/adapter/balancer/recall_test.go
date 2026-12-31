@@ -297,3 +297,88 @@ func TestGiveBack(t *testing.T) {
 		g.assertIdle()
 	})
 }
+
+// canBeRemoved gives the endpoints what the configured ones share between their copies.
+func (g *gate) canBeRemoved() {
+	for _, endpoint := range g.endpoints {
+		endpoint.Availability = &domain.Availability{}
+	}
+}
+
+// A request in line at a peer that is removed waits there to the end. Its place here would stay
+// empty for nothing, since the peer is asked nothing any more.
+func TestRecall_PeerRemoved(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := lineGate(t, queueConfig(), false, "b")
+		defer g.Close()
+		g.canBeRemoved()
+		peer := g.endpoints[1]
+		peer.MaxActive = 1
+		ctx := modelCtx(t, "m")
+		away := g.inLine(ctx, &domain.Ticket{})
+		here := g.waitAll(0, ctx)
+		peer.Availability.Remove()
+		g.set("b", true)
+		g.MembersChanged()
+		g.set("a", false)
+		time.Sleep(aMoment)
+		if away.asked() || len(here) != 1 {
+			t.Fatal("the place here is kept for a request that cannot come back")
+		}
+		away.Recalled(domain.RecallFailed)
+		if !g.priority.recallsAt(peer.URLString) {
+			t.Error("says something about the one that has the address next")
+		}
+		if place := away.comesBack(g); place == nil || place.Endpoint.Name != "a" {
+			t.Errorf("got %+v, want a place here once the peer has answered", place)
+		} else {
+			place.Release()
+		}
+		g.assertIdle()
+	})
+}
+
+// The host that keeps the place is removed while the request is on its way back to it.
+func TestRecall_HostRemoved(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := lineGate(t, queueConfig(), false, "b")
+		defer g.Close()
+		g.canBeRemoved()
+		away := g.inLine(modelCtx(t, "m"), &domain.Ticket{})
+		g.set("a", false)
+		time.Sleep(aMoment)
+		if !away.asked() {
+			t.Fatal("not asked for")
+		}
+		g.endpoints[0].Availability.Remove()
+		g.set("a", true)
+		g.MembersChanged()
+		if place := away.comesBack(g); place == nil || place.Line == nil {
+			t.Errorf("got %+v, want to stand in line again", place)
+		} else {
+			place.Release()
+		}
+		if got := g.runningOn("a"); got != 0 {
+			t.Errorf("%d still count on the host that is gone", got)
+		}
+		g.assertIdle()
+	})
+}
+
+// A peer that comes back under its name with another address starts with an empty line.
+func TestRecall_PeerMoves(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := lineGate(t, queueConfig(), false, "b")
+		defer g.Close()
+		g.canBeRemoved()
+		g.endpoints[1].MaxActive = 1
+		before := g.inLine(modelCtx(t, "m"), &domain.Ticket{})
+		g.endpoints[1].Availability.Remove()
+		g.endpoints[2].Name, g.endpoints[2].MaxActive = "b", 1
+		g.set("b", false)
+		g.MembersChanged()
+		g.inLine(modelCtx(t, "m"), &domain.Ticket{}).Release()
+		before.Release()
+		g.assertIdle()
+	})
+}

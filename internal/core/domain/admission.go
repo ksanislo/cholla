@@ -52,6 +52,9 @@ const (
 	RecallGivenBack RecallOutcome = iota
 	// RecallNotWaiting means that the request does not wait there: it has most likely begun.
 	RecallNotWaiting
+	// RecallRefused means that the peer does not take the client's key now. That says nothing
+	// about the requests of others.
+	RecallRefused
 	// RecallFailed means that the peer could not be asked.
 	RecallFailed
 )

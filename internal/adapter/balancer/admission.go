@@ -148,7 +148,7 @@ type handover struct {
 	// max_active, or requests that only wait there would keep a more important one of another
 	// client from getting in line.
 	running *domain.Place
-	peer    string
+	peer    *domain.Endpoint
 	asked   int
 	over    bool // it no longer waits
 }
@@ -668,7 +668,7 @@ func (a *Admission) dispatch(live []*domain.Endpoint) {
 	now := time.Now()
 	order := slices.Clone(a.waiting)
 	for h := range a.handed {
-		if h.recall != nil && a.reserved[h.w.ticket.Number] == nil && !now.Before(h.askAfter) {
+		if h.recall != nil && a.reserved[h.w.ticket.Number] == nil && !now.Before(h.askAfter) && h.mayAsk() {
 			order = append(order, h.w)
 		}
 	}
@@ -873,7 +873,7 @@ func (a *Admission) lineIsLong(w *waiter, endpoint *domain.Endpoint, now time.Ti
 	var streamed, whole int
 	for h := range a.handed {
 		switch {
-		case h.peer != endpoint.Name || a.before(h.w, w, now) > 0:
+		case h.peer.URLString != endpoint.URLString || a.before(h.w, w, now) > 0:
 		case h.w.ticket.Whole:
 			whole++
 		default:
@@ -896,6 +896,10 @@ func (w *waiter) hasOwnHost() bool {
 	}
 	return false
 }
+
+// mayAsk reports whether the peer may still be asked for h. One that is no longer configured, or
+// not for this client, gets no more questions and no key: the wait there runs its course.
+func (h *handover) mayAsk() bool { return domain.MayUse(h.w.ctx, h.peer) }
 
 // takeBack asks for h back if there is a place here for it, and keeps that place meanwhile.
 // The peer ends the wait only if it has not given the request to a host, and says so in its
@@ -930,7 +934,7 @@ func (a *Admission) recalled(h *handover, outcome domain.RecallOutcome) {
 	if outcome == domain.RecallGivenBack {
 		return // the place is for when it is back
 	}
-	if outcome == domain.RecallFailed {
+	if outcome == domain.RecallFailed && h.mayAsk() {
 		a.priority.recallFailed(h.w.ticket.LineURL())
 	}
 	a.mu.Lock()
@@ -980,7 +984,7 @@ func (a *Admission) handedTo(endpoint *domain.Endpoint) (waiting int64) {
 // holds the lock.
 func (a *Admission) handOver(w *waiter, endpoint *domain.Endpoint, turn *turnEnd) *domain.Place {
 	stands, ticket := *w, *w.ticket
-	h := &handover{since: w.since.Add(-w.ticket.Waited), w: &stands, peer: endpoint.Name}
+	h := &handover{since: w.since.Add(-w.ticket.Waited), w: &stands, peer: endpoint}
 	stands.ticket, stands.handover = &ticket, h
 	if w.recalls {
 		h.recall = make(chan struct{}, 1)
@@ -1030,8 +1034,8 @@ func (a *Admission) leaveLine(h *handover) bool {
 	a.queuedBytes -= h.w.ticket.BodyBytes
 	h.w.load.waiting--
 	h.w.load.handed--
-	if h.w.load.inLine[h.peer]--; h.w.load.inLine[h.peer] == 0 {
-		delete(h.w.load.inLine, h.peer)
+	if h.w.load.inLine[h.peer.Name]--; h.w.load.inLine[h.peer.Name] == 0 {
+		delete(h.w.load.inLine, h.peer.Name)
 	}
 	return true
 }
