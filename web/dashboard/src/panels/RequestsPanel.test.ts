@@ -1,0 +1,62 @@
+import { flushSync, mount, unmount } from 'svelte';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { requests } from '../lib/stores/requests.svelte';
+import RequestsPanel from './RequestsPanel.svelte';
+
+let component: ReturnType<typeof mount> | undefined;
+afterEach(() => {
+  if (component) unmount(component);
+  document.body.innerHTML = '';
+});
+
+async function show(answer: () => Response) {
+  global.fetch = vi.fn(async () => answer());
+  component = mount(RequestsPanel, { target: document.body });
+  flushSync();
+  requests.refresh();
+}
+
+const text = (id: string) => document.querySelector(`[data-testid="${id}"]`)?.textContent?.replace(/\s+/g, ' ') ?? '';
+const spread = (mean: number) => ({ mean, median: mean, p90: mean, samples: 9 });
+
+describe('RequestsPanel', () => {
+  it('shows an error instead of an empty list when the first answer fails', async () => {
+    await show(() => new Response('', { status: 503 }));
+    await vi.waitFor(() => expect(requests.status).toBe('error'));
+    flushSync();
+    expect(document.querySelector('.banner.error')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('No request has ended');
+  });
+
+  it('lists live requests, and models with the shortest turn first', async () => {
+    const now = new Date().toISOString();
+    const body = {
+      since: now, kept: 20, limit: 20000,
+      live: [
+        { id: '1', started: now, state: 'paused', model: '<b>big</b>', host: 'box', client: 'alice', attempts: 2, total_s: 3, prompt_tokens: 1200, cached_tokens: 800, output_tokens: 7 },
+        { id: '1', started: now, state: 'waiting', attempts: 0, total_s: 1 },
+      ],
+      models: [
+        { model: 'wordy', host: 'box', count: 9, ends: { answer: 9 }, turn_s: spread(40), output_tokens: spread(3000), write_tps: 100, classes: [] },
+        { model: 'silent', host: 'box', count: 1, ends: { error: 1 }, classes: [] },
+        { model: 'brief', host: 'box', count: 10, ends: { answer: 8, client_gone: 2 }, turn_s: spread(12), output_tokens: spread(500), write_tps: 50, classes: [], estimate: { seconds: 11, samples: 8 } },
+      ],
+      tasks: [{ task: 'coding', count: 4, ends: { answer: 4 }, turn_s: spread(12), classes: [] }],
+      recent: [{ id: '0', started: now, ended: now, end: 'token_limit', model: 'brief', host: 'box', attempts: 1, total_s: 12 }],
+    };
+    await show(() => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    await vi.waitFor(() => expect(requests.hasData).toBe(true));
+    flushSync();
+
+    expect(text('requests-live')).toContain('2 requests');
+    expect(text('requests-live')).toContain('<b>big</b>');
+    expect(text('requests-live')).toContain('attempt 2');
+    expect(text('requests-live')).toContain('1,200 (800 cached)');
+    const order = [...document.querySelectorAll('[data-testid="requests-models"] tbody tr')].map((r) => r.querySelector('strong')?.textContent);
+    expect(order).toEqual(['brief', 'wordy', 'silent']);
+    expect(text('requests-models')).toContain('2 lost');
+    expect(text('requests-tasks')).toContain('coding');
+    expect(text('requests-recent')).toContain('token limit');
+    expect(text('requests-recent')).toContain('— / — / —');
+  });
+});

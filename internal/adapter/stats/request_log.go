@@ -29,7 +29,8 @@ const (
 // RequestLog remembers what the last requests took, and what runs now. It is kept in memory
 // only. A nil one follows nothing.
 type RequestLog struct {
-	live map[*domain.RequestProgress]liveRequest
+	since time.Time
+	live  map[*domain.RequestProgress]liveRequest
 	// chats finds the chat that a request continues, by the hashed keys of earlier turns.
 	chats map[uint64]chatTurn
 	// awaited are ended requests that their host has not reported as ended yet, by the name
@@ -86,9 +87,13 @@ func newRequestLog(limit int) *RequestLog {
 		chats:   make(map[uint64]chatTurn),
 		// With a new seed after each start, a chat's name tells nothing about its key.
 		seed:  maphash.MakeSeed(),
+		since: time.Now(),
 		limit: limit,
 	}
 }
+
+// Since returns when the log began, and how many requests it remembers at most.
+func (l *RequestLog) Since() (began time.Time, limit int) { return l.since, l.limit }
 
 // Begin follows a request until Finish. chat is how the balancer recognises its chat.
 func (l *RequestLog) Begin(about domain.RequestAbout, chat domain.StickyAffinity) *domain.RequestProgress {

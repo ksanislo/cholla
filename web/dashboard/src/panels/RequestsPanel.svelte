@@ -1,0 +1,190 @@
+<script lang="ts">
+  // What every request does now, and how long the turns of each model take on each
+  // host. The table is ordered by time per turn: a model that says less can be the
+  // faster one with fewer tokens per second.
+  import SortableTable, { type Column, type SortState } from '../components/SortableTable.svelte';
+  import StatusBanner from '../components/StatusBanner.svelte';
+  import { requests } from '../lib/stores/requests.svelte';
+  import { classesText, countText, DASH, endsText, endText, lostCount, promptText, secondsText, speedText } from '../lib/requests';
+  import { fmtAgo, fmtInt } from '../lib/format';
+  import { getNow } from '../lib/clock.svelte';
+  import type { RequestSummary } from '../lib/types';
+
+  $effect(() => {
+    requests.start();
+    return () => requests.stop();
+  });
+
+  const now = $derived(getNow());
+  const data = $derived(requests.data);
+
+  interface SummaryRow extends Record<string, unknown> {
+    id: string;
+    name: string;
+    host: string;
+    count: number;
+    turn: number;
+    summary: RequestSummary;
+  }
+
+  // Unknown times go after all known ones when the fastest is first.
+  const last = Number.MAX_VALUE;
+
+  function rowOf(s: RequestSummary): SummaryRow {
+    return {
+      id: JSON.stringify([s.model, s.host, s.task]),
+      name: s.model || s.task || 'unknown model',
+      host: s.host,
+      summary: s,
+      count: s.count,
+      turn: s.turn_s?.mean ?? last,
+      median: s.turn_s?.median ?? last,
+      p90: s.turn_s?.p90 ?? last,
+      output: s.output_tokens?.mean ?? last,
+      read: s.read_tps ?? 0,
+      write: s.write_tps ?? 0,
+      chat: s.chat_s?.mean ?? last,
+      estimate: s.estimate?.seconds ?? last,
+    };
+  }
+
+  const number = { sortable: true, num: true, align: 'right' } as const;
+  const shared: Column[] = [
+    { key: 'count', label: 'Turns', ...number, title: 'Requests that ended; those that failed or were given up are left out of all other columns' },
+    { key: 'turn', label: 'Time per turn', ...number, title: 'Mean, from the arrival of a request to the end of its answer' },
+    { key: 'median', label: 'Median', ...number, hideNarrow: true, title: 'Half of the turns took less' },
+    { key: 'p90', label: '90%', ...number, hideNarrow: true, title: 'Nine of ten turns took less' },
+    { key: 'output', label: 'Tokens per turn', ...number, title: 'Mean output, with thinking' },
+    { key: 'read', label: 'Read/s', ...number, hideNarrow: true, title: 'Prompt tokens per second, without those that were cached' },
+    { key: 'write', label: 'Write/s', ...number, hideNarrow: true, title: 'Output tokens per second' },
+    { key: 'chat', label: 'Time per chat', ...number, hideNarrow: true, title: 'Mean of all turns of a chat together' },
+  ];
+  const modelColumns: Column[] = [
+    { key: 'name', label: 'Model', sortable: true, sticky: true },
+    { key: 'host', label: 'Host', sortable: true },
+    ...shared,
+    { key: 'estimate', label: 'Estimate', ...number, hideNarrow: true, title: "A turn with the model's usual prompt, from this host's speeds" },
+  ];
+  const taskColumns: Column[] = [{ key: 'name', label: 'Task', sortable: true, sticky: true }, ...shared];
+  const fastest: SortState = { key: 'turn', dir: 'asc' };
+</script>
+
+{#snippet summaryTable(rows: SummaryRow[], columns: Column[], ofModels: boolean)}
+  <SortableTable {columns} {rows} initialSort={fastest} rowId={(r) => r.id} tableClass="requests">
+    {#snippet rowSnippet({ row, cellClass })}
+      {@const s = row.summary}
+      <td class="col-sticky request-name"><strong>{row.name}</strong></td>
+      {#if ofModels}<td>{s.host}</td>{/if}
+      <td class={cellClass('count')} title={endsText(s.ends)}>{fmtInt(s.count)}{#if lostCount(s.ends) > 0}<div class="request-dim">{fmtInt(lostCount(s.ends))} lost</div>{/if}</td>
+      <td class={cellClass('turn')} title={classesText(s.classes)}>{secondsText(s.turn_s?.mean)}</td>
+      <td class={cellClass('median')}>{secondsText(s.turn_s?.median)}</td>
+      <td class={cellClass('p90')}>{secondsText(s.turn_s?.p90)}</td>
+      <td class={cellClass('output')} title={s.output_tokens && `median ${countText(s.output_tokens.median)}, 90% below ${countText(s.output_tokens.p90)}`}>{countText(s.output_tokens?.mean)}</td>
+      <td class={cellClass('read')}>{speedText(s.read_tps)}</td>
+      <td class={cellClass('write')}>{speedText(s.write_tps)}</td>
+      <td class={cellClass('chat')} title={s.chat_s && `${fmtInt(s.chat_s.samples)} chats, ${s.turns_per_chat?.mean.toFixed(1)} turns each`}>{secondsText(s.chat_s?.mean)}</td>
+      {#if ofModels}<td class={cellClass('estimate')} title={s.estimate && `from ${fmtInt(s.estimate.samples)} turns`}>{secondsText(s.estimate?.seconds)}</td>{/if}
+    {/snippet}
+  </SortableTable>
+{/snippet}
+
+<div id="panel-requests" class="panel is-active" role="tabpanel" aria-labelledby="tab-requests" tabindex="0">
+  <StatusBanner store={requests} />
+  <div class="panel-data" data-state={requests.status === 'error' || requests.status === 'stale' ? requests.status : null}>
+    {#if data}
+      <div class="section" data-testid="requests-live">
+        <div class="section-head"><h3>Now</h3><span class="section-note">{fmtInt(data.live.length)} request{data.live.length === 1 ? '' : 's'}</span></div>
+        {#if data.live.length > 0}
+          <div class="table-scroll">
+            <table class="requests">
+              <thead>
+                <tr><th>State</th><th>Model</th><th>Host</th><th>Client</th><th class="align-right">Since</th><th class="align-right hide-narrow">Prompt</th><th class="align-right">Output</th><th class="align-right hide-narrow">Write/s</th></tr>
+              </thead>
+              <tbody>
+                {#each data.live as r}
+                  <tr>
+                    <td data-request-state={r.state}>{r.state}{#if r.attempts > 1}<div class="request-dim">attempt {r.attempts}</div>{/if}</td>
+                    <td class="request-name"><strong>{r.model || DASH}</strong>{#if r.task}<div class="request-dim">for {r.task}</div>{/if}</td>
+                    <td>{r.host || DASH}</td>
+                    <td>{r.client || DASH}</td>
+                    <td class="num align-right">{secondsText(Math.max(r.total_s, (now - Date.parse(r.started)) / 1000 || 0))}</td>
+                    <td class="num align-right hide-narrow">{promptText(r)}</td>
+                    <td class="num align-right">{countText(r.output_tokens)}</td>
+                    <td class="num align-right hide-narrow">{speedText(r.write_tps)}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        {/if}
+      </div>
+
+      {#if data.kept === 0}
+        <p class="panel-intro">No request has ended since {fmtAgo(data.since, now) || 'the start'}. How long turns take is shown here once some have.</p>
+      {:else}
+        <div class="section" data-testid="requests-models">
+          <div class="section-head">
+            <h3>Models</h3>
+            <span class="section-note">the last {fmtInt(data.kept)} requests, counted since {fmtAgo(data.since, now)}</span>
+          </div>
+          {@render summaryTable(data.models.map(rowOf), modelColumns, true)}
+        </div>
+
+        {#if data.tasks.length > 0}
+          <div class="section" data-testid="requests-tasks">
+            <div class="section-head"><h3>Tasks</h3></div>
+            {@render summaryTable(data.tasks.map(rowOf), taskColumns, false)}
+          </div>
+        {/if}
+
+        <div class="section" data-testid="requests-recent">
+          <div class="section-head"><h3>Last ended</h3></div>
+          <div class="table-scroll">
+            <table class="requests">
+              <thead>
+                <tr><th>Ended</th><th>Model</th><th>Host</th><th>Client</th><th>With</th><th class="align-right">Took</th><th class="align-right hide-narrow">Wait / read / write</th><th class="align-right hide-narrow">Prompt</th><th class="align-right">Output</th></tr>
+              </thead>
+              <tbody>
+                {#each data.recent as r}
+                  <tr>
+                    <td>{fmtAgo(r.ended, now)}</td>
+                    <td class="request-name"><strong>{r.model || DASH}</strong>{#if r.task}<div class="request-dim">for {r.task}</div>{/if}</td>
+                    <td>{r.host || DASH}</td>
+                    <td>{r.client || DASH}</td>
+                    <td>{endText(r.end)}</td>
+                    <td class="num align-right">{secondsText(r.total_s)}</td>
+                    <td class="num align-right hide-narrow">{[r.wait_s, r.read_s, r.write_s].map(secondsText).join(' / ')}{#if r.paused_s}<div class="request-dim">paused {secondsText(r.paused_s)}</div>{/if}</td>
+                    <td class="num align-right hide-narrow">{promptText(r)}</td>
+                    <td class="num align-right">{countText(r.output_tokens)}{#if r.thinking_tokens}<div class="request-dim">{fmtInt(r.thinking_tokens)} thinking</div>{/if}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      {/if}
+    {:else if requests.status === 'loading'}
+      <div class="skeleton row-skel"></div>
+    {/if}
+  </div>
+</div>
+
+<style>
+  .request-name {
+    min-width: 120px;
+    max-width: 320px;
+    overflow-wrap: anywhere;
+  }
+  .request-dim {
+    font-size: 0.65rem;
+    color: var(--text-faint);
+  }
+  [data-request-state='writing'] {
+    color: var(--accent);
+  }
+  @media (max-width: 600px) {
+    :global(table.requests .hide-narrow) {
+      display: none;
+    }
+  }
+</style>

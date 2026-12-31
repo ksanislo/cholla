@@ -2,7 +2,10 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/thushan/olla/internal/adapter/proxy/core"
 	"github.com/thushan/olla/internal/adapter/stats"
@@ -53,4 +56,50 @@ func (a *Application) taskName(r *http.Request, pr *proxyRequest) string {
 		}
 	}
 	return ""
+}
+
+// How many ended requests are listed, unless ?recent= asks for another number.
+const (
+	defaultRecentRequests = 50
+	maxRecentRequests     = 500
+)
+
+// requestStatsResponse is the answer of /internal/stats/requests.
+type requestStatsResponse struct {
+	// Since is when this Olla began to count, and Limit how many requests it remembers at
+	// most, of all clients together.
+	Since  time.Time              `json:"since"`
+	Live   []stats.LiveRequest    `json:"live"`
+	Recent []domain.RequestRecord `json:"recent"`
+	stats.RequestSummaries
+	Limit int `json:"limit"`
+}
+
+// requestStatsHandler shows a client its own requests, and everybody's to whoever else may
+// read the status API.
+func (a *Application) requestStatsHandler(w http.ResponseWriter, r *http.Request) {
+	recent := defaultRecentRequests
+	if asked := r.URL.Query().Get("recent"); asked != "" {
+		n, err := strconv.Atoi(asked)
+		if err != nil || n < 0 || n > maxRecentRequests {
+			http.Error(w, "recent must be a number from 0 to "+strconv.Itoa(maxRecentRequests), http.StatusBadRequest)
+			return
+		}
+		recent = n
+	}
+	var only *string
+	if client := domain.ClientFrom(r.Context()); client != nil {
+		only = &client.Name
+	}
+	log := a.requestLog
+	if log == nil {
+		log = stats.NewRequestLog() // an empty one has the same form
+	}
+	report := requestStatsResponse{Live: log.Live(only), RequestSummaries: log.Summaries(only), Recent: log.Recent(only, recent)}
+	report.Since, report.Limit = log.Since()
+	w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
+	w.Header().Set("Cache-Control", "no-store")
+	if err := json.NewEncoder(w).Encode(report); err != nil {
+		a.logger.Error("Failed to encode request stats response", "error", err)
+	}
 }

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -260,4 +261,69 @@ func TestRequestStats_OnlyWhatReachesAHost(t *testing.T) {
 	h, log := recordingHarness(t, "olla", statusRoutes()[0], answeringBackend(t, "stop", true).URL)
 	h.post("no-such-model", false)
 	assert.Empty(t, log.Recent(nil, 10), "a wrong name must not push out real requests")
+}
+
+func TestRequestStatsHandler_Access(t *testing.T) {
+	t.Parallel()
+	const path = "/internal/stats/requests"
+	f, h := newClientFleet(t, true, nil)
+	log := stats.NewRequestLog()
+	f.app.SetRequestLog(log)
+	for _, client := range []string{"alice", "bob", "bob"} {
+		progress := log.Begin(domain.RequestAbout{Started: time.Now(), ID: client + "-ended", Client: client, Model: client + "-model", Task: client + "-task"}, domain.StickyAffinity{})
+		progress.Attempt(&domain.Endpoint{Name: "host"}, client+"-model")
+		log.Finish(progress, domain.RequestOutcome{Status: http.StatusOK})
+		log.Begin(domain.RequestAbout{Started: time.Now(), ID: client + "-live", Client: client, Model: client + "-model"}, domain.StickyAffinity{})
+	}
+
+	outside := func(r *http.Request) { r.RemoteAddr = "203.0.113.9:5000" }
+	for _, key := range []string{"", "wrong"} {
+		w := sendAs(h, "GET", path, key, "", outside)
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+		assert.NotContains(t, w.Body.String(), "alice")
+	}
+	for key, want := range map[string]struct {
+		mine, other string
+		count       int
+	}{aliceKey: {"alice", "bob", 1}, bobKey: {"bob", "alice", 2}} {
+		w := sendAs(h, "GET", path+"?recent=500", key, "", outside)
+		require.Equal(t, http.StatusOK, w.Code)
+		assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		assert.NotContains(t, w.Body.String(), want.other, "no trace of the other client's requests")
+		var got requestStatsResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+		assert.Len(t, got.Live, want.count)
+		assert.Len(t, got.Recent, want.count)
+		assert.Equal(t, want.count, got.Kept)
+		require.Len(t, got.Models, 1)
+		assert.Equal(t, want.count, got.Models[0].Count)
+		assert.Equal(t, want.mine+"-task", got.Tasks[0].Task)
+	}
+}
+
+func TestRequestStatsHandler_Recent(t *testing.T) {
+	t.Parallel()
+	app := &Application{logger: &mockStyledLogger{}}
+	get := func(query string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		app.requestStatsHandler(w, httptest.NewRequest("GET", "/internal/stats/requests"+query, nil))
+		return w
+	}
+	for _, list := range []string{"live", "models", "tasks", "recent"} {
+		assert.Contains(t, get("").Body.String(), `"`+list+`":[]`, "lists even without a log")
+	}
+	log := stats.NewRequestLog()
+	app.SetRequestLog(log)
+	for range defaultRecentRequests + 10 {
+		log.Finish(log.Begin(domain.RequestAbout{Started: time.Now()}, domain.StickyAffinity{}), domain.RequestOutcome{})
+	}
+	for query, want := range map[string]int{"": defaultRecentRequests, "?recent=0": 0, "?recent=3": 3, "?recent=500": defaultRecentRequests + 10} {
+		var got requestStatsResponse
+		require.NoError(t, json.Unmarshal(get(query).Body.Bytes(), &got))
+		assert.Len(t, got.Recent, want, query)
+		assert.Equal(t, defaultRecentRequests+10, got.Kept)
+	}
+	for _, bad := range []string{"-1", "501", "all"} {
+		assert.Equal(t, http.StatusBadRequest, get("?recent="+bad).Code)
+	}
 }

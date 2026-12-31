@@ -248,6 +248,8 @@ func byTask(records []*domain.RequestRecord) []RequestSummary {
 type RequestSummaries struct {
 	Models []RequestSummary `json:"models"`
 	Tasks  []RequestSummary `json:"tasks"`
+	// Kept is how many requests they are about.
+	Kept int `json:"kept"`
 }
 
 // Summaries works out what requests took, for those of one client or of all if nil.
@@ -255,5 +257,5 @@ func (l *RequestLog) Summaries(client *string) RequestSummaries {
 	records := l.records(client)
 	models := byModel(records)
 	addEstimates(models, records)
-	return RequestSummaries{Models: models, Tasks: byTask(records)}
+	return RequestSummaries{Models: models, Tasks: byTask(records), Kept: len(records)}
 }

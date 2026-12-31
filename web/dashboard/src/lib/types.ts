@@ -365,6 +365,72 @@ export interface QueueStats {
   endpoints: EndpointLoad[];
 }
 
+// /internal/stats/requests. A number that is not known is undefined, never 0.
+export interface Spread {
+  mean: number;
+  median: number;
+  p90: number;
+  samples: number;
+}
+
+export interface LiveRequest {
+  id: string;
+  started: string;
+  state: string;
+  model: string;
+  host: string;
+  client: string;
+  task: string;
+  attempts: number;
+  total_s: number;
+  wait_s?: number;
+  write_tps?: number;
+  prompt_tokens?: number;
+  cached_tokens?: number;
+  output_tokens?: number;
+}
+
+export interface EndedRequest extends Omit<LiveRequest, 'state'> {
+  ended: string;
+  end: string;
+  read_s?: number;
+  write_s?: number;
+  paused_s?: number;
+  thinking_tokens?: number;
+}
+
+export interface RequestMeasures {
+  count: number;
+  ends: Record<string, number>;
+  turn_s?: Spread;
+  wait_s?: Spread;
+  output_tokens?: Spread;
+  uncached_tokens?: Spread;
+  read_tps?: number;
+  write_tps?: number;
+}
+
+// A model on a host, or a task.
+export interface RequestSummary extends RequestMeasures {
+  model: string;
+  host: string;
+  task: string;
+  classes: (RequestMeasures & { class: string })[];
+  turns_per_chat?: Spread;
+  chat_s?: Spread;
+  estimate?: { seconds?: number; samples: number };
+}
+
+export interface RequestStats {
+  since: string;
+  kept: number;
+  limit: number;
+  live: LiveRequest[];
+  models: RequestSummary[];
+  tasks: RequestSummary[];
+  recent: EndedRequest[];
+}
+
 // /internal/ui/settings.json, from the dashboard section of the config.
 export interface SiteLink {
   name: string;

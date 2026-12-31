@@ -1,0 +1,37 @@
+import { describe, it, expect } from 'vitest';
+import { classesText, endsText, lostCount, parseRequests, promptText, secondsText, speedText } from './requests';
+
+describe('parseRequests', () => {
+  it('keeps what is not known apart from 0', () => {
+    const got = parseRequests({ live: [{ id: 'a', state: 'reading', output_tokens: 0 }], models: [{ model: 'm', host: 'h', count: 2, ends: { answer: 2 } }] });
+    expect(got?.live[0].output_tokens).toBe(0);
+    expect(got?.live[0].prompt_tokens).toBeUndefined();
+    expect(got?.models[0].turn_s).toBeUndefined();
+    expect(got?.models[0].classes).toEqual([]);
+    expect(got?.tasks).toEqual([]);
+  });
+
+  it('refuses another form', () => {
+    for (const bad of [null, [], {}, { live: [] }, 'x']) expect(parseRequests(bad)).toBeNull();
+  });
+});
+
+describe('texts', () => {
+  it('shows times and speeds', () => {
+    expect([undefined, 0, 2.345, 42.4, 135, 7300].map(secondsText)).toEqual(['—', '0.0s', '2.3s', '42s', '2m 15s', '2h']);
+    expect([undefined, 3.14, 1234.5].map(speedText)).toEqual(['—', '3.1', '1,235']);
+  });
+
+  it('shows what was cached only if that is known', () => {
+    expect(promptText({})).toBe('—');
+    expect(promptText({ prompt_tokens: 1200 })).toBe('1,200');
+    expect(promptText({ prompt_tokens: 1200, cached_tokens: 0 })).toBe('1,200 (0 cached)');
+  });
+
+  it('counts how requests ended', () => {
+    const ends = { answer: 5, error: 1, client_gone: 2, tool_call: 9 };
+    expect(endsText(ends)).toBe('9 tool call, 5 answer, 2 client gone, 1 error');
+    expect(lostCount(ends)).toBe(3);
+    expect(classesText([{ class: '<8k', count: 3, ends: {}, write_tps: 50 }])).toBe('<8k to read: 3, turn —, read —/s, write 50/s');
+  });
+});

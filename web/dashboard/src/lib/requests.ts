@@ -1,0 +1,124 @@
+// Pure view logic for the Requests panel. A number that the API leaves out is not known,
+// which is shown as a dash and never as 0.
+import type { EndedRequest, LiveRequest, RequestMeasures, RequestStats, RequestSummary, Spread } from './types';
+import { fmtDuration, fmtInt } from './format';
+import { guarded, isObj, num, str } from './runtime';
+
+type Raw = Record<string, unknown>;
+
+const list = (v: unknown): Raw[] => (Array.isArray(v) ? v.filter(isObj) : []);
+const maybe = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+const spread = (v: unknown): Spread | undefined =>
+  isObj(v) ? { mean: num(v.mean), median: num(v.median), p90: num(v.p90), samples: num(v.samples) } : undefined;
+
+const common = (r: Raw) => ({
+  id: str(r.id),
+  started: str(r.started),
+  model: str(r.model),
+  host: str(r.host),
+  client: str(r.client),
+  task: str(r.task),
+  attempts: num(r.attempts),
+  total_s: num(r.total_s),
+  wait_s: maybe(r.wait_s),
+  write_tps: maybe(r.write_tps),
+  prompt_tokens: maybe(r.prompt_tokens),
+  cached_tokens: maybe(r.cached_tokens),
+  output_tokens: maybe(r.output_tokens),
+});
+
+const live = (r: Raw): LiveRequest => ({ ...common(r), state: str(r.state) });
+
+const ended = (r: Raw): EndedRequest => ({
+  ...common(r),
+  ended: str(r.ended),
+  end: str(r.end),
+  read_s: maybe(r.read_s),
+  write_s: maybe(r.write_s),
+  paused_s: maybe(r.paused_s),
+  thinking_tokens: maybe(r.thinking_tokens),
+});
+
+const measures = (r: Raw): RequestMeasures => ({
+  count: num(r.count),
+  ends: Object.fromEntries(Object.entries(isObj(r.ends) ? r.ends : {}).map(([end, n]) => [end, num(n)])),
+  turn_s: spread(r.turn_s),
+  wait_s: spread(r.wait_s),
+  output_tokens: spread(r.output_tokens),
+  uncached_tokens: spread(r.uncached_tokens),
+  read_tps: maybe(r.read_tps),
+  write_tps: maybe(r.write_tps),
+});
+
+const summary = (r: Raw): RequestSummary => ({
+  ...measures(r),
+  model: str(r.model),
+  host: str(r.host),
+  task: str(r.task),
+  classes: list(r.classes).map((c) => ({ ...measures(c), class: str(c.class) })),
+  turns_per_chat: spread(r.turns_per_chat),
+  chat_s: spread(r.chat_s),
+  estimate: isObj(r.estimate) ? { seconds: maybe(r.estimate.seconds), samples: num(r.estimate.samples) } : undefined,
+});
+
+export const parseRequests = guarded((raw: unknown): RequestStats | null => {
+  if (!isObj(raw) || !Array.isArray(raw.live) || !Array.isArray(raw.models)) return null;
+  return {
+    since: str(raw.since),
+    kept: num(raw.kept),
+    limit: num(raw.limit),
+    live: list(raw.live).map(live),
+    models: list(raw.models).map(summary),
+    tasks: list(raw.tasks).map(summary),
+    recent: list(raw.recent).map(ended),
+  };
+});
+
+export const DASH = '—';
+
+/** Seconds, with a decimal while it matters. */
+export function secondsText(s: number | undefined): string {
+  if (s === undefined) return DASH;
+  if (s < 60) return `${s < 10 ? s.toFixed(1) : Math.round(s)}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${Math.floor(s % 60)}s`;
+  return fmtDuration(s * 1000);
+}
+
+export const countText = (n: number | undefined): string => (n === undefined ? DASH : fmtInt(Math.round(n)));
+
+export const speedText = (n: number | undefined): string => (n === undefined ? DASH : n < 10 ? n.toFixed(1) : fmtInt(Math.round(n)));
+
+/** The prompt, with the part that the host had already read. */
+export function promptText(r: { prompt_tokens?: number; cached_tokens?: number }): string {
+  if (r.prompt_tokens === undefined) return DASH;
+  return fmtInt(r.prompt_tokens) + (r.cached_tokens === undefined ? '' : ` (${fmtInt(r.cached_tokens)} cached)`);
+}
+
+const END_NAMES: Record<string, string> = {
+  answer: 'answer',
+  tool_call: 'tool call',
+  token_limit: 'token limit',
+  error: 'error',
+  client_gone: 'client gone',
+  unknown: 'unknown',
+};
+
+export const endText = (end: string): string => END_NAMES[end] ?? end;
+
+/** How the requests of a group ended, the most frequent first. */
+export function endsText(ends: Record<string, number>): string {
+  return Object.entries(ends)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([end, n]) => `${fmtInt(n)} ${endText(end)}`)
+    .join(', ');
+}
+
+/** Those that say nothing about speed, because they failed or were given up. */
+export const lostCount = (ends: Record<string, number>): number => (ends.error ?? 0) + (ends.client_gone ?? 0);
+
+/** A line per class of prompts, for a tooltip. */
+export function classesText(classes: RequestSummary['classes']): string {
+  return classes
+    .map((c) => `${c.class === 'unknown' ? 'unknown part' : c.class} to read: ${fmtInt(c.count)}, turn ${secondsText(c.turn_s?.mean)}, read ${speedText(c.read_tps)}/s, write ${speedText(c.write_tps)}/s`)
+    .join('\n');
+}

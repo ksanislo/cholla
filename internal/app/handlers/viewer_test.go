@@ -58,7 +58,7 @@ func TestViewerKey(t *testing.T) {
 
 		dashboardPaths := []string{
 			"/internal/ui/", "/internal/ui/settings.json", "/internal/status", "/internal/status/endpoints", "/internal/status/models",
-			"/internal/stats/queue", "/internal/stats/sticky", "/internal/stats/translators", "/internal/process", placesPath,
+			"/internal/stats/queue", "/internal/stats/requests", "/internal/stats/sticky", "/internal/stats/translators", "/internal/process", placesPath,
 		}
 		for _, path := range dashboardPaths {
 			w := get("GET", path, "", viewerKey)

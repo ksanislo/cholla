@@ -16,6 +16,7 @@ endpoints:
 | Overview  | `/internal/status`                  | 5 s      |
 | Endpoints | `/internal/status/endpoints`        | 5 s      |
 | Models    | `/internal/status/models` (detailed) | 15 s     |
+| Requests  | `/internal/stats/requests`           | 5 s      |
 
 Overview also renders a live requests-per-second sparkline (`SparkStrip`), built from a
 rolling history of poll samples, with a hover readout and visible outage markers when a
@@ -69,6 +70,7 @@ src/
     OverviewPanel.svelte           stat tiles, fleet-at-a-glance, SparkStrip
     EndpointsPanel.svelte          sortable table of every backend, deep-link target
     ModelsPanel.svelte             sortable table grouped by family, aliases, endpoint pills
+    RequestsPanel.svelte           live requests, time per turn by model and host, last ended
   components/
     StatTile, StatusTag, RangeBar, PctBar, SortableTable, SparkStrip, ThemeToggle, StatusBanner
   lib/
@@ -84,6 +86,7 @@ src/
       overview.svelte.ts
       endpoints.svelte.ts
       models.svelte.ts
+      requests.svelte.ts
       runtime.svelte.ts            sticky/translators/process pollers (15s) for the Overview RuntimeCards
       history.svelte.ts            ring buffer of overview samples feeding SparkStrip
       theme.svelte.ts              auto/light/dark, persisted
