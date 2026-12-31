@@ -3,6 +3,8 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"slices"
@@ -16,6 +18,8 @@ const (
 	defaultTurnRank = 5
 	waitingBeat     = 2 * time.Second
 )
+
+var errWaitExpired = errors.New("the request's own time limit ran out")
 
 // mockTurn is a request at a Saguaro that takes more of them than it has places.
 type mockTurn struct {
@@ -114,12 +118,13 @@ func (l *waitingLine) counts() (running, queued, paused int) {
 // that it is waiting.
 type turnWriter struct {
 	http.ResponseWriter
-	ctx    context.Context //nolint:containedctx // it belongs to the one request that this writes for
-	s      *saguaro
-	turn   *mockTurn
-	stream bool
-	began  bool // the header is out
-	mu     sync.Mutex
+	expired <-chan time.Time // the time limit of the request for its wait
+	ctx     context.Context  //nolint:containedctx // it belongs to the one request that this writes for
+	s       *saguaro
+	turn    *mockTurn
+	stream  bool
+	began   bool // the header is out
+	mu      sync.Mutex
 }
 
 func (w *turnWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
@@ -139,6 +144,21 @@ func (w *turnWriter) Write(data []byte) (int, error) {
 	return w.ResponseWriter.Write(data)
 }
 
+// admitted waits for the first place, for maxWait seconds at most, and answers the request
+// itself if there is none in that time.
+func (w *turnWriter) admitted(maxWait string) bool {
+	if limit, err := strconv.ParseFloat(maxWait, 64); err == nil && limit > 0 {
+		expires := time.NewTimer(time.Duration(limit * float64(time.Second)))
+		defer expires.Stop()
+		w.expired = expires.C
+	}
+	err := w.wait()
+	if errors.Is(err, errWaitExpired) {
+		w.refuse(expiredWait())
+	}
+	return err == nil
+}
+
 // wait returns when the request has a place, or with an error when its client has left.
 func (w *turnWriter) wait() error {
 	w.mu.Lock()
@@ -156,8 +176,14 @@ func (w *turnWriter) wait() error {
 			}
 			return nil
 		}
+		expired := w.expired
+		if begun {
+			expired = nil // it is about the wait for a first turn
+		}
 		select {
 		case <-changed:
+		case <-expired:
+			return errWaitExpired
 		case <-w.ctx.Done():
 			return w.ctx.Err()
 		case <-beat.C:
@@ -166,6 +192,19 @@ func (w *turnWriter) wait() error {
 				w.comment("waiting started=" + strconv.FormatBool(begun) + "; in line")
 			}
 		}
+	}
+}
+
+// refuse ends a request that had no turn: with a 503, or in a stream that has begun with an event.
+func (w *turnWriter) refuse(detail map[string]any) {
+	detail["started"] = false
+	if !w.began {
+		writeSaguaroError(w.ResponseWriter, detail)
+		return
+	}
+	event, err := json.Marshal(map[string]any{"error": detail})
+	if err == nil {
+		_, _ = w.ResponseWriter.Write(append(append([]byte("data: "), event...), "\n\n"...))
 	}
 }
 

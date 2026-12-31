@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"maps"
@@ -288,7 +289,7 @@ func (srv *mockServer) saguaroInference(w http.ResponseWriter, r *http.Request, 
 		}
 		s.active++
 	}
-	number := s.seen
+	number, answers := s.seen, s.model
 	turn := &mockTurn{began: time.Now(), number: number, rank: rankOf(r.Header)}
 	if status == saguaroStatusOK && takes {
 		s.beginRow(turn, r.Header, resolveStream(req.Stream, false))
@@ -297,7 +298,7 @@ func (srv *mockServer) saguaroInference(w http.ResponseWriter, r *http.Request, 
 
 	switch {
 	case refuse == saguaroRefuseExpired:
-		refused(map[string]any{"message": "the inference queue wait deadline expired; retry later", "type": "server_error", "code": "wait_expired", "saguaro_code": "ERR-10"})
+		refused(expiredWait())
 		return
 	case refuse == saguaroRefuseStart:
 		refused(map[string]any{"message": "the model is starting; try again in a moment", "type": "invalid_request_error", "saguaro_code": "ERR-2"})
@@ -321,10 +322,11 @@ func (srv *mockServer) saguaroInference(w http.ResponseWriter, r *http.Request, 
 	}
 	if newer {
 		held := &turnWriter{ResponseWriter: w, ctx: r.Context(), s: s, turn: turn, stream: resolveStream(req.Stream, false) && strings.HasPrefix(r.URL.Path, "/v1/")}
-		if held.wait() != nil {
+		if !held.admitted(r.Header.Get("X-Saguaro-Max-Wait")) {
 			return
 		}
 		w = held
+		r.Body = io.NopCloser(bytes.NewReader(namedFor(body, answers)))
 	}
 	inner(w, r)
 }
@@ -479,7 +481,7 @@ func (s *saguaro) keepChat(header string, body []byte) {
 func (srv *mockServer) handleSaguaroChats(w http.ResponseWriter, _ *http.Request) {
 	s := srv.saguaro
 	s.mu.Lock()
-	chats, rev, able := slices.Clone(s.chats), s.rev, s.state.KeepsChats
+	chats, rev, able := append([]mockChat{}, s.chats...), s.rev, s.state.KeepsChats
 	s.mu.Unlock()
 	if !able {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
@@ -629,6 +631,24 @@ func (s *saguaro) current() (state saguaroState, model string, busy int) {
 		state.Extra["chats_rev"] = s.rev
 	}
 	return state, s.model, s.active + state.Busy
+}
+
+func expiredWait() map[string]any {
+	return map[string]any{"message": "the inference queue wait deadline expired; retry later", "type": "server_error", "code": "wait_expired", "saguaro_code": "ERR-10"}
+}
+
+// namedFor puts the real name of the model into a request, so that the answer has it.
+func namedFor(body []byte, model string) []byte {
+	var fields map[string]any
+	if json.Unmarshal(body, &fields) != nil {
+		return body
+	}
+	fields["model"] = model
+	named, err := json.Marshal(fields)
+	if err != nil {
+		return body
+	}
+	return named
 }
 
 func writeSaguaroError(w http.ResponseWriter, detail map[string]any) {

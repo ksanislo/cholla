@@ -137,8 +137,9 @@ func TestSaguaro145_Facts(t *testing.T) {
 		t.Errorf("ready: %v", capacity)
 	}
 	for _, name := range []string{"M", "nick"} {
-		if status, _ := refusal(`{"model":"` + name + `"}`); status != http.StatusOK {
-			t.Errorf("%s: %d", name, status)
+		text, _ := io.ReadAll(ask("/v1/chat/completions", `{"model":"`+name+`"}`).body)
+		if !strings.Contains(string(text), `"model":"m"`) {
+			t.Errorf("%s: %s", name, text)
 		}
 	}
 	for _, name := range []string{"gone", "unknown"} {
@@ -183,6 +184,11 @@ func TestSaguaro145_WaitingLine(t *testing.T) {
 		t.Errorf("a request in line hears %q", line)
 	}
 	places(1, 1, 0)
+
+	expired := ask("/v1/chat/completions", `{"model":"m"}`, "X-Saguaro-Max-Wait", "0.1")
+	if text, _ := io.ReadAll(expired.body); expired.status != http.StatusServiceUnavailable || !strings.Contains(string(text), `"started":false`) {
+		t.Errorf("a wait that ran out: %d %s", expired.status, text)
+	}
 
 	higher := ask("/v1/chat/completions", stream, "X-Saguaro-Rank", "8", "X-Saguaro-Priority", "low")
 	places(1, 1, 1)
