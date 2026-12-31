@@ -211,7 +211,7 @@ func (s *Service) getOrCreateEndpointPool(endpoint string) *connectionPool {
 func (s *Service) poolForWaiting(peer string) *connectionPool {
 	return s.poolOf(peer+" (waiting)", func(cfg *Configuration) *http.Transport {
 		transport := createOptimisedTransport(cfg)
-		transport.ResponseHeaderTimeout = core.HeaderTimeoutWithWait(transport.ResponseHeaderTimeout)
+		core.MakeWaiting(transport)
 		return transport
 	})
 }

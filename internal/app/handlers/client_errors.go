@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -19,8 +20,12 @@ import (
 
 // failureMessage is all a client learns about a failure inside Olla. Errors name hosts and
 // addresses, which are for the operator; the request ID finds them in the log.
-func failureMessage(requestID string) string {
-	return fmt.Sprintf("the request could not be completed (request ID %s)", requestID)
+func failureMessage(requestID string, err error) string {
+	message := "the request could not be completed"
+	if errors.Is(err, core.ErrLostAtPeer) {
+		message = core.ErrLostAtPeer.Error() // so that the client can decide whether to send it again
+	}
+	return fmt.Sprintf("%s (request ID %s)", message, requestID)
 }
 
 // writeServerError answers 500 with detail, or without it when clients are configured.
@@ -36,17 +41,17 @@ func (a *Application) writeServerError(w http.ResponseWriter, r *http.Request, d
 	}
 	a.logger.Error("Request failed", "request_id", id, "client", client.Name, "path", r.URL.Path, "error", detail)
 	w.Header().Set(constants.HeaderXOllaRequestID, id)
-	writeAPIError(w, nativePath(r.URL.Path), http.StatusInternalServerError, "", failureMessage(id))
+	writeAPIError(w, nativePath(r.URL.Path), http.StatusInternalServerError, "", failureMessage(id, nil))
 }
 
 // writeProxyFailure is the answer to a proxy request that failed inside Olla.
-func (a *Application) writeProxyFailure(w http.ResponseWriter, pr *proxyRequest, status int, detail string) {
+func (a *Application) writeProxyFailure(w http.ResponseWriter, pr *proxyRequest, status int, err error) {
 	if pr.client == "" {
-		http.Error(w, detail, status)
+		http.Error(w, err.Error(), status)
 		return
 	}
 	w.Header().Set(constants.HeaderXOllaRequestID, pr.stats.RequestID)
-	writeAPIError(w, pr.targetPath, status, "", failureMessage(pr.stats.RequestID))
+	writeAPIError(w, pr.targetPath, status, "", failureMessage(pr.stats.RequestID, err))
 }
 
 // writeRefusal passes on what an endpoint answered when nothing else could serve the

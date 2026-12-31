@@ -2,10 +2,14 @@ package core
 
 import (
 	"context"
+	"errors"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -175,6 +179,40 @@ func TestExecuteWithRetry_PeerLineCloses(t *testing.T) {
 			assert.Equal(t, 3*time.Second, time.Since(began))
 			assert.Nil(t, disc.updatedEndpoint, "it says nothing against the peer")
 			assert.Zero(t, progress.Snapshot().Attempts)
+		})
+	}
+}
+
+// A host may have begun at the peer, so only a request that never got there is sent again.
+func TestExecuteWithRetry_PeerLineBreaks(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		cause error
+		calls int
+	}{
+		{"lost", &net.OpError{Op: "read", Err: syscall.ECONNRESET}, 1},
+		{"closed", io.EOF, 1},
+		{"not reached", &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}, 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			peer := &domain.Endpoint{Name: "peer", URLString: "http://peer", Peer: true, Status: domain.StatusHealthy}
+			host := &domain.Endpoint{Name: "host", URLString: "http://host", Status: domain.StatusHealthy}
+			disc, calls := &testDiscoveryService{}, 0
+			h := NewRetryHandler(disc, logger.NewPlainStyledLogger(slog.New(slog.DiscardHandler)))
+			r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{}`))
+			err := h.ExecuteWithRetry(t.Context(), httptest.NewRecorder(), r, []*domain.Endpoint{peer, host}, &lineKeeper{peer: peer}, &ports.RequestStats{},
+				func(context.Context, http.ResponseWriter, *http.Request, *domain.Endpoint, *ports.RequestStats) error {
+					if calls++; calls == 1 {
+						return tt.cause
+					}
+					return nil
+				})
+			assert.Equal(t, tt.calls, calls)
+			assert.Equal(t, tt.calls == 1, errors.Is(err, ErrLostAtPeer), "%v", err)
+			require.NotNil(t, disc.updatedEndpoint)
+			assert.Equal(t, "peer", disc.updatedEndpoint.Name)
+			_, more := errors.AsType[*ExhaustedError](err)
+			assert.False(t, more, "nor may the caller send it elsewhere")
 		})
 	}
 }

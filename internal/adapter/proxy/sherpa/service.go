@@ -108,7 +108,7 @@ func NewService(
 	}
 
 	waitTransport := transport.Clone()
-	waitTransport.ResponseHeaderTimeout = core.HeaderTimeoutWithWait(transport.ResponseHeaderTimeout)
+	core.MakeWaiting(waitTransport)
 
 	return &Service{
 		BaseProxyComponents: base,

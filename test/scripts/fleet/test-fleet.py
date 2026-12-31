@@ -1183,9 +1183,24 @@ def scenario_peers_wait_restart(f):
             wait_for(lambda: "m" in listed(f) and "peer" in f.healthy(), 20, "the first Olla to see it again")
             time.sleep(2.5)
         else:
-            # It may have begun, so what happens is up to the rules for a lost connection.
-            got = mine.result(60)
-            f.check("a killed peer leaves no request behind", got[1] in (502, 503) and ran_on([c], "SIGKILL") is None, got)
+            text = mine.reply.drain().decode()
+            f.check("a killed peer may have begun it, so it ends there", ended and mine.reply.status == 502
+                    and "may have begun" in text and ran_on([c], "SIGKILL") is None, (mine.result(0), text))
+    wait_for(lambda: "m" in listed(f) and "peer" in f.healthy(), 20, "the first Olla to see it again")
+    time.sleep(2.5)
+    held = y.send([user("agent")], stream=True, headers=RANK[2])
+    mine = Later(f, [user("the first Olla stops")], headers=RANK[5], timeout=60)
+    wait_for(lambda: queue_stats(y)["waiting"] == 1, 10, "it to wait at the peer")
+    f.proc.send_signal(signal.SIGTERM)
+    stopped = time.monotonic()
+    got = mine.result(5)
+    text = mine.reply.drain().decode()
+    f.check("the first Olla refuses it as soon as it stops itself", got[1] == 503 and mine.reply.headers.get("Retry-After") == "5"
+            and "shutting down" in text, (got, text))
+    f.proc.wait(20)
+    f.check("and is not held up", time.monotonic() - stopped < 3, time.monotonic() - stopped)
+    f.check("the peer forgets it", wait_for(lambda: queue_stats(y)["waiting"] == 0, 5, "the peer to forget it") < 2 and ran_on([c], "stops") is None)
+    held.close()
 
 
 def scenario_peers_wait_proxy(f):

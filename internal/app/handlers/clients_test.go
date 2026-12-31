@@ -565,6 +565,7 @@ func TestClients_ErrorsHideAddresses(t *testing.T) {
 		shown, passed bool
 	}{
 		{failure, "connection", 502, false, false},
+		{fmt.Errorf("%w: %w", core.ErrLostAtPeer, failure), "lost at a peer", 502, false, false},
 		{refusal(503), "peer failure", 503, false, true},
 		{refusal(429), "peer limit", 429, true, true},
 	} {
@@ -587,6 +588,7 @@ func TestClients_ErrorsHideAddresses(t *testing.T) {
 					} else {
 						assert.NotContains(t, w.Body.String(), address)
 						assert.Contains(t, w.Body.String(), "req-1")
+						assert.Equal(t, errors.Is(tt.err, core.ErrLostAtPeer), strings.Contains(w.Body.String(), "may have begun"))
 					}
 				})
 			}

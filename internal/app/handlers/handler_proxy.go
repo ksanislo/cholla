@@ -925,7 +925,7 @@ func (a *Application) buildLogFields(pr *proxyRequest, duration time.Duration) [
 
 func (a *Application) handleEndpointError(w http.ResponseWriter, pr *proxyRequest, err error) {
 	pr.requestLogger.Error("Failed to get endpoints", "error", err)
-	a.writeProxyFailure(w, pr, http.StatusBadGateway, fmt.Sprintf("Service unavailable: %v", err))
+	a.writeProxyFailure(w, pr, http.StatusBadGateway, fmt.Errorf("service unavailable: %w", err))
 }
 
 // answerProxyError is handleProxyError, but keeps the details from a configured client.
@@ -959,7 +959,7 @@ func (a *Application) answerProxyError(w *core.ResponseStartedWriter, pr *proxyR
 		copyRetryAfter(w, refusal)
 		status = refusal.Status
 	}
-	a.writeProxyFailure(w, pr, status, "")
+	a.writeProxyFailure(w, pr, status, err)
 }
 
 // only send error response if we haven't started streaming yet.

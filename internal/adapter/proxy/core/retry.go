@@ -324,10 +324,10 @@ func (h *RetryHandler) ExecuteWithRetry(
 		}
 		connErrCount++
 
-		var again bool
 		var refunded int
-		if availableEndpoints, refunded, again = h.afterConnectionFailure(ctx, r, &turn, endpoint, lastErr, attemptCount, availableEndpoints, maxRetries); !again {
-			return lastErr
+		availableEndpoints, refunded, err = h.afterConnectionFailure(ctx, r, &turn, endpoint, lastErr, attemptCount, availableEndpoints, maxRetries)
+		if err != nil {
+			return err
 		}
 		attemptCount -= refunded
 	}
@@ -346,11 +346,11 @@ func (h *RetryHandler) exhausted(err error, attempts int) error {
 }
 
 // afterConnectionFailure demotes the endpoint that could not be reached and returns those
-// left for the request and the attempts that did not count, or false when the request must
-// not be sent again.
+// left for the request and the attempts that did not count, or what to answer when the
+// request must not be sent again.
 func (h *RetryHandler) afterConnectionFailure(ctx context.Context, r *http.Request, turn *turn, endpoint *domain.Endpoint, cause error,
 	attempt int, available []*domain.Endpoint, maxRetries int,
-) (left []*domain.Endpoint, refunded int, again bool) {
+) (left []*domain.Endpoint, refunded int, final error) {
 	// The connection genuinely failed, so the endpoint is still demoted, but
 	// the request may already have been read and acted on by that backend.
 	// With non_idempotent off, a POST/PATCH/DELETE is not replayed elsewhere.
@@ -359,6 +359,16 @@ func (h *RetryHandler) afterConnectionFailure(ctx context.Context, r *http.Reque
 	// is a port that is closed while the backend loads a model for Olla.
 	stale := IsStaleConnError(cause) || endpoint.Availability.Swapping()
 
+	if turn.line != nil && !neverReachedBackend(cause) {
+		// Whether a host there had begun cannot be told, and the longer the wait the likelier
+		// it is that connections break for a reason of their own.
+		if !stale {
+			h.logger.Warn("Connection lost while the request waited at a peer, marking it as unhealthy", "endpoint", endpoint.Name, "error", cause)
+			h.markEndpointUnhealthy(ctx, endpoint)
+		}
+		return nil, 0, fmt.Errorf("%w: %w", ErrLostAtPeer, cause)
+	}
+
 	if h.policy.NoNonIdempotent && !isIdempotent(r.Method) {
 		if stale {
 			h.logger.Debug("Reused connection closed by endpoint, not demoting",
@@ -366,7 +376,7 @@ func (h *RetryHandler) afterConnectionFailure(ctx context.Context, r *http.Reque
 				"error", cause,
 				"retry", "skipped: non-idempotent method and proxy.retry.non_idempotent is off",
 				"method", r.Method)
-			return available, 0, false
+			return available, 0, cause
 		}
 		h.logger.Warn("Connection failed to endpoint, marking as unhealthy",
 			"endpoint", endpoint.Name,
@@ -375,22 +385,22 @@ func (h *RetryHandler) afterConnectionFailure(ctx context.Context, r *http.Reque
 			"retry", "skipped: non-idempotent method and proxy.retry.non_idempotent is off",
 			"method", r.Method)
 		h.markEndpointUnhealthy(ctx, endpoint)
-		return available, 0, false
+		return available, 0, cause
 	}
 
 	if turn.queues && endpoint.Availability.Swapping() {
 		// The queue keeps the request until the endpoint has loaded its model.
-		return available, 1, true
+		return available, 1, nil
 	}
 	if stale {
 		h.logger.Debug("Reused connection closed by endpoint, failing over without demotion",
 			"endpoint", endpoint.Name,
 			"error", cause,
 			"attempt", attempt)
-		return h.removeFailedEndpoint(available, endpoint), 0, true
+		return h.removeFailedEndpoint(available, endpoint), 0, nil
 	}
 
-	return h.handleConnectionFailure(ctx, endpoint, cause, attempt, available, maxRetries), 0, true
+	return h.handleConnectionFailure(ctx, endpoint, cause, attempt, available, maxRetries), 0, nil
 }
 
 func requestedModel(stats *ports.RequestStats) string {

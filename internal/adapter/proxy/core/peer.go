@@ -20,6 +20,9 @@ import (
 // ErrPeerUnserved means another Olla refused a request without giving it to any host.
 var ErrPeerUnserved = errors.New("peer has no host for the request")
 
+// ErrLostAtPeer means that the connection broke while a request waited at another Olla.
+var ErrLostAtPeer = errors.New("the connection to another Olla was lost while the request waited there, and a host may have begun it")
+
 // IsPeerUnserved reports whether a peer marked its answer as never having reached a host.
 // Without the mark an error may come from a host that did run the request.
 func IsPeerUnserved(resp *http.Response, endpoint *domain.Endpoint) bool {
@@ -86,9 +89,17 @@ func WaitsAtPeer(ctx context.Context, endpoint *domain.Endpoint) bool {
 	return waits && endpoint.Peer
 }
 
-// HeaderTimeoutWithWait is the limit for the wait for a peer's headers when the request may
+// MakeWaiting changes transport into one for requests that first wait at a peer.
+func MakeWaiting(transport *http.Transport) {
+	transport.ResponseHeaderTimeout = headerTimeoutWithWait(transport.ResponseHeaderTimeout)
+	// A connection that the peer closes just as it is used again would look like one lost
+	// during the wait, after which the request must not be sent again.
+	transport.DisableKeepAlives = true
+}
+
+// headerTimeoutWithWait is the limit for the wait for a peer's headers when the request may
 // first wait there for a place. 0 is no limit.
-func HeaderTimeoutWithWait(limit time.Duration) time.Duration {
+func headerTimeoutWithWait(limit time.Duration) time.Duration {
 	if limit <= 0 {
 		return limit
 	}
