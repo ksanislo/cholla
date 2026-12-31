@@ -16,6 +16,7 @@ version=${1:-}
 [[ $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.]+)?$ ]] ||
   fail "give the version as MAJOR.MINOR.PATCH, for example: make release-cholla V=0.9.1"
 tag=cholla-v$version
+git check-ref-format "refs/tags/$tag" || fail "$tag cannot be the name of a tag"
 
 clean() { [[ -z $(git status --porcelain) ]]; }
 
@@ -48,8 +49,11 @@ if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 25
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p dist
-rm -f dist/cholla-"$version"-*
+# Named one by one, since cholla-0.9.1-* would also match the files of 0.9.1-rc1.
 archives=()
+for platform in "${platforms[@]}"; do archives+=("cholla-$version-${platform/\//-}.tar.gz"); done
+checksums=cholla-$version-checksums.txt notes_file=cholla-$version-notes.md
+(cd dist && rm -f "${archives[@]}" "$checksums" "$notes_file")
 for platform in "${platforms[@]}"; do
   os=${platform%/*} arch=${platform#*/}
   name=cholla-$version-$os-$arch
@@ -59,19 +63,18 @@ for platform in "${platforms[@]}"; do
   git archive "$commit" LICENSE CHANGELOG.md readme.md config.yaml config | tar -x -C "$work/$name"
   "$make" build-platform GOOS="$os" GOARCH="$arch" OUT="$work/$name/olla" VERSION="$version" DATE="$built" USER=release
   tar -C "$work" "${owner[@]}" -czf "dist/$name.tar.gz" "$name"
-  archives+=("$name.tar.gz")
 done
-(cd dist && "${sum[@]}" "${archives[@]}" > "cholla-$version-checksums.txt")
-printf '%s\n' "$notes" | sed '/./,$!d' > "dist/cholla-$version-notes.md"
+(cd dist && "${sum[@]}" "${archives[@]}" > "$checksums")
+printf '%s\n' "$notes" | sed '/./,$!d' > "dist/$notes_file"
 
 cat <<END
 
 Built in dist/:
-$(cd dist && ls -1 "cholla-$version-"*)
+$(cd dist && ls -1 "${archives[@]}" "$checksums" "$notes_file")
 
 Nothing has been tagged or published. To do that:
 
   git tag -a $tag -m "Cholla $version" $commit
   git push origin $tag
-  gh release create $tag --verify-tag --title "Cholla $version" --notes-file dist/cholla-$version-notes.md dist/cholla-$version-*.tar.gz dist/cholla-$version-checksums.txt
+  gh release create $tag --verify-tag --title "Cholla $version" --notes-file dist/$notes_file ${archives[*]/#/dist/} dist/$checksums
 END

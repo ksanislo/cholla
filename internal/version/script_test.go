@@ -113,6 +113,14 @@ func TestVersionScript(t *testing.T) {
 	assert.Equal(t, "1.0.0-rc.1", r.version())
 	r.commit("sixth")
 	assert.Equal(t, "1.0.0-rc.1+1.g"+head(), r.version())
+
+	// Whoever builds must not run what somebody has put into the name of a tag.
+	for _, tag := range []string{"cholla-v9;id", "cholla-v9$(id)", "cholla-v9`id`", "cholla-v9'x", "cholla-v9+x", "cholla-v9\u00e9"} {
+		r.git("tag", tag)
+		assert.Equal(t, "1.0.0-rc.1+1.g"+head(), r.version(), tag)
+	}
+	r.git("tag", "cholla-v1.0.0-rc.2")
+	assert.Equal(t, "1.0.0-rc.2", r.version(), "next to such tags")
 }
 
 func TestReleaseScript(t *testing.T) {
@@ -149,6 +157,9 @@ build-platform:
 	refused("", "MAJOR.MINOR.PATCH")
 	refused("v0.9.1", "MAJOR.MINOR.PATCH")
 	refused("0.9", "MAJOR.MINOR.PATCH")
+	for _, version := range []string{"0.9.1-rc..1", "0.9.1-rc.", "0.9.1-a.lock"} {
+		refused(version, "cannot be the name of a tag")
+	}
 	refused("0.9.0", "exists already")
 	refused("0.9.2", "no entry")
 	refused("0.9.10", "no entry")
@@ -163,8 +174,16 @@ build-platform:
 	require.NoError(t, os.Remove(filepath.Join(r.dir, "spoil")))
 	r.git("checkout", "-q", "readme.md")
 
+	candidate := "dist/cholla-0.9.1-rc1-linux-amd64.tar.gz"
+	r.write(candidate, "of another version")
+	r.write("dist/cholla-0.9.1-checksums.txt", "of an earlier try")
 	out, err := r.run("bash", "scripts/release-cholla.sh", "0.9.1")
 	require.NoError(t, err, out)
+	assert.FileExists(t, filepath.Join(r.dir, candidate))
+	assert.NotContains(t, out, "rc1")
+	_, upload, _ := strings.Cut(out, "gh release create")
+	assert.Contains(t, upload, "--notes-file dist/cholla-0.9.1-notes.md dist/cholla-0.9.1-linux-amd64.tar.gz dist/cholla-0.9.1-linux-arm64.tar.gz dist/cholla-0.9.1-darwin-arm64.tar.gz dist/cholla-0.9.1-checksums.txt")
+	assert.NotContains(t, upload, "*", "a pattern may match another version's files")
 	assert.Contains(t, out, "git tag -a cholla-v0.9.1 -m \"Cholla 0.9.1\" "+r.git("rev-parse", "HEAD"))
 	assert.Equal(t, "cholla-v0.9.0", r.git("tag"), "it only says how to tag")
 	assert.Empty(t, r.git("status", "--porcelain"))

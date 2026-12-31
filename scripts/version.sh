@@ -11,16 +11,26 @@
 set -eu
 unset CDPATH
 cd "$(dirname "$0")/.."
+set --
 
-if described=$(git describe --tags --long --dirty --match 'cholla-v[0-9]*' 2>/dev/null); then
+# The version goes into commands, so that only plain characters may be in it.
+export LC_ALL=C
+version=
+while described=$(git describe --tags --long --dirty --match 'cholla-v[0-9]*' "$@" 2>/dev/null); do
   dirty=
   case $described in *-dirty) dirty=-dirty described=${described%-dirty} ;; esac
   # <tag>-<commits since>-g<commit>, read from the end because a tag may contain "-".
   commit=${described##*-}
   described=${described%-*}
   since=${described##*-}
-  version=${described%-*}
-  version=${version#cholla-v}
+  tag=${described%-*}
+  case ${tag#cholla-v} in
+    *[!0-9A-Za-z.-]*) set -- "$@" --exclude "$tag" ;; # not one of ours, look further back
+    *) version=${tag#cholla-v}; break ;;
+  esac
+done
+
+if [ -n "$version" ]; then
   [ "$since" = 0 ] || version=$version+$since.$commit
   echo "$version$dirty"
 elif commit=$(git describe --always --dirty --exclude '*' 2>/dev/null); then
