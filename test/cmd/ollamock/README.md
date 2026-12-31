@@ -111,13 +111,13 @@ go run ./test/cmd/ollamock --addr 127.0.0.1:19440 --name mock-tei-class  --model
 |---|---|
 | `status` | What `/health` reports: `ok`, `loading`, `reloading`, `updating`, `failed`. Anything but `ok` turns requests away |
 | `unloaded` | The model is not in memory; the next request loads it and counts in `loads` |
-| `refuse` | `busy` (503 with `Retry-After`), `wait_expired` or `starting` (503 without), or empty |
+| `refuse` | `busy` (503 with `Retry-After`), `wait_expired` or `starting` (503 without), `switch` (409, only for an installed model that is not loaded), or empty |
 | `busy` | Slots taken by requests from elsewhere |
 | `keeps_chats` | Serve `GET /chats` with the chats named by `X-Saguaro-Chat-Tag`, and `chats_rev` in `/capacity`. `POST /_mock/chats` replaces the list |
 | `request_state` | Serve `GET /requests`, with this state for all requests that run, such as `writing` or `paused`, and fixed token counts |
 | `expires_in` | Seconds until the idle unload, `0` for never |
 
-With `capacity: true` it also serves `GET /capacity` (format 1), a 404 otherwise. `advised_slots`, `advised_context`, `context_total` and `context_active` add those numbers, `target` the model that is coming.
+With `capacity: true` it also serves `GET /capacity` (format 1), a 404 otherwise. Without it, it is an older version, which marks its models at `/v1/models` with `"status": {"value": "unloaded"}` while unloaded, and lists nothing there while `loading` or `reloading`. `advised_slots`, `advised_context`, `context_total` and `context_active` add those numbers, `target` the model that is coming.
 
 `idle_s` and `no_images` fill in those fields.
 

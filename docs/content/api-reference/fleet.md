@@ -48,7 +48,7 @@ With `?after=<revision>&wait=20s` the answer comes as soon as the report differs
 | `held_ms` | How long the request had been waiting when the report was written |
 | `free` (top level) | Free slots over all hosts; `-1` when a host has no limit |
 | `data[].id` | A name requests may use |
-| `data[].kind` | `model`, `alias` ([model alias](../concepts/model-aliases.md)) or `quality` (`min:<tier>`, see [quality tiers](../concepts/quality-tiers.md)) |
+| `data[].kind` | `model`, `alias` ([model alias](../concepts/model-aliases.md) or task; one that lists itself is a `model`) or `quality` (`min:<tier>`, see [quality tiers](../concepts/quality-tiers.md)) |
 | `data[].loaded` | Whether a host has it loaded. Absent when no host with the model reports what it has loaded |
 | `data[].step` | The cheapest step the next request could take, see below |
 | `data[].free` | Slots at that step; `-1` for no limit |

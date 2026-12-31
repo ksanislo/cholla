@@ -17,6 +17,7 @@ const (
 	saguaroRefuseBusy    = "busy"         // 503 with Retry-After: another host may take it
 	saguaroRefuseStart   = "starting"     // 503 without: what 1.4.4 says while its engine starts
 	saguaroRefuseExpired = "wait_expired" // 503 without: the client's own time limit ran out
+	saguaroRefuseSwitch  = "switch"       // 409, only for an installed model that is not loaded
 )
 
 const saguaroStatusOK = "ok"
@@ -202,6 +203,13 @@ func (srv *mockServer) saguaroInference(w http.ResponseWriter, r *http.Request, 
 		writeJSON(w, status, map[string]any{"error": detail})
 		return
 	}
+	if _, installed := s.state.Installed[req.Model]; installed && req.Model != s.model && s.state.Refuse == saguaroRefuseSwitch {
+		s.mu.Unlock()
+		writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{
+			"message": req.Model + " is installed, but this server does not switch models by request", "type": "invalid_request_error", "saguaro_code": "ERR-6",
+		}})
+		return
+	}
 	if s.startSwap(req.Model) {
 		s.mu.Unlock()
 		w.Header().Set("Retry-After", "30")
@@ -209,7 +217,7 @@ func (srv *mockServer) saguaroInference(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	status, refuse, waiting := s.state.Status, s.state.Refuse, s.state.Waiting
-	if status == saguaroStatusOK && refuse == "" {
+	if status == saguaroStatusOK && (refuse == "" || refuse == saguaroRefuseSwitch) {
 		if s.state.Unloaded {
 			s.loads++
 			s.state.Unloaded = false
@@ -217,7 +225,7 @@ func (srv *mockServer) saguaroInference(w http.ResponseWriter, r *http.Request, 
 		s.active++
 	}
 	number, began := s.seen, time.Now()
-	if status == saguaroStatusOK && refuse == "" {
+	if status == saguaroStatusOK && (refuse == "" || refuse == saguaroRefuseSwitch) {
 		s.runningRows[number] = map[string]any{
 			"id": r.Header.Get("X-Saguaro-Request-Id"), "client": r.Header.Get("X-Saguaro-Client"), "model": s.model,
 			"at": began.Unix(), "stream": resolveStream(req.Stream, false), "prompt_tokens": 1000, "reused": 400, "reused_from": "card", "output_tokens": 7, "tok_s": 12.5,
@@ -448,9 +456,16 @@ func (srv *mockServer) handleSaguaroHealth(w http.ResponseWriter, _ *http.Reques
 }
 
 // handleSaguaroModels lists the aliases as models that name the one they stand for.
-// With Installed it lists the loaded model, or on request everything it could load.
+// With Installed it lists the loaded model, or on request everything it could load. Versions
+// without GET /capacity list nothing while they load, and mark a model that is unloaded.
 func (srv *mockServer) handleSaguaroModels(w http.ResponseWriter, r *http.Request) {
-	if state, model, _ := srv.saguaro.current(); len(state.Installed) > 0 {
+	state, model, _ := srv.saguaro.current()
+	older := !state.Capacity && len(state.Installed) == 0
+	if older && (state.Status == "loading" || state.Status == "reloading") {
+		writeJSON(w, http.StatusOK, map[string]any{"object": objectList, "data": []any{}})
+		return
+	}
+	if len(state.Installed) > 0 {
 		writeJSON(w, http.StatusOK, map[string]any{"object": objectList, "data": installedList(&state, model, r.URL.Query().Get("installed") == "1")})
 		return
 	}
@@ -459,6 +474,10 @@ func (srv *mockServer) handleSaguaroModels(w http.ResponseWriter, r *http.Reques
 		entry := map[string]any{"id": name, "object": objectModel, "owned_by": "saguaro"}
 		if i > 0 {
 			entry["alias_of"] = srv.cfg.models[0]
+		}
+		if older && state.Unloaded {
+			entry["status"], entry["context_length"] = map[string]any{"value": "unloaded"}, state.Context
+			entry["architecture"] = map[string]any{"input_modalities": []string{"text"}, "output_modalities": []string{"text"}}
 		}
 		data = append(data, entry)
 	}
@@ -554,7 +573,7 @@ func (srv *mockServer) handleSetSaguaro(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	if !slices.Contains([]string{"", saguaroRefuseBusy, saguaroRefuseStart, saguaroRefuseExpired}, next.Refuse) || strings.TrimSpace(next.Status) == "" {
+	if !slices.Contains([]string{"", saguaroRefuseBusy, saguaroRefuseStart, saguaroRefuseExpired, saguaroRefuseSwitch}, next.Refuse) || strings.TrimSpace(next.Status) == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown status or refuse"})
 		return
 	}

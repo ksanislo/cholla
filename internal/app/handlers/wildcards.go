@@ -48,16 +48,22 @@ func (n *modelNaming) wildcardTask(ctx context.Context, name string) string {
 	if n.quality == nil || domain.IsViaOlla(ctx) {
 		return ""
 	}
-	if name != "" {
-		name = strings.ToLower(name)
-		for _, pattern := range n.quality.patterns {
-			if strings.HasPrefix(name, pattern.prefix) {
-				return pattern.task
-			}
-		}
+	if task := n.quality.patternTask(name); task != "" {
+		return task
 	}
 	if client := domain.ClientFrom(ctx); client != nil && n.quality.rules[client.AnyModel] != nil {
 		return client.AnyModel
+	}
+	return ""
+}
+
+// patternTask returns the task with the longest pattern that name fits, or "".
+func (q *qualityRanking) patternTask(name string) string {
+	name = strings.ToLower(name)
+	for _, pattern := range q.patterns {
+		if strings.HasPrefix(name, pattern.prefix) {
+			return pattern.task
+		}
 	}
 	return ""
 }

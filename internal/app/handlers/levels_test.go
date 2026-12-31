@@ -96,9 +96,14 @@ func TestWatchRanking(t *testing.T) {
 
 		log := &mockStyledLogger{}
 		app := &Application{Config: cfg, logger: log, StartTime: time.Now(), modelRegistry: &fleetRegistry{
-			models: map[string][]string{"http://a": {"Big", "Small", "Other"}},
+			models: map[string][]string{"http://a": {"Big", "Small", "Other"}, "http://p": {"Big", "talk", "Theirs"}},
+		}}
+		app.repository = &mockEndpointRepository{getEndpointsFunc: func() []*domain.Endpoint {
+			return []*domain.Endpoint{{Name: "a", URLString: "http://a"}, {Name: "p", URLString: "http://p", Peer: true}}
 		}}
 		app.liveNaming.Store(newModelNaming(cfg, cfg.Ranking(), log))
+		var useOf func(string) domain.NameUse
+		app.WatchOwnNames(func(use func(string) domain.NameUse) { useOf = use })
 		var changes []*config.ModelRanking
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
@@ -126,7 +131,9 @@ func TestWatchRanking(t *testing.T) {
 		write("ranking: [Big, Small, Gone]\ntasks: {coding: Small, talk: Big}\n")
 		status = settle()
 		assert.Equal(t, "Small", task("coding"))
-		assert.Equal(t, "Big", task("talk"))
+		assert.Equal(t, "Big", task("talk"), "a peer has that name too")
+		assert.Empty(t, status.ShadowedModels)
+		assert.Equal(t, domain.NameDefined, useOf("talk"), "whoever decides about a peer's names hears of the change")
 		assert.Equal(t, []string{"Gone"}, status.MissingModels)
 		assert.Equal(t, map[string]string{"coding": "Small", "talk": "Big"}, status.Tasks)
 		assert.Len(t, changes, 1)
@@ -166,6 +173,33 @@ func TestWatchRanking(t *testing.T) {
 		cancel()
 		<-done
 	})
+}
+
+// What a peer calls its models and tasks never changes what a name means here.
+func TestOwnNames(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.ModelAliases = map[string][]string{"fast": {"Small"}, "Mid": {"mid", "mid-mlx"}, "far-task": {"theirs"}}
+	ranking, err := config.ParseModelRanking([]byte("ranking: [Big, Small]\ntasks: {coding: {at_least: Big, aliases: [code, 'old-*']}}\n"))
+	require.NoError(t, err)
+	log := &mockStyledLogger{}
+	ranked, plain := newModelNaming(cfg, ranking, log), newModelNaming(cfg, nil, log)
+	for _, tt := range []struct {
+		name          string
+		ranked, plain domain.NameUse // with a ranking and without
+	}{
+		{"coding", domain.NameDefined, domain.NameUnused},
+		{"Code", domain.NameDefined, domain.NameUnused},
+		{"old-thing", domain.NamePattern, domain.NameUnused},
+		{"big:latest", domain.NameRanked, domain.NameUnused},
+		{"min:big", domain.NameDefined, domain.NameUnused},
+		{"min:theirs", domain.NameDefined, domain.NameUnused},
+		{"fast", domain.NameDefined, domain.NameDefined},
+		{"mid", domain.NameListed, domain.NameListed},
+		{"far-task", domain.NameDefined, domain.NameDefined},
+		{"theirs", domain.NameUnused, domain.NameUnused},
+	} {
+		assert.Equal(t, []domain.NameUse{tt.ranked, tt.plain}, []domain.NameUse{ranked.useOf(tt.name), plain.useOf(tt.name)}, tt.name)
+	}
 }
 
 // A new ranking does not take a model away from a conversation that is using it.

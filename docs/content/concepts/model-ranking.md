@@ -86,7 +86,7 @@ If every host that qualifies is full, held or down, the request waits or gets a 
 
 ### Several Names for One Task {#aliases}
 
-Programs often have a model name built in. `aliases` makes old names mean the task, without repeating it. They may contain `:`, `/` and `.`, and are listed like tasks. A name that a host's model has is refused.
+Programs often have a model name built in. `aliases` makes old names mean the task, without repeating it. They may contain `:`, `/` and `.`, and are listed like tasks. A name that a model on one of your own hosts has is refused.
 
 An alias may end in `*` and then stands for every name that begins like it, in any case:
 
@@ -94,7 +94,7 @@ An alias may end in `*` and then stands for every name that begins like it, in a
 aliases: ["old-model:7b", "old-*"]
 ```
 
-- Names that mean something by themselves come first: tasks, aliases without `*`, [model aliases](model-aliases.md) and models on hosts that the client may use, even while the host is down. Olla does not know the models of a host that it has not reached since it started. Among patterns the longest wins.
+- Names that mean something by themselves come first: tasks, aliases without `*`, [model aliases](model-aliases.md) and models on hosts that the client may use, even while the host is down. A model that only a [peer](peers.md#names) has and that your ranking does not list does not count. Olla does not know the models of a host that it has not reached since it started. Among patterns the longest wins.
 - `*` may only be the last character, and two tasks cannot have the same pattern.
 - Patterns only apply to chats and completions. Embedding, reranking and audio requests keep their `404`, so that no chat model gets them.
 - Patterns are not in model lists. Through a [peer](peers.md), the first Olla settles the name.
@@ -122,7 +122,7 @@ tasks:
 
 - A task may be answered by several models. Put sampling values that suit only one of them under `set_for`.
 - Objects are merged, so other `chat_template_kwargs` of the client stay. A field sent as `null` counts as not sent. `max_tokens` and `max_completion_tokens` count as one.
-- `model`, `messages`, `system`, `prompt`, `input`, `stream` and the field that carries the [rank](load-balancing.md#route-by-request-rank) cannot be set. The limit is 16 KiB per task.
+- `model`, `messages`, `system`, `prompt`, `input`, `stream` and the fields that carry the [rank](load-balancing.md#route-by-request-rank) cannot be set: `body_field`, and with it `rank` and `priority`. The limit is 16 KiB per task.
 - They apply to `/v1/chat/completions` and `/v1/messages`. On the latter only `temperature`, `top_p`, `top_k`, `max_tokens`, `stop_sequences`, `metadata`, `thinking`, `output_config` and `chat_template_kwargs` are added, and the last one not when the client sent `thinking`, unless forced. Whether a backend reads `chat_template_kwargs` there is up to it.
 - **Not covered:** `/v1/completions`, `/v1/responses`, embeddings, Ollama's own `/api/` routes, and requests that name a real model or `min:`.
 
@@ -141,7 +141,7 @@ Of the hosts that would do equally well by the steps below, the first of these w
 
 ### Through a Peer {#through-a-peer}
 
-The first Olla settles the model and the fields, and sends both to a [peer](peers.md). It sends the task's name along in `X-Olla-Task`, and if the peer has a task of that name, its own `prefer_hosts` apply. The peer's `set`, `force`, `rank` and levels do not. A task's `rank` crosses with the request, and the [peer's own limit](peers.md#priority) applies to it.
+The first Olla settles the model and the fields, and sends both to a [peer](peers.md). It sends the task's name along in `X-Olla-Task`, and if the peer has a task of that name, its own `prefer_hosts` apply. The peer's `set`, `force`, `rank` and levels do not. When both have a task of the same name, [yours counts](peers.md#names). A task's `rank` crosses with the request, and the [peer's own limit](peers.md#priority) applies to it.
 
 ## Which Model Answers
 
@@ -199,7 +199,7 @@ A file that is missing or has an error is **not used**: the last good version st
 - no task with the name that a client's `any_model` has
 - an unknown setting
 
-A ranked model that no host has is only a warning, because its host may be off. The status lists it under `missing_models`. Whether a task has the name of an unranked model can only be known once the hosts have been asked. A changed file is then refused; one read at startup stays in use, with a warning and the name under `shadowed_models`.
+A ranked model that no host has is only a warning, because its host may be off. The status lists it under `missing_models`. Whether a task has the name of an unranked model can only be known once the hosts have been asked. A changed file is then refused; one read at startup stays in use, with a warning and the name under `shadowed_models`. This is about your own hosts only. What a [peer](peers.md#names) calls its models and tasks never makes a file invalid: your names count, and the log says which of the peer's are left out.
 
 Olla only needs permission to read the file. In a container, mount its directory rather than the file itself, or an editor that replaces the file goes unnoticed.
 

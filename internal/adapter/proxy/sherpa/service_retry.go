@@ -92,7 +92,7 @@ func (s *Service) proxyToSingleEndpoint(ctx context.Context, w http.ResponseWrit
 	// of this function - recompute the resolved-for-stats name below from
 	// this updated stats.Model, not the value captured before this point.
 	if model, ok := constants.GetModel(ctx); ok && model != "" {
-		proxyReq.Header.Set(constants.HeaderXModel, model)
+		core.SetModelHeader(proxyReq.Header, endpoint, model)
 		stats.Model = model
 	}
 

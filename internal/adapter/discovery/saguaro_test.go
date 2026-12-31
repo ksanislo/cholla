@@ -105,6 +105,30 @@ func TestPollSaguaro_AliasesAreRemembered(t *testing.T) {
 	assert.Equal(t, 1, fake.asked["GET /v1/models"])
 }
 
+// Before 1.4.5 only /health names the model of a Saguaro while that is loading.
+func TestPollSaguaro_AsksForANewListOnceLoaded(t *testing.T) {
+	fake := &fakeSaguaro{bodies: map[string]string{}}
+	poller, _, endpoint := saguaroPoller(t, fake, config.EndpointConfig{})
+	for i, tt := range []struct {
+		health string
+		runs   string
+		wanted bool
+	}{
+		{`{"status":"ok","model":"M","unloaded":true}`, "M", true},
+		{`{"status":"ok","model":"M","unloaded":true}`, "M", false},
+		{`{"status":"ok","model":"M"}`, "M", true},
+		{`{"status":"ok","model":"M"}`, "M", false},
+		{`{"status":"ok","model":"N"}`, "N", true},
+		{`{"status":"loading","model":"N"}`, "N", false},
+		{`{"status":"ok","model":"N"}`, "N", true},
+	} {
+		fake.bodies["/health"] = tt.health
+		poller.pollAll(t.Context())
+		assert.Equal(t, tt.wanted, endpoint.Availability.TakeListingWanted(), "step %d", i)
+		assert.Equal(t, tt.runs, endpoint.Availability.Report().Runs, "step %d", i)
+	}
+}
+
 func TestPollSaguaro_OnlyWhenLoaded(t *testing.T) {
 	in := func(d time.Duration) string {
 		return `{"models":[{"expires_at":"` + time.Now().Add(d).UTC().Format(time.RFC3339Nano) + `"}]}`

@@ -490,6 +490,10 @@ func (h *RetryHandler) afterRefusal(ctx context.Context, turn *turn, declined *d
 	if errors.Is(err, ErrTooLong) {
 		return roomier(ctx, h.removeFailedEndpoint(endpoints, endpoint), model, err), 0
 	}
+	if errors.Is(err, ErrWontSwitch) {
+		h.logger.Debug("Endpoint does not switch models for a request, failing over", "endpoint", endpoint.Name)
+		return upNow(h.removeFailedEndpoint(endpoints, endpoint)), 0
+	}
 	if turn.decline(endpoint, err) {
 		// Turned away at the door, so it costs no attempt and may ask again later.
 		h.logger.Debug("Endpoint did not take the request, waiting for a place again",

@@ -163,6 +163,7 @@ type Application struct {
 	liveNaming    atomic.Pointer[modelNaming]
 	rankingStatus atomic.Pointer[RankingStatus] // nil without a ranking file
 	pinnedModelFn func(ctx context.Context) string
+	ownNamesFn    func(useOf func(name string) domain.NameUse)
 	rejectLog     *rejectLogs
 	// throttles holds every rejection-log throttle the application created, so shutdown
 	// can report the tail of a flood that stopped just before it.
@@ -346,6 +347,13 @@ func (a *Application) SetModelsOnFn(fn ModelsOnFn) {
 // SetPinnedModelFn wires in which model a conversation has had so far.
 func (a *Application) SetPinnedModelFn(fn func(ctx context.Context) string) {
 	a.pinnedModelFn = fn
+}
+
+// WatchOwnNames tells fn how to know the names that mean something here, now and whenever they
+// change. Call it before WatchRanking.
+func (a *Application) WatchOwnNames(fn func(useOf func(name string) domain.NameUse)) {
+	a.ownNamesFn = fn
+	fn(a.naming().useOf)
 }
 
 // SetFleetFn wires in the balancer's view of the endpoints after construction.

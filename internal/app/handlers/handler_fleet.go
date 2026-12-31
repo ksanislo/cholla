@@ -76,9 +76,16 @@ func (a *Application) fleetOffers(ctx context.Context, endpoints []*domain.Endpo
 	offers := make(map[string]balancer.FleetOffer)
 	add := func(id, kind string, models []string, tokens int64) {
 		key := strings.ToLower(id)
-		if _, taken := offers[key]; !taken {
-			offers[key] = balancer.FleetOffer{ID: id, Kind: kind, Candidates: a.candidatesWithRoom(ctx, endpoints, models, &contextRoom{tokens: tokens})}
+		if _, taken := offers[key]; taken {
+			return
 		}
+		candidates := a.candidatesWithRoom(ctx, endpoints, models, &contextRoom{tokens: tokens})
+		if kind == domain.FleetKindAlias && slices.ContainsFunc(endpoints, func(e *domain.Endpoint) bool { return slices.Contains(candidates[e.URLString], id) }) {
+			// An alias that lists itself is the same model under several names. Peers that have
+			// that model too would leave out a name that only stands for others.
+			kind = domain.FleetKindModel
+		}
+		offers[key] = balancer.FleetOffer{ID: id, Kind: kind, Candidates: candidates}
 	}
 
 	// In the order requests are resolved: an alias hides a model of the same name.

@@ -177,6 +177,11 @@ func (r *UnifiedMemoryModelRegistry) unifyModelsAsync(ctx context.Context, endpo
 		}
 	}
 
+	// Two of these may run in either order, so the last list registered counts for both.
+	if listed, err := r.MemoryModelRegistry.GetModelsForEndpoint(ctx, endpointURL); err == nil {
+		models = listed
+	}
+
 	// Unify all models for this endpoint
 	unifiedModels, err := r.unifier.UnifyModels(ctx, models, endpoint)
 	if err != nil {
@@ -189,6 +194,9 @@ func (r *UnifiedMemoryModelRegistry) unifyModelsAsync(ctx context.Context, endpo
 	for _, unified := range unifiedModels {
 		modelGroups[unified.ID] = append(modelGroups[unified.ID], unified)
 	}
+
+	// What the endpoint no longer lists must not go on being offered in its name.
+	r.dropEndpoint(endpointURL, modelGroups)
 
 	// Merge models across endpoints
 	for id, group := range modelGroups {
@@ -428,8 +436,17 @@ func (r *UnifiedMemoryModelRegistry) RemoveEndpoint(ctx context.Context, endpoin
 	// aliases. Leaving the endpoint in it would keep offering a host that is gone.
 	r.removeEndpointFromUnifier(ctx, endpointURL)
 
-	// Remove endpoint from all unified models
+	r.dropEndpoint(endpointURL, nil)
+	return nil
+}
+
+// dropEndpoint removes an endpoint from all unified models but those in except, by ID.
+// Callers hold unificationMutex.
+func (r *UnifiedMemoryModelRegistry) dropEndpoint(endpointURL string, except map[string][]*domain.UnifiedModel) {
 	r.globalUnified.Range(func(id string, live *domain.UnifiedModel) bool {
+		if _, listed := except[id]; listed {
+			return true
+		}
 		// Copy-on-write: lock-free readers hold the published pointer, and
 		// RemoveEndpoint shifts elements inside the SourceEndpoints backing array.
 		if live.GetEndpointByURL(endpointURL) == nil {
@@ -480,8 +497,6 @@ func (r *UnifiedMemoryModelRegistry) RemoveEndpoint(ctx context.Context, endpoin
 		}
 		return true
 	})
-
-	return nil
 }
 
 // dropBareNameSet forgets the cached endpoint set of the bare name "name:latest"

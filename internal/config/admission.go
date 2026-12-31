@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/thushan/olla/internal/core/constants"
 )
 
 // queueLoadBalancer is the only balancer that knows which endpoints have a free place.
@@ -21,7 +23,7 @@ func (c *Config) UsesRank() bool {
 
 // The names under which a Saguaro reads a request's rank.
 const (
-	saguaroRankHeader = "X-Saguaro-Rank"
+	saguaroRankHeader = constants.HeaderXSaguaroRank
 	saguaroRankField  = "rank"
 )
 
@@ -46,6 +48,51 @@ func (c *Config) RankSources() RankRoutingConfig {
 		sources.RankField = saguaroRankField
 	}
 	return sources
+}
+
+// RankHeaders lists every header that may tell a backend a rank: those the config names and
+// those that backends are known to read.
+func (c *Config) RankHeaders() []string {
+	sources := c.RankSources()
+	return distinct(slices.Concat([]string{sources.RankHeader}, sources.Headers, constants.RankHeaders))
+}
+
+// RankFields is RankHeaders for the fields of a body. Without a body_field the config says
+// that a "priority" means something else, so only the field for numbers counts, if any. A
+// Saguaro or a peer reads them whatever the config here says.
+func (c *Config) RankFields() []string {
+	sources := c.RankSources()
+	if sources.BodyField == "" && !c.SendsRank() {
+		return distinct([]string{sources.RankField})
+	}
+	return distinct(append([]string{sources.RankField, sources.BodyField}, constants.RankFields...))
+}
+
+// distinct drops empty names and those that differ from an earlier one only in case.
+func distinct(names []string) []string {
+	var kept []string
+	for _, name := range names {
+		if name != "" && !containsFold(kept, name) {
+			kept = append(kept, name)
+		}
+	}
+	return kept
+}
+
+// FixesRank reports whether an endpoint has a header of its own that tells it a rank.
+func (c *Config) FixesRank() bool {
+	if !slices.ContainsFunc(c.Discovery.Static.Endpoints, func(ep EndpointConfig) bool { return len(ep.Headers) > 0 }) {
+		return false
+	}
+	names := c.RankHeaders()
+	return slices.ContainsFunc(c.Discovery.Static.Endpoints, func(ep EndpointConfig) bool {
+		for own := range ep.Headers {
+			if slices.ContainsFunc(names, func(name string) bool { return constants.SameHeader(own, name) }) {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // ReservesSlots reports whether an endpoint keeps places for more important requests.

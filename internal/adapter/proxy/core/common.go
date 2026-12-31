@@ -111,9 +111,7 @@ func CopyHeaders(proxyReq, originalReq *http.Request, endpoint *domain.Endpoint)
 	}
 	setSaguaroHeaders(originalReq.Context(), proxyReq.Header, endpoint)
 	if endpoint != nil {
-		for name, value := range endpoint.Headers {
-			proxyReq.Header.Set(name, value)
-		}
+		setOwnHeaders(originalReq.Context(), proxyReq.Header, endpoint)
 
 		// Auth wins over anything in the headers: map and over anything the client sent.
 		// The strip loop above already removed client credentials; setting the header is

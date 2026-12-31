@@ -36,6 +36,9 @@ type ModelInfo struct {
 	Type        string        `json:"type,omitempty"`
 	Description string        `json:"description,omitempty"`
 	Size        int64         `json:"size,omitempty"` // Disk size in bytes
+	// NameOnly is set for a name that a peer offers and that is no model there, but stands for
+	// others. It matters only until it is decided whether the name counts here.
+	NameOnly bool `json:"-"`
 }
 
 // genericModelTypes are values backends put in a top-level type field to mark

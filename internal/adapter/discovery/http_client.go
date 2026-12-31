@@ -224,6 +224,7 @@ func (c *HTTPModelDiscoveryClient) discoverWithProfile(ctx context.Context, endp
 
 	models = learnInstalled(endpoint, models, body, clockOf(resp.Header))
 	learnTaskNames(endpoint, body)
+	markNamesOnly(endpoint, models, body)
 
 	c.updateMetrics(func(m *DiscoveryMetrics) {
 		atomic.AddInt64(&m.SuccessfulRequests, 1)

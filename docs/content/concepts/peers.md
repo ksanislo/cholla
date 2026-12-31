@@ -40,6 +40,40 @@ Between reports Olla subtracts what it has sent since, so a burst does not all g
 
 If the report cannot be read, the peer is treated like any endpoint that does not say what it has loaded.
 
+## Names that both sides use {#names}
+
+A peer also offers its [tasks](model-ranking.md), [aliases](model-aliases.md) and `min:` levels, so you can use one that you have not defined. It never changes what a name means at your side:
+
+| The peer offers | It is left out when your side has |
+|---|---|
+| A task or alias | A task, alias or ranked model of that name, an alias with `*` that it fits, or the name as a model on another host or peer |
+| A `min:` level | Any ranking: levels are then always yours |
+| A real model | A task or alias of that name, unless the alias lists the model itself, or an alias with `*` that it fits, unless the model is in your ranking or on one of your own hosts |
+
+So a real model that both sides have works through the peer as before.
+
+The log names each name that is left out once per peer. Requests for it are answered by your own definition, which may still use the peer for the models behind it. A name that you give up is the peer's again within seconds. If two peers have a task of the same name and you do not, either may answer.
+
+Which models a host here has is only known once it has been reached. Until then a peer's task of the same name can answer, unless your ranking lists the model, and an alias with `*` covers a model that only your host and the peer have.
+
+### The same model under another name {#other-name}
+
+If the peer has your model under another name and offers yours only as an alias, it is no longer asked for that model: an alias may stand for anything. The log then warns once and gives the line to write, with `NAME-THERE` in place of the peer's own name for the model. Say so in your config, with your name first. For a model called `big-model-long-name` here and `big-model` there:
+
+```yaml
+model_aliases:
+  big-model-long-name: ["big-model-long-name", "big-model"]
+```
+
+This needs a restart. If you have a [ranking file](model-ranking.md), put both on one level as well, or tasks do not use the peer's:
+
+```yaml
+ranking:
+  - ["big-model-long-name", "big-model"]
+```
+
+Nothing has to change at the peer, and its version does not matter. An alias there that [lists itself](model-aliases.md#self-referencing-aliases) helps only if one of its hosts really has a model of that name. It then counts as the model from version 0.10.0 on, and any model on the alias's list may answer for it.
+
 ## Different versions
 
 Each side shows the other's version in the hosts section of its [dashboard](../configuration/dashboard.md), with a warning when the first two numbers differ. That is only a hint: two gateways never refuse to work together because of their versions, and one that is too old to tell its version simply shows none. See [Versions and Releases](../about/versions.md).
@@ -81,7 +115,7 @@ A peer without a usable host answers its health check with `503` and gets no req
 
 ### Priority {#priority}
 
-Each Olla applies its own `max_rank` to the user behind a request, so the lower limit of the two always wins: a rank of 9 from a user whose entry at the peer has `max_rank: 5` counts as 5 there, in the peer's queue and on its hosts, and a rank of 2 stays 2. Your Olla states the rank in the headers `X-Saguaro-Rank` and `X-Priority-Rank`, and in those your [`rank_routing`](../configuration/reference.md) names, in place of whatever the client sent, so it does not matter which of them the peer reads. A peer whose entry for you has no `max_rank` lets your users claim up to 9 on its hosts, so set one unless that is what you want.
+Each Olla applies its own `max_rank` to the user behind a request, so the lower limit of the two always wins: a rank of 9 from a user whose entry at the peer has `max_rank: 5` counts as 5 there, in the peer's queue and on its hosts, and a rank of 2 stays 2. Your Olla states the rank in the headers `X-Saguaro-Rank` and `X-Priority-Rank`, and in those your [`rank_routing`](../configuration/reference.md) names, in place of whatever the client sent, so it does not matter which of them the peer reads. A rank in the peer endpoint's own `headers` is sent instead, if there is one. A peer whose entry for you has no `max_rank` lets your users claim up to 9 on its hosts, so set one unless that is what you want.
 
 ## Conversations
 

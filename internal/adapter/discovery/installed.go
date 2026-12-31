@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"math"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tidwall/gjson"
 
@@ -41,6 +43,31 @@ func learnInstalled(endpoint *domain.Endpoint, models []*domain.ModelInfo, body 
 	installed := parseInstalled(body, clock)
 	endpoint.Availability.SetInstalled(installed)
 	return withAliases(models, installed)
+}
+
+// keepWhileAway returns models with those of last that they lack, if endpoint is a Saguaro that
+// does not list what it has installed. One before 1.4.5 lists nothing while its engine starts,
+// but still has the models. Any other list is believed, also from one that is unloaded or held:
+// it answers a name that it does not have with whatever model it has.
+func keepWhileAway(endpoint *domain.Endpoint, last, models []*domain.ModelInfo) []*domain.ModelInfo {
+	if endpoint.LoadedModelsFormat != domain.LoadedModelsSaguaro || endpoint.Availability.ListsInstalled() {
+		return models
+	}
+	report := endpoint.Availability.Report()
+	if len(models) > 0 && (report == nil || report.Paused != saguaroLoading) {
+		return models
+	}
+	kept := slices.Clone(models)
+	for _, model := range last {
+		if !slices.ContainsFunc(models, func(m *domain.ModelInfo) bool { return strings.EqualFold(m.Name, model.Name) }) {
+			kept = append(kept, model)
+		}
+	}
+	if len(kept) == 0 && report != nil && report.Runs != "" {
+		// It was loading already when Olla first asked.
+		kept = append(kept, &domain.ModelInfo{Name: report.Runs, LastSeen: time.Now()})
+	}
+	return kept
 }
 
 // paramCount is a number of parameters, sent as a count or as text such as "35B". Anything

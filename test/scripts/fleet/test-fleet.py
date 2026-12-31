@@ -183,7 +183,7 @@ class Fleet:
     """One Olla and its backends, owned by one scenario."""
 
     def __init__(self, opts, name, report):
-        self.olla_bin, self.mock_bin = opts.olla, opts.mock
+        self.olla_bin, self.mock_bin, self.old_peer = opts.olla, opts.mock, opts.old_peer
         self.dir = pathlib.Path(opts.workdir) / name
         self.dir.mkdir()
         self.procs, self.logs, self.open = [], [], []
@@ -205,8 +205,9 @@ class Fleet:
         self.procs.append(proc)
         return proc
 
-    def start_olla(self, endpoints, proxy=None, key=None, port=None, wait=True, server=None, **extra):
-        """key is that of a client who may use every endpoint, when clients are configured."""
+    def start_olla(self, endpoints, proxy=None, key=None, port=None, wait=True, server=None, listing="1m", **extra):
+        """key is that of a client who may use every endpoint, when clients are configured.
+        listing is how often the models of each endpoint are read."""
         self.port = port or free_port()
         config = {
             "server": {
@@ -227,7 +228,7 @@ class Fleet:
             "translators": {"anthropic": {"enabled": True, "passthrough_enabled": False}},
             "discovery": {
                 "type": "static", "health_tick_interval": "1s",
-                "model_discovery": {"enabled": True, "interval": "1m"},
+                "model_discovery": {"enabled": True, "interval": listing},
                 "static": {"endpoints": endpoints},
             },
             "logging": {"level": "debug", "format": "json"},
@@ -602,9 +603,11 @@ def scenario_headers(f):
     f.check("endpoint headers override the client's", seen(b)[0] == ["low"], seen(b))
 
 
-def pair(f, xs, ys, peer_priority=50, x_side=None, y_side=None):
-    """Two Ollas that list each other as a peer. xs and ys are their own endpoints."""
+def pair(f, xs, ys, peer_priority=50, x_side=None, y_side=None, y_bin=None):
+    """Two Ollas that list each other as a peer. xs and ys are their own endpoints. y_bin runs
+    the second one from another binary."""
     y = f.sibling("y")
+    y.olla_bin = y_bin or y.olla_bin
     ports = free_port(), free_port()
     # Without swap_protect the ranking depends only on what the checks hold open.
     proxy = {"model_affinity": {"hot_overflow": 2, "swap_protect": "0s"}}
@@ -770,7 +773,7 @@ def scenario_peers_clients(f):
     f.check("Anthropic clients cross too", (r.status, seen(c)[0]) == (200, ["Bearer x-main-on-c"]), (r.status, seen(c)))
     f.send([user("claims high")], model="y-only", headers={**batch, "X-Saguaro-Priority": "high"})
     got = seen(c)[1], c.last_request()["headers"].get("X-Saguaro-Rank")
-    f.check("a cap at home holds on the peer's host", got == (None, ["2"]), got)
+    f.check("a cap at home holds on the peer's host, in words too", got == ("low", ["2"]), got)
 
     report = fleet_report(y, key["x-main@y"])[1]
     f.check("a visitor's report covers only the other side's hosts", "y-only" in report and "x-only" not in report, set(report))
@@ -893,6 +896,154 @@ def scenario_peers_rank_plain(f):
     ]:
         got = rank_there(headers, extra)
         f.check(f"{label} arrives within the limit", got == (200, want), got)
+
+
+def scenario_peers_names(f):
+    """What a peer calls its tasks and aliases never changes what a name means here."""
+    a, c = Mock(f, "a", ["big", "small", "tiny"], "big"), Mock(f, "c", ["big", "far", "chat", "old-far"], "far")
+    there = f.dir / "there.yaml"
+    there.write_text("ranking: [big, far]\ntasks: {default: far, old-name: far, theirs: far}\n")
+    plain = "ranking: [big, small]\ntasks: {quick: small}\n"
+    y = pair(f, [endpoint(a, 100, 1, ["big"])], [endpoint(c, 100, 4, ["big"])],
+             x_side={"listing": "2s", "model_ranking_file": ranking_file(f, plain)},
+             y_side={"model_ranking_file": str(there), "model_aliases": {"small": ["far"], "tiny": ["far"], "big": ["big"]}})
+    wait_for(lambda: {"theirs", "default"} <= listed(f), 20, "the peer's names listed")
+
+    def ask(model):
+        n = f"names {time.monotonic()}"
+        r = f.send([user(n)], model)
+        return r.status, ran_on([a, c], n), r.model
+
+    def warnings():
+        lines = [json.loads(line) for line in (f.dir / "olla.log").read_text().splitlines() if '"WARN"' in line]
+        return [e for e in lines if "already mean something here" in e["msg"]]
+
+    got = ask("default"), ask("theirs")
+    f.check("a peer's task can be used where nothing has its name", [g[:2] for g in got] == [(200, "c")] * 2, got)
+    got = ask("small"), ask("tiny")
+    f.check("a peer's alias does not answer for a model of a host here", got == ((200, "a", "small"), (200, "a", "tiny")), got)
+    got = [n for n in listed(f) if n.startswith("min:")]
+    f.check("levels are those of the ranking here", not got, got)
+
+    ranking_file(f, "ranking: [big, small]\ntasks: {default: {at_least: small, exclude: [big], aliases: ['old-*']}, chat: {at_least: small, exclude: [big]}}\n")
+    wait_for(lambda: "default" in ranking_status(f)["tasks"] or ranking_status(f).get("error"), 10, "the new ranking")
+    f.check("a peer's names do not stop the file from loading", not ranking_status(f).get("error"), ranking_status(f))
+    got = [ask(n) for n in ("default", "old-name", "old-far", "chat")]
+    f.check("the names here count, for a task, a pattern and a model of the peer", got == [(200, "a", "small")] * 4, got)
+    got = [ask("theirs")[:2]]
+    y.send([user("load it there")], "big", headers={"Via": "1.1 olla/v1"})
+    wait_for(lambda: fleet_report(y)[1]["big"]["step"] == "loaded", 5, "big loaded at the peer")
+    time.sleep(0.5)
+    f.send([user("hold a")], "big", stream=True)
+    got.append(ask("big"))
+    f.check("other names and a model that both have still go through the peer", got == [(200, "c"), (200, "c", "big")], got)
+    f.close_streams()
+    time.sleep(6)  # several listings and reports
+    got = [n for e in warnings() for n in e["names"].split(", ")]
+    f.check("each name is warned about once", sorted(got) == ["chat", "default", "min:big", "min:far", "old-far", "old-name", "small", "tiny"]
+            and all(e["peer"] == "peer" for e in warnings()), warnings())
+
+    ranking_file(f, plain)
+    wait_for(lambda: "quick" in ranking_status(f)["tasks"], 10, "the old ranking")
+    got = ask("default")[:2], ask("chat")[:2]
+    f.check("a name given up here is the peer's again", got == ((200, "c"), (200, "c")), got)
+
+    ranking_file(f, "ranking: [big, small]\ntasks: {default: {at_least: small, exclude: [big]}}\n")
+    f.proc.terminate()
+    f.proc.wait(40)
+    f.proc = f.spawn(f.proc.args, "olla")
+    wait_for(lambda: {"a", "peer"} <= f.healthy() and "theirs" in listed(f), 25, "the restart")
+    got = ask("default")
+    f.check("the same after a start", got == (200, "a", "small") and not ranking_status(f).get("shadowed_models"), (got, ranking_status(f)))
+
+
+def other_name(f, y_bin=None):
+    """A peer has a model of ours under a short name, and ours as an alias for it."""
+    a, c = Mock(f, "a", ["big-long-name", "small"], "big-long-name"), Mock(f, "c", ["big", "small"], "big")
+    ranking = "ranking: [%s, small]\ntasks: {chat: big-long-name}\n"
+    pair(f, [endpoint(a, 100, 1, ["big-long-name"])], [endpoint(c, 100, 4, ["big"])],
+         x_side={"listing": "2s", "model_ranking_file": ranking_file(f, ranking % "big-long-name")},
+         y_side={"model_aliases": {"big-long-name": ["big"]}}, y_bin=y_bin)
+    wait_for(lambda: "big" in listed(f), 20, "the peer's models listed")
+
+    def told():
+        lines = [json.loads(line) for line in (f.dir / "olla.log").read_text().splitlines() if '"WARN"' in line]
+        return [e for e in lines if "already mean something here" in e["msg"]]
+
+    wait_for(told, 10, "the warning")
+    line = "'big-long-name': ['big-long-name', 'NAME-THERE']"
+    f.check("the log says what to write", [line in e.get("fix", "") for e in told()] == [True], told())
+
+    # What the log and the docs say, for the name itself and for tasks.
+    f.proc.terminate()
+    f.proc.wait(40)
+    path = f.dir / "olla.yaml"
+    config = json.loads(path.read_text())
+    config["model_aliases"] = {"big-long-name": ["big-long-name", "big"]}
+    path.write_text(json.dumps(config))
+    ranking_file(f, ranking % "[big-long-name, big]")
+    f.proc = f.spawn(f.proc.args, "olla")
+    wait_for(lambda: {"a", "peer"} <= f.healthy() and {"big", "chat"} <= listed(f), 25, "the restart")
+    time.sleep(2.5)  # the peer's report and the loaded models
+
+    def ask(model):
+        n = f"other name {time.monotonic()}"
+        r = f.send([user(n)], model)
+        return r.status, ran_on([a, c], n), r.model
+
+    got = ask("big-long-name"), ask("chat")
+    f.check("the host here comes first", got == ((200, "a", "big-long-name"),) * 2, got)
+    f.send([user("hold a")], "big-long-name", stream=True)
+    got = ask("big-long-name"), ask("chat")
+    f.check("when it is full the peer answers by its own name", got == ((200, "c", "big"),) * 2, got)
+
+
+def scenario_peers_other_name(f):
+    other_name(f)
+
+
+def scenario_peers_other_name_old(f):
+    if f.old_peer:
+        other_name(f, f.old_peer)
+    else:
+        f.check("an older peer has a model under another name", None, "needs --old-peer")
+
+
+def scenario_peers_rank_hosts(f):
+    """With a peer configured, a client's limit still holds at hosts that know only the older
+    names of a rank, and an endpoint's own headers come before all of them."""
+    far, plain, fixed = Mock(f, "far", ["far"], "far"), Mock(f, "plain", ["m"], "m"), Mock(f, "fixed", ["n"], "n")
+    y, port = f.sibling("y"), free_port()
+    y.start_olla([endpoint(far, 100, 0, ["far"])], port=port)
+    keys = {n: f"{n}-olla-key-0123456789" for n in ("low", "free")}
+    chain = {n: {"shared": True} for n in ("peer", "plain", "fixed")}
+    f.start_olla([{"name": "peer", "url": f"http://127.0.0.1:{port}", "peer": True, "priority": 50, "check_interval": "2s", "check_timeout": "1s", "_models": ["far"]},
+                  endpoint(plain, 100, 0, ["m"]), endpoint(fixed, 100, 0, ["n"], headers={"X-Saguaro-Priority": "low"})], key=keys["free"],
+                 clients=[{"name": "low", "key": keys["low"], "keychain": chain, "max_rank": 2}, {"name": "free", "key": keys["free"], "keychain": chain}])
+    names = {"low": 1, "normal": 5, "high": 9}
+
+    def said(mock, who, model, headers, body, path):
+        """Every rank that the host was told, by the name it was told under."""
+        r = f.send([user(f"rank {time.monotonic()}")], model, headers={**bearer(keys[who]), **headers}, path=path, **body)
+        got = mock.last_request()
+        told = {k: v[0] for k, v in got["headers"].items() if k.replace("_", "-").lower() in ("x-saguaro-rank", "x-saguaro-priority", "x-priority-rank")}
+        told |= {k: v for k, v in got["body"].items() if k.lower() in ("rank", "priority")}
+        return r.status, told
+
+    claims = [
+        ("nothing", {}, {}), ("the body's priority", {}, {"priority": "high"}), ("the body's number", {}, {"priority": 9}), ("the body's rank", {}, {"rank": 9, "Rank": 9}),
+        ("the word", {"X-Saguaro-Priority": "high"}, {}), ("the rank header", {"X-Saguaro-Rank": "9"}, {}), ("the older header", {"X-Priority-Rank": "9"}, {}),
+        ("all of them", {"X-Saguaro-Priority": "high", "X-Saguaro-Rank": "9", "X-Priority-Rank": "9", "X_Saguaro_Rank": "9"}, {"priority": "high", "rank": 9}),
+    ]
+    for path in (OPENAI, ANTHROPIC):
+        for label, headers, body in claims:
+            status, told = said(plain, "low", "m", headers, body, path)
+            f.check(f"{path}: {label} stays within the limit", status == 200 and "X-Saguaro-Priority" in told and all(int(names.get(v, v)) <= 2 for v in told.values()), (status, told))
+            for who in keys:
+                got = said(fixed, who, "n", headers, body, path)
+                f.check(f"{path}: {label} of {who} gives way to the endpoint's header", got == (200, {"X-Saguaro-Priority": "low"}), got)
+    got = said(plain, "free", "m", {"X-Saguaro-Priority": "high"}, {"priority": "high"}, OPENAI)
+    f.check("without a limit or an own header nothing changes", got == (200, {"X-Saguaro-Priority": "high", "priority": "high"}), got)
 
 
 def scenario_overtake(f):
@@ -1408,6 +1559,64 @@ def scenario_saguaro_starting(f):
             f.close_streams()
 
 
+def scenario_saguaro_idle(f):
+    """An older Saguaro is woken by a request, keeps its models while it loads and lists nothing,
+    and is asked only for what it has."""
+    s, b, hold = Saguaro(f, "s", ["m", "m-alias"]), Mock(f, "b", ["small"], "small"), f.dir / "s.hold"
+    ranking = "ranking: [m, q, small]\ntasks: {rest: {at_least: small, exclude: [m, q], aliases: ['m*']}}\n"
+
+    def start(models, listing):
+        f.start_olla([saguaro_endpoint(s, 100, 2, models, hold_files=[str(hold)]), endpoint(b, 50, 2, ["small"])],
+                     listing=listing, model_ranking_file=ranking_file(f, ranking))
+
+    def restart(models, listing):
+        f.proc.terminate()
+        f.proc.wait(40)
+        start(models, listing)
+
+    s.set(settle=False, unloaded=True)
+    start(["m", "m-alias"], "10m")
+    r = f.send([user("wake up")], "m")
+    f.check("one that was unloaded at the start is loaded by a request", (host_and_status(r), s.stats()["loads"]) == (("s", 200), 1),
+            (host_and_status(r), r.model, s.stats()["loads"]))
+
+    s.set(settle=False, status="loading")
+    restart([], "10m")
+    s.set(settle=False, status="ok")
+    wait_for(lambda: "m-alias" in listed(f), 20, "the models of one that was loading at the start")
+
+    restart(["m", "m-alias"], "1s")
+    for loads, name in enumerate(("m", "m-alias"), 2):
+        s.set(settle=False, unloaded=True)
+        time.sleep(4)  # several listings
+        f.check(f"its models are still known, {name}", {"m", "m-alias"} <= listed(f), listed(f))
+        r = f.send([user("wake up")], name)
+        f.check(f"a request loads it again, {name}", (host_and_status(r), s.stats()["loads"]) == (("s", 200), loads),
+                (host_and_status(r), r.model, s.stats()["loads"]))
+    s.set(settle=False, status="loading")
+    f.check("the host lists nothing while it loads", get_json(s.port, "/v1/models")[1]["data"] == [])
+    time.sleep(4)
+    r = f.send([user("too early")], "m")
+    f.check("while it loads the name still means its model", r.status == 503, (host_and_status(r), r.model))
+    s.set(status="ok")
+
+    hold.touch()
+    time.sleep(2.5)
+    s.stop()
+    s.args[s.args.index("--models") + 1] = "q"
+    s.start()
+    s.set(settle=False, unloaded=True)
+    time.sleep(4)
+    hold.unlink()
+    wait_for(lambda: "q" in listed(f), 15, "the new model")
+    r = f.send([user("gone")], "m")
+    f.check("a model that was replaced during a hold is not asked for there",
+            (host_and_status(r), r.model, s.stats()["requests"]) == (("b", 200), "small", 0), (host_and_status(r), r.model, s.stats()))
+    f.check("nor listed", not {"m", "m-alias"} & listed(f), listed(f))
+    r = f.send([user("new")], "q")
+    f.check("the new one is loaded by a request", (host_and_status(r), s.stats()["loads"]) == (("s", 200), 1), (host_and_status(r), s.stats()))
+
+
 def scenario_saguaro_loaded_only(f):
     s, b = Saguaro(f, "s", ["m"]), Mock(f, "b", ["m", "other"], "other")
     s.set(settle=False, unloaded=True)
@@ -1881,6 +2090,32 @@ def scenario_models_page(f):
     hosts, rows, text = table("bob")
     f.check("a client sees its own hosts only", set(hosts) == {"old", "picky"} and set(rows) == {big, mid}, (list(hosts), list(rows)))
     f.check("and nothing that is not its business", not [w for w in ("alice", "bob", "uncut", "far-only", "nowhere", "private", '"level"', '"tasks"', *key.values()) if w in text], text)
+
+
+def scenario_saguaro_no_switch(f):
+    """A host that has a model, but does not load it for a request."""
+    s, b = Saguaro(f, "s", ["big"]), Mock(f, "b", ["mid", "other"], "other")
+    s.set(settle=False, capacity=True, unloaded=True, refuse="switch",
+          installed={m: {"slots": 2, "context": 131072, "load_ms": 500} for m in ("big", "mid")})
+    f.start_olla([saguaro_endpoint(s, 100, 0, ["big", "mid"]), endpoint(b, 50, 2, ["mid"])], proxy={"queue": QUEUE})
+
+    def asked(model):
+        before, start = s.stats()["requests"], time.monotonic()
+        r = f.send([user(f"no switch {start}")], model)
+        return host_and_status(r), s.stats()["requests"] - before, time.monotonic() - start, r
+
+    def host():
+        return next(e for e in get_json(f.port, "/internal/status/endpoints")[1]["endpoints"] if e["name"] == "s")
+
+    got = asked("mid")
+    f.check("another host loads the model", got[:2] == (("b", 200), 1), got[:3])
+    f.check("the first one is neither offline nor thought to load", "s" in f.healthy() and not host().get("paused") and not host().get("coming_model"), host())
+    b.stop()
+    wait_for(lambda: "b" not in f.healthy(), 20, "b offline")
+    got = asked("mid")
+    f.check("without another host the client is told at once", got[:2] == (("s", 409), 1) and got[2] < 2 and b"does not switch" in got[3].body, (got[:3], got[3].body))
+    got = asked("big")
+    f.check("the loaded model still answers", got[:2] == (("s", 200), 1) and s.stats()["swaps"] == 0, (got[:3], s.stats()))
 
 
 def scenario_saguaro_chats(f):
@@ -2358,10 +2593,13 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("olla", help="path to the olla binary to test")
     ap.add_argument("--mock", help="path to a built ollamock (built with go when omitted)")
+    ap.add_argument("--old-peer", help="path to an older olla binary, to run as the peer of the tested one")
     ap.add_argument("--only", action="append", choices=SCENARIOS, help="run only this scenario (repeatable)")
     ap.add_argument("--keep-logs", action="store_true", help="keep process logs even when everything passes")
     opts = ap.parse_args()
     opts.olla = str(pathlib.Path(opts.olla).resolve(strict=True))
+    if opts.old_peer:
+        opts.old_peer = str(pathlib.Path(opts.old_peer).resolve(strict=True))
     opts.workdir = tempfile.mkdtemp(prefix="olla-fleet-")
     if opts.mock:
         opts.mock = str(pathlib.Path(opts.mock).resolve(strict=True))

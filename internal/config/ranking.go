@@ -490,8 +490,7 @@ func (c *Config) CheckRanking(data []byte) (*ModelRanking, error) {
 		}
 	}
 	// A client's cap on its rank must hold whatever a task says.
-	sources := c.RankSources()
-	reserved := []string{sources.RankField, sources.BodyField}
+	reserved := c.RankFields()
 	for name, task := range ranking.Tasks {
 		for _, values := range append(slices.Collect(maps.Values(task.SetFor)), task.Set, task.Force) {
 			for field := range values {

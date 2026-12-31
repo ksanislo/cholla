@@ -38,6 +38,7 @@ type ModelDiscoveryService struct {
 	retryAfter        map[string]time.Time
 	disabledEndpoints map[string]int                  // tracks consecutive failures
 	endpointFilters   map[string]*domain.FilterConfig // per-endpoint filter configs
+	listings          listings
 	config            DiscoveryConfig
 	mu                sync.RWMutex
 	isRunning         atomic.Bool
@@ -211,6 +212,8 @@ func (s *ModelDiscoveryService) DiscoverEndpoint(ctx context.Context, endpoint *
 		return contextErr
 	}
 
+	models = keepWhileAway(endpoint, s.lastListed(endpoint), models)
+
 	// Apply model filtering if configured for this endpoint
 	filteredModels := models
 	var keptAway []*domain.ModelInfo
@@ -233,19 +236,9 @@ func (s *ModelDiscoveryService) DiscoverEndpoint(ctx context.Context, endpoint *
 	}
 	endpoint.Availability.SetKeptAway(keptAway)
 
-	// Registries that take the endpoint object also learn its type, which scopes
-	// per-platform name rules such as Ollama's default tag
-	if endpointRegistry, ok := s.modelRegistry.(endpointModelRegistrar); ok {
-		if err := endpointRegistry.RegisterModelsWithEndpoint(ctx, endpoint, filteredModels); err != nil {
-			s.logger.ErrorWithEndpoint("Failed to register discovered models", endpoint.Name, "error", err)
-			return fmt.Errorf("failed to register models: %w", err)
-		}
-	} else {
-		// Fall back to string-based registration
-		if err := s.modelRegistry.RegisterModels(ctx, endpoint.URLString, filteredModels); err != nil {
-			s.logger.ErrorWithEndpoint("Failed to register discovered models", endpoint.Name, "error", err)
-			return fmt.Errorf("failed to register models: %w", err)
-		}
+	if err := s.register(ctx, endpoint, filteredModels); err != nil {
+		s.logger.ErrorWithEndpoint("Failed to register discovered models", endpoint.Name, "error", err)
+		return err
 	}
 
 	s.resetFailureCount(endpoint.URLString)

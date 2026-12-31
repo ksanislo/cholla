@@ -79,6 +79,61 @@ func TestDeclined_Saguaro(t *testing.T) {
 	}
 }
 
+// A Saguaro that does not switch for a request says so with a 409. Another host may have the
+// model, and waiting for this one does not help.
+func TestSaguaroWontSwitch(t *testing.T) {
+	const pinned = `{"error":{"message":"big is installed, but this server is pinned to small","type":"invalid_request_error","saguaro_code":"ERR-6"}}`
+	host := &domain.Endpoint{Name: "s", URLString: "http://s", Type: domain.ProfileSaguaro, Availability: domain.NewAvailability(nil, false, 0)}
+	declined := func(path, body string, endpoint *domain.Endpoint) error {
+		resp := answer(http.StatusConflict, "", body)
+		defer func() { _ = resp.Body.Close() }()
+		resp.Request = httptest.NewRequest(http.MethodPost, path, http.NoBody)
+		return retryHandlerWith(proxyconfig.RetryPolicy{}).Declined(resp, endpoint)
+	}
+	for _, tt := range []struct {
+		name, path, body string
+		want             error
+	}{
+		{"chat", "/v1/chat/completions", pinned, ErrWontSwitch},
+		{"Ollama's API, as 1.4.4 says it", "/api/chat", `{"error":"big is installed, but this server is pinned to small"}`, ErrWontSwitch},
+		{"an answer of its own to continue", "/v1/responses", `{"error":{"message":"previous response is not a completed or incomplete generation"}}`, nil},
+		{"unloading by hand", "/models/unload", `{"error":{"message":"a request is running or waiting; unload when idle"}}`, nil},
+	} {
+		if err := declined(tt.path, tt.body, host); !errors.Is(err, tt.want) {
+			t.Errorf("%s: %v, want %v", tt.name, err, tt.want)
+		}
+	}
+	if err := declined("/v1/messages", pinned, &domain.Endpoint{Name: "v", Type: "vllm"}); err != nil {
+		t.Errorf("other backends mean something else: %v", err)
+	}
+
+	run := func(endpoints ...*domain.Endpoint) (tried []string, err error) {
+		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader("{}"))
+		policy := proxyconfig.RetryPolicy{UnavailableWait: time.Minute}
+		err = retryHandlerWith(policy).ExecuteWithRetry(t.Context(), httptest.NewRecorder(), r, endpoints, &firstSelector{}, &ports.RequestStats{Model: "big"},
+			func(_ context.Context, _ http.ResponseWriter, _ *http.Request, e *domain.Endpoint, _ *ports.RequestStats) error {
+				tried = append(tried, e.Name)
+				if e == host {
+					return declined("/v1/chat/completions", pinned, e)
+				}
+				return nil
+			})
+		return tried, err
+	}
+	if tried, err := run(host, &domain.Endpoint{Name: "off", URLString: "http://off", Status: domain.StatusOffline},
+		&domain.Endpoint{Name: "b", URLString: "http://b", Status: domain.StatusHealthy}); err != nil || strings.Join(tried, " ") != "s b" {
+		t.Errorf("tried %v: %v", tried, err)
+	}
+	tried, err := run(host)
+	refusal, ok := errors.AsType[*RefusalError](err)
+	if !ok || refusal.Status != http.StatusConflict || string(refusal.Body) != pinned || len(tried) != 1 {
+		t.Errorf("tried %v: %v", tried, err)
+	}
+	if host.Availability.Swapping() {
+		t.Error("it is not loading the model")
+	}
+}
+
 func TestExecuteWithRetry_TooLong(t *testing.T) {
 	endpoints := make([]*domain.Endpoint, 0, 4)
 	for name, size := range map[string]int64{"b-small": 1000, "c-snug": 1050, "d-large": 4000, "e-unknown": 0} {
@@ -173,6 +228,57 @@ func TestFirstData(t *testing.T) {
 	}
 	if WatchFirstData(&http.Response{Header: http.Header{}, Body: http.NoBody}, started) != nil {
 		t.Error("only streams have comments")
+	}
+}
+
+func TestOwnHeadersComeFirst(t *testing.T) {
+	const sent = `{"priority":"high","mine":9,"n":1,"Rank":9}`
+	names := []string{constants.HeaderXSaguaroRank, constants.HeaderXSaguaroPriority, constants.HeaderXPriorityRank, "X-Mine"}
+	for _, tt := range []struct {
+		name     string
+		endpoint domain.Endpoint
+		want     map[string]string
+		body     string
+	}{
+		{"a known name", domain.Endpoint{Headers: map[string]string{"x-saguaro-priority": "low"}}, map[string]string{"X-Saguaro-Priority": "low"}, `{"n":1}`},
+		{"at a peer", domain.Endpoint{Peer: true, Headers: map[string]string{"X-Saguaro-Rank": "1"}}, map[string]string{"X-Saguaro-Rank": "1"}, `{"n":1}`},
+		{"at a Saguaro", domain.Endpoint{Type: domain.ProfileSaguaro, Headers: map[string]string{"X-Saguaro-Priority": "low"}}, map[string]string{"X-Saguaro-Priority": "low"}, `{"n":1}`},
+		{"a name from the config", domain.Endpoint{Headers: map[string]string{"X-Mine": "1"}}, map[string]string{"X-Mine": "1"}, `{"n":1}`},
+		{"another header", domain.Endpoint{Headers: map[string]string{"X-Team": "ours"}}, map[string]string{"X-Saguaro-Rank": "2", "X-Saguaro-Priority": "high", "X-Priority-Rank": "9", "X-Mine": "9"}, sent},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.endpoint.Name, tt.endpoint.URLString = "e", "http://e"
+			tt.endpoint.Availability = domain.NewAvailability(nil, false, 0)
+			r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(sent))
+			for name, value := range map[string]string{"X-Saguaro-Rank": "2", "X-Saguaro-Priority": "high", "X-Priority-Rank": "9", "X-Mine": "9", "X-Team": "theirs"} {
+				r.Header.Set(name, value)
+			}
+			r.Header["X_mine"], r.Header["X_team"] = []string{"9"}, []string{"theirs"}
+			ctx := constants.WithRequestRank(r.Context(), domain.RequestRank{Rank: 2, Claimed: true, Headers: []string{"X-Mine"}, Fields: []string{"mine"}})
+			r = r.WithContext(ctx)
+			out := httptest.NewRequest(http.MethodPost, "/", nil)
+			CopyHeaders(out, r, &tt.endpoint)
+			for _, name := range names {
+				if got := out.Header.Get(name); got != tt.want[name] {
+					t.Errorf("%s: %q, want %q", name, got, tt.want[name])
+				}
+			}
+			for own, value := range tt.endpoint.Headers {
+				variant := strings.ReplaceAll(http.CanonicalHeaderKey(own), "-", "_")
+				if got := out.Header.Values(own); len(got) != 1 || got[0] != value {
+					t.Errorf("%s: %q", own, got)
+				}
+				for name := range out.Header {
+					if strings.EqualFold(name, variant) {
+						t.Errorf("%s was kept", name)
+					}
+				}
+			}
+			RewriteModelForAlias(ctx, r, &tt.endpoint)
+			if body, _ := io.ReadAll(r.Body); string(body) != tt.body {
+				t.Errorf("body %s, want %s", body, tt.body)
+			}
+		})
 	}
 }
 
