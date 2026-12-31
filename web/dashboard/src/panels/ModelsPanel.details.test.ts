@@ -46,7 +46,7 @@ describe('ModelsPanel', () => {
   it('has a row for every model and a column for every host', async () => {
     await show();
     expect(names()).toEqual([big, '<b>gone-8B</b>', 'x-uncut']);
-    expect(heads()).toEqual(['Model', 'Level', 'Params', 'Size', 'Quant', 'Context', 'Images', 'new', 'old on hold', 'far offline']);
+    expect(heads()).toEqual(['Model', 'Level', 'Params', 'Size', 'Quant', 'Context', 'Images', 'new', 'old on hold', 'far peer, offline']);
     expect(cells(big).slice(1)).toEqual(['1', '35B 3B active', '19.56 GB', 'Q4_K', '256K', 'yes', 'loaded 3 free', '?', 'no']);
     expect(cells('<b>gone-8B</b>').slice(1)).toEqual(['2', '8B', '—', '—', '—', '—', 'no', '?', 'no']);
     expect(cells('x-uncut').slice(1)).toEqual(['—', '—', '—', '—', '—', 'no', 'kept away model filter', 'loaded on hold', 'offline']);
@@ -69,7 +69,7 @@ describe('ModelsPanel', () => {
     expect(rows).toEqual([
       ['new', 'ready', 'all that it has', 'not *-uncut', 'agents, <i>voice</i>'],
       ['old', 'on hold', 'only the model it runs, not what else is installed', '—', 'none'],
-      ['far', 'offline', 'what the linked gateway offers over all its hosts', '—', 'agents'],
+      ['far peer', 'offline', 'what the linked gateway offers over all its hosts', '—', 'agents'],
     ]);
   });
 

@@ -65,7 +65,7 @@ describe('FleetCards', () => {
   });
 
   it('shows versions, and warns of linked gateways from another release', async () => {
-    const peer = { ...base, id: 'p', type: 'openai-compatible' };
+    const peer = { ...base, id: 'p', peer: true, type: 'openai-compatible' };
     await show(
       {
         endpoints: [
@@ -93,7 +93,7 @@ describe('FleetCards', () => {
       loaded_models: [{ model: `Big-${EVIL}`, in_use: true }], installed_models: [{ model: 'Small' }],
       host: { program: 'Saguaro', version: '1.4.5', error: { message: EVIL }, hardware: { ram_total: 68719476736, ram_available: 34359738368 } },
     };
-    const site = { ...base, id: 'p', name: `site-${EVIL}`, type: 'openai-compatible', paused: 'held', join_at_percent: 50, host: { program: 'Cholla', version: '0.11.0' } };
+    const site = { ...base, id: 'p', name: `site-${EVIL}`, peer: true, type: 'openai-compatible', paused: 'held', join_at_percent: 50, host: { program: 'Cholla', version: '0.11.0' } };
     await show(
       {
         endpoints: [
@@ -107,14 +107,42 @@ describe('FleetCards', () => {
     );
     const cards = [...part('hosts')!.querySelectorAll('article')];
     const texts = cards.map((c) => c.textContent!.replace(/\s+/g, ' '));
-    expect(cards.map((c) => c.getAttribute('aria-label'))).toEqual(['gpu', site.name, `gpu (via ${site.name})`, `other (via ${site.name})`]);
-    for (const want of ['1 / 3 places busy', `gateway to gpu, other. The places above are what you may use there`, 'on hold', '50% full', 'Cholla 0.11.0']) expect(texts[1]).toContain(want);
-    for (const want of [`via ${site.name} (on hold here)`, '2 / 4 places busy', `Big-${EVIL}`, 'level 1 of 1 · in use', 'can load Small', `last load failed: ${EVIL}`, 'memory 32.00 GB of 64.00 GB', 'Saguaro 1.4.5']) expect(texts[2]).toContain(want);
+    const gateways = [...part('peers')!.querySelectorAll('article')];
+    expect(gateways.map((c) => c.getAttribute('aria-label'))).toEqual([site.name]);
+    expect(cards.map((c) => c.getAttribute('aria-label'))).toEqual(['gpu', `gpu (via peer ${site.name})`, `other (via peer ${site.name})`]);
+    for (const want of ['1 / 3 places busy', `gateway to gpu, other. The places above are what you may use there`, 'on hold', '50% full', 'Cholla 0.11.0']) expect(gateways[0].textContent!.replace(/\s+/g, ' ')).toContain(want);
+    for (const want of [`via peer ${site.name} (on hold here)`, '2 / 4 places busy', `Big-${EVIL}`, 'level 1 of 1 · in use', 'can load Small', `last load failed: ${EVIL}`, 'memory 32.00 GB of 64.00 GB', 'Saguaro 1.4.5']) expect(texts[1]).toContain(want);
     expect(texts[0]).not.toContain('via');
-    expect(texts[3]).toContain('loading Mid');
-    expect(cards[2].querySelector('a')!.getAttribute('href')).toBe('https://x.example');
-    expect(part('ranking')!.textContent).toContain(`loaded on gpu (via ${site.name})`);
+    expect(texts[2]).toContain('loading Mid');
+    expect(cards[1].querySelector('a')!.getAttribute('href')).toBe('https://x.example');
+    expect(part('ranking')!.textContent).toContain(`loaded on gpu (via peer ${site.name})`);
     expect(document.querySelector('img[onerror]')).toBeNull();
+  });
+
+  it('tells a gateway from a host behind it with the same name', async () => {
+    const north = { ...base, id: 'p', name: 'north', peer: true, type: 'openai-compatible', loaded_models: [{ model: 'Big', in_use: false }] };
+    const links = [{ name: 'Gateway page', url: 'https://g.example', endpoint: 'north' }, { name: 'Host page', url: 'https://h.example', endpoint: 'north/north' }];
+    const behind = { id: 'x', name: 'north', type: 'saguaro', status: 'healthy', places: { running: 1, max_active: 4 }, loaded_models: [{ model: 'Big', in_use: true }] };
+    await show(
+      { endpoints: [{ ...north, hosts: [behind] }], model_ranking: { loaded_at: '', file: 'r', ranking: [['Big']] } },
+      { enabled: true, waiting: 0, clients: [], endpoints: [{ name: 'north', running: 2, others: 0, max_active: 3 }] },
+      { links }
+    );
+    const card = (id: string) => [...part(id)!.querySelectorAll('article')].map((c) => [c.getAttribute('aria-label'), c.textContent!.includes('Big'), c.querySelector('.card-places strong')!.textContent, c.querySelector('a')!.textContent]);
+    expect(card('hosts')).toEqual([['north (via peer north)', true, '1 / 4', 'Host page']]);
+    expect(card('peers')).toEqual([['north', false, '2 / 3', 'Gateway page']]);
+    expect(part('ranking')!.textContent).toContain('loaded on north (via peer north)');
+  });
+
+  it('shows what an older gateway has, which says nothing about its hosts', async () => {
+    const old = { ...base, name: 'south', peer: true, type: 'openai-compatible', loaded_models: [{ model: 'Big', in_use: false }] };
+    await show(
+      { endpoints: [old], model_ranking: { loaded_at: '', file: 'r', ranking: [['Big']] } },
+      { enabled: true, waiting: 0, clients: [], endpoints: [{ name: 'south', running: 1, others: 0, max_active: 3 }] }, { links: [] }
+    );
+    expect(part('hosts')).toBeNull();
+    for (const want of ['Big', '1 / 3']) expect(part('peers')!.textContent).toContain(want);
+    expect(part('ranking')!.textContent).toContain('loaded on peer south');
   });
 
   it('does not warn when all are from the same release', async () => {
@@ -125,7 +153,7 @@ describe('FleetCards', () => {
 
   it('shows nothing for features that are off', async () => {
     await show({ endpoints: [base] }, { enabled: false, clients: [], endpoints: [], waiting: 0 }, { links: [] });
-    expect(['hosts', 'clients', 'ranking'].map(part)).toEqual([null, null, null]);
+    expect(['hosts', 'peers', 'clients', 'ranking'].map(part)).toEqual([null, null, null, null]);
     expect(document.querySelector('h1')!.textContent).toBe('Cholla');
     expect(document.querySelector('.site-link')).toBeNull();
   });

@@ -2,6 +2,10 @@
 
 What is new in each version of Cholla. The numbers are explained in [Versions and releases](docs/content/about/versions.md). For Olla, which Cholla is based on, see its [release notes](docs/content/about/release-notes.md).
 
+## 0.11.1 - unreleased
+
+- Linked gateways have a section of their own on the dashboard's Overview, "Peers", below the hosts. The hosts behind them stay among your own, now marked "via peer other-site", so that a gateway and one of its hosts may have the same name. The tables of endpoints call a linked gateway `peer` instead of `openai-compatible`.
+
 ## 0.11.0 - 2026-12-31
 
 - **The dashboard shows the hosts behind a linked gateway like your own.** Each has its card, with its models, places, memory, version, load progress and last error, and a column on the Models page. A marker such as "via other-site" says where it is. The gateway keeps its own card with the places that you may use there. The operator of the other gateway has to allow it with `show_hosts: true` at the client whose key your gateway uses. It is off by default, since it shows names, hardware and error messages. Both sides need this version, and an older one does not start with the setting in its config. See [what the other side sees](docs/content/concepts/peers.md#hosts). Where requests go has not changed.

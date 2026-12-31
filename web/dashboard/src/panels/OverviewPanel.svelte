@@ -26,6 +26,7 @@
     type HerdColumnKey,
   } from '../lib/herd';
   import { getNow as liveNow } from '../lib/clock.svelte';
+  import { typeText } from '../lib/fleet';
   import type { EndpointSummary } from '../lib/types';
 
   const sys = $derived(overview.data?.system);
@@ -96,7 +97,7 @@
   const backendBreakdown = $derived<BackendTypeCount[]>(
     Object.entries(
       endpointList.reduce<Record<string, number>>((acc, e) => {
-        const t = e.type || 'unknown';
+        const t = typeText(e) || 'unknown';
         acc[t] = (acc[t] ?? 0) + 1;
         return acc;
       }, {})
@@ -210,6 +211,7 @@
       const rate = parseFloat(e.success_rate) || 0;
       return {
         ...e,
+        type: typeText(e),
         status_rank: statusRank(e.status),
         success_rate_num: rate,
         avg_latency_ms: typeof e.avg_latency_ms === 'number' ? e.avg_latency_ms : null,

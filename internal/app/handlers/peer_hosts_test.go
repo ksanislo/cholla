@@ -58,6 +58,7 @@ func TestPeerHostStatuses(t *testing.T) {
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
 		assert.Equal(t, len(got.Endpoints), got.TotalCount, "hosts behind a peer are no endpoints")
 		for _, e := range got.Endpoints {
+			assert.Equal(t, e.Name == peer.Name, e.Peer)
 			if e.Name == peer.Name {
 				hosts = e.Hosts
 			} else {

@@ -55,7 +55,7 @@ The Overview herd table always shows Endpoint, Status, Resp. rate and Latency. I
 requests and response rate. The choice is stored in the browser's `localStorage`. Hover or focus a status pill to see the endpoint's issues, last probe
 and next check. The search box (name or type) and the All/Unhealthy toggle filter this table and the Endpoints panel. Below 600px wide only the four always-on columns show.
 
-The version is in the header and at the foot of the page. The hosts section shows the version of each Saguaro and of each
+The version is in the header and at the foot of the page. The hosts and peers sections show the version of each Saguaro and of each
 [linked gateway](../concepts/peers.md#different-versions) that reports one.
 
 Clicking a host in the list below the models jumps to that endpoint's row in the Endpoints panel. The active
@@ -77,7 +77,8 @@ The Overview starts with these parts. Each one only appears while its feature is
 | Part | What it shows | Backed by |
 |------|---------------|-----------|
 | Links | Your own [links](#title-and-links) to other pages | `GET /internal/ui/settings.json` |
-| Hosts | Per host: the loaded models with their level; busy and total places, with those reserved for higher ranks and those taken by requests that did not come through this Olla; whether it is on hold, why and since when, or loading or paused; links to its page. The hosts behind a linked gateway that [shows them](../concepts/peers.md#hosts) follow its card, marked "via" and its name | `/internal/status/endpoints`, `/internal/stats/queue` |
+| Hosts | Per host: the loaded models with their level; busy and total places, with those reserved for higher ranks and those taken by requests that did not come through this Olla; whether it is on hold, why and since when, or loading or paused; links to its page. The hosts behind a linked gateway that [shows them](../concepts/peers.md#hosts) are among them, marked "via peer" and its name | `/internal/status/endpoints`, `/internal/stats/queue` |
+| Peers | Per [linked gateway](../concepts/peers.md): its state and version, the places that you may use there over all its hosts, holds, and the names of its hosts. If those do not say which models they have loaded, its card does | `/internal/status/endpoints`, `/internal/stats/queue` |
 | Clients | Per client: running and waiting requests, its limits, and the longest wait. Above them the length of the [queue](../concepts/queueing.md) | `/internal/stats/queue` |
 | Model ranking | The [levels](../concepts/model-ranking.md), best first, where each model is loaded, and the task names that start at each level. A warning when the file could not be read again and an older version is in force | `/internal/status/endpoints` |
 

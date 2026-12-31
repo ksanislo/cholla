@@ -124,7 +124,9 @@ export interface EndpointSummary {
   host?: HostReport;
   // The setting: how full the others are before this one gets new chats.
   join_at_percent?: number;
-  // For a linked gateway: the hosts behind it, if it shows them.
+  // Set for a linked gateway.
+  peer?: boolean;
+  // For such a one: the hosts behind it, if it shows them.
   hosts?: PeerHost[];
 }
 
