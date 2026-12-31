@@ -47,11 +47,11 @@ type AuthenticatedClient struct {
 	// MayUseAll adds is no change of the client when an endpoint comes or goes.
 	configured string
 	listed     []string
+	excluded   []string
 	perMinute  int // 0 when unlimited
 	burst      int
 	// all is set for a client that may use every endpoint but those in excluded.
-	all      bool
-	excluded []string
+	all bool
 }
 
 type allowance struct {
