@@ -33,7 +33,7 @@ Clients send their key as `Authorization: Bearer <key>` or `X-Api-Key: <key>`, s
 | Field | Description |
 |-------|-------------|
 | `name` | Shown in logs. Unique, without spaces |
-| `key` or `key_file` | The client's Olla key, at least 16 characters. `openssl rand -hex 32` makes a good one |
+| `key`, `key_file` or `key_hash` | The client's Olla key, at least 16 characters, or [its hash](#key-hash). `olla --new-key` makes one |
 | `trusted_networks` | Instead of a key: [networks whose requests need none](#a-client-without-a-key) |
 | `accept_wrong_key` | `true` lets a request from there in although its key is unknown. Default: `false` |
 | `keychain` | Endpoint name to credential. **An endpoint that is not listed is never used for this client** |
@@ -50,12 +50,36 @@ Clients send their key as `Authorization: Bearer <key>` or `X-Api-Key: <key>`, s
 | `show_hosts` | `true` lets a linked gateway that uses this key [show the hosts in this keychain](../concepts/peers.md#hosts), with their models, hardware and errors. Needs a key. Default: `false` |
 | `allow_all_paths` | `true` lifts the [restriction on paths](#what-a-client-can-call). Default: `false` |
 
-`${VAR}` and `_file` work as in [endpoint auth](endpoint-auth.md#environment-variable-interpolation). Keys are read at startup, so restart Olla after changing one.
+`${VAR}` and `_file` work as in [endpoint auth](endpoint-auth.md#environment-variable-interpolation). Changes count [without a restart](#changes).
 
 Olla refuses to start, and `--validate-config` fails, when a key is missing, short or used twice, a keychain entry is unclear or names an unknown endpoint, or `max_rank` is set with no header or body field to apply it to. It also refuses a client key for an endpoint whose `headers` already send another credential, such as `X-Api-Key`, because both would arrive. With clients configured, every endpoint needs a unique `name`. The message names the client and endpoint, never the key.
 
 !!! warning "Make sure Olla never starts open"
     Without `clients` Olla needs no key. Set `server.require_clients: true` and it will not start without them. An unknown key anywhere under `clients`, or a top-level one that is nearly `clients`, is also an error rather than the usual warning.
+
+## Keys as Hashes {#key-hash}
+
+With `key_hash` the config holds nothing that opens Olla to somebody who reads it:
+
+```bash
+$ olla --new-key
+key:      cholla_...
+key_hash: sha256:...
+```
+
+Give the key to the client and put `key_hash` in its entry instead of `key` or `key_file`. Olla shows the key this once and keeps it nowhere. For a key of your own, `printf %s "$KEY" | sha256sum` gives the digits after `sha256:`. Use only long random keys: a short one can be guessed from its hash, and Olla cannot see its length. Keys in a `keychain` cannot be hashes, because Olla has to send them.
+
+## Changes Without a Restart {#changes}
+
+Olla looks at its config file every two seconds, and at every file that it reads keys and tokens from. What changes under `clients` and `discovery.static.endpoints` counts a few seconds later, or at once after a `SIGHUP`:
+
+- **Clients:** a new key works, and one that was removed or changed gets a `401`. Waiting requests of a removed client get one too. Answers that are running go on to their end. A client that keeps its name keeps its counts and limits, whatever its key is now.
+- **Endpoints:** a new one is checked, asked for its models and used. A removed one gets no new requests and finishes those it has, and its chats move to other hosts. A changed one keeps its health, its loaded models and its chats. With another `url`, `type` or `name` it counts as a new one. `endpoints: []` is fine.
+- **Everything else needs a restart**, such as the address, the engine, the queue or `dashboard.links`. The log and the dashboard name such changes, and the rest of the file counts all the same. Environment variables are those of the start.
+
+The file is checked as at the start. **If anything is wrong in it, nothing changes**, and the log and the dashboard say what it is. Olla waits until the files have been the same for two looks, but a pause in the middle of writing may be longer. So write to another file and rename it, as most editors do. A client that you remove together with its endpoint has to go in the same change.
+
+Olla does not take a change that removes the last client, since everybody could use it without a key then. That needs a restart.
 
 ## A Client Without a Key
 

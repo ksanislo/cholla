@@ -796,7 +796,7 @@ Require a key to use Olla, and decide which endpoints each user may reach. Empty
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `clients[].name` | string | | Unique name, shown in logs |
-| `clients[].key` / `key_file` | string | | The client's Olla key, at least 16 characters. Set exactly one |
+| `clients[].key` / `key_file` / `key_hash` | string | | The client's Olla key, at least 16 characters, or [its hash](clients.md#key-hash). Set exactly one |
 | `clients[].keychain.<endpoint>.key` / `key_file` | string | | Key to present at that endpoint. Endpoints not listed are never used |
 | `clients[].keychain.<endpoint>.shared` | bool | `false` | Present the endpoint's own `auth` credential instead |
 | `clients[].trusted_networks` | []string | | Networks whose requests need no key, instead of `key`. Private ranges only |
@@ -811,6 +811,8 @@ Require a key to use Olla, and decide which endpoints each user may reach. Empty
 | `clients[].swap_protect` | duration | general | Replaces `proxy.model_affinity.swap_protect` for the client's chats |
 | `clients[].show_hosts` | bool | `false` | Let a linked gateway with this key [show the hosts](../concepts/peers.md#hosts) in this keychain |
 | `clients[].allow_all_paths` | bool | `false` | Allow paths beyond inference and model information, such as unloading models |
+
+Changes to clients and endpoints [need no restart](clients.md#changes).
 
 `server.require_clients: true` makes Olla refuse to start when no clients are configured. Unknown keys under `clients` are errors, not warnings.
 
