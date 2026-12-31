@@ -477,6 +477,9 @@ type EndpointConfig struct {
 	// OfflineAfter is how many health checks in a row must fail before a working endpoint
 	// counts as offline. 0 means 1.
 	OfflineAfter int `yaml:"offline_after"`
+	// PauseWhenVRAMOtherGB pauses a Saguaro while other programs hold more than this many GiB
+	// of any of its cards. 0 never does.
+	PauseWhenVRAMOtherGB float64 `yaml:"pause_when_vram_other_gb"`
 	// OnlyWhenLoaded never sends a request that would make the backend load a model.
 	OnlyWhenLoaded bool `yaml:"only_when_loaded"`
 	// ModelSlots also reads the slots of each model that llama-swap runs, at the address its

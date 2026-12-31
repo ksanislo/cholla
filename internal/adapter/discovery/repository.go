@@ -236,6 +236,7 @@ func (r *StaticEndpointRepository) LoadFromConfig(ctx context.Context, configs [
 			PreservePath:          cfg.PreservePath,
 			MaxActive:             cfg.MaxActive,
 			ReservedSlots:         cfg.ReservedSlots,
+			MaxOtherVRAM:          int64(cfg.PauseWhenVRAMOtherGB * (1 << 30)),
 			ContextSize:           cfg.ContextSize,
 			ModelSlots:            cfg.ModelSlots,
 			Peer:                  cfg.Peer,

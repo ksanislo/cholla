@@ -288,6 +288,12 @@ func validateAvailability(cfg *config.EndpointConfig) error {
 	if cfg.IdleUnload < 0 {
 		return fmt.Errorf("idle_unload must be non-negative, got %v", cfg.IdleUnload)
 	}
+	if limit := cfg.PauseWhenVRAMOtherGB; limit < 0 || limit > 1<<20 {
+		return fmt.Errorf("pause_when_vram_other_gb must be a size in GiB, got %v", limit)
+	}
+	if cfg.PauseWhenVRAMOtherGB > 0 && (cfg.Peer || cfg.LoadedModelsFormat != domain.LoadedModelsSaguaro) {
+		return errors.New("pause_when_vram_other_gb needs a Saguaro, nothing else reports the memory of its cards")
+	}
 	if cfg.Peer {
 		if cfg.OnlyWhenLoaded || cfg.LoadedModelsFormat != "" || cfg.SlotsURL != "" {
 			return errors.New("only_when_loaded, loaded_models_format and slots_url do not apply to a peer, set them on its own endpoints")

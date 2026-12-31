@@ -74,6 +74,9 @@ type Endpoint struct {
 	// MaxActive is the in-flight request count at which the priority balancer
 	// prefers another endpoint. 0 inherits proxy.priority_busy_threshold.
 	MaxActive int
+	// MaxOtherVRAM is how many bytes of a card other programs may hold before the endpoint is
+	// paused, 0 for any number.
+	MaxOtherVRAM int64
 	// ReservedSlots of those are only for requests that are not of low rank.
 	ReservedSlots int
 	// ContextSize is the operator's limit on a request's tokens here; 0 is none.

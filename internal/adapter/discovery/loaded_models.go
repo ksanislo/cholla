@@ -77,7 +77,9 @@ type LoadedModelsPoller struct {
 	noCapacity sync.Map
 	// chatRevs remembers which of a backend's chat lists was read last, by endpoint URL.
 	chatRevs sync.Map
-	stop     sync.Once
+	// cards remembers which endpoints share their cards with other programs, by URL.
+	cards sync.Map
+	stop  sync.Once
 }
 
 // NewLoadedModelsPoller creates a poller; call Start to run it. sink is nil when the

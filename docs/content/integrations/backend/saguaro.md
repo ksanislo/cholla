@@ -149,6 +149,10 @@ A `503` with a `Retry-After` header, such as while Saguaro loads a model, sends 
 
 Two are passed on instead: `wait_expired`, because the client's own `X-Saguaro-Max-Wait` ran out, and an engine that stopped unexpectedly, because the same request might stop the next one. See [Retry Behaviour](../../configuration/reference.md#retry-behaviour).
 
+## Cards that others use too {#shared-cards}
+
+A Saguaro from 1.4.5 on reports how much memory other programs hold on its cards. `pause_when_vram_other_gb: 6` on the endpoint keeps new requests away while that is more than 6 GiB on any card, for example during a game. It is off by default. The change has to last for about 10 seconds, both ways. Running answers go on, and the [status](../../api-reference/system.md) shows `cards in use by another program`. A Saguaro that does not report this is never paused.
+
 ## Priority {#priority}
 
 A request's [rank](../../concepts/load-balancing.md#route-by-request-rank) goes to Saguaro as `X-Saguaro-Rank`, after the client's `max_rank`. Every other way to name a priority there (`X-Saguaro-Priority` and the body fields `rank` and `priority`) is read by Olla and then taken out, so nobody gets past the limit. A request that claims nothing is sent without one, and the default of Olla's key counts.

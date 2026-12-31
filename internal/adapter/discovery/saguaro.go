@@ -79,6 +79,7 @@ func (p *LoadedModelsPoller) pollSaguaro(ctx context.Context, endpoint *domain.E
 		noteNewError(endpoint, state.Error)
 		p.pollChats(ctx, endpoint, capacity, asOf)
 	}
+	cardsTaken := p.cardsTaken(endpoint, state.Hardware, asOf)
 	if state.Paused != "" {
 		// Loading, switching or failed: requests get a 503 until it is over.
 		endpoint.Availability.SetBackend(state)
@@ -124,6 +125,10 @@ func (p *LoadedModelsPoller) pollSaguaro(ctx context.Context, endpoint *domain.E
 	state.Others, state.OthersKnown = p.othersOf(endpoint, report.busy+report.waiting, own, asOf), report.counted
 	if (capacity == nil || !capacity.expiry(&state)) && len(state.Loaded) > 0 && endpoint.Availability.OnlyWhenLoaded() {
 		p.readSaguaroExpiry(ctx, endpoint, &state)
+	}
+	if cardsTaken {
+		// Only now: what the host says about itself still counts for what it is running.
+		state.Paused = pausedForCards
 	}
 	endpoint.Availability.SetBackend(state)
 	return nil
