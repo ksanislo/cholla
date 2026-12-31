@@ -766,7 +766,17 @@ def scenario_peers_clients(f):
         f.check(f"{name} at the peer sends the work elsewhere", (r.status, r.endpoint) == (200, "a"), (r.status, r.endpoint, r.body[:200]))
     f.check("and the peer stays in use", "peer" in f.healthy(), f.healthy())
     # The other side's host has been answering with y-only, and its report says so.
-    y.send([user("back to m")], headers=bearer(key["x-main@y"]))
+    wait_for(lambda: fleet_report(y, key["x-main@y"])[1]["m"]["step"] == "idle_swap", 5, "the peer to report its loaded model")
+    time.sleep(0.5)
+    r = f.send([user("one over")], stream=True, headers=main)
+    f.check("a full host takes one more before the peer changes its model",
+            (r.status, r.endpoint, c.stats()["loaded"]) == (200, "a", "y-only"), (r.status, r.endpoint, c.stats()))
+    r = f.send([user("two over")], stream=True, headers=batch)
+    f.check("then the peer does, with that user's key", (r.status, r.endpoint, seen(c)[0], c.stats()["loaded"])
+            == (200, "peer", ["Bearer x-batch-on-c"], "m"), (r.status, r.endpoint, seen(c), c.stats()))
+    f.close_streams()
+    f.send([user("hold a")], stream=True, headers=main)
+    wait_for(lambda: fleet_report(y, key["x-main@y"])[1]["m"]["free"] == 4, 5, "the peer's places to be free again")
     time.sleep(0.5)
     chat_main, chat_batch = Chat(f, "overflow main"), Chat(f, "overflow batch")
     got = [(chat.say(headers=h).endpoint, chat.say(headers=h).endpoint) for chat, h in ((chat_main, main), (chat_batch, batch))]
