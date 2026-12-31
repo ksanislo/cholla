@@ -56,6 +56,26 @@ func TestPeerHosts_KeepsWhatItHas(t *testing.T) {
 	assert.Nil(t, got, "an older one, or one that does not show them")
 }
 
+// The peer sends the details of a host until it hears that they have come.
+func TestPeerHosts_DroppedOnesAreNotAskedForAgain(t *testing.T) {
+	t.Parallel()
+	endpoint := &domain.Endpoint{Peer: true, LoadedModelsURLString: "http://peer.example/olla/fleet", Availability: domain.NewAvailability(nil, false, 0)}
+	hear := func(text string) string {
+		report, err := parseFleet([]byte(`{"version":1,"hosts_revision":"h",`+text+`}`), http.StatusOK)
+		require.NoError(t, err)
+		notePeerHosts(endpoint, report)
+		address, err := fleetURL(endpoint, nil)
+		require.NoError(t, err)
+		return address
+	}
+	assert.Contains(t, hear(`"hosts":[{"name":"a","revision":"d1","details":{}},{"name":"a\u0000","revision":"d2","details":{}},
+		{"name":7,"revision":"d3","details":{}},{"name":"b","revision":"d4"},{"name":"c","revision":"a&b"},{"revision":5}]`), "details=d2.d3.d1&")
+	assert.Contains(t, hear(`"free":1`), "details=d2.d3.d1&", "still so after a report without hosts")
+	// The name is free now, and the details that were dropped are needed after all.
+	assert.Contains(t, hear(`"hosts":[{"name":"a\u0000","revision":"d2"}]`), "details=&")
+	assert.Contains(t, hear(`"hosts":[{"name":"a\u0000","revision":"d2","details":{}}]`), "details=d2&")
+}
+
 func TestPeerHosts_AreBounded(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("x", 5000)

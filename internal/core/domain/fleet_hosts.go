@@ -70,7 +70,8 @@ func (h *HostsRevision) UnmarshalJSON(text []byte) error {
 }
 
 // FleetHosts reads leniently: the hosts are only for display, so one that cannot be read is
-// left out rather than spoiling the report that routing needs.
+// left out rather than spoiling the report that routing needs. If its revision can be read, a
+// host with only that stands for it, so that the reader can say that it wants no more of it.
 type FleetHosts []FleetHost
 
 func (f *FleetHosts) UnmarshalJSON(text []byte) error {
@@ -83,6 +84,13 @@ func (f *FleetHosts) UnmarshalJSON(text []byte) error {
 		var host FleetHost
 		if json.Unmarshal(entry, &host) == nil {
 			*f = append(*f, host)
+			continue
+		}
+		var odd struct {
+			Revision string `json:"revision"`
+		}
+		if json.Unmarshal(entry, &odd) == nil {
+			*f = append(*f, FleetHost{Revision: odd.Revision})
 		}
 	}
 	return nil
@@ -93,6 +101,9 @@ type PeerHosts struct {
 	At       time.Time
 	Revision string
 	Hosts    []FleetHost
+	// Unwanted has the revisions of hosts that Hosts leaves out, as they are of no use. The
+	// peer would send their details again and again if it were not told.
+	Unwanted []string
 }
 
 // Current reports whether that still counts at now.

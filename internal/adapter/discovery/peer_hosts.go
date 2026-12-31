@@ -37,7 +37,7 @@ func fleetURL(endpoint *domain.Endpoint, query url.Values) (string, error) {
 	all.Set("hosts", "")
 	if known := endpoint.Availability.PeerHosts(); known != nil {
 		all.Set("hosts", known.Revision)
-		var details []string
+		details := slices.Clone(known.Unwanted)
 		for i := range known.Hosts {
 			if known.Hosts[i].Details != nil {
 				details = append(details, known.Hosts[i].Revision)
@@ -63,7 +63,7 @@ func (p *LoadedModelsPoller) lookBehind(ctx context.Context, endpoint *domain.En
 			return
 		}
 		if known := endpoint.Availability.PeerHosts(); known != nil && ctx.Err() == nil {
-			endpoint.Availability.SetPeerHosts(&domain.PeerHosts{Revision: known.Revision, Hosts: known.Hosts})
+			endpoint.Availability.SetPeerHosts(&domain.PeerHosts{Revision: known.Revision, Hosts: known.Hosts, Unwanted: known.Unwanted})
 		}
 	})
 }
@@ -83,7 +83,7 @@ func notePeerHosts(endpoint *domain.Endpoint, report *domain.FleetReport) {
 			said.SetPeerHosts(nil) // it has to tell everything again
 			return
 		}
-		now.Hosts = before.Hosts
+		now.Hosts, now.Unwanted = before.Hosts, before.Unwanted
 		said.SetPeerHosts(now)
 		return
 	}
@@ -98,6 +98,10 @@ func notePeerHosts(endpoint *domain.Endpoint, report *domain.FleetReport) {
 	for i := range report.Hosts {
 		host, ok := cleanPeerHost(report.Hosts[i])
 		if _, dup := names[host.Name]; !ok || dup {
+			// Only until the next report with hosts, as its details are not kept.
+			if isPeerRevision(host.Revision) {
+				now.Unwanted = append(now.Unwanted, host.Revision)
+			}
 			continue
 		}
 		names[host.Name] = struct{}{}
