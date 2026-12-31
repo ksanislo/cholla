@@ -18,13 +18,16 @@ type RouteInfo struct {
 	Description string
 	Method      string
 	Order       int
-	IsProxy     bool
-	// IsTranslator marks an inference route served by an API translator. It gets
-	// the same rate and size limits as proxy routes, with rejections written by Reject.
-	IsTranslator bool
 	// BodyLimit is the translator's own request cap, used to bound how much of a chunked
 	// body the size middleware buffers. Zero means no cap beyond the server-wide one.
 	BodyLimit int64
+	IsProxy   bool
+	// IsTranslator marks an inference route served by an API translator. It gets
+	// the same rate and size limits as proxy routes, with rejections written by Reject.
+	IsTranslator bool
+	// Refuses marks a route that answers every request with an error and never reads a body,
+	// so that a large one gets the reason instead of a 413.
+	Refuses bool
 }
 
 type RouteRegistry struct {
@@ -55,6 +58,15 @@ func (r *RouteRegistry) RegisterProxyRoute(route string, handler http.HandlerFun
 		handler(w, req.WithContext(ctx))
 	}
 	r.registerWithMethod(route, wrappedHandler, description, method, true)
+}
+
+// RegisterRefusal registers a route for something that Olla does not do. handler must not read
+// the body.
+func (r *RouteRegistry) RegisterRefusal(route string, handler http.HandlerFunc, description, method string) {
+	r.registerWithMethod(route, handler, description, method, false)
+	info := r.routes[route]
+	info.Refuses = true
+	r.routes[route] = info
 }
 
 // RegisterTranslatorRoute registers a route served by an API translator (for example
@@ -188,7 +200,7 @@ func (r *RouteRegistry) WireUpWithSecurityChain(mux *http.ServeMux, securityAdap
 			// per-IP token bucket would complicate deployments without meaningful
 			// security gain.
 			handler = adapters.CreateRateLimitMiddleware()(handler)
-			if hasSizeMiddleware {
+			if hasSizeMiddleware && !info.Refuses {
 				handler = sizeProvider.CreateSizeMiddleware()(handler)
 			}
 			mux.Handle(route, handler)

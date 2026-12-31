@@ -361,13 +361,13 @@ func (a *Application) registerProviderPrefixRoutes(prefix, profileName string, c
 			// Model management would require persistent storage - explicitly unsupported.
 			// RouteRegistry.WireUp does not filter by method, so these answer 501 to every
 			// method (HEAD and OPTIONS included); routeMethodAny says so in the route table.
-			a.routeRegistry.RegisterWithMethod(basePath+"api/pull", a.unsupportedModelManagementHandler, "Model pull (unsupported)", routeMethodAny)
-			a.routeRegistry.RegisterWithMethod(basePath+"api/push", a.unsupportedModelManagementHandler, "Model push (unsupported)", routeMethodAny)
-			a.routeRegistry.RegisterWithMethod(basePath+"api/create", a.unsupportedModelManagementHandler, "Model create (unsupported)", routeMethodAny)
-			a.routeRegistry.RegisterWithMethod(basePath+"api/copy", a.unsupportedModelManagementHandler, "Model copy (unsupported)", routeMethodAny)
-			a.routeRegistry.RegisterWithMethod(basePath+"api/delete", a.unsupportedModelManagementHandler, "Model delete (unsupported)", routeMethodAny)
+			a.routeRegistry.RegisterRefusal(basePath+"api/pull", a.unsupportedModelManagementHandler, "Model pull (unsupported)", routeMethodAny)
+			a.routeRegistry.RegisterRefusal(basePath+"api/push", a.unsupportedModelManagementHandler, "Model push (unsupported)", routeMethodAny)
+			a.routeRegistry.RegisterRefusal(basePath+"api/create", a.unsupportedModelManagementHandler, "Model create (unsupported)", routeMethodAny)
+			a.routeRegistry.RegisterRefusal(basePath+"api/copy", a.unsupportedModelManagementHandler, "Model copy (unsupported)", routeMethodAny)
+			a.routeRegistry.RegisterRefusal(basePath+"api/delete", a.unsupportedModelManagementHandler, "Model delete (unsupported)", routeMethodAny)
 			// blob upload is the first step of api/create, so it is refused with it
-			a.routeRegistry.RegisterWithMethod(basePath+"api/blobs/", a.unsupportedModelManagementHandler, "Model blobs (unsupported)", routeMethodAny)
+			a.routeRegistry.RegisterRefusal(basePath+"api/blobs/", a.unsupportedModelManagementHandler, "Model blobs (unsupported)", routeMethodAny)
 		} else if a.hasModelListingFormat(config.Request.ResponseFormat) {
 			// Serve the discovery path from the registry in the profile's own
 			// response format. A format with no converter means the discovery

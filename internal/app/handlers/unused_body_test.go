@@ -80,6 +80,14 @@ func TestRoutes_KeepNoUnusedBody(t *testing.T) {
 			continue
 		}
 		checked++
+		if info.Refuses {
+			for _, length := range []int64{-1, roomForModels} {
+				status, read := post(mux, path, length)
+				assert.Equal(t, http.StatusNoContent, status, "%s: its own answer", path)
+				assert.Zero(t, read, path)
+			}
+			continue
+		}
 		status, read := post(mux, path, -1)
 		assert.Equal(t, http.StatusRequestEntityTooLarge, status, path)
 		assert.LessOrEqual(t, read, int64(3*security.UnusedBodyLimit), "%s: chunked", path)
