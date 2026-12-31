@@ -35,7 +35,9 @@ const (
 // balancer can avoid evicting one that is being used. The endpoints report the
 // state through SetLoaded; selections add what is about to change.
 type LoadedModels struct {
-	hosts map[string]*hostModels
+	// onFleet is called after a peer has reported, unless it is nil.
+	onFleet func()
+	hosts   map[string]*hostModels
 	// alongside names models that load without evicting others.
 	alongside map[string]struct{}
 	ranking
@@ -46,6 +48,9 @@ type LoadedModels struct {
 
 type hostModels struct {
 	reportedAt time.Time
+	// goodUntil replaces the usual age limit of a report, for a peer that answers when there
+	// is something new.
+	goodUntil time.Time
 	// touched is when a request was last sent here, for picking the endpoint whose
 	// model is least likely to be missed.
 	touched time.Time
@@ -171,7 +176,7 @@ func (h *hostModels) expire(now time.Time, active int64) {
 
 // known reports whether the endpoint's memory state can be relied on.
 func (h *hostModels) known(now time.Time) bool {
-	return !h.reportedAt.IsZero() && now.Sub(h.reportedAt) <= loadedStateTTL
+	return !h.reportedAt.IsZero() && (now.Sub(h.reportedAt) <= loadedStateTTL || now.Before(h.goodUntil))
 }
 
 // models returns what the endpoint holds, or is about to. While a load is expected

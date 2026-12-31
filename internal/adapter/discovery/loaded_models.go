@@ -36,7 +36,10 @@ const (
 // LoadedModelsSink receives what each endpoint reports.
 type LoadedModelsSink interface {
 	SetLoaded(endpointURL string, models []string, asOf time.Time)
-	SetFleet(endpointURL string, report *domain.FleetReport, asOf time.Time)
+	// SetFleet returns whether requests are on their way that the report may not count.
+	SetFleet(endpointURL string, report *domain.FleetReport, asOf time.Time) (unsettled bool)
+	// FleetStale says that a peer no longer tells of changes by itself.
+	FleetStale(endpointURL string)
 	Forget(endpointURL string)
 	// NoteUse records that somebody who does not go through this Olla is using models.
 	NoteUse(endpointURL string, models []string)
@@ -49,6 +52,12 @@ type LoadedModelsPoller struct {
 	sink   LoadedModelsSink
 	logger logger.StyledLogger
 	client *http.Client
+	// waitClient is for peers that answer when there is something new.
+	waitClient *http.Client
+	// watches are the peers that are asked like that, by URL. Only the poll loop touches it.
+	watches map[string]*peerWatch
+	// revisions remembers which report of a peer was read last, by endpoint URL.
+	revisions sync.Map
 	// slotsClient carries no credentials, for addresses that a backend gave.
 	slotsClient *http.Client
 	cancel      context.CancelFunc
@@ -98,6 +107,12 @@ func NewLoadedModelsPoller(repo domain.EndpointRepository, sink LoadedModelsSink
 			MaxIdleConnsPerHost: 1,
 			IdleConnTimeout:     DefaultIdleConnTimeout,
 		}),
+		waitClient: factory.NewBackendHTTPClient(factory.BackendClientOptions{
+			MaxIdleConns:        DefaultMaxIdleConnections,
+			MaxIdleConnsPerHost: 1,
+			IdleConnTimeout:     DefaultIdleConnTimeout,
+		}),
+		watches:     make(map[string]*peerWatch),
 		slotsClient: newModelSlotsClient(),
 		failing:     make(map[string]int),
 		warned:      make(map[string]bool),
@@ -109,10 +124,11 @@ func NewLoadedModelsPoller(repo domain.EndpointRepository, sink LoadedModelsSink
 
 type noSink struct{}
 
-func (noSink) SetLoaded(string, []string, time.Time)           {}
-func (noSink) SetFleet(string, *domain.FleetReport, time.Time) {}
-func (noSink) Forget(string)                                   {}
-func (noSink) NoteUse(string, []string)                        {}
+func (noSink) SetLoaded(string, []string, time.Time)                {}
+func (noSink) SetFleet(string, *domain.FleetReport, time.Time) bool { return false }
+func (noSink) FleetStale(string)                                    {}
+func (noSink) Forget(string)                                        {}
+func (noSink) NoteUse(string, []string)                             {}
 
 // CountOwnRequests sets how to look up what this Olla has running on an endpoint. Call it
 // before Start.
@@ -134,6 +150,7 @@ func (p *LoadedModelsPoller) Start() {
 			p.logPauses(ctx)
 			select {
 			case <-ctx.Done():
+				p.endWatches()
 				return
 			case <-ticker.C:
 			}
@@ -150,6 +167,7 @@ func (p *LoadedModelsPoller) Stop() {
 			<-p.done
 		}
 		p.client.CloseIdleConnections()
+		p.waitClient.CloseIdleConnections()
 		p.slotsClient.CloseIdleConnections()
 	})
 }
@@ -164,6 +182,7 @@ func (p *LoadedModelsPoller) poll(ctx context.Context, endpoint *domain.Endpoint
 			return err
 		}
 		p.sink.SetFleet(endpoint.URLString, report, asOf)
+		p.revisions.Store(endpoint.URLString, report.Revision)
 		return nil
 	case endpoint.LoadedModelsURLString == "":
 		return p.pollServer(ctx, endpoint, asOf)
@@ -201,7 +220,11 @@ func (p *LoadedModelsPoller) pollAll(ctx context.Context) {
 			continue
 		}
 		if !endpoint.Status.IsRoutable() {
+			p.endWatch(endpoint.URLString)
 			p.sink.Forget(endpoint.URLString)
+			continue
+		}
+		if p.watching(endpoint.URLString) {
 			continue
 		}
 		polled[i] = true
@@ -219,6 +242,9 @@ func (p *LoadedModelsPoller) pollAll(ctx context.Context) {
 			continue
 		}
 		p.logPoll(endpoint, errs[i])
+		if endpoint.Peer && errs[i] == nil {
+			p.watchPeer(ctx, endpoint)
+		}
 	}
 }
 
@@ -259,6 +285,10 @@ func (p *LoadedModelsPoller) fetchFleet(ctx context.Context, endpoint *domain.En
 	if err != nil {
 		return nil, err
 	}
+	return parseFleet(body, status)
+}
+
+func parseFleet(body []byte, status int) (*domain.FleetReport, error) {
 	if status != http.StatusOK && status != http.StatusServiceUnavailable {
 		return nil, fmt.Errorf("unexpected status %d", status)
 	}
@@ -290,7 +320,11 @@ type pollReply struct {
 
 // getURL reads one of the endpoint's own URLs with its credential.
 func (p *LoadedModelsPoller) getURL(ctx context.Context, endpoint *domain.Endpoint, url string) (*pollReply, error) {
-	ctx, cancel := context.WithTimeout(ctx, loadedModelsTimeout)
+	return read(ctx, p.client, loadedModelsTimeout, endpoint, url)
+}
+
+func read(ctx context.Context, client *http.Client, timeout time.Duration, endpoint *domain.Endpoint, url string) (*pollReply, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
@@ -304,7 +338,7 @@ func (p *LoadedModelsPoller) getURL(ctx context.Context, endpoint *domain.Endpoi
 		req.Header.Set(endpoint.AuthHeaderName, endpoint.AuthHeaderValue)
 	}
 
-	resp, err := p.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}

@@ -386,6 +386,15 @@ func (s *ProxyServiceWrapper) Fleet(ctx context.Context, endpoints []*domain.End
 	return selector.Fleet(ctx, endpoints, offers)
 }
 
+// OccupancyChange returns a channel that is closed when the next request begins or ends, or
+// nil if the balancer does not notice.
+func (s *ProxyServiceWrapper) OccupancyChange() <-chan struct{} {
+	if selector, ok := s.innerBalancer.(*balancer.PrioritySelector); ok {
+		return selector.OccupancyChange()
+	}
+	return nil
+}
+
 // PeerFree returns how many places a peer has for this Olla, if that is known.
 func (s *ProxyServiceWrapper) PeerFree(endpoint *domain.Endpoint) (free int, ok bool) {
 	selector, isPriority := s.innerBalancer.(*balancer.PrioritySelector)

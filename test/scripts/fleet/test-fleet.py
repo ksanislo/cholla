@@ -765,6 +765,9 @@ def scenario_peers_clients(f):
         r = f.send([user(big)], headers=headers)
         f.check(f"{name} at the peer sends the work elsewhere", (r.status, r.endpoint) == (200, "a"), (r.status, r.endpoint, r.body[:200]))
     f.check("and the peer stays in use", "peer" in f.healthy(), f.healthy())
+    # The other side's host has been answering with y-only, and its report says so.
+    y.send([user("back to m")], headers=bearer(key["x-main@y"]))
+    time.sleep(0.5)
     chat_main, chat_batch = Chat(f, "overflow main"), Chat(f, "overflow batch")
     got = [(chat.say(headers=h).endpoint, chat.say(headers=h).endpoint) for chat, h in ((chat_main, main), (chat_batch, batch))]
     f.check("both users overflow to the peer and stay there", got == [("peer", "peer")] * 2, got)
@@ -790,14 +793,19 @@ def scenario_peers_rank(f):
     wait_for(lambda: "far" in listed(f, home), 20, "models listed across peers")
     time.sleep(2.2)
 
+    def ranks():
+        lines = (y.dir / "olla.log").read_text().splitlines(keepends=True)
+        return [e["rank"] for line in lines if line.endswith("\n") and '"Request completed"' in line and "rank" in (e := json.loads(line))]
+
     def ask(where=f, model="far", rank=None, **body):
         n = f"rank {time.monotonic()}"
+        before = len(ranks())
         r = where.send([user(n)], model, headers={**bearer(home), **({"X-Saguaro-Rank": str(rank)} if rank is not None else {})}, **body)
         got = s.last_request()
-        ranks = [e["rank"] for line in (y.dir / "olla.log").read_text().splitlines()
-                 if '"Request completed"' in line and "rank" in (e := json.loads(line))]
+        # The line is written after the answer has gone out.
+        wait_for(lambda: len(ranks()) > before, 5, "the request in the log")
         fields = {k for k in got["body"] if k.lower() in ("rank", "priority")}
-        return r.status, (got["headers"].get("X-Saguaro-Rank") or [None])[0], (got["headers"].get("X-Saguaro-Priority") or [None])[0], fields, ranks[-1]
+        return r.status, (got["headers"].get("X-Saguaro-Rank") or [None])[0], (got["headers"].get("X-Saguaro-Priority") or [None])[0], fields, ranks()[-1]
 
     for label, want, kw in [
         ("a rank of 9 counts as 5 there", 5, {"rank": 9}), ("one below the limit stays", 2, {"rank": 2}),
@@ -864,6 +872,48 @@ def scenario_peers_overtake(f):
     time.sleep(2.5)
     places, r = fleet_report(y, away)[1]["far"].get("overtake"), ask(f, 8)
     f.check("not ahead of what equals its limit there", places is None and r.status == 503, (places, r.status))
+
+
+def scenario_peers_changes(f):
+    """Two Ollas tell each other of changes at once, and share their places under load."""
+    fast = {"tps": 40, "chunks": 12}
+    a, b = Mock(f, "a", ["m"], "m", **fast), Mock(f, "b", ["m"], "m", **fast)
+    only_b = Mock(f, "c", ["n"], "n")
+    queue = {"proxy": {"queue": {**QUEUE, "max_wait": "60s"}}}
+    y = pair(f, [endpoint(a, 100, 2, ["m"])], [endpoint(b, 100, 2, ["m"]), endpoint(only_b, 90, 1, ["n"])], x_side=queue, y_side=queue)
+    wait_for(lambda: "n" in listed(f), 20, "models listed across peers")
+    time.sleep(2.5)
+
+    first = get_json(y.port, "/olla/fleet")[1]["revision"]
+    start = time.monotonic()
+    again = get_json(y.port, f"/olla/fleet?wait=1s&after={first}")[1]
+    took = time.monotonic() - start
+    f.check("a report waits for a change", again["revision"] == first and 0.9 < took < 2 and again["held_ms"] >= 900, (took, again.get("held_ms")))
+
+    hold = y.send([user("holds n")], "n", stream=True)
+    waiting = Later(f, [user("wants n")], model="n")
+    f.check("a request waits for the peer's only place", waiting.waits(3), waiting.result(0))
+    freed = time.monotonic()
+    hold.close()
+    waiting.thread.join(5)
+    took = time.monotonic() - freed
+    f.check("and has it within half a second", waiting.result()[1] == 200 and took < 0.5, (took, waiting.result()))
+    f.close_streams()
+
+    for round in range(3):
+        burst = [Later(side, [user(f"burst {round} {i} {side.port}")]) for i in range(20) for side in (f, y)]
+        got = [b.result(60) for b in burst]
+        for b_ in burst:
+            b_.reply and b_.reply.drain()
+        f.check(f"burst {round}: all 40 are answered", {s for _, s in got} == {200}, [g for g in got if g[1] != 200])
+    peaks = a.stats()["peak_in_flight"], b.stats()["peak_in_flight"]
+    f.check("and never more than two on a host", peaks == (2, 2), peaks)
+
+    y.proc.send_signal(signal.SIGTERM)
+    start = time.monotonic()
+    y.proc.wait(40)
+    took = time.monotonic() - start
+    f.check("an open wait does not hold up a shutdown", took < 5, f"{took:.1f}s")
 
 
 def scenario_client_keys(f):

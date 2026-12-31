@@ -65,6 +65,14 @@ A peer that turned a request down is asked again for the next one. The refusal c
 
 A link can die without a word, for example when a tunnel or router goes down. Olla notices when the other machine no longer acknowledges data or keep-alive probes, usually within 15 seconds. A request without an answer so far then goes to another endpoint, and a reply that had already begun ends with an error. A machine that is slow but alive keeps its requests, because its operating system acknowledges them however busy the model is. Behind a reverse proxy this only covers the link to the proxy. All endpoints are watched this way; unacknowledged data is only noticed early on Linux, and [`connection_keep_alive`](../configuration/reference.md) sets how soon a quiet connection is probed.
 
+### How soon a change is known
+
+Your Olla keeps one request to `/olla/fleet` open at each peer. The peer answers it when a place there is taken or freed, or when a host loads a model, is held or goes down, as far as your key may use that host. A waiting request at your side then gets a freed place within a fraction of a second. After 20 quiet seconds the request is renewed, so proxies in between need no special settings. A peer that is too old for this is asked every two seconds.
+
+What your Olla has sent since the last report is subtracted from it, and the peer refuses what no longer fits, so two sides that act at the same moment never overfill a host.
+
+A peer without a usable host answers its health check with `503` and gets no requests. It is still asked at every `check_interval`, so it is back in use shortly after its first host.
+
 ### Priority {#priority}
 
 Each Olla applies its own `max_rank` to the user behind a request, so the lower limit of the two always wins: a rank of 9 from a user whose entry at the peer has `max_rank: 5` counts as 5 there, in the peer's queue and on its hosts, and a rank of 2 stays 2. A peer whose entry for you has no `max_rank` lets your users claim up to 9 on its hosts, so set one unless that is what you want.

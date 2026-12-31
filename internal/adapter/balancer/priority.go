@@ -17,6 +17,8 @@ type PrioritySelector struct {
 	statsCollector ports.StatsCollector
 	logger         logger.StyledLogger // nil logs nothing
 	loadedModels   *LoadedModels
+	// occupancy changes with every request that begins or ends.
+	occupancy signal
 	// ranks is what the running requests may be displaced by.
 	ranks         runningRanks
 	busyThreshold int64
@@ -278,11 +280,16 @@ func (p *PrioritySelector) weightedSelect(endpoints []*domain.Endpoint) *domain.
 // IncrementConnections increments the connection count for an endpoint
 func (p *PrioritySelector) IncrementConnections(endpoint *domain.Endpoint) {
 	p.statsCollector.RecordConnection(endpoint, 1)
+	p.occupancy.notify()
 }
+
+// OccupancyChange returns a channel that is closed when the next request begins or ends.
+func (p *PrioritySelector) OccupancyChange() <-chan struct{} { return p.occupancy.next() }
 
 // DecrementConnections decrements the connection count for an endpoint
 func (p *PrioritySelector) DecrementConnections(endpoint *domain.Endpoint) {
 	p.statsCollector.RecordConnection(endpoint, -1)
+	defer p.occupancy.notify()
 	if endpoint.Peer && p.loadedModels != nil {
 		p.loadedModels.finished(endpoint.URLString)
 	}

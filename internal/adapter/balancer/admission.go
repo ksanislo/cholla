@@ -113,7 +113,7 @@ type waiter struct {
 func NewAdmission(selector domain.EndpointSelector, priority *PrioritySelector, sticky *StickySessionWrapper,
 	cfg config.QueueConfig, live func() []*domain.Endpoint, log logger.StyledLogger,
 ) *Admission {
-	return &Admission{
+	a := &Admission{
 		EndpointSelector: selector,
 		priority:         priority,
 		sticky:           sticky,
@@ -125,6 +125,19 @@ func NewAdmission(selector domain.EndpointSelector, priority *PrioritySelector, 
 		contexts:         make(map[string]map[*contextPlace]struct{}),
 		late:             make(map[string]time.Time),
 	}
+	if priority != nil && priority.loadedModels != nil {
+		priority.loadedModels.onFleet = a.wake
+	}
+	return a
+}
+
+// declined reports whether endpoint turned w away and is not to be asked again yet. A peer
+// may be as soon as it reports something new.
+func (a *Admission) declined(w *waiter, endpoint *domain.Endpoint, now time.Time) bool {
+	if !w.ticket.Declined(endpoint.URLString, now) {
+		return false
+	}
+	return !endpoint.Peer || !a.priority.peerNews(endpoint.URLString).After(w.ticket.DeclinedAt(endpoint.URLString))
 }
 
 // Queues reports whether requests wait here.
@@ -461,6 +474,8 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 	}
 	candidates := make([]*domain.Endpoint, 0, len(live))
 	var pinned *domain.Endpoint
+	// Looked up here because blocked is called while the selector holds its lock.
+	var declined []string
 	for _, endpoint := range live {
 		if _, ok := w.endpoints[endpoint.URLString]; !ok || !endpoint.Status.IsRoutable() {
 			continue
@@ -469,12 +484,16 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 			continue
 		}
 		candidates = append(candidates, endpoint)
-		if endpoint.URLString == w.home.url && !w.ticket.Declined(endpoint.URLString, now) && a.priority.mayStay(w.ctx, endpoint) {
+		if a.declined(w, endpoint, now) {
+			declined = append(declined, endpoint.URLString)
+			continue
+		}
+		if endpoint.URLString == w.home.url && a.priority.mayStay(w.ctx, endpoint) {
 			pinned = endpoint
 		}
 	}
 	blocked := func(e *domain.Endpoint) bool {
-		return w.load.fullOn(e) || w.ticket.Declined(e.URLString, now) || !a.contextFits(e, w.ticket.Tokens)
+		return w.load.fullOn(e) || slices.Contains(declined, e.URLString) || !a.contextFits(e, w.ticket.Tokens)
 	}
 	if pinned != nil && !w.anywhere {
 		return a.placePinned(w, pinned, candidates, placeOptions{live: live, blocked: blocked}, now)

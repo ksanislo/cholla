@@ -115,7 +115,7 @@ A waiting request gets no bytes at all, so the client's time limit for the start
 
 ### With peers
 
-A [peer](peers.md) does not make another Olla's requests wait. It refuses them with `Retry-After: 2`, and the Olla that has the client does the waiting and tries its other hosts meanwhile. Turn the queue on at both. `/olla/fleet` reports free places without the reserved ones to an Olla whose key has a low `max_rank`, and how many requests could [go ahead of a running one](#overtake), which the peer then accepts although it is full.
+A [peer](peers.md) does not make another Olla's requests wait. It refuses them with `Retry-After: 2`, and the Olla that has the client does the waiting and tries its other hosts meanwhile. It hears [at once](peers.md#how-soon-a-change-is-known) when a place is free there. Turn the queue on at both. `/olla/fleet` reports free places without the reserved ones to an Olla whose key has a low `max_rank`, and how many requests could [go ahead of a running one](#overtake), which the peer then accepts although it is full.
 
 ## Watching it
 

@@ -43,8 +43,8 @@ func (p *Place) Release() {
 type Ticket struct {
 	// Arrived is when the request first asked for a place.
 	Arrived time.Time
-	// declined holds until when each endpoint, by URL, is not to be asked again.
-	declined map[string]time.Time
+	// declined holds when each endpoint, by URL, turned the request away.
+	declined map[string]refusal
 	// Number orders requests of the same rank. 0 until the first Admit.
 	Number uint64
 	// Waited is the time spent waiting so far.
@@ -62,14 +62,20 @@ type Ticket struct {
 // Decline keeps the request away from an endpoint that said "not now".
 func (t *Ticket) Decline(endpointURL string, until time.Time) {
 	if t.declined == nil {
-		t.declined = make(map[string]time.Time, 1)
+		t.declined = make(map[string]refusal, 1)
 	}
-	t.declined[endpointURL] = until
+	t.declined[endpointURL] = refusal{at: time.Now(), until: until}
 }
+
+// refusal is an endpoint's "not now".
+type refusal struct{ at, until time.Time }
+
+// DeclinedAt is when endpointURL last turned the request away, zero if it never did.
+func (t *Ticket) DeclinedAt(endpointURL string) time.Time { return t.declined[endpointURL].at }
 
 // Declined reports whether endpointURL asked not to be tried yet.
 func (t *Ticket) Declined(endpointURL string, now time.Time) bool {
-	return now.Before(t.declined[endpointURL])
+	return now.Before(t.declined[endpointURL].until)
 }
 
 type ticketContextKey struct{}

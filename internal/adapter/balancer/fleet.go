@@ -177,27 +177,66 @@ func walkFleet(model *domain.FleetModel, taken int, lowRank bool) (step string, 
 
 // peerState is what a peer last reported, and what it has been sent since.
 type peerState struct {
-	models map[string]*domain.FleetModel
+	changedAt time.Time
+	models    map[string]*domain.FleetModel
+	// revision is that of the last report, and changedAt when it was first seen.
+	revision string
 	// sent holds when each request it may not have counted yet was sent, oldest first.
 	sent []time.Time
 	// free is the places that it had for us over all its hosts, or noLimit.
 	free int
 }
 
-// SetFleet records a peer's report. asOf is when it was requested.
-func (l *LoadedModels) SetFleet(endpointURL string, report *domain.FleetReport, asOf time.Time) {
+// SetFleet records a peer's report. asOf is a time at which the peer had not written it yet.
+// It returns whether requests are on their way that the report may not have counted, which
+// a later one would settle.
+func (l *LoadedModels) SetFleet(endpointURL string, report *domain.FleetReport, asOf time.Time) (unsettled bool) {
 	models := make(map[string]*domain.FleetModel, len(report.Models))
 	for i := range report.Models {
 		models[normaliseModelName(report.Models[i].ID)] = &report.Models[i]
 	}
 
+	if l.onFleet != nil {
+		defer l.onFleet() // after the lock is free
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	host := l.host(endpointURL)
 	host.reportedAt = time.Now()
+	if report.Revision != "" {
+		host.goodUntil = host.reportedAt.Add(domain.FleetWait + loadedStateTTL)
+		if report.Revision != host.peer.revision {
+			host.peer.changedAt = asOf
+		}
+	}
+	host.peer.revision = report.Revision
 	host.peer.models, host.peer.free = models, slotsOf(report.Free)
 	cutoff := asOf.Add(-peerReportLag)
 	host.peer.sent = slices.DeleteFunc(host.peer.sent, cutoff.After)
+	return len(host.peer.sent) > 0
+}
+
+// FleetStale ends the trust in a peer's last report that rests on being told of changes.
+func (l *LoadedModels) FleetStale(endpointURL string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if host, ok := l.hosts[endpointURL]; ok {
+		host.goodUntil = time.Time{}
+	}
+}
+
+// peerNews returns when a peer's report last changed, zero if it does not say.
+func (p *PrioritySelector) peerNews(endpointURL string) time.Time {
+	l := p.loadedModels
+	if l == nil {
+		return time.Time{}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if host, ok := l.hosts[endpointURL]; ok {
+		return host.peer.changedAt
+	}
+	return time.Time{}
 }
 
 // PeerFree returns the places that a peer last reported free for us, without those taken

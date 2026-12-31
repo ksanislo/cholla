@@ -23,11 +23,27 @@ const (
 // FleetFn reports what requests for offers would meet on endpoints.
 type FleetFn func(ctx context.Context, endpoints []*domain.Endpoint, offers []balancer.FleetOffer) domain.FleetReport
 
-// fleetHandler tells another Olla what this one's own hosts can do for the caller. Peers
-// are left out whoever asks: two Ollas would otherwise vouch for each other's hosts and
-// keep reporting them after both sides had gone down.
+// fleetHandler tells another Olla what this one's own hosts can do for the caller. With
+// "after" it answers once that differs from the report of that revision, or after "wait".
 func (a *Application) fleetHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
+	report := a.awaitFleetReport(r)
+	if report == nil {
+		return // the caller has left
+	}
+	w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
+	w.Header().Set("Cache-Control", "no-store")
+	if !report.Available {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}
+	if err := json.NewEncoder(w).Encode(report); err != nil {
+		a.logger.Debug("Failed to write fleet report", "error", err)
+	}
+}
+
+// fleetReport describes this Olla's own hosts. Peers are left out whoever asks: two Ollas
+// would otherwise vouch for each other's hosts and keep reporting them after both sides had
+// gone down.
+func (a *Application) fleetReport(ctx context.Context) *domain.FleetReport {
 	healthy, err := a.discoveryService.GetHealthyEndpoints(ctx)
 	if err != nil {
 		a.logger.Error("Failed to list endpoints for the fleet report", "error", err)
@@ -47,15 +63,8 @@ func (a *Application) fleetHandler(w http.ResponseWriter, r *http.Request) {
 	} else {
 		report = balancer.NewPrioritySelector(a.statsCollector).Fleet(ctx, own, offers)
 	}
-
-	w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
-	w.Header().Set("Cache-Control", "no-store")
-	if !report.Available {
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}
-	if err := json.NewEncoder(w).Encode(report); err != nil {
-		a.logger.Debug("Failed to write fleet report", "error", err)
-	}
+	report.Revision = revisionOf(&report)
+	return &report
 }
 
 // fleetOffers lists every name a request may use with the models behind it on endpoints.
