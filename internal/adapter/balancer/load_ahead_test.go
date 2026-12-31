@@ -123,7 +123,7 @@ func TestLoadAhead_Peer(t *testing.T) {
 		// The peer expects the load by now and calls the model loaded, but nobody is to wait for it.
 		g.offers(1, true)
 		g.wantAhead(ctx, "c", "")
-		ahead.Done()
+		ahead.Done(false)
 		g.wantAhead(ctx, "c", "")
 		time.Sleep(time.Second)
 		g.report("m", "", "m")
@@ -159,7 +159,7 @@ func TestLoadAhead_OneAtATimeAndNotAgainAtOnce(t *testing.T) {
 		time.Sleep(time.Minute) // never loaded
 		g.report("m", "", "x")
 		g.wantAhead(ctx, "a", "")
-		ahead.Done()
+		ahead.Done(false)
 		time.Sleep(domain.FailedLoadPause - time.Second)
 		g.report("m", "", "x")
 		g.wantAhead(ctx, "a", "")
@@ -203,5 +203,69 @@ func TestLoadAhead_NotForPinnedChats(t *testing.T) {
 		g.take(chat, "a").Release()
 		g.running("a", 12)
 		g.wantAhead(chat, "a", "")
+	})
+}
+
+func TestLoadAhead_PauseAfterwards(t *testing.T) {
+	const short = domain.FailedLoadPause
+	for _, tt := range []struct {
+		name   string
+		failed bool
+		then   func(g *gate) // after the answer
+		pause  time.Duration
+	}{
+		{"it worked", false, func(g *gate) { g.report("m", "m") }, loadedAheadPause},
+		{"it loads after its answer", false, func(g *gate) {
+			g.report("m", "")
+			time.Sleep(time.Minute)
+			g.report("m", "m")
+		}, loadedAheadPause},
+		{"it failed", true, func(g *gate) { g.report("m", "") }, short},
+		{"it never got the model", false, func(g *gate) { g.report("m", "") }, short},
+		{"it failed, and a request had it loaded", true, func(g *gate) { g.report("m", "m") }, short},
+		{"it was restarted since", false, func(g *gate) {
+			g.report("m", "m")
+			g.models.Forget(g.endpoints[1].URLString)
+		}, short},
+		{"a peer", false, func(g *gate) { g.offers(1, true) }, loadedAheadPause},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				g := aheadGate(t, []int{16, 2}, nil, "m")
+				empty := func() { g.report("m", "") }
+				if tt.name == "a peer" {
+					g.endpoints[1].JoinAtPercent = 50
+					empty = func() { g.report("m", ""); g.offers(1, false) }
+				}
+				empty()
+				g.running("a", 12)
+				ctx := modelCtx(t, "m")
+				ahead := g.wantAhead(ctx, "a", "b")
+				time.Sleep(30 * time.Second)
+				ahead.Done(tt.failed)
+				ended := time.Now()
+				tt.then(g)
+				time.Sleep(tt.pause - time.Since(ended) - time.Second)
+				empty()
+				g.wantAhead(ctx, "a", "")
+				time.Sleep(time.Second)
+				empty()
+				g.wantAhead(ctx, "a", "b")
+			})
+		})
+	}
+}
+
+// Only a load that nobody waited for starts the long pause.
+func TestLoadAhead_ARequestsOwnLoadDoesNotCount(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := aheadGate(t, []int{4, 2}, nil, "m")
+		ctx := modelCtx(t, "m")
+		g.running("a", 4)
+		g.take(ctx, "b").Release()
+		g.report("m", "m")
+		g.selector.DecrementConnections(g.endpoints[0])
+		g.report("m", "")
+		g.wantAhead(ctx, "a", "b")
 	})
 }

@@ -141,6 +141,7 @@ func (l *LoadedModels) SetLoaded(endpointURL string, models []string, asOf time.
 			load.overtaken = asOf
 		}
 	}
+	host.ahead.noteReport(host.reports(host.ahead.model), host.reportedAt)
 	host.noteLoaded(host.reportedAt)
 }
 
@@ -179,6 +180,8 @@ func (l *LoadedModels) Forget(endpointURL string) {
 		host.loaded = nil
 		host.alongside = nil
 		host.peer.models = nil
+		// It lost the model because it was away, not because there was little to do.
+		host.ahead.worked = false
 		clear(host.pending)
 		clear(host.since)
 		clear(host.needs)

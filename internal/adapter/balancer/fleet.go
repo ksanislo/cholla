@@ -216,6 +216,9 @@ func (l *LoadedModels) SetFleet(endpointURL string, report *domain.FleetReport, 
 	host.peer.revision = report.Revision
 	host.peer.models, host.peer.free = models, slotsOf(report.Free)
 	host.peer.waits, host.peer.patience = report.Waits, cmp.Or(report.Patience, host.peer.patience, domain.PeerWaitLongest)
+	if offered := host.peer.model(host.ahead.model); offered != nil {
+		host.ahead.noteReport(offered.Loaded != nil && *offered.Loaded, host.reportedAt)
+	}
 	cutoff := asOf.Add(-peerReportLag)
 	host.peer.sent = slices.DeleteFunc(host.peer.sent, cutoff.After)
 	return len(host.peer.sent) > 0

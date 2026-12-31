@@ -22,13 +22,14 @@ type aheadSelector struct {
 	busy, empty *domain.Endpoint
 	active      atomic.Int64 // on empty
 	done        atomic.Bool
+	failed      atomic.Bool
 }
 
 func (s *aheadSelector) Name() string { return "test" }
 
 func (s *aheadSelector) Select(ctx context.Context, _ []*domain.Endpoint) (*domain.Endpoint, error) {
 	if ahead := domain.LoadAheadFrom(ctx); ahead != nil {
-		ahead.Endpoint, ahead.Model, ahead.Done = s.empty, "real-name", func() { s.done.Store(true) }
+		ahead.Endpoint, ahead.Model, ahead.Done = s.empty, "real-name", func(failed bool) { s.done.Store(true); s.failed.Store(failed) }
 	}
 	return s.busy, nil
 }
@@ -134,8 +135,48 @@ func TestLoadAhead_Panic(t *testing.T) {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"m"}`))
 		err := retryHandlerWith(proxyconfig.RetryPolicy{}).ExecuteWithRetry(t.Context(), httptest.NewRecorder(), r, []*domain.Endpoint{s.busy, s.empty}, s, &ports.RequestStats{Model: "m"}, proxy)
 		synctest.Wait()
-		if err != nil || s.active.Load() != 0 || !s.done.Load() {
+		if err != nil || s.active.Load() != 0 || !s.done.Load() || !s.failed.Load() {
 			t.Errorf("%v, left over: %d, done %t", err, s.active.Load(), s.done.Load())
 		}
 	})
+}
+
+func TestLoadAhead_Outcome(t *testing.T) {
+	host := &domain.Endpoint{Name: "empty", URLString: "http://empty"}
+	for _, tt := range []struct {
+		name   string
+		status int
+		body   string
+		err    error
+		failed bool
+	}{
+		{"answered", 200, `{"choices":[]}`, nil, false},
+		{"an error after a 200", 200, `{"error":{"message":"the engine ended"}}`, nil, true},
+		{"an error", 500, `{}`, nil, true},
+		{"loading now", 0, "", &RefusalError{Cause: ErrUnavailable, Status: 503}, false},
+		{"loading behind a peer", 0, "", &RefusalError{Status: 503}, false},
+		{"no right to load", 0, "", &RefusalError{Cause: ErrWontSwitch, Status: 403}, true},
+		{"cards held", 0, "", &RefusalError{Cause: ErrCardsHeld, Status: 503}, true},
+		{"no answer", 0, "", io.ErrUnexpectedEOF, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := &aheadSelector{empty: host}
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", nil)
+				ctx, ahead := offerLoadAhead(t.Context(), r)
+				_, _ = s.Select(ctx, nil)
+				retryHandlerWith(proxyconfig.RetryPolicy{}).loadAhead(ctx, r, s, ahead, func(_ context.Context, w http.ResponseWriter, _ *http.Request, _ *domain.Endpoint, _ *ports.RequestStats) error {
+					if tt.status != 0 {
+						w.WriteHeader(tt.status)
+						_, _ = io.WriteString(w, tt.body)
+					}
+					return tt.err
+				})
+				synctest.Wait()
+				if !s.done.Load() || s.failed.Load() != tt.failed {
+					t.Errorf("done %t, failed %t", s.done.Load(), s.failed.Load())
+				}
+			})
+		})
+	}
 }

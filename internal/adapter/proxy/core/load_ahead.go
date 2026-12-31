@@ -3,9 +3,12 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/tidwall/gjson"
 
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
@@ -80,7 +83,8 @@ func (h *RetryHandler) loadAhead(ctx context.Context, r *http.Request, selector 
 			}
 		}()
 		defer cancel()
-		defer ahead.Done()
+		failed := true
+		defer func() { ahead.Done(failed) }()
 		defer selector.DecrementConnections(endpoint)
 		if len(acceptingRequests(ctx, []*domain.Endpoint{endpoint}, model)) == 0 {
 			return // it was held or paused just now
@@ -89,7 +93,10 @@ func (h *RetryHandler) loadAhead(ctx context.Context, r *http.Request, selector 
 		w := &discardedAnswer{header: http.Header{}}
 		err := proxyFunc(ctx, w, own, endpoint, &ports.RequestStats{StartTime: time.Now(), Model: model})
 		noteLoad(ctx, endpoint, model, err)
-		if (err != nil && !endpoint.Availability.Swapping()) || w.status >= http.StatusBadRequest {
+		// A host may turn the request away because it is loading now, and a peer because its host does.
+		refusal, refused := errors.AsType[*RefusalError](err)
+		loading := refused && refusal.Status == http.StatusServiceUnavailable && !errors.Is(err, ErrCardsHeld)
+		if failed = err != nil && !loading || w.failed(); failed {
 			h.logger.Warn("An empty host did not load a model when asked to, the next try is in 5 minutes at the earliest",
 				"endpoint", endpoint.Name, "model", model, "status", w.status, "error", err)
 		}
@@ -117,11 +124,21 @@ func loadAheadContext(ctx context.Context, endpoint *domain.Endpoint, model stri
 // discardedAnswer is for a request without a client.
 type discardedAnswer struct {
 	header http.Header
+	body   []byte // the beginning
 	status int
+}
+
+// failed also knows the errors that a Saguaro sends after a 200, when the request had to wait.
+func (d *discardedAnswer) failed() bool {
+	said := gjson.GetBytes(d.body, "error")
+	return d.status >= http.StatusBadRequest || said.IsObject() || said.Type == gjson.String
 }
 
 func (d *discardedAnswer) Header() http.Header { return d.header }
 
 func (d *discardedAnswer) WriteHeader(status int) { d.status = status }
 
-func (d *discardedAnswer) Write(p []byte) (int, error) { return len(p), nil }
+func (d *discardedAnswer) Write(p []byte) (int, error) {
+	d.body = append(d.body, p[:min(len(p), maxRefusalBody-len(d.body))]...)
+	return len(p), nil
+}

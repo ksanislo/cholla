@@ -15,7 +15,14 @@ import (
 type aheadLoad struct {
 	began, ended time.Time // ended is zero until the endpoint has answered
 	model        string
+	failed       bool
+	// worked is set once the endpoint has said that it has the model.
+	worked bool
 }
+
+// loadedAheadPause is how long an endpoint is not loaded ahead again after that has worked. One
+// that unloads after a few quiet minutes would otherwise be loaded dozens of times a day.
+const loadedAheadPause = time.Hour
 
 // LoadEmptyAt makes empty endpoints load a model once the loaded ones that come before them are
 // in use to percent. 0 leaves them empty until a request finds no place on a loaded one.
@@ -38,12 +45,22 @@ func (h *hostModels) loadingAhead(now time.Time) string {
 	return ""
 }
 
-// triedAhead reports whether the last such load was too recent for another one. How it went
-// makes no difference: if the model has gone again since, there is no hurry either.
+// noteReport takes in whether the endpoint has just said that it has the model loaded. What it
+// says long after the request may be the work of another one.
+func (a *aheadLoad) noteReport(loaded bool, now time.Time) {
+	if loaded && !a.failed && !a.ended.IsZero() && now.Sub(a.began) <= pendingLoadMax {
+		a.worked = true
+	}
+}
+
+// triedAhead reports whether the last such load was too recent for another one.
 func (h *hostModels) triedAhead(now time.Time) bool {
 	a := &h.ahead
 	if a.ended.IsZero() {
 		return a.model != "" && now.Sub(a.began) <= pendingLoadMax
+	}
+	if a.worked {
+		return now.Sub(a.ended) < loadedAheadPause
 	}
 	return now.Sub(a.ended) < domain.FailedLoadPause
 }
@@ -98,11 +115,11 @@ func (p *PrioritySelector) loadAhead(ctx context.Context, candidates []swapCandi
 		host.peer.sent = append(host.peer.sent, now)
 	}
 	ahead.Endpoint, ahead.Model = found.endpoint, found.model
-	ahead.Done = func() {
+	ahead.Done = func(failed bool) {
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		if host.ahead.began.Equal(now) {
-			host.ahead.ended = time.Now()
+			host.ahead.ended, host.ahead.failed = time.Now(), failed
 		}
 	}
 }

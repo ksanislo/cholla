@@ -212,7 +212,7 @@ proxy:
 - **Nobody waits for it.** Olla sends a request of its own that asks for a single token, with the key of the client whose request came. That one and all others go to loaded endpoints until the model is there. If those have no place left, a request goes to the loading one and waits there, as without this setting. The host counts the small request like any other.
 - **With little work the endpoint stays empty.** Below the mark nothing is loaded, and nothing is kept loaded.
 - **Nothing is replaced.** An endpoint with any model loaded is left alone, and so is one that is [paused](#pausing-an-endpoint), has `only_when_loaded`, does not say what it has loaded, or could not load the model in the last 5 minutes.
-- **One load at a time** per endpoint, and the next try is 5 minutes after the last one at the earliest.
+- **One load at a time** per endpoint. After one that worked the next is an hour later at the earliest, so that an endpoint which unloads after a few quiet minutes is not loaded over and over, and after a failed one or a restart 5 minutes. A load that a request causes itself is not held up by that.
 - An endpoint with a lower priority and without `join_at_percent` gets work only when the others are full, so it is not loaded ahead.
 - A [peer](peers.md) is asked in the same way when it has the model loaded nowhere and a host with nothing loaded. An endpoint without any limit is never filled, so nothing is loaded because of it.
 
