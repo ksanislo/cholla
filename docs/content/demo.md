@@ -6,6 +6,9 @@ keywords: olla demo, preview, demo, olla running
 
 # Demo
 
+!!! info
+    This recording is of Olla, not of Cholla.
+
 The following is a demo of Olla recorded with [VHS](https://vhs.charm.sh/).
 
 <div align="center">

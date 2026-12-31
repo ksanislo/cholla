@@ -304,7 +304,7 @@ The Olla proxy engine has a circuit breaker for each endpoint, which governs liv
 
 ### Health Status Endpoint
 
-Check overall system health:
+Check that Olla itself answers:
 
 ```bash
 curl http://localhost:40114/internal/health
@@ -313,17 +313,10 @@ curl http://localhost:40114/internal/health
 Response:
 
 ```json
-{
-  "status": "healthy",
-  "endpoints": {
-    "healthy": 3,
-    "unhealthy": 1,
-    "total": 4
-  },
-  "uptime": "2h15m",
-  "version": "1.0.0"
-}
+{"status":"healthy"}
 ```
+
+It says nothing about the endpoints.
 
 ### Endpoint Status
 
@@ -333,30 +326,33 @@ View detailed endpoint health:
 curl http://localhost:40114/internal/status/endpoints
 ```
 
-Response:
+Response, with one endpoint:
 
 ```json
 {
+  "timestamp": "2026-01-15T10:30:45Z",
   "endpoints": [
     {
+      "id": "168itvq",
       "name": "local-ollama",
+      "type": "ollama",
       "url": "http://localhost:11434",
       "status": "healthy",
-      "last_check": "2024-01-15T10:30:45Z",
-      "last_latency": "15ms",
-      "consecutive_failures": 0,
-      "uptime_percentage": 99.9
-    },
-    {
-      "name": "remote-ollama",
-      "status": "unhealthy",
-      "last_check": "2024-01-15T10:30:40Z",
-      "consecutive_failures": 6,
-      "error": "connection timeout"
+      "priority": 100,
+      "health_check": "4s ago",
+      "response_time": "1ms",
+      "success_rate": "100%",
+      "model_count": 1,
+      "request_count": 1
     }
-  ]
+  ],
+  "total_count": 1,
+  "healthy_count": 1,
+  "routable_count": 1
 }
 ```
+
+Some fields are left out here; see the [API reference](../api-reference/system.md).
 
 ### Model Statistics
 
@@ -365,13 +361,6 @@ Monitor model performance across endpoints:
 ```bash
 curl http://localhost:40114/internal/stats/models
 ```
-
-Metrics include:
-
-- Request counts per model
-- Model availability across endpoints
-- Average check latency
-- Endpoints by status
 
 ## Troubleshooting
 

@@ -6,6 +6,9 @@ keywords: ["olla security", "security best practices", "rate limiting", "network
 
 # Security Best Practices
 
+!!! warning "The container image here is Olla's"
+    Examples on this page that run `ghcr.io/thushan/olla:latest` (or `thushan/olla`) get the original Olla, without anything that Cholla adds. For Cholla, [build an image](../../getting-started/installation.md#installation-methods) and use its tag.
+
 This guide covers security considerations and best practices for deploying Olla in production environments.
 
 > :memo: **Default Security Configuration**

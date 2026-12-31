@@ -44,8 +44,8 @@ dashboard. See the [Admin Dashboard guide](../configuration/dashboard.md) for de
 ### 1. Clone Repository
 
 ```bash
-git clone https://github.com/thushan/olla.git
-cd olla
+git clone https://github.com/ksanislo/cholla.git
+cd cholla
 ```
 
 ### 2. Install Dependencies

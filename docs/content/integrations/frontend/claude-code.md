@@ -6,6 +6,9 @@ keywords: Claude Code, Olla, Anthropic API, Messages API, local LLM, Ollama, vLL
 
 # Claude Code Integration with Anthropic API
 
+!!! warning "The container image here is Olla's"
+    Examples on this page that run `ghcr.io/thushan/olla:latest` (or `thushan/olla`) get the original Olla, without anything that Cholla adds. For Cholla, [build an image](../../getting-started/installation.md#installation-methods) and use its tag.
+
 Claude Code can connect to Olla's Anthropic Messages API translation endpoint, enabling you to use Anthropic's official CLI coding assistant with local LLM infrastructure and no cloud API costs.
 
 **Set in Claude Code:**

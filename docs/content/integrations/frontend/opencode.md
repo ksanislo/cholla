@@ -6,6 +6,9 @@ keywords: OpenCode, Olla, SST, AI SDK, local LLM, Ollama, vLLM, LM Studio, load 
 
 # OpenCode Integration with Olla
 
+!!! warning "The container image here is Olla's"
+    Examples on this page that run `ghcr.io/thushan/olla:latest` (or `thushan/olla`) get the original Olla, without anything that Cholla adds. For Cholla, [build an image](../../getting-started/installation.md#installation-methods) and use its tag.
+
 OpenCode is an open-source AI coding assistant that can connect to Olla's API endpoints, enabling you to use local LLM infrastructure with flexible OpenAI or Anthropic API compatibility.
 
 **Minimal OpenCode config** (`~/.config/opencode/opencode.json`):

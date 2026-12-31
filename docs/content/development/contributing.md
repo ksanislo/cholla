@@ -6,6 +6,9 @@ keywords: olla contributing, pull requests, code standards, open source contribu
 
 # Contributing to Olla
 
+!!! info "This is Olla's guide"
+    It describes how to contribute to [Olla](https://github.com/thushan/olla). Cholla lives at [github.com/ksanislo/cholla](https://github.com/ksanislo/cholla) and takes no issues there. The code standards and checks below apply to both.
+
 Thank you for considering contributing to Olla! This guide will help you get started.
 
 ## Code of Conduct

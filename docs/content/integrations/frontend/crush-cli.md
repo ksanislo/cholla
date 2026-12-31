@@ -6,6 +6,9 @@ keywords: Crush CLI, Olla, Charmbracelet, OpenAI API, Anthropic API, dual API, l
 
 # Crush CLI Integration with Dual API Support
 
+!!! warning "The container image here is Olla's"
+    Examples on this page that run `ghcr.io/thushan/olla:latest` (or `thushan/olla`) get the original Olla, without anything that Cholla adds. For Cholla, [build an image](../../getting-started/installation.md#installation-methods) and use its tag.
+
 Crush CLI is a modern terminal AI assistant by Charmbracelet that natively supports both OpenAI and Anthropic APIs. Connect it to Olla to use local LLM infrastructure with seamless provider switching and no cloud API costs.
 
 **Set in Crush CLI (`~/.config/crush/crush.json`):**

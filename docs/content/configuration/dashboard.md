@@ -164,21 +164,21 @@ browsing by hostname does.
 
 ### Docker
 
-The published image ships ready to go: it binds `0.0.0.0` and the dashboard's
+Cholla publishes no image. One that you [build yourself](../getting-started/installation.md#installation-methods) is ready to go: it binds `0.0.0.0` and the dashboard's
 `allowed_cidrs` is pre-widened to the private ranges (`10.0.0.0/8`,
 `172.16.0.0/12`, `192.168.0.0/16`), so a request arriving through a published
 port - which comes from the Docker bridge gateway, not loopback - is accepted.
 The dashboard loads with no extra configuration:
 
 ```bash
-docker run -p 40114:40114 ghcr.io/thushan/olla:latest
+docker run -p 40114:40114 ghcr.io/thushan/olla:local-amd64
 # then open http://localhost:40114/internal/ui/
 ```
 
 ```yaml
 services:
   olla:
-    image: ghcr.io/thushan/olla:latest
+    image: ghcr.io/thushan/olla:local-amd64
     ports:
       - "40114:40114"
     # No volume required for the dashboard. Mount one only to customise the

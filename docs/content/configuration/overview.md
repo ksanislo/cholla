@@ -6,6 +6,9 @@ keywords: olla configuration, proxy configuration, load balancer config, health 
 
 # Configuration Overview
 
+!!! warning "The container image here is Olla's"
+    Examples on this page that run `ghcr.io/thushan/olla:latest` (or `thushan/olla`) get the original Olla, without anything that Cholla adds. For Cholla, [build an image](../getting-started/installation.md#installation-methods) and use its tag.
+
 Olla uses a YAML configuration file to control all aspects of its behaviour. This page provides an overview of the configuration structure with links to detailed documentation for each section.
 
 ## Configuration File Resolution
