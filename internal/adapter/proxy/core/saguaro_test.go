@@ -44,6 +44,7 @@ func TestDeclined_Saguaro(t *testing.T) {
 		{name: "only the code says loading", status: 503, body: `{"error":{"code":"model_loading","saguaro_code":"ERR-7"}}`},
 		{name: "loading, but it had started", status: 503, body: `{"error":{"code":"model_loading","started":true}}`},
 		{name: "crashed without a Retry-After", status: 503, body: `{"error":{"message":"the engine stopped unexpectedly","code":"model_loading"}}`},
+		{name: "crashed, by its code", status: 503, retryAfter: "5", body: `{"error":{"message":"the engine ended","code":"engine_crashed","started":false}}`},
 		{name: "a 503 about something else", status: 503, body: `{"error":{"message":"vision embeddings could not be prepared. Retry the request."}}`},
 		{name: "does not say, 500", status: 500, body: `{"error":{}}`},
 		{name: "the client's own deadline", status: 503, body: `{"error":{"code":"wait_expired","started":false}}`},

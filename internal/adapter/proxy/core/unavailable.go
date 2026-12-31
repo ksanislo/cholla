@@ -34,8 +34,10 @@ const (
 	// Saguaro's error for a request that waited as long as its client allowed.
 	saguaroWaitExpired     = "wait_expired"
 	saguaroWaitExpiredCode = "ERR-10"
-	// Part of its message when the engine crashed while working on a request.
-	saguaroEngineCrashed = "engine stopped unexpectedly"
+	// How it says that the engine crashed while working on a request: with a code, and in
+	// older versions only with these words in the message.
+	saguaroEngineCrashed     = "engine_crashed"
+	saguaroEngineCrashedText = "engine stopped unexpectedly"
 )
 
 // ExhaustedError means a request was tried on every endpoint given and may still be given
@@ -101,9 +103,10 @@ type peekedBody struct {
 // server down, and must not do the same to the next one.
 func mayRunElsewhere(body []byte) bool {
 	fields := gjson.GetManyBytes(body, "error.code", "error.saguaro_code", "error.message")
-	return fields[0].String() != saguaroWaitExpired &&
+	code := fields[0].String()
+	return code != saguaroWaitExpired && code != saguaroEngineCrashed &&
 		fields[1].String() != saguaroWaitExpiredCode &&
-		!strings.Contains(fields[2].String(), saguaroEngineCrashed)
+		!strings.Contains(fields[2].String(), saguaroEngineCrashedText)
 }
 
 // noteLoad tells apart a host that is busy from one that turned the request away because it

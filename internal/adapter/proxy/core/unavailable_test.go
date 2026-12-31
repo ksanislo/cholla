@@ -52,6 +52,7 @@ func TestDeclined(t *testing.T) {
 		{name: "a peer that did not mark it", status: 503, retryAfter: "5", body: loading, endpoint: peer},
 		{name: "the client's own deadline", status: 503, retryAfter: "5", body: `{"error":{"code":"wait_expired"}}`, endpoint: host},
 		{name: "the same by number", status: 503, retryAfter: "5", body: `{"error":{"saguaro_code":"ERR-10"}}`, endpoint: host},
+		{name: "a crash, by its code", status: 503, retryAfter: "5", body: `{"error":{"code":"engine_crashed","message":"the engine ended"}}`, endpoint: host},
 		{name: "a crash", status: 503, retryAfter: "5", body: `{"error":{"message":"the engine stopped unexpectedly (exit code 1); the next request restarts it"}}`, endpoint: host},
 		{name: "no error message", status: 503, retryAfter: "5", body: strings.Repeat("x", maxRefusalBody+1), endpoint: host},
 	}
