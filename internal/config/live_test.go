@@ -37,10 +37,10 @@ func TestLive_WhatNeedsARestart(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, names)
 
-	changed, err := now.WithMembers(Members{Endpoints: now.Members().Endpoints})
+	changed, err := now.WithMembers(Members{Endpoints: now.Members().Endpoints}, nil)
 	assert.Error(t, err, "the viewer key needs clients")
 	assert.Nil(t, changed)
-	changed, err = now.WithMembers(Members{Clients: now.Clients[1:], Endpoints: now.Members().Endpoints})
+	changed, err = now.WithMembers(Members{Clients: now.Clients[1:], Endpoints: now.Members().Endpoints}, nil)
 	require.NoError(t, err)
 	assert.Len(t, changed.Clients, 1)
 	assert.Len(t, now.Clients, 2)

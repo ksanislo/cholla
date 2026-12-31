@@ -29,18 +29,21 @@ type Config struct {
 	//       - gpt-oss-120b-MLX
 	//       - gguf_gpt_oss_120b.gguf
 	ModelAliases map[string][]string `yaml:"model_aliases,omitempty"`
+	// ranking is what ModelRankingFile held at startup.
+	ranking *ModelRanking
+	// lastRanking takes the place of a ModelRankingFile that cannot be used, and
+	// leaveRankingFile keeps it from being read at all. Both are only for a running Olla.
+	lastRanking *ModelRanking
+	Logging     LoggingConfig `yaml:"logging"`
+	// ModelRankingFile ranks models and says which one each task needs at least. Changes to
+	// it take effect while running.
+	ModelRankingFile string        `yaml:"model_ranking_file,omitempty"`
+	Filename         string        `yaml:"-"`
+	Quality          QualityConfig `yaml:"quality,omitempty"`
 	// Clients are the users of Olla and their keys. Empty means no key is needed.
 	Clients []ClientConfig `yaml:"clients,omitempty"`
 	// QualityTiers ranks models, best tier first, for requests that name a minimum tier.
-	QualityTiers []QualityTier `yaml:"quality_tiers,omitempty"`
-	// ranking is what ModelRankingFile held at startup.
-	ranking *ModelRanking
-	// ModelRankingFile ranks models and says which one each task needs at least. Changes to
-	// it take effect while running.
-	ModelRankingFile string              `yaml:"model_ranking_file,omitempty"`
-	Quality          QualityConfig       `yaml:"quality,omitempty"`
-	Logging          LoggingConfig       `yaml:"logging"`
-	Filename         string              `yaml:"-"`
+	QualityTiers     []QualityTier       `yaml:"quality_tiers,omitempty"`
 	UnknownKeys      []UnknownKey        `yaml:"-"` // keys in the file that nothing reads
 	Dashboard        DashboardConfig     `yaml:"dashboard"`
 	Translators      TranslatorsConfig   `yaml:"translators"`
@@ -48,7 +51,8 @@ type Config struct {
 	Discovery        DiscoveryConfig     `yaml:"discovery"`
 	Server           ServerConfig        `yaml:"server"`
 	Proxy            ProxyConfig         `yaml:"proxy"`
-	Engineering      EngineeringConfig   `yaml:"engineering"`
+	leaveRankingFile bool
+	Engineering      EngineeringConfig `yaml:"engineering"`
 }
 
 // CorsConfig controls browser cross-origin access to the Olla API.

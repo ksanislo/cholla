@@ -503,6 +503,19 @@ func (c *Config) CheckRanking(data []byte) (*ModelRanking, error) {
 	return ranking, nil
 }
 
+func (c *Config) readRanking() error {
+	data, err := os.ReadFile(c.RankingPath())
+	if err != nil {
+		return fmt.Errorf("model_ranking_file: %w", err)
+	}
+	ranking, err := c.CheckRanking(data)
+	if err != nil {
+		return fmt.Errorf("model_ranking_file %s: %w", c.RankingPath(), err)
+	}
+	c.ranking = ranking
+	return nil
+}
+
 func (c *Config) loadRanking() error {
 	needsPriority := c.ModelRankingFile != "" || c.Quality.DowngradeAfter > 0
 	needsRanking := c.Quality.DowngradeAfter > 0
@@ -526,12 +539,19 @@ func (c *Config) loadRanking() error {
 	case c.ModelRankingFile == "":
 		return nil
 	}
-	data, err := os.ReadFile(c.RankingPath())
-	if err != nil {
-		return fmt.Errorf("model_ranking_file: %w", err)
+	if c.leaveRankingFile {
+		return nil
 	}
-	if c.ranking, err = c.CheckRanking(data); err != nil {
-		return fmt.Errorf("model_ranking_file %s: %w", c.RankingPath(), err)
+	err := c.readRanking()
+	if err != nil && c.lastRanking != nil {
+		ranking, lastErr := c.CheckRanking([]byte(c.lastRanking.Source))
+		if lastErr != nil {
+			return fmt.Errorf("the model ranking in force: %w (its file cannot be used either: %w)", lastErr, err)
+		}
+		c.ranking, err = ranking, nil
+	}
+	if err != nil {
+		return err
 	}
 	for _, tier := range c.ranking.Tiers {
 		for _, model := range tier.Models {

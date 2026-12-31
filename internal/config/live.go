@@ -22,13 +22,16 @@ func (c *Config) Members() Members {
 }
 
 // WithMembers returns a copy of c with other clients and endpoints, checked as at the start.
-func (c *Config) WithMembers(members Members) (*Config, error) {
+// But if the model ranking file cannot be used, they are checked against inForce, the last good
+// one. It may be nil.
+func (c *Config) WithMembers(members Members, inForce *ModelRanking) (*Config, error) {
 	changed := *c
 	changed.Clients, changed.Discovery.Static.Endpoints = members.Clients, members.Endpoints
 	changed.UnknownKeys = nil // about the file as it was at the start
 	checked := changed
 	// A link to a host that is gone leads nowhere, which is no reason to keep the host.
 	checked.Dashboard.Links = nil
+	checked.lastRanking = inForce
 	if err := checked.Validate(); err != nil {
 		return nil, err
 	}

@@ -89,6 +89,7 @@ type gateway struct {
 	url    string
 	port   int
 	logs   *lockedBuffer
+	ranked bool // whether there is a model ranking file
 	svc    *services.HTTPService
 	client *http.Client
 }
@@ -114,6 +115,9 @@ func (g *gateway) text(clients, endpoints, more string) string {
 	if endpoints == "" {
 		endpoints = " []"
 	}
+	if g.ranked {
+		more += "}\nmodel_ranking_file: ranking.yaml\nquality: {"
+	}
 	return fmt.Sprintf(`
 dashboard: {enabled: true}
 server: {host: 127.0.0.1, port: %d, shutdown_timeout: 2s, rate_limits: {global_requests_per_minute: 0, per_ip_requests_per_minute: 0, health_requests_per_minute: 0}%s}
@@ -134,6 +138,14 @@ func (g *gateway) write(text string) {
 	require.NoError(g.t, os.Rename(g.file+".new", g.file))
 }
 
+// rank replaces the model ranking file.
+func (g *gateway) rank(text string) {
+	g.t.Helper()
+	file := filepath.Join(filepath.Dir(g.file), "ranking.yaml")
+	require.NoError(g.t, os.WriteFile(file+".new", []byte(text), 0o600))
+	require.NoError(g.t, os.Rename(file+".new", file))
+}
+
 // apply puts text in force without waiting for the watch to see it.
 func (g *gateway) apply(text string) error {
 	next, err := config.Parse([]byte(text), g.file)
@@ -143,13 +155,16 @@ func (g *gateway) apply(text string) error {
 	return g.svc.Members().Apply(context.Background(), func(config.Members) (config.Members, error) { return next.Members(), nil })
 }
 
-func startGateway(t *testing.T, clients, endpoints string) *gateway {
+func startGateway(t *testing.T, clients, endpoints string, ranking ...string) *gateway {
 	t.Helper()
 	port, err := freePort(t.Context())
 	require.NoError(t, err)
 	g := &gateway{
 		t: t, port: port, url: fmt.Sprintf("http://127.0.0.1:%d", port), file: filepath.Join(t.TempDir(), "olla.yaml"),
 		logs: &lockedBuffer{}, client: &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 32}},
+	}
+	if g.ranked = len(ranking) > 0; g.ranked {
+		g.rank(ranking[0])
 	}
 	g.write(g.text(clients, endpoints, ""))
 	cfg, err := config.Load(g.file)
@@ -230,6 +245,9 @@ func (g *gateway) status() (state struct {
 		Error        string   `json:"error"`
 		NeedsRestart []string `json:"needs_restart"`
 	} `json:"config"`
+	Ranking struct {
+		Error string `json:"error"`
+	} `json:"model_ranking"`
 }) {
 	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, g.url+"/internal/status/endpoints", http.NoBody)
 	resp, err := g.client.Do(req)
@@ -345,6 +363,42 @@ func TestLive_FaultyFiles(t *testing.T) {
 	g.eventually("the status is right again", func() bool { return g.configError() == "" })
 	require.Equal(t, []string{"proxy.queue.max_wait", "server.read_timeout"}, g.status().Config.NeedsRestart)
 	require.Contains(t, g.logs.String(), "need a restart")
+}
+
+// A broken ranking file must not keep a key from being withdrawn. The last good ranking stays,
+// and a client that needs a better one gets in once there is one.
+func TestLive_BrokenRanking(t *testing.T) {
+	t.Parallel()
+	one := newHost(t, "token-one")
+	alice, bob := clientEntry("alice", aliceKey, ", any_model: any", "one"), clientEntry("bob", bobKey, "", "one")
+	const good = "ranking: [m]\ntasks: {any: m"
+	g := startGateway(t, alice+bob, one.endpoint("one"), good+"}\n")
+	g.answers(aliceKey, "one")
+	g.answers(bobKey, "one")
+
+	g.rank("ranking: [m\n")
+	g.eventually("the ranking's error", func() bool { return g.status().Ranking.Error != "" })
+	g.write(g.text(alice, one.endpoint("one"), ""))
+	g.eventually("bob is out", func() bool {
+		status, _, _ := g.ask(bobKey, "hello")
+		return status == http.StatusUnauthorized
+	})
+	require.Empty(t, g.configError())
+	require.NotEmpty(t, g.status().Ranking.Error)
+	g.answers(aliceKey, "one")
+	_, err := config.Load(g.file)
+	require.Error(t, err, "at the start it is an error as before")
+
+	// This one's task is neither in the ranking in force nor in the broken file.
+	carl := clientEntry("carl", newKey, ", any_model: later", "one")
+	g.write(g.text(alice+carl, one.endpoint("one"), ""))
+	g.eventually("the missing task", func() bool { return strings.Contains(g.configError(), `there is no "later"`) })
+	status, _, _ := g.ask(newKey, "hello")
+	require.Equal(t, http.StatusUnauthorized, status)
+	g.answers(aliceKey, "one")
+	g.rank(good + ", later: m}\n")
+	g.answers(newKey, "one")
+	g.eventually("no errors any more", func() bool { return g.configError() == "" && g.status().Ranking.Error == "" })
 }
 
 // Olla starts without any host, and gets one, loses it and gets another under the same name.

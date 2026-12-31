@@ -122,6 +122,10 @@ func (w *configWatch) read() (data []byte, now fingerprint, err error) {
 	for _, name := range w.secrets {
 		_, _ = add(name) // whether it matters shows when it is used
 	}
+	if name := w.started.RankingPath(); name != "" {
+		// A client may only be valid once the ranking has the task that it names.
+		_, _ = add(name)
+	}
 	return data, fingerprint(hash.Sum(nil)), err
 }
 
@@ -133,7 +137,7 @@ func (w *configWatch) apply(ctx context.Context, data []byte, seen fingerprint) 
 		// Valid YAML that means the defaults, but nobody wants those by emptying the file.
 		return false, errors.New("the config file is empty")
 	}
-	next, err := config.Parse(data, w.status.File)
+	next, err := config.ParseLive(data, w.status.File)
 	if err != nil {
 		return false, err
 	}

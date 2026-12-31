@@ -73,6 +73,14 @@ func (a *Application) WatchRanking(ctx context.Context, onChange func(*config.Mo
 	}
 }
 
+// RankingInForce returns the last good ranking, nil if there is none.
+func (a *Application) RankingInForce() *config.ModelRanking {
+	if quality := a.naming().quality; quality != nil {
+		return quality.ranking
+	}
+	return nil
+}
+
 func (w *rankingWatch) use(ranking *config.ModelRanking) {
 	w.ranking, w.warned = ranking, make(map[string]struct{})
 	w.status.LoadedAt, w.status.Error = time.Now(), ""

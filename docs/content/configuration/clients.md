@@ -79,6 +79,8 @@ Olla looks at its config file every two seconds, and at every file that it reads
 
 The file is checked as at the start. **If anything is wrong in it, nothing changes**, and the log and the dashboard say what it is. Olla waits until the files have been the same for two looks, but a pause in the middle of writing may be longer. So write to another file and rename it, as most editors do. A client that you remove together with its endpoint has to go in the same change.
 
+A broken [model ranking file](../concepts/model-ranking.md) does not hold up a change here, so a key can always be withdrawn. The last good ranking stays in force, and its error is shown as usual.
+
 Olla does not take a change that removes the last client, since everybody could use it without a key then. That needs a restart.
 
 ## A Client Without a Key

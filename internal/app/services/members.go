@@ -59,7 +59,7 @@ func (m *Members) Apply(ctx context.Context, change func(now config.Members) (co
 	if m.current.Clients != nil && len(wanted.Clients) == 0 {
 		return errWouldOpen
 	}
-	cfg, err := m.current.Config.WithMembers(wanted)
+	cfg, err := m.current.Config.WithMembers(wanted, m.app.RankingInForce())
 	if err != nil {
 		return err
 	}

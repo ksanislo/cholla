@@ -379,7 +379,19 @@ func Load(flagConfigFile ...string) (*Config, error) {
 // Parse reads and checks a whole configuration, which came from the file with the given name.
 // Without one it is the built-in one with what the environment says.
 func Parse(data []byte, configFilename string) (*Config, error) {
+	return parse(data, configFilename, false)
+}
+
+// ParseLive is Parse for a changed file of a running Olla. It leaves the model ranking file
+// alone, whose faults must not keep a key from being withdrawn. WithMembers checks the clients
+// against the ranking.
+func ParseLive(data []byte, configFilename string) (*Config, error) {
+	return parse(data, configFilename, true)
+}
+
+func parse(data []byte, configFilename string, live bool) (*Config, error) {
 	config := DefaultConfig()
+	config.leaveRankingFile = live
 	if configFilename != "" {
 		if err := yaml.Unmarshal(data, config); err != nil {
 			return nil, fmt.Errorf("failed to parse %s: %w", configFilename, withoutValues(err))
