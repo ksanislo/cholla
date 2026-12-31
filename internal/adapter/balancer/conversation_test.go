@@ -2,10 +2,14 @@ package balancer
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
+	"hash"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/tidwall/gjson"
 
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/constants"
@@ -255,4 +259,89 @@ func TestConversationAffinity_NestedTooDeeply(t *testing.T) {
 	if ok {
 		t.Error("a body that is nested too deeply was looked through")
 	}
+}
+
+// deepChat is a chat in which the given number of arrays and objects lie in each other, the
+// body itself included. The innermost holds value.
+func deepChat(levels int, value string) string {
+	const chat, chatLevels = `{"messages":[{"role":"user","content":"look"},{"role":"assistant","content":[{"type":"tool_use","id":"c1","name":"f","input":%s}]},` +
+		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":[{"type":"text","text":"ok","cache_control":{"type":"ephemeral"}}]}]}]}`, 5
+	for i := range levels - chatLevels {
+		if i%2 == 0 {
+			value = `{"k": ` + value + `, "cache_control": 1}`
+		} else {
+			value = `[` + value + `, 2]`
+		}
+	}
+	return strings.Replace(chat, "%s", value, 1)
+}
+
+// nestedResults is a chat whose only message has tool results in each other. Each of them
+// takes two levels, and the body, the list and the message three.
+func nestedResults(results int, text string) string {
+	return `{"messages":[{"role":"user","content":` + strings.Repeat(`[{"type":"tool_result","tool_use_id":"x","content":`, results) +
+		`"` + text + `"` + strings.Repeat(`}]`, results) + `}]}`
+}
+
+// The keys were taken from the version that went down without a limit. With other ones, all
+// chats that are running lose their host at an update.
+func TestConversationAffinity_KeysStay(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		body, key, tag string
+	}{
+		"openai": {body: `{"messages":[{"role":"system","content":"s"},{"role":"user","content":[{"type":"text","text":"a"},{"type":"image_url","image_url":{"url":"u"}}]},` +
+			`{"role":"assistant","content":null,"tool_calls":[{"id":"1","type":"function","function":{"name":"f","arguments":"{\"a\":1}"}}]},{"role":"tool","tool_call_id":"1","content":"r"}]}`,
+			key: "conv:b736495e8758abf0b36738af3fc9dcde", tag: "55bf9e6b1aecd612"},
+		"9 levels":  {body: deepChat(9, `"v"`), key: "conv:230aa00f39315a131e9b006b647a5709", tag: "85f9be1d21bcc4e6"},
+		"16 levels": {body: deepChat(16, `"v"`), key: "conv:7a1ee83207fa89ff18ac4c788cef8c6f", tag: "e48a4e74988c2162"},
+		"results":   {body: nestedResults(6, "r"), key: "conv:4f3f64c07a960341d7b61edbbbbb9189", tag: "483ead5247c74660"},
+	} {
+		cfg := conversationConfig()
+		cfg.KeySources = []string{StickySourceConversation}
+		got := ComputeStickyAffinity(httptest.NewRequest("POST", "/v1/chat/completions", nil), "m", cfg, []byte(tt.body))
+		if got.Key != tt.key || len(got.Tags) != 1 || got.Tags[0] != tt.tag {
+			t.Errorf("%s: got %q and %q, want %q and %q", name, got.Key, got.Tags, tt.key, tt.tag)
+		}
+	}
+}
+
+// Going down all the way costs a pass over the body for every level.
+func TestConversationAffinity_DeepParts(t *testing.T) {
+	t.Parallel()
+	key := func(ctx context.Context, body string) string {
+		affinity, _ := conversationAffinity(httptest.NewRequestWithContext(ctx, "POST", "/v1/chat/completions", nil), []byte(body), "m")
+		return affinity.Key
+	}
+	for name, chat := range map[string]func(value string) string{
+		"values":  func(value string) string { return deepChat(200, `"`+value+`"`) },
+		"results": func(value string) string { return nestedResults(200, value) },
+	} {
+		first := key(t.Context(), chat("a"))
+		if first == "" || first != key(t.Context(), chat("a")) || first == key(t.Context(), chat("b")) {
+			t.Errorf("%s: the key does not stand for the text", name)
+		}
+	}
+	calls := 0
+	c := &conversationHasher{h: countingHash{sha256.New(), &calls}, ids: map[string]int{}}
+	c.value(gjson.Parse(strings.Repeat("[", 500)+strings.Repeat("]", 500)), 0)
+	if calls > 100 {
+		t.Errorf("%d pieces were hashed, so it went down all the way", calls)
+	}
+
+	gone, leave := context.WithCancel(t.Context())
+	leave()
+	if key(gone, deepChat(9, "1")) != "" {
+		t.Error("the chat was hashed after the client had left")
+	}
+}
+
+type countingHash struct {
+	hash.Hash
+	calls *int
+}
+
+func (h countingHash) Write(p []byte) (int, error) {
+	*h.calls++
+	return h.Hash.Write(p)
 }

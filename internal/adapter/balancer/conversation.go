@@ -49,6 +49,7 @@ const (
 	tagArray
 	tagEnd
 	tagScalar
+	tagDeep
 )
 
 // conversationHasher keeps one running hash over the whole history, so every
@@ -105,7 +106,8 @@ func conversationAffinity(r *http.Request, body []byte, modelName string) (domai
 	count, hasAssistant := 0, false
 	valid := true
 	list.ForEach(func(_, msg gjson.Result) bool {
-		if !msg.IsObject() {
+		// A long history takes a while, and nobody needs its key once the client has left.
+		if !msg.IsObject() || r.Context().Err() != nil {
 			valid = false
 			return false
 		}
@@ -167,11 +169,11 @@ func (c *conversationHasher) message(role string, msg gjson.Result) {
 	c.token(tagRole, role)
 
 	if !msg.Get(fieldRole).Exists() {
-		c.block(msg)
+		c.block(msg, 0)
 		return
 	}
 
-	c.content(msg.Get(fieldContent))
+	c.content(msg.Get(fieldContent), 0)
 	if refusal := msg.Get("refusal"); refusal.Type == gjson.String {
 		c.text(refusal.Str)
 	}
@@ -185,14 +187,14 @@ func (c *conversationHasher) message(role string, msg gjson.Result) {
 		if !fn.Exists() {
 			c.token(tagToolCall, "")
 			c.id(call.Get("id"))
-			c.value(call)
+			c.value(call, 0)
 			return true
 		}
-		c.toolCall(call.Get("id"), fn.Get(fieldName), fn.Get("arguments"))
+		c.toolCall(call.Get("id"), fn.Get(fieldName), fn.Get("arguments"), 0)
 		return true
 	})
 	if fn := msg.Get("function_call"); fn.IsObject() {
-		c.toolCall(gjson.Result{}, fn.Get(fieldName), fn.Get("arguments"))
+		c.toolCall(gjson.Result{}, fn.Get(fieldName), fn.Get("arguments"), 0)
 	}
 	c.id(msg.Get("tool_call_id"))
 	for _, field := range []string{fieldName, "tool_name"} {
@@ -202,10 +204,21 @@ func (c *conversationHasher) message(role string, msg gjson.Result) {
 	}
 }
 
+// deep hashes what lies util.MaxJSONWalk levels down in a message as it is written, and
+// reports whether it did. level counts the arrays and objects around v in the message.
+func (c *conversationHasher) deep(v gjson.Result, level int) bool {
+	if level < util.MaxJSONWalk || (!v.IsObject() && !v.IsArray()) {
+		return false
+	}
+	c.token(tagDeep, v.Raw)
+	return true
+}
+
 // content hashes a plain string and a single text block alike, because clients
 // switch between the two forms for the same message.
-func (c *conversationHasher) content(content gjson.Result) {
+func (c *conversationHasher) content(content gjson.Result, level int) {
 	switch {
+	case c.deep(content, level):
 	case content.Type == gjson.String:
 		c.text(content.Str)
 	case content.IsArray():
@@ -213,59 +226,63 @@ func (c *conversationHasher) content(content gjson.Result) {
 			if block.Type == gjson.String {
 				c.text(block.Str)
 			} else {
-				c.block(block)
+				c.block(block, level+1)
 			}
 			return true
 		})
 	case content.IsObject():
-		c.block(content)
+		c.block(content, level)
 	}
 }
 
-func (c *conversationHasher) block(block gjson.Result) {
+func (c *conversationHasher) block(block gjson.Result, level int) {
+	if c.deep(block, level) {
+		return
+	}
 	switch blockType := block.Get(fieldType).String(); blockType {
 	case "thinking", "redacted_thinking", "reasoning":
 		// Clients may drop these from the history they resend.
 	case fieldText, "input_text", "output_text":
 		c.text(block.Get(fieldText).String())
 	case "tool_use":
-		c.toolCall(block.Get("id"), block.Get(fieldName), block.Get("input"))
+		c.toolCall(block.Get("id"), block.Get(fieldName), block.Get("input"), level+1)
 	case "function_call":
-		c.toolCall(block.Get("call_id"), block.Get(fieldName), block.Get("arguments"))
+		c.toolCall(block.Get("call_id"), block.Get(fieldName), block.Get("arguments"), level+1)
 	case "tool_result":
 		c.token(tagToolResult, block.Get("is_error").Raw)
 		c.id(block.Get("tool_use_id"))
-		c.content(block.Get(fieldContent))
+		c.content(block.Get(fieldContent), level+1)
 		c.token(tagEnd, "")
 	case "function_call_output":
 		c.token(tagToolResult, "")
 		c.id(block.Get("call_id"))
-		c.content(block.Get("output"))
+		c.content(block.Get("output"), level+1)
 		c.token(tagEnd, "")
 	default:
 		// Images, documents and block types that do not exist yet: hash everything
 		// rather than risk treating two different messages as one.
 		c.token(tagOther, blockType)
-		c.value(block)
+		c.value(block, level)
 	}
 }
 
-func (c *conversationHasher) toolCall(id, name, args gjson.Result) {
+func (c *conversationHasher) toolCall(id, name, args gjson.Result, level int) {
 	c.token(tagToolCall, name.String())
 	c.id(id)
-	c.value(args)
+	c.value(args, level)
 }
 
 // value hashes arbitrary JSON independent of whitespace. cache_control is skipped
 // because Anthropic clients move it to a newer message each turn.
-func (c *conversationHasher) value(v gjson.Result) {
+func (c *conversationHasher) value(v gjson.Result, level int) {
 	switch {
+	case c.deep(v, level):
 	case v.IsObject():
 		c.token(tagObject, "")
 		v.ForEach(func(key, value gjson.Result) bool {
 			if key.Str != "cache_control" {
 				c.token(tagOther, key.Str)
-				c.value(value)
+				c.value(value, level+1)
 			}
 			return true
 		})
@@ -273,7 +290,7 @@ func (c *conversationHasher) value(v gjson.Result) {
 	case v.IsArray():
 		c.token(tagArray, "")
 		v.ForEach(func(_, value gjson.Result) bool {
-			c.value(value)
+			c.value(value, level+1)
 			return true
 		})
 		c.token(tagEnd, "")

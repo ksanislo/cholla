@@ -215,3 +215,15 @@ func TestMeasureText_BrokenJSON(t *testing.T) {
 	size := h.measureText([]byte(`[1",` + strings.Repeat("[", 20_000)))
 	assert.InDelta(t, 20_000, size.bytes, 1000)
 }
+
+// Each level that is gone down costs another pass over the body, so far down it counts as text.
+func TestMeasureText_DeepParts(t *testing.T) {
+	t.Parallel()
+	h := &RetryHandler{policy: proxyconfig.RetryPolicy{ContextBytesPerToken: 4}}
+	image := `"` + strings.Repeat("QUJD", 10_000) + `"`
+	at := func(levels int) textSize {
+		return h.measureText([]byte(strings.Repeat("[", levels) + image + strings.Repeat("]", levels)))
+	}
+	assert.Equal(t, textSize{blobs: opaqueTokens}, at(16))
+	assert.Equal(t, textSize{bytes: int64(len(image)) + 2}, at(17))
+}

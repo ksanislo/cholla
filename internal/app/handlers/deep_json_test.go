@@ -45,10 +45,19 @@ func TestDeepJSON_IsRefused(t *testing.T) {
 }
 
 // The quote that a number swallows hides the brackets from a check that follows the strings,
-// so the search has to count for itself.
+// so the search has to count for itself. An image below that is not missed, but a text about
+// one does not count.
 func TestHasImage_StopsGoingDown(t *testing.T) {
 	t.Parallel()
 	image := `{"type":"image"}`
 	assert.True(t, hasImage([]byte(`{"messages":[{"content":[`+image+`]}]}`)))
-	assert.False(t, hasImage([]byte(`{"messages":[1",`+strings.Repeat("[", util.MaxJSONDepth)+image)))
+	for _, levels := range []int{15, 16, 511} {
+		open, shut := strings.Repeat("[", levels), strings.Repeat("]", levels)
+		assert.True(t, hasImage([]byte(`{"messages":[`+open+image+shut+`]}`)), levels)
+		assert.True(t, hasImage([]byte(`{"messages":[`+open+`{"images":["x"]}`+shut+`]}`)), levels)
+		assert.False(t, hasImage([]byte(`{"messages":[`+open+`"an \"image\" of image"`+shut+`]}`)), levels)
+	}
+	assert.True(t, hasImage([]byte(`{"messages":[1",`+strings.Repeat("[", deepLevels)+image)))
+	assert.True(t, hasImage([]byte(`{"messages":[`+strings.Repeat("[", 17)+`{"type":"x","k":"image"}`+strings.Repeat("]", 17)+`]}`)),
+		"below the last level the word is enough")
 }

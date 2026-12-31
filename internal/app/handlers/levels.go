@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/tidwall/gjson"
@@ -129,7 +130,6 @@ func hasImage(body []byte) bool {
 		return false
 	}
 	found := false
-	// The body may be anything, so level keeps it from going down without end.
 	var look func(value gjson.Result, level int) bool
 	look = func(value gjson.Result, level int) bool {
 		if value.IsObject() {
@@ -140,7 +140,11 @@ func hasImage(body []byte) bool {
 			// Ollama's own API lists them beside the text.
 			found = found || value.Get("images.#").Int() > 0
 		}
-		if !found && level < util.MaxJSONDepth && (value.IsObject() || value.IsArray()) {
+		switch {
+		case found || (!value.IsObject() && !value.IsArray()):
+		case level >= util.MaxJSONWalk:
+			found = mentionsImage(value.Raw)
+		default:
 			value.ForEach(func(_, item gjson.Result) bool { return look(item, level+1) })
 		}
 		return !found
@@ -151,6 +155,14 @@ func hasImage(body []byte) bool {
 		}
 	}
 	return found || gjson.GetBytes(body, "images.#").Int() > 0
+}
+
+// mentionsImage stands in for hasImage where that no longer looks, and rather says yes: a model
+// that sees also answers text, but one that does not fails with an image or ignores it.
+func mentionsImage(raw string) bool {
+	return slices.ContainsFunc([]string{`"image"`, `"image_url"`, `"input_image"`, `"images"`}, func(name string) bool {
+		return strings.Contains(raw, name)
+	})
 }
 
 // resolveLevelEndpoints narrows candidates to those with a model that is good enough. Which
