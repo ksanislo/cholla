@@ -159,7 +159,7 @@ func TestLoadedModelsPoller_Peer(t *testing.T) {
 				t.Fatal(err)
 			}
 			sink := &recordingSink{loaded: map[string][]string{}}
-			report, err := NewLoadedModelsPoller(repo, sink, nil).fetchFleet(t.Context(), endpoints[0])
+			report, err := NewLoadedModelsPoller(repo, sink, nil).fetchFleet(t.Context(), endpoints[0], endpoints[0].LoadedModelsURLString)
 			switch {
 			case tt.want < 0 && err == nil:
 				t.Errorf("got %+v, want an error", report)

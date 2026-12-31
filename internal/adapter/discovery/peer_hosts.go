@@ -25,9 +25,9 @@ const (
 	maxPeerSeconds  = 24 * 60 * 60
 )
 
-// fleetURL is where to ask for endpoint's report, and says what is known of its hosts. A
-// peer that is too old for that ignores it.
-func fleetURL(endpoint *domain.Endpoint, query url.Values) (string, error) {
+// fleetHostsURL is where to ask for endpoint's report with its hosts, and says what is known
+// of those. A peer that is too old for that ignores it.
+func fleetHostsURL(endpoint *domain.Endpoint, query url.Values) (string, error) {
 	address, err := url.Parse(endpoint.LoadedModelsURLString)
 	if err != nil {
 		return "", err
@@ -56,8 +56,12 @@ func (p *LoadedModelsPoller) lookBehind(ctx context.Context, endpoint *domain.En
 		return
 	}
 	p.looked[endpoint.URLString] = time.Now()
+	address, err := fleetHostsURL(endpoint, nil)
+	if err != nil {
+		return
+	}
 	p.looking.Go(func() { // a dead one must not delay the others
-		report, err := p.fetchFleet(ctx, endpoint)
+		report, err := p.fetchFleet(ctx, endpoint, address)
 		if err == nil {
 			notePeerHosts(endpoint, report)
 			return

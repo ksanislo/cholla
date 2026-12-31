@@ -192,7 +192,9 @@ func (p *LoadedModelsPoller) poll(ctx context.Context, endpoint *domain.Endpoint
 	asOf := time.Now()
 	switch {
 	case endpoint.Peer:
-		report, err := p.fetchFleet(ctx, endpoint)
+		// Without the hosts, whose details take a slow line longer than there is time. The
+		// open request that follows asks for them.
+		report, err := p.fetchFleet(ctx, endpoint, endpoint.LoadedModelsURLString)
 		if err != nil {
 			return err
 		}
@@ -229,7 +231,6 @@ func (p *LoadedModelsPoller) poll(ctx context.Context, endpoint *domain.Endpoint
 
 func (p *LoadedModelsPoller) noteFleet(endpoint *domain.Endpoint, report *domain.FleetReport, asOf time.Time) (unsettled bool) {
 	endpoint.Availability.SetVersion(cleanNote(report.Cholla))
-	notePeerHosts(endpoint, report)
 	return p.sink.SetFleet(endpoint.URLString, report, asOf)
 }
 
@@ -314,11 +315,7 @@ const stateReady = "ready"
 
 // fetchFleet reads another Olla's report. One with nothing usable answers 503 with a
 // valid report, which is news rather than a failure.
-func (p *LoadedModelsPoller) fetchFleet(ctx context.Context, endpoint *domain.Endpoint) (*domain.FleetReport, error) {
-	address, err := fleetURL(endpoint, nil)
-	if err != nil {
-		return nil, err
-	}
+func (p *LoadedModelsPoller) fetchFleet(ctx context.Context, endpoint *domain.Endpoint, address string) (*domain.FleetReport, error) {
 	got, err := p.getURL(ctx, endpoint, address)
 	if err != nil {
 		return nil, err

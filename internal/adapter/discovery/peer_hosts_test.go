@@ -21,6 +21,7 @@ func TestPeerHosts_KeepsWhatItHas(t *testing.T) {
 		`{"version":1,"hosts_revision":"h1","hosts":[{"name":"a","status":"healthy","revision":"d1","details":{"host":{"version":"1.4.5"}}},{"name":"b","revision":"d2"}]}`,
 		`{"version":1,"hosts_revision":"h2","hosts":[{"name":"a","status":"offline","revision":"d1"},{"name":"b","revision":"d2","details":{"models":[{"model":"m"}]}}]}`,
 		`{"version":1,"hosts_revision":"h2"}`,
+		`{"version":1}`,
 		`{"version":1,"hosts_revision":"h9"}`,
 		`{"version":1,"hosts_revision":"h2","hosts":[]}`,
 		`{"version":1}`,
@@ -32,8 +33,10 @@ func TestPeerHosts_KeepsWhatItHas(t *testing.T) {
 		_, _ = w.Write([]byte(answers[asked.Add(1)-1]))
 	})
 	next := func() (string, *domain.PeerHosts) {
-		require.NoError(t, poller.poll(t.Context(), endpoint))
-		return <-queries, endpoint.Availability.PeerHosts()
+		report, err := poller.awaitFleet(t.Context(), endpoint, "r", time.Second)
+		require.NoError(t, err)
+		notePeerHosts(endpoint, report)
+		return strings.TrimSuffix(strings.TrimPrefix(<-queries, "after=r&"), "&wait=1s"), endpoint.Availability.PeerHosts()
 	}
 	query, got := next()
 	assert.Equal(t, "hosts=", query)
@@ -47,6 +50,9 @@ func TestPeerHosts_KeepsWhatItHas(t *testing.T) {
 	assert.Equal(t, "details=d1.d2&hosts=h2", query)
 	assert.Equal(t, got.Hosts, same.Hosts)
 	assert.False(t, same.At.Before(got.At))
+	require.NoError(t, poller.poll(t.Context(), endpoint))
+	assert.Empty(t, <-queries, "routing does not wait for the hosts")
+	assert.Same(t, same, endpoint.Availability.PeerHosts())
 	_, got = next()
 	assert.Nil(t, got, "it has to tell everything again")
 	_, got = next()
@@ -64,7 +70,7 @@ func TestPeerHosts_DroppedOnesAreNotAskedForAgain(t *testing.T) {
 		report, err := parseFleet([]byte(`{"version":1,"hosts_revision":"h",`+text+`}`), http.StatusOK)
 		require.NoError(t, err)
 		notePeerHosts(endpoint, report)
-		address, err := fleetURL(endpoint, nil)
+		address, err := fleetHostsURL(endpoint, nil)
 		require.NoError(t, err)
 		return address
 	}

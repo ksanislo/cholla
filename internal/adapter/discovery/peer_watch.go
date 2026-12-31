@@ -130,6 +130,7 @@ func (p *LoadedModelsPoller) follow(ctx context.Context, endpoint *domain.Endpoi
 		patience.lasted(time.Since(asked))
 		report.Patience = patience.wait
 		held := min(time.Duration(max(0, report.HeldMs))*time.Millisecond, time.Since(asked))
+		notePeerHosts(endpoint, report)
 		unsettled = p.noteFleet(endpoint, report, asked.Add(held))
 		pause := watchPace - time.Since(asked)
 		if report.Revision == revision && held < settleWait/2 {
@@ -148,7 +149,7 @@ func (p *LoadedModelsPoller) follow(ctx context.Context, endpoint *domain.Endpoi
 }
 
 func (p *LoadedModelsPoller) awaitFleet(ctx context.Context, endpoint *domain.Endpoint, revision string, wait time.Duration) (*domain.FleetReport, error) {
-	address, err := fleetURL(endpoint, url.Values{"after": {revision}, "wait": {wait.String()}})
+	address, err := fleetHostsURL(endpoint, url.Values{"after": {revision}, "wait": {wait.String()}})
 	if err != nil {
 		return nil, err
 	}
