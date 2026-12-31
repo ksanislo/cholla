@@ -12,6 +12,7 @@ import (
 	"github.com/thushan/olla/internal/adapter/proxy"
 	proxyconfig "github.com/thushan/olla/internal/adapter/proxy/config"
 	"github.com/thushan/olla/internal/adapter/registry/profile"
+	"github.com/thushan/olla/internal/adapter/stats"
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/domain"
 	"github.com/thushan/olla/internal/core/ports"
@@ -46,6 +47,7 @@ type ProxyServiceWrapper struct {
 	admission *balancer.Admission
 	// loadedModelsPoller is non-nil when an endpoint reports its loaded models.
 	loadedModelsPoller *discovery.LoadedModelsPoller
+	requestLog         *stats.RequestLog
 	statsService       *StatsService
 	discoverySvc       *DiscoveryService
 	securityService    *SecurityService
@@ -64,9 +66,15 @@ func NewProxyServiceWrapper(
 	logger logger.StyledLogger,
 ) *ProxyServiceWrapper {
 	return &ProxyServiceWrapper{
-		config: config,
-		logger: logger,
+		config:     config,
+		logger:     logger,
+		requestLog: stats.NewRequestLog(),
 	}
+}
+
+// RequestLog returns the record of what requests took.
+func (s *ProxyServiceWrapper) RequestLog() *stats.RequestLog {
+	return s.requestLog
 }
 
 // Name returns the service name

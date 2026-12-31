@@ -1,0 +1,240 @@
+package stats
+
+import (
+	"hash/maphash"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/thushan/olla/internal/core/domain"
+)
+
+const (
+	// maxRequestRecords bounds the memory that ended requests take, to some 10 MB.
+	maxRequestRecords = 20_000
+
+	// maxRecordedName bounds the names that a record keeps, some of which clients choose.
+	maxRecordedName = 200
+
+	// minWriteTime is the shortest writing time that says something about speed.
+	minWriteTime = 50 * time.Millisecond
+)
+
+// RequestLog remembers what the last requests took, and what runs now. It is kept in memory
+// only. A nil one follows nothing.
+type RequestLog struct {
+	live map[*domain.RequestProgress]liveRequest
+	// chats finds the chat that a request continues, by the hashed keys of earlier turns.
+	chats map[uint64]chatTurn
+	// ended is a ring once it is full, with the oldest at next.
+	ended []endedRequest
+	next  int
+	turns uint64
+	seed  maphash.Seed
+	limit int
+	mu    sync.Mutex
+}
+
+// liveRequest is what the log knows of a request beyond its progress.
+type liveRequest struct {
+	chat string
+	keys chatKeys
+	turn uint64
+}
+
+// endedRequest holds a record, which is replaced and never changed, so that readers need no
+// copy of it.
+type endedRequest struct {
+	record *domain.RequestRecord
+	keys   chatKeys
+	turn   uint64
+}
+
+// chatKeys are the names under which the next turn may look for this one; 0 is none.
+type chatKeys [2]uint64
+
+// chatTurn is the last turn that was filed under a key.
+type chatTurn struct {
+	chat uint64
+	turn uint64
+}
+
+// NewRequestLog returns an empty log.
+func NewRequestLog() *RequestLog { return newRequestLog(maxRequestRecords) }
+
+func newRequestLog(limit int) *RequestLog {
+	return &RequestLog{
+		live:  make(map[*domain.RequestProgress]liveRequest),
+		chats: make(map[uint64]chatTurn),
+		// With a new seed after each start, a chat's name tells nothing about its key.
+		seed:  maphash.MakeSeed(),
+		limit: limit,
+	}
+}
+
+// Begin follows a request until Finish. chat is how the balancer recognises its chat.
+func (l *RequestLog) Begin(about domain.RequestAbout, chat domain.StickyAffinity) *domain.RequestProgress {
+	if l == nil {
+		return nil
+	}
+	about.ID, about.Client = recordedName(about.ID), recordedName(about.Client)
+	about.Task, about.Model = recordedName(about.Task), recordedName(about.Model)
+	progress := domain.NewRequestProgress(about)
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.turns++
+	entry := liveRequest{turn: l.turns}
+	if len(chat.Tags) > 0 { // otherwise the keys stand for a client rather than for a chat
+		entry.chat, entry.keys = l.fileChat(about.Client, chat)
+	}
+	l.live[progress] = entry
+	return progress
+}
+
+// recordedName returns a copy, because a name cut out of a request would keep all of it.
+func recordedName(name string) string {
+	return strings.Clone(strings.ToValidUTF8(name[:min(len(name), maxRecordedName)], ""))
+}
+
+// fileChat finds the chat that a request goes on with, or begins one. The caller holds the lock.
+func (l *RequestLog) fileChat(client string, chat domain.StickyAffinity) (name string, keys chatKeys) {
+	keys[0] = l.chatKey(client, chat.Key)
+	if chat.Also != "" {
+		keys[1] = l.chatKey(client, chat.Also)
+	}
+	id := keys[0]
+	earlier := chat.Lookup
+	if earlier == nil {
+		earlier = []string{chat.Key}
+	}
+	for _, key := range earlier {
+		if turn, ok := l.chats[l.chatKey(client, key)]; ok {
+			id = turn.chat
+			break
+		}
+	}
+	for _, key := range keys {
+		if key != 0 {
+			l.chats[key] = chatTurn{chat: id, turn: l.turns}
+		}
+	}
+	return strconv.FormatUint(id, 36), keys
+}
+
+func (l *RequestLog) chatKey(client, key string) uint64 {
+	var h maphash.Hash
+	h.SetSeed(l.seed)
+	_, _ = h.WriteString(client)
+	_ = h.WriteByte(0)
+	_, _ = h.WriteString(key)
+	return h.Sum64()
+}
+
+// Finish files a request that has ended. It counts once, however many hosts it went to.
+// Only the first call for a request does anything.
+func (l *RequestLog) Finish(progress *domain.RequestProgress, outcome domain.RequestOutcome) {
+	if l == nil || progress == nil {
+		return
+	}
+	now, at := time.Now(), progress.Snapshot()
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	entry, ok := l.live[progress]
+	if !ok {
+		return
+	}
+	delete(l.live, progress)
+	record := newRecord(&at, now, outcome)
+	record.Chat = entry.chat
+	l.file(endedRequest{record: record, keys: entry.keys, turn: entry.turn})
+}
+
+// file adds an ended request in place of the oldest. The caller holds the lock.
+func (l *RequestLog) file(ended endedRequest) {
+	if len(l.ended) < l.limit {
+		l.ended = append(l.ended, ended)
+		return
+	}
+	oldest := l.ended[l.next]
+	for _, key := range oldest.keys {
+		if turn, ok := l.chats[key]; ok && turn.turn == oldest.turn {
+			delete(l.chats, key)
+		}
+	}
+	l.ended[l.next] = ended
+	l.next = (l.next + 1) % l.limit
+}
+
+// newRecord works out the times of a request that ended at now.
+func newRecord(at *domain.RequestSnapshot, now time.Time, outcome domain.RequestOutcome) *domain.RequestRecord {
+	answer := at.Answer
+	record := &domain.RequestRecord{
+		Started: at.Started, Ended: now, ID: at.ID, Model: recordedName(at.Model), Host: at.Host, Client: at.Client, Task: at.Task,
+		End: outcome.End(answer.End), TotalS: now.Sub(at.Started).Seconds(), Attempts: at.Attempts, Stream: at.Stream,
+		PromptTokens: answer.Prompt, CachedTokens: answer.Cached, OutputTokens: answer.Output, ThinkingTokens: answer.Thinking,
+	}
+	if at.Sent.IsZero() {
+		record.WaitS = domain.Known(record.TotalS)
+		return record
+	}
+	waited := at.Sent.Sub(at.Started).Seconds()
+	record.WaitS = domain.Known(waited)
+	switch {
+	case !at.FirstToken.IsZero():
+		read := at.FirstToken.Sub(at.Sent).Seconds()
+		if own := answer.ReadS; own.Known && own.Value <= read {
+			// The rest of the time until the first token was spent in the host's own queue.
+			record.WaitS, read = domain.Known(waited+read-own.Value), own.Value
+		}
+		record.ReadS, record.WriteS = domain.Known(read), domain.Known(now.Sub(at.FirstToken).Seconds())
+	case answer.ReadS.Known && answer.WriteS.Known && waited+answer.ReadS.Value+answer.WriteS.Value <= record.TotalS:
+		record.ReadS, record.WriteS = answer.ReadS, answer.WriteS
+		record.WaitS = domain.Known(record.TotalS - answer.ReadS.Value - answer.WriteS.Value)
+	}
+	record.WriteTPS = writeSpeed(record, answer.WriteS)
+	return record
+}
+
+// writeSpeed prefers the host's own measurement, which a slow client does not lengthen.
+func writeSpeed(record *domain.RequestRecord, own domain.Maybe[float64]) domain.Maybe[float64] {
+	seconds := record.WriteS
+	if own.Known && own.Value > 0 {
+		seconds = own
+	}
+	if !record.OutputTokens.Known || record.OutputTokens.Value <= 0 || !seconds.Known || seconds.Value < minWriteTime.Seconds() {
+		return domain.Maybe[float64]{}
+	}
+	return domain.Known(float64(record.OutputTokens.Value) / seconds.Value)
+}
+
+// records returns the ended requests, oldest first, of one client or of all if nil. They
+// must not be changed.
+func (l *RequestLog) records(client *string) []*domain.RequestRecord {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	records := make([]*domain.RequestRecord, 0, len(l.ended))
+	for i := range l.ended {
+		record := l.ended[(l.next+i)%len(l.ended)].record
+		if client == nil || record.Client == *client {
+			records = append(records, record)
+		}
+	}
+	return records
+}
+
+// Recent returns up to limit of the last requests that ended, newest first, of one client or
+// of all if nil.
+func (l *RequestLog) Recent(client *string, limit int) []domain.RequestRecord {
+	records := l.records(client)
+	recent := make([]domain.RequestRecord, 0, min(max(0, limit), len(records)))
+	for i := len(records) - 1; i >= 0 && len(recent) < limit; i-- {
+		recent = append(recent, *records[i])
+	}
+	return recent
+}

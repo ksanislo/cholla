@@ -89,6 +89,7 @@ func (a *Application) executePassthroughRequest(
 	w.Header().Set(constants.HeaderXOllaMode, string(constants.TranslatorModePassthrough))
 
 	// Prepare context
+	ctx, r = a.followRequest(ctx, r, pr)
 	ctx, r = a.prepareProxyContext(ctx, r, pr)
 
 	// Log request start
@@ -276,6 +277,7 @@ func (a *Application) executeTranslationRequest(
 	endpoints = usable
 
 	a.logRequestStart(pr, len(endpoints))
+	ctx, r = a.followRequest(ctx, r, pr)
 
 	// Observe the status the client receives so a backend's own 4xx/5xx is logged.
 	tracker := core.NewResponseStartedWriter(w)
@@ -580,6 +582,7 @@ func (a *Application) translationHandler(trans translator.RequestTranslator) htt
 			}
 		}()
 		ctx, r := a.setupRequestContext(r, pr.stats)
+		defer func() { a.finishRequest(ctx, pr) }()
 
 		// Buffer body once -- both passthrough and translation paths need it.
 		// Read maxBodySize+1 to detect oversized requests before JSON parsing

@@ -86,6 +86,7 @@ func roomier(ctx context.Context, endpoints []*domain.Endpoint, model string, er
 func setSaguaroHeaders(ctx context.Context, out http.Header, endpoint *domain.Endpoint) {
 	dropHeader(out, constants.HeaderXSaguaroClient)
 	dropHeader(out, constants.HeaderXSaguaroChatTag)
+	dropHeader(out, constants.HeaderXSaguaroRequestID)
 	rank, _ := constants.GetRequestRank(ctx)
 	if endpoint != nil && endpoint.Peer && rank.ByTask {
 		// The peer reads whichever of these its config names.
@@ -100,6 +101,9 @@ func setSaguaroHeaders(ctx context.Context, out http.Header, endpoint *domain.En
 	}
 	for _, name := range rankHeaders {
 		dropHeader(out, name)
+	}
+	if id := domain.RequestProgressFrom(ctx).HostID(); id != "" {
+		out.Set(constants.HeaderXSaguaroRequestID, id)
 	}
 	if rank.Claimed {
 		out.Set(constants.HeaderXSaguaroRank, strconv.Itoa(rank.Sent()))

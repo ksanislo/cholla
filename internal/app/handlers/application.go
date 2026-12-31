@@ -14,6 +14,7 @@ import (
 	"github.com/thushan/olla/internal/adapter/registry"
 	"github.com/thushan/olla/internal/adapter/registry/profile"
 	"github.com/thushan/olla/internal/adapter/security"
+	"github.com/thushan/olla/internal/adapter/stats"
 	"github.com/thushan/olla/internal/adapter/translator"
 	"github.com/thushan/olla/internal/adapter/translator/anthropic"
 	"github.com/thushan/olla/internal/app/middleware"
@@ -166,7 +167,9 @@ type Application struct {
 	server    *http.Server
 	errCh     chan error
 	wildcards wildcardLog
-	counts    tokenCounts
+	// requestLog is nil when nothing records what requests took.
+	requestLog *stats.RequestLog
+	counts     tokenCounts
 }
 
 // NewApplication creates a new Application instance with all required dependencies

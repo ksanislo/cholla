@@ -171,6 +171,7 @@ func (s *Service) proxyToSingleEndpoint(ctx context.Context, w http.ResponseWrit
 
 	// Stream with timeout protection - don't let slow clients hang forever
 	// Use r.Context() for client context and upstreamCtx for upstream context
+	core.WatchAnswer(ctx, resp)
 	firstData := core.WatchFirstData(resp, stats.StartTime)
 	bytesWritten, lastChunk, streamErr := s.streamResponseWithTimeout(r.Context(), upstreamCtx, w, resp, *buffer, rlog)
 	stats.StreamingMs = time.Since(streamStart).Milliseconds()

@@ -498,6 +498,7 @@ func (h *RetryHandler) executeProxyAttempt(ctx context.Context, w http.ResponseW
 	defer place.Release()
 
 	pickLoaded(ctx, place.Endpoint)
+	domain.RequestProgressFrom(ctx).Attempt(place.Endpoint, ResolvedModelName(ctx, place.Endpoint, requestedModel(stats)))
 	err := proxyFunc(ctx, w, r, place.Endpoint, stats)
 	noteLoad(ctx, place.Endpoint, requestedModel(stats), err)
 	return err

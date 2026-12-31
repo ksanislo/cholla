@@ -121,9 +121,11 @@ const (
 	HeaderXSaguaroChatTag  = "X-Saguaro-Chat-Tag"
 	HeaderXSaguaroRank     = "X-Saguaro-Rank"
 	HeaderXSaguaroPriority = "X-Saguaro-Priority"
-	HeaderXPriorityRank    = "X-Priority-Rank"
-	HeaderXOllaTask        = "X-Olla-Task"        // to a peer: the task that the request was for
-	HeaderXOllaMinQuality  = "X-Olla-Min-Quality" // request: lowest acceptable quality tier
+	// HeaderXSaguaroRequestID names one attempt, so that it can be found in GET /requests.
+	HeaderXSaguaroRequestID = "X-Saguaro-Request-Id"
+	HeaderXPriorityRank     = "X-Priority-Rank"
+	HeaderXOllaTask         = "X-Olla-Task"        // to a peer: the task that the request was for
+	HeaderXOllaMinQuality   = "X-Olla-Min-Quality" // request: lowest acceptable quality tier
 	// HeaderXOllaUnserved tells a calling Olla that no host was given the request, so it is
 	// safe to send elsewhere.
 	HeaderXOllaUnserved = "X-Olla-Unserved"

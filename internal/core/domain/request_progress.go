@@ -1,0 +1,221 @@
+package domain
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Maybe is a number that may not be known, which is not the same as 0. In JSON an unknown
+// one is left out, given the option omitzero.
+type Maybe[T int64 | float64] struct {
+	Value T
+	Known bool
+}
+
+// Known wraps a number that is known.
+func Known[T int64 | float64](value T) Maybe[T] { return Maybe[T]{Value: value, Known: true} }
+
+// IsZero reports whether the number is unknown.
+func (m Maybe[T]) IsZero() bool { return !m.Known }
+
+// MarshalJSON writes the plain number, or null.
+func (m Maybe[T]) MarshalJSON() ([]byte, error) {
+	if !m.Known {
+		return []byte("null"), nil
+	}
+	return json.Marshal(m.Value)
+}
+
+// UnmarshalJSON reads a plain number. Anything else is unknown, so that one odd field does
+// not cost the rest of a report.
+func (m *Maybe[T]) UnmarshalJSON(data []byte) error {
+	var value *T
+	if json.Unmarshal(data, &value) == nil && value != nil {
+		*m = Known(*value)
+	}
+	return nil
+}
+
+// RequestEnd says how a request ended.
+type RequestEnd string
+
+const (
+	EndAnswer     RequestEnd = "answer"
+	EndToolCall   RequestEnd = "tool_call"
+	EndTokenLimit RequestEnd = "token_limit"
+	EndError      RequestEnd = "error"
+	EndClientGone RequestEnd = "client_gone"
+	// EndUnknown is for an answer that arrived but does not say why it stopped.
+	EndUnknown RequestEnd = "unknown"
+)
+
+// Completed reports whether the model came to an end of its own, so that the request's
+// times and tokens say something about it.
+func (e RequestEnd) Completed() bool {
+	return e == EndAnswer || e == EndToolCall || e == EndTokenLimit
+}
+
+// AnswerFacts is what an answer says about itself.
+type AnswerFacts struct {
+	End RequestEnd // empty until the answer says it
+	// Prompt includes Cached, and Output includes Thinking.
+	Prompt   Maybe[int64]
+	Cached   Maybe[int64]
+	Output   Maybe[int64]
+	Thinking Maybe[int64]
+	// ReadS and WriteS are the backend's own measurements.
+	ReadS  Maybe[float64]
+	WriteS Maybe[float64]
+}
+
+// RequestAbout is what is known of a request before it is sent anywhere.
+type RequestAbout struct {
+	Started time.Time
+	ID      string
+	Client  string
+	Task    string // the task or alias that was asked for, if any
+	Model   string // the model that was asked for
+}
+
+// RequestProgress follows one request through all its attempts. A nil one ignores every
+// call, so that requests which are not followed need no special case.
+type RequestProgress struct {
+	about      RequestAbout
+	sent       time.Time // the last attempt
+	firstToken time.Time
+	host       string
+	model      string
+	hostID     string
+	answer     AnswerFacts
+	attempts   int
+	stream     bool
+	mu         sync.Mutex
+}
+
+// RequestSnapshot is a RequestProgress at one moment.
+type RequestSnapshot struct {
+	Sent       time.Time // zero while the request waits for a place
+	FirstToken time.Time // zero until then, and for an answer in one piece
+	RequestAbout
+	Host string
+	// HostID names the last attempt to the host; empty for hosts that do not use it.
+	HostID   string
+	Answer   AnswerFacts
+	Attempts int
+	Stream   bool
+}
+
+// NewRequestProgress begins to follow a request.
+func NewRequestProgress(about RequestAbout) *RequestProgress {
+	return &RequestProgress{about: about, model: about.Model}
+}
+
+type requestProgressKey struct{}
+
+// WithRequestProgress carries progress to where the request is sent and answered.
+func WithRequestProgress(ctx context.Context, progress *RequestProgress) context.Context {
+	return context.WithValue(ctx, requestProgressKey{}, progress)
+}
+
+// RequestProgressFrom returns the request's progress, or nil.
+func RequestProgressFrom(ctx context.Context) *RequestProgress {
+	progress, _ := ctx.Value(requestProgressKey{}).(*RequestProgress)
+	return progress
+}
+
+// Attempt notes that the request is now sent to endpoint, as model there. What an earlier
+// attempt found is dropped.
+func (p *RequestProgress) Attempt(endpoint *Endpoint, model string) {
+	if p == nil {
+		return
+	}
+	var hostID string
+	if endpoint.IsSaguaro() {
+		hostID = attemptID(p.about.ID)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.attempts++
+	p.sent, p.firstToken = time.Now(), time.Time{}
+	p.host, p.model, p.hostID = endpoint.Name, model, hostID
+	p.answer, p.stream = AnswerFacts{}, false
+}
+
+const (
+	maxAttemptPrefix = 40
+	attemptIDRandom  = 16
+)
+
+// attemptID makes the name under which a host reports one attempt. The request's own ID may
+// come from the client, so it is only the readable part, and the rest cannot be guessed:
+// otherwise a client could have another's request reported as its own.
+func attemptID(requestID string) string {
+	readable := strings.Map(func(c rune) rune {
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' {
+			return c
+		}
+		return -1
+	}, requestID)
+	return readable[:min(len(readable), maxAttemptPrefix)] + "." + rand.Text()[:attemptIDRandom]
+}
+
+// HostID returns the name of the current attempt, or nothing if the host does not use it.
+func (p *RequestProgress) HostID() string {
+	if p == nil {
+		return ""
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.hostID
+}
+
+// Answering notes that the answer has begun, as a stream or in one piece.
+func (p *RequestProgress) Answering(stream bool) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.stream = stream
+}
+
+// NoteFirstToken records when the first token of a stream came. Only the first call counts.
+func (p *RequestProgress) NoteFirstToken(at time.Time) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.firstToken.IsZero() {
+		p.firstToken = at
+	}
+}
+
+// NoteAnswer replaces what the answer has said about itself so far.
+func (p *RequestProgress) NoteAnswer(answer AnswerFacts) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.answer = answer
+}
+
+// Snapshot returns the current state.
+func (p *RequestProgress) Snapshot() RequestSnapshot {
+	if p == nil {
+		return RequestSnapshot{}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	about := p.about
+	about.Model = p.model
+	return RequestSnapshot{
+		RequestAbout: about, Sent: p.sent, FirstToken: p.firstToken, Host: p.host, HostID: p.hostID,
+		Answer: p.answer, Attempts: p.attempts, Stream: p.stream,
+	}
+}

@@ -23,6 +23,7 @@ import (
 type proxyRequest struct {
 	requestLogger logger.StyledLogger
 	stats         *ports.RequestStats
+	progress      *domain.RequestProgress // nil unless the request is recorded
 	profile       *domain.RequestProfile
 	endpointPaths map[string]string
 	// rank is nil when rank routing is off, because 0 is a real rank.
@@ -117,6 +118,8 @@ func (a *Application) dispatchToEndpoints(ctx context.Context, w http.ResponseWr
 	r.URL.Path = pr.targetPath
 
 	a.logRequestStart(pr, len(endpoints))
+	ctx, r = a.followRequest(ctx, r, pr)
+	defer func() { a.finishRequest(ctx, pr) }()
 
 	// Wrap w once so both the proxy engine and handleProxyError observe the same
 	// commit signal. RetryHandler.ExecuteWithRetry wraps it again internally, which
