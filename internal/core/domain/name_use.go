@@ -12,6 +12,6 @@ const (
 	NameListed
 	// NameRanked is a model of the ranking.
 	NameRanked
-	// NamePattern fits an alias that ends in *.
+	// NamePattern fits an alias that ends in *, which stands for all but the models here.
 	NamePattern
 )

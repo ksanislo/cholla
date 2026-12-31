@@ -94,7 +94,7 @@ An alias may end in `*` and then stands for every name that begins like it, in a
 aliases: ["old-model:7b", "old-*"]
 ```
 
-- Names that mean something by themselves come first: tasks, aliases without `*`, [model aliases](model-aliases.md) and models on hosts that the client may use, even while the host is down. Olla does not know the models of a host that it has not reached since it started. Among patterns the longest wins.
+- Names that mean something by themselves come first: tasks, aliases without `*`, [model aliases](model-aliases.md) and models on hosts that the client may use, even while the host is down. A model that only a [peer](peers.md#names) has and that your ranking does not list does not count. Olla does not know the models of a host that it has not reached since it started. Among patterns the longest wins.
 - `*` may only be the last character, and two tasks cannot have the same pattern.
 - Patterns only apply to chats and completions. Embedding, reranking and audio requests keep their `404`, so that no chat model gets them.
 - Patterns are not in model lists. Through a [peer](peers.md), the first Olla settles the name.

@@ -48,13 +48,13 @@ A peer also offers its [tasks](model-ranking.md), [aliases](model-aliases.md) an
 |---|---|
 | A task or alias | A task, alias or ranked model of that name, an alias with `*` that it fits, or the name as a model on another host or peer |
 | A `min:` level | Any ranking: levels are then always yours |
-| A real model | A task or alias of that name, unless the alias lists the model itself |
+| A real model | A task or alias of that name, unless the alias lists the model itself, or an alias with `*` that it fits, unless the model is in your ranking or on one of your own hosts |
 
 So a real model that both sides have works through the peer as before.
 
 The log names each name that is left out once per peer. Requests for it are answered by your own definition, which may still use the peer for the models behind it. A name that you give up is the peer's again within seconds. If two peers have a task of the same name and you do not, either may answer.
 
-Which models a host here has is only known once it has been reached. Until then a peer's task of the same name can answer, unless your ranking lists the model.
+Which models a host here has is only known once it has been reached. Until then a peer's task of the same name can answer, unless your ranking lists the model, and an alias with `*` covers a model that only your host and the peer have.
 
 ### The same model under another name {#other-name}
 

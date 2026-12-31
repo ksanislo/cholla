@@ -123,7 +123,8 @@ func namesOf(models []*domain.ModelInfo) []string {
 }
 
 // usable leaves out the names of a peer that mean something else here: what the config and the
-// ranking file define, and for a name that is no model there, a model of another endpoint.
+// ranking file define, and for a name that is no model there, a model of another endpoint. Only
+// a model of an own host keeps a pattern here from covering a peer's model.
 func (s *ModelDiscoveryService) usable(l *listing) []*domain.ModelInfo {
 	if !l.endpoint.Peer {
 		return l.models
@@ -135,31 +136,45 @@ func (s *ModelDiscoveryService) usable(l *listing) []*domain.ModelInfo {
 		if s.listings.useOf != nil {
 			use = s.listings.useOf(model.Name)
 		}
-		isModel := use == domain.NameRanked || (model.NameOnly && (use == domain.NameUnused || use == domain.NamePattern) && s.modelElsewhere(l, model.Name))
-		switch {
-		case use == domain.NameDefined, model.NameOnly && (use != domain.NameUnused || isModel):
-			held = append(held, model.Name)
-			if isModel {
-				renamed = append(renamed, model.Name)
-			}
-		default:
+		here, elsewhere := s.hasModel(l, model.Name)
+		var ours, isModel bool
+		switch use {
+		case domain.NameDefined:
+			ours = true
+		case domain.NameListed:
+			ours = model.NameOnly
+		case domain.NameRanked:
+			ours, isModel = model.NameOnly, true
+		case domain.NamePattern:
+			ours, isModel = model.NameOnly || !here, elsewhere
+		case domain.NameUnused:
+			ours, isModel = model.NameOnly && elsewhere, elsewhere
+		}
+		if !ours {
 			kept = append(kept, model)
+			continue
+		}
+		held = append(held, model.Name)
+		if isModel && model.NameOnly {
+			renamed = append(renamed, model.Name)
 		}
 	}
 	s.warnHeld(l.endpoint, held, renamed)
 	return kept
 }
 
-func (s *ModelDiscoveryService) modelElsewhere(peer *listing, name string) bool {
+// hasModel reports whether an own host has a model called name, and whether any endpoint but
+// peer has.
+func (s *ModelDiscoveryService) hasModel(peer *listing, name string) (here, elsewhere bool) {
 	key := config.QualityModelKey(name)
 	for _, l := range s.listings.byURL {
-		if l != peer && l.endpoint.URLString != peer.endpoint.URLString && slices.ContainsFunc(l.models, func(m *domain.ModelInfo) bool {
+		if l != peer && slices.ContainsFunc(l.models, func(m *domain.ModelInfo) bool {
 			return !m.NameOnly && config.QualityModelKey(m.Name) == key
 		}) {
-			return true
+			here, elsewhere = here || !l.endpoint.Peer, true
 		}
 	}
-	return false
+	return here, elsewhere
 }
 
 // warnHeld names each held back name once, however often the peer lists it. Those in renamed are

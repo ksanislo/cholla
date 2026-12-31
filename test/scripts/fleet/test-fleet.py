@@ -900,7 +900,7 @@ def scenario_peers_rank_plain(f):
 
 def scenario_peers_names(f):
     """What a peer calls its tasks and aliases never changes what a name means here."""
-    a, c = Mock(f, "a", ["big", "small", "tiny"], "big"), Mock(f, "c", ["big", "far", "chat"], "far")
+    a, c = Mock(f, "a", ["big", "small", "tiny"], "big"), Mock(f, "c", ["big", "far", "chat", "old-far"], "far")
     there = f.dir / "there.yaml"
     there.write_text("ranking: [big, far]\ntasks: {default: far, old-name: far, theirs: far}\n")
     plain = "ranking: [big, small]\ntasks: {quick: small}\n"
@@ -928,8 +928,8 @@ def scenario_peers_names(f):
     ranking_file(f, "ranking: [big, small]\ntasks: {default: {at_least: small, exclude: [big], aliases: ['old-*']}, chat: {at_least: small, exclude: [big]}}\n")
     wait_for(lambda: "default" in ranking_status(f)["tasks"] or ranking_status(f).get("error"), 10, "the new ranking")
     f.check("a peer's names do not stop the file from loading", not ranking_status(f).get("error"), ranking_status(f))
-    got = ask("default"), ask("old-name"), ask("chat")
-    f.check("the names here count, for a task, a pattern and a model of the peer", got == ((200, "a", "small"),) * 3, got)
+    got = [ask(n) for n in ("default", "old-name", "old-far", "chat")]
+    f.check("the names here count, for a task, a pattern and a model of the peer", got == [(200, "a", "small")] * 4, got)
     got = [ask("theirs")[:2]]
     y.send([user("load it there")], "big", headers={"Via": "1.1 olla/v1"})
     wait_for(lambda: fleet_report(y)[1]["big"]["step"] == "loaded", 5, "big loaded at the peer")
@@ -940,7 +940,7 @@ def scenario_peers_names(f):
     f.close_streams()
     time.sleep(6)  # several listings and reports
     got = [n for e in warnings() for n in e["names"].split(", ")]
-    f.check("each name is warned about once", sorted(got) == ["chat", "default", "min:big", "min:far", "old-name", "small", "tiny"]
+    f.check("each name is warned about once", sorted(got) == ["chat", "default", "min:big", "min:far", "old-far", "old-name", "small", "tiny"]
             and all(e["peer"] == "peer" for e in warnings()), warnings())
 
     ranking_file(f, plain)

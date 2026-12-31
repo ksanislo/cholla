@@ -144,3 +144,35 @@ func TestPeerNames(t *testing.T) {
 		t.Error("a failed registration must be reported")
 	}
 }
+
+// A pattern stands for every name that is no model here, also for those a peer has.
+func TestPeerNames_Patterns(t *testing.T) {
+	uses := map[string]domain.NameUse{"p-ranked": domain.NameRanked, "p-far": domain.NamePattern, "p-own": domain.NamePattern}
+	model := func(name string, nameOnly bool) *domain.ModelInfo {
+		return &domain.ModelInfo{Name: name, NameOnly: nameOnly}
+	}
+	host := &domain.Endpoint{Name: "own", URLString: "http://own"}
+	peer := &domain.Endpoint{Name: "north", URLString: "http://north", Peer: true}
+	other := &domain.Endpoint{Name: "south", URLString: "http://south", Peer: true}
+	registry := &listRegistry{mockModelRegistry: &mockModelRegistry{}, names: map[string][]string{}}
+	service := NewModelDiscoveryService(nil, nil, registry, DiscoveryConfig{}, createTestLogger())
+	service.SetOwnNames(t.Context(), func(name string) domain.NameUse { return uses[name] })
+	register := func(endpoint *domain.Endpoint, models ...*domain.ModelInfo) {
+		t.Helper()
+		if err := service.register(t.Context(), endpoint, models); err != nil {
+			t.Fatal(err)
+		}
+	}
+	register(peer, model("p-ranked", false), model("p-far", false), model("p-own", false), model("free", false))
+	register(other, model("p-far", false), model("p-own", true))
+	if got := registry.names[peer.URLString]; !slices.Equal(got, []string{"p-ranked", "free"}) {
+		t.Errorf("before the own host is known: %v", got)
+	}
+	register(host, model("p-own", false))
+	if got := registry.names[peer.URLString]; !slices.Equal(got, []string{"p-ranked", "p-own", "free"}) {
+		t.Errorf("a model of an own host: %v", got)
+	}
+	if got := registry.names[other.URLString]; len(got) != 0 {
+		t.Errorf("a second peer has only names that are covered here: %v", got)
+	}
+}
