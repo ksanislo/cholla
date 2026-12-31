@@ -1583,8 +1583,15 @@ def scenario_peers_wait_return(f):
         soon = 1.5 if name == "new" else 6.5
         f.check(f"{name} peer: the places of the host that is back are taken", after[5] < soon and idle < (3 if name == "new" else 9), (after, idle))
         same = sorted((r for r in left if r.rank == 2), key=lambda r: r.start)
-        late = [i for i, r in enumerate(same) if any(begins(later) < begins(r) - (1 if name == "new" else 6) for later in same[i + 1:])]
-        f.check(f"{name} peer: those of a rank begin in the order that they came", not late, [round(begins(r) - back, 1) for r in same])
+        # The order is not strict. A place at the peer goes to whoever stands in its line already, and
+        # a request that is asked back before it has got there is left alone for a second (recallPause).
+        # At an older peer, which cannot be asked, it stands for 5 seconds (hostsPeerWait). After that
+        # it is the first of its rank here, and gets a place within the two seconds that a chat takes.
+        # The rest is for a tick of the queue (admissionTick), the way there and back, and a busy machine.
+        behind = (1 if name == "new" else 5) + 2 + 0.25 + 0.5
+        lags = [max([begins(r) - begins(later) for later in same[i + 1:]], default=0) for i, r in enumerate(same)]
+        print(f"      {name} peer: at most {max(lags):.2f} s behind a younger one of its rank, {behind} allowed")
+        f.check(f"{name} peer: none of a rank begins long after a younger one", max(lags) <= behind, [round(begins(r) - back, 1) for r in same])
         first = [r for r in left if r.rank == 5]
         f.check(f"{name} peer: and a higher rank goes first", all(begins(r) - max(back, r.start) < soon for r in first), [r.took for r in first])
         g.shutdown()
