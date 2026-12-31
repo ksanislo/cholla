@@ -1,4 +1,41 @@
 <div align="center">
+    <img src="web/dashboard/src/assets/logo/cholla.svg" width="160" alt="Cholla, a teddy bear cholla cactus" />
+
+# Cholla
+
+**One address for all the machines that run your local LLMs.**
+</div>
+
+Cholla is a fork of [Olla](https://github.com/thushan/olla) by [TensorFoundry](https://tensorfoundry.io). It adds what a small fleet of home or lab machines needs when several people, programs and agents share it. Everything Olla does still works, and its own readme follows [below](#olla).
+
+| Added in Cholla | Read more |
+|---|---|
+| A key for every client, each with its own hosts, limits and priority | [Clients](docs/content/configuration/clients.md) |
+| "This model or a better one": a ranking file, tasks and model names that programs have built in | [Model ranking](docs/content/concepts/model-ranking.md) |
+| Requests wait for a free place instead of piling up on a busy host | [Queueing](docs/content/concepts/queueing.md) |
+| Chats stay with the host that has them in its cache, and move on when that costs too much | [Sticky sessions](docs/content/concepts/sticky-sessions.md) |
+| Two gateways can share their hosts | [Peers](docs/content/concepts/peers.md) |
+| Places, contexts and models come from the host itself, best with Saguaro | [Saguaro](docs/content/integrations/backend/saguaro.md) |
+| Hosts can be held for other work, and the rest takes over | [Load balancing](docs/content/concepts/load-balancing.md) |
+| Stands in for llama-swap in front of small home services | [Home machine](docs/content/configuration/home-machine.md) |
+| A dashboard of the whole fleet | [Dashboard](docs/content/configuration/dashboard.md) |
+
+**Status:** in daily use by its author, and changing quickly. There are no releases or container images of Cholla yet, so build it from source. That needs Go 1.27, [Bun](https://bun.sh) for the dashboard, and make:
+
+```bash
+git clone https://github.com/ksanislo/cholla.git
+cd cholla
+make build-release      # writes ./bin/olla
+./bin/olla --config config.yaml
+```
+
+The program, its settings and its headers still carry the name Olla. The badges, downloads, images and hosted documentation below belong to Olla and don't contain the additions above. The documentation in this repository's `docs/` folder does.
+
+---
+
+<a id="olla"></a>
+
+<div align="center">
     <img src="assets/images/banner.png" width="480" height="249" alt="Olla - Smart LLM Load Balancer & Proxy" />
   <p>
     <a href="https://github.com/thushan/olla/blob/master/LICENSE"><img src="https://img.shields.io/github/license/thushan/olla" alt="License"></a>
