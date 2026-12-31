@@ -263,7 +263,6 @@ func (h *RetryHandler) ExecuteWithRetry(
 		started := time.Now()
 		lastErr = h.executeProxyAttempt(ctx, tracker, r, place, stats, proxyFunc)
 
-		noteAttempt(stats, r, lastErr)
 		noteActivity(endpoint, r, tracker.Status(), started, lastErr)
 		if lastErr == nil {
 			return nil
@@ -526,6 +525,7 @@ func (h *RetryHandler) executeProxyAttempt(ctx context.Context, w *ResponseStart
 	}
 	w.onStart = place.Began
 	defer func() { w.onStart = nil }()
+	ctx, tries := countTries(ctx, r.Header)
 
 	pickLoaded(ctx, place.Endpoint)
 	domain.RequestProgressFrom(ctx).Attempt(place.Endpoint, ResolvedModelName(ctx, place.Endpoint, requestedModel(stats)))
@@ -541,6 +541,7 @@ func (h *RetryHandler) executeProxyAttempt(ctx context.Context, w *ResponseStart
 		defer begun.Stop()
 	}
 	err := proxyFunc(ctx, w, r, place.Endpoint, stats)
+	noteAttempt(stats, err, tries.Load() > 1)
 	if err != nil && !w.Started() {
 		place.Refused()
 	}

@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -42,5 +43,41 @@ func TestPeerWait_HasTimeForHeaders(t *testing.T) {
 		w := httptest.NewRecorder()
 		err := svc.ProxyRequestToEndpoints(ctx, w, r, []*domain.Endpoint{peer}, &ports.RequestStats{StartTime: time.Now()}, svc.Logger)
 		assert.Equal(t, tt.ok, err == nil, "%+v: %v", tt, err)
+	}
+}
+
+// With an idempotency key the transport sends a request again by itself. Only then is a
+// host's "not now" no proof that no host has begun.
+func TestIdempotencyKey_KnowsWhatWasSent(t *testing.T) {
+	for _, breaks := range []bool{false, true} {
+		var calls atomic.Int32
+		host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			switch call := calls.Add(1); {
+			case call == 1:
+				w.WriteHeader(http.StatusOK) // leaves a connection to be used again
+			case call == 2 && breaks:
+				panic(http.ErrAbortHandler)
+			default:
+				w.Header().Set("Retry-After", "1")
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}
+		}))
+		defer host.Close()
+		u, err := url.Parse(host.URL)
+		require.NoError(t, err)
+		endpoint := &domain.Endpoint{Name: "h", URL: u, URLString: host.URL, Status: domain.StatusHealthy}
+		svc := newSherpaForCancel(t)
+		send := func() bool {
+			stats := &ports.RequestStats{StartTime: time.Now()}
+			r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader("{}"))
+			r.Header.Set("Idempotency-Key", "k")
+			_ = svc.ProxyRequestToEndpoints(t.Context(), httptest.NewRecorder(), r, []*domain.Endpoint{endpoint}, stats, svc.Logger)
+			return stats.Attempted
+		}
+		require.True(t, send())
+		assert.Equal(t, breaks, send(), "whether a host may have begun")
+		if breaks {
+			assert.GreaterOrEqual(t, calls.Load(), int32(3), "the transport did not send it again")
+		}
 	}
 }

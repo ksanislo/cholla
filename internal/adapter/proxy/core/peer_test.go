@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"strings"
 	"testing"
 
@@ -91,16 +92,18 @@ func TestExecuteWithRetry_PeerRefusalIsPassedOn(t *testing.T) {
 	for _, tt := range []struct {
 		name          string
 		idempotent    string
+		tries         int // of the transport, for each attempt
 		errs          []error
 		want          int // the refusal's status, 0 for none
 		wantAttempted bool
 	}{
-		{"over a host that is down", "", []error{refusal("p", 429), refused}, 429, false},
-		{"a limit over an unknown model", "", []error{refusal("p", 429), refusal("q", 404)}, 429, false},
-		{"the last one otherwise", "", []error{refusal("p", 404), refusal("q", 503)}, 503, false},
-		{"not over one that may have run", "", []error{refusal("p", 429), reset}, 0, true},
-		{"the transport may have resent it", "Idempotency-Key", []error{refused, refused}, 0, true},
-		{"with either header", "X-Idempotency-Key", []error{refusal("p", 429), refused}, 0, true},
+		{"over a host that is down", "", 1, []error{refusal("p", 429), refused}, 429, false},
+		{"a limit over an unknown model", "", 1, []error{refusal("p", 429), refusal("q", 404)}, 429, false},
+		{"the last one otherwise", "", 1, []error{refusal("p", 404), refusal("q", 503)}, 503, false},
+		{"not over one that may have run", "", 1, []error{refusal("p", 429), reset}, 0, true},
+		{"the transport may have resent it", "Idempotency-Key", 2, []error{refused, refused}, 0, true},
+		{"but did not", "Idempotency-Key", 1, []error{refusal("p", 429), refused}, 429, false},
+		{"with either header", "X-Idempotency-Key", 2, []error{refusal("p", 429), refused}, 0, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			endpoints := []*domain.Endpoint{{Name: "p", Peer: true, URLString: "http://p"}, {Name: "h", URLString: "http://h"}}
@@ -111,8 +114,13 @@ func TestExecuteWithRetry_PeerRefusalIsPassedOn(t *testing.T) {
 				r.Header.Set(tt.idempotent, "k")
 			}
 			err := h.ExecuteWithRetry(t.Context(), httptest.NewRecorder(), r, endpoints, &firstSelector{}, stats,
-				func(context.Context, http.ResponseWriter, *http.Request, *domain.Endpoint, *ports.RequestStats) error {
+				func(ctx context.Context, _ http.ResponseWriter, _ *http.Request, _ *domain.Endpoint, _ *ports.RequestStats) error {
 					calls++
+					if trace := httptrace.ContextClientTrace(ctx); trace != nil {
+						for range tt.tries {
+							trace.GetConn("host:80")
+						}
+					}
 					return tt.errs[calls-1]
 				})
 			got := 0

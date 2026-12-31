@@ -7,6 +7,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
+	"sync/atomic"
 	"time"
 
 	"github.com/thushan/olla/internal/adapter/proxy/common"
@@ -143,13 +145,23 @@ func finalCause(lastErr, refusal error, stats *ports.RequestStats) error {
 // noteAttempt records that a backend may have received the request, unless err proves
 // that this attempt did not get that far.
 //
-// Go's transport resends a request with an idempotency key by itself when a connection
-// breaks, and reports only how the last try ended. That proves nothing about the first.
-func noteAttempt(stats *ports.RequestStats, r *http.Request, err error) {
-	resent := hasIdempotencyKey(r.Header) && !errors.Is(err, ErrCircuitBreakerOpen)
+// resent is whether there was a try before the one that err is about, of which it proves
+// nothing.
+func noteAttempt(stats *ports.RequestStats, err error, resent bool) {
 	if stats != nil && (resent || !neverReachedBackend(err)) {
 		stats.Attempted = true
 	}
+}
+
+// countTries counts how often the transport sends a request made with the returned context.
+// Go's resends one with an idempotency key by itself when a connection breaks, and reports
+// only how the last try ended.
+func countTries(ctx context.Context, h http.Header) (context.Context, *atomic.Int32) {
+	tries := new(atomic.Int32)
+	if !hasIdempotencyKey(h) {
+		return ctx, tries
+	}
+	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GetConn: func(string) { tries.Add(1) }}), tries
 }
 
 func hasIdempotencyKey(h http.Header) bool {
