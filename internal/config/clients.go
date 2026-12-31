@@ -65,6 +65,11 @@ const AllHosts = "all"
 // Elsewhere an unknown key only loses a setting, and is reported as a warning.
 func (c *Config) validateClients() error {
 	for _, key := range c.UnknownKeys {
+		name := key.Path[strings.LastIndexByte(key.Path, '.')+1:]
+		if belongsToClient(name) && !strings.HasPrefix(key.Path, clientsKey+"[") {
+			// Only the name: what it stands under may be a key in the wrong place.
+			return fmt.Errorf("%s in line %d is not under a client, so it would limit nobody; check the indentation: keychain and hosts belong under an entry of %q, excluded under a host in a keychain", strings.ToLower(name), key.Line, clientsKey)
+		}
 		if strings.HasPrefix(key.Path, clientsKey+"[") || strings.HasPrefix(key.Path, clientsKey+".") {
 			return fmt.Errorf("unknown key %s; nothing under clients may be misspelt", key)
 		}
@@ -81,23 +86,31 @@ func (c *Config) validateClients() error {
 // looksLikeClients recognises the section one slip away from its name, or put under
 // another one.
 func looksLikeClients(path string) bool {
-	if name := path[strings.LastIndexByte(path, '.')+1:]; name == clientsKey {
+	return path[strings.LastIndexByte(path, '.')+1:] == clientsKey || isNearly(path, clientsKey)
+}
+
+// belongsToClient recognises the settings that say which hosts a client may use. Anywhere else
+// they have no effect, and a client that has lost them may use every host.
+func belongsToClient(name string) bool {
+	return isNearly(name, "keychain") || strings.EqualFold(name, "hosts") || strings.EqualFold(name, "excluded")
+}
+
+// isNearly reports whether name is setting, but for its case or one slip.
+func isNearly(name, setting string) bool {
+	name = strings.ToLower(name)
+	if name == setting {
 		return true
 	}
-	name := strings.ToLower(path)
-	if name == clientsKey {
-		return true
-	}
-	for i := range len(clientsKey) + 1 {
-		head, tail := clientsKey[:i], clientsKey[i:]
+	for i := range len(setting) + 1 {
+		head, tail := setting[:i], setting[i:]
 		if tail != "" && (name == head+tail[1:] || // one letter missing
-			len(name) == len(clientsKey) && name[:i] == head && name[i+1:] == tail[1:]) { // or wrong
+			len(name) == len(setting) && name[:i] == head && name[i+1:] == tail[1:]) { // or wrong
 			return true
 		}
 		if len(tail) > 1 && name == head+tail[1:2]+tail[:1]+tail[2:] { // two swapped
 			return true
 		}
-		if len(name) == len(clientsKey)+1 && name[:i]+name[i+1:] == clientsKey { // one too many
+		if len(name) == len(setting)+1 && name[:i]+name[i+1:] == setting { // one too many
 			return true
 		}
 	}

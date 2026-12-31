@@ -160,10 +160,38 @@ func walkStruct(n *yaml.Node, t reflect.Type, path string, depth int, w *keyWalk
 			}
 			if !freeForm {
 				w.report(UnknownKey{Path: joinKeyPath(path, name), Line: keyLine})
+				if !belongsToClient(name) {
+					findClientSettings(v, joinKeyPath(path, name), depth+1, w)
+				}
 			}
 			continue
 		}
 		walkKnownKeys(v, ft, joinKeyPath(path, name), depth+1, w)
+	}
+}
+
+// findClientSettings looks in a section that nothing reads for what belongs to a client. It is
+// reported as if it stood directly under path, since the rest may be anything.
+func findClientSettings(n *yaml.Node, path string, depth int, w *keyWalk) {
+	if n == nil || depth > maxKeyWalkDepth || !w.step() {
+		return
+	}
+	if n.Kind == yaml.AliasNode {
+		findClientSettings(n.Alias, path, depth+1, w)
+		return
+	}
+	for i, c := range n.Content {
+		if n.Kind == yaml.MappingNode && i%2 == 0 {
+			line := c.Line
+			if c.Kind == yaml.AliasNode && c.Alias != nil {
+				c = c.Alias
+			}
+			if name := keyName(c); belongsToClient(name) {
+				w.report(UnknownKey{Path: joinKeyPath(path, name), Line: line})
+			}
+			continue
+		}
+		findClientSettings(c, path, depth+1, w)
 	}
 }
 
