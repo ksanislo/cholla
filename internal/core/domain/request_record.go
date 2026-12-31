@@ -54,11 +54,17 @@ type RequestOutcome struct {
 	Status     int // of the answer, 0 if there was none
 	Failed     bool
 	ClientGone bool
+	// Answering says that Status is the host's. RequestLog sets it.
+	Answering bool
 }
 
 // End combines the outcome with what the answer said of its own end.
 func (o RequestOutcome) End(answer RequestEnd) RequestEnd {
 	switch {
+	case o.ClientGone && o.Answering && o.Status >= 400:
+		// It may leave as soon as it has the error, but an error that nobody sent is ours,
+		// for a client that left while it waited.
+		return EndError
 	case o.ClientGone && answer == "":
 		return EndClientGone
 	case o.ClientGone && o.Status < 400:

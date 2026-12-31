@@ -93,6 +93,7 @@ type RequestProgress struct {
 	answer     AnswerFacts
 	attempts   int
 	stream     bool
+	answering  bool
 	mayPause   bool
 	mu         sync.Mutex
 }
@@ -108,6 +109,8 @@ type RequestSnapshot struct {
 	Answer   AnswerFacts
 	Attempts int
 	Stream   bool
+	// Answering is set once the host's answer has begun, an error included.
+	Answering bool
 	// MayPause is set when the host may let the answer wait for a more important request.
 	MayPause bool
 }
@@ -148,7 +151,7 @@ func (p *RequestProgress) Attempt(endpoint *Endpoint, model string) {
 	p.mayPause = mayPause
 	p.sent, p.firstToken = time.Now(), time.Time{}
 	p.host, p.model, p.hostID = endpoint.Name, model, hostID
-	p.answer, p.stream = AnswerFacts{}, false
+	p.answer, p.stream, p.answering = AnswerFacts{}, false, false
 }
 
 const (
@@ -186,7 +189,7 @@ func (p *RequestProgress) Answering(stream bool) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.stream = stream
+	p.stream, p.answering = stream, true
 }
 
 // NoteFirstToken records when the first token of a stream came. Only the first call counts.
@@ -222,6 +225,6 @@ func (p *RequestProgress) Snapshot() RequestSnapshot {
 	about.Model = p.model
 	return RequestSnapshot{
 		RequestAbout: about, Sent: p.sent, FirstToken: p.firstToken, Host: p.host, HostID: p.hostID,
-		Answer: p.answer, Attempts: p.attempts, Stream: p.stream, MayPause: p.mayPause,
+		Answer: p.answer, Attempts: p.attempts, Stream: p.stream, Answering: p.answering, MayPause: p.mayPause,
 	}
 }

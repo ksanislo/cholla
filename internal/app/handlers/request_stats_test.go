@@ -204,6 +204,43 @@ func TestRequestStats_ClientAborts(t *testing.T) {
 	}
 }
 
+// An error answer need not say in a known way that it is one.
+func TestRequestStats_ClientLeavesWithTheError(t *testing.T) {
+	t.Parallel()
+	for _, engine := range []string{"sherpa", "olla"} {
+		for _, route := range statusRoutes()[:3] { // a translated error is only sent once it is complete
+			t.Run(engine+"/"+route.name, func(t *testing.T) {
+				t.Parallel()
+				backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					_, _ = io.Copy(io.Discard, r.Body)
+					w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = io.WriteString(w, `{"detail":"no"`)
+					w.(http.Flusher).Flush()
+					<-r.Context().Done()
+				}))
+				t.Cleanup(backend.Close)
+				h, log := recordingHarness(t, engine, route, backend.URL)
+				front := newFront(t, h)
+
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				req, err := http.NewRequestWithContext(ctx, http.MethodPost, front.URL+route.path, strings.NewReader(streamReqBody))
+				require.NoError(t, err)
+				req.Header.Set(constants.HeaderContentType, constants.ContentTypeJSON)
+				resp, err := http.DefaultClient.Do(req)
+				require.NoError(t, err)
+				defer resp.Body.Close()
+				require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+				cancel()
+
+				require.Eventually(t, func() bool { return len(log.Recent(nil, 5)) == 1 }, 10*time.Second, 5*time.Millisecond)
+				assert.Equal(t, domain.EndError, log.Recent(nil, 5)[0].End)
+			})
+		}
+	}
+}
+
 func TestRequestStats_RetryCountsOnce(t *testing.T) {
 	t.Parallel()
 	for _, engine := range []string{"sherpa", "olla"} {
