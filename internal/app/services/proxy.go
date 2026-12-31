@@ -422,10 +422,10 @@ func (s *ProxyServiceWrapper) RoomFor(endpoint *domain.Endpoint, model string) d
 }
 
 // PurgeDeadEndpoints removes sticky session entries that point to backends absent
-// from the routable set. It is a no-op when sticky sessions are disabled.
-func (s *ProxyServiceWrapper) PurgeDeadEndpoints(routable []*domain.Endpoint) {
+// from alive. It is a no-op when sticky sessions are disabled.
+func (s *ProxyServiceWrapper) PurgeDeadEndpoints(alive []*domain.Endpoint) {
 	if s.stickyWrapper != nil {
-		s.stickyWrapper.PurgeDeadEndpoints(routable)
+		s.stickyWrapper.PurgeDeadEndpoints(alive)
 	}
 }
 

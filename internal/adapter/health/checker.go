@@ -309,7 +309,9 @@ func (c *HTTPHealthChecker) checkEndpoint(ctx context.Context, endpoint *domain.
 		endpointCopy.Status = oldStatus
 		endpointCopy.ConsecutiveFailures++
 		endpointCopy.NextCheckTime = now.Add(endpoint.CheckInterval)
-		c.store(ctx, &endpointCopy)
+		if c.store(ctx, &endpointCopy) {
+			endpoint.Availability.NoteCheck(false, true)
+		}
 		return
 	}
 
@@ -337,6 +339,7 @@ func (c *HTTPHealthChecker) checkEndpoint(ctx context.Context, endpoint *domain.
 	if !c.store(ctx, &endpointCopy) {
 		return
 	}
+	gone := endpoint.Availability.NoteCheck(newStatus.IsRoutable(), newStatus.IsRoutable())
 
 	// Trigger recovery callback if endpoint recovered (transitioned to healthy from unhealthy)
 	if statusChanged && newStatus == domain.StatusHealthy && oldStatus != domain.StatusUnknown {
@@ -370,19 +373,14 @@ func (c *HTTPHealthChecker) checkEndpoint(ctx context.Context, endpoint *domain.
 		}
 	}
 
-	// Trigger unhealthy callback only when an endpoint becomes non-routable from a
-	// routable state. Busy and Warming are still routable, so a Healthy→Busy transition
-	// must not evict sticky sessions - that would defeat KV-cache affinity entirely.
-	// Unknown→Unhealthy is intentionally excluded: nothing could have been pinned to an
-	// endpoint that was never routable, so there is nothing to purge.
-	if statusChanged && !newStatus.IsRoutable() && oldStatus.IsRoutable() {
-		if c.unhealthyCallback != nil {
-			go func(ep domain.Endpoint) {
-				callbackCtx, cancel := context.WithTimeout(context.Background(), DefaultRecoveryCallbackTimeout)
-				defer cancel()
-				c.unhealthyCallback.OnEndpointUnhealthy(callbackCtx, &ep)
-			}(endpointCopy)
-		}
+	// Not when it goes out of use: that may be over before the next check, and its chats would
+	// have lost their place for nothing.
+	if gone && c.unhealthyCallback != nil {
+		go func(ep domain.Endpoint) {
+			callbackCtx, cancel := context.WithTimeout(context.Background(), DefaultRecoveryCallbackTimeout)
+			defer cancel()
+			c.unhealthyCallback.OnEndpointUnhealthy(callbackCtx, &ep)
+		}(endpointCopy)
 	}
 
 	c.logHealthCheckResult(endpoint, oldStatus, newStatus, statusChanged, result, nextInterval, err)

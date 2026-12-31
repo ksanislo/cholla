@@ -438,6 +438,34 @@ def scenario_failover(f):
     f.check("new chats fill the loaded host, then use the returned one", order == "bba", order)
 
 
+def scenario_brief_outage(f):
+    """The port of a host is closed for a moment, as when a tunnel reconnects. Its chats go
+    elsewhere and come back, because the host still has them."""
+    a, b = Mock(f, "a", ["m"], "m"), Mock(f, "b", ["m"], "m")
+    tunnel = Tunnel(a.port)
+    behind = endpoint(a, 100, 8, ["m"], offline_after=3)
+    behind["url"] = f"http://127.0.0.1:{tunnel.port}"
+    f.start_olla([behind, endpoint(b, 90, 8, ["m"])])
+    chat = Chat(f, "chat")
+    say = {
+        "by its history": chat.say,
+        "by its session ID": lambda: f.send([user("same")], headers={"X-Olla-Session-ID": "one"}),
+    }
+    turn = lambda: {name: (r.status, r.endpoint) for name, r in ((name, send()) for name, send in say.items())}
+    f.check("chats start on a", set(turn().values()) == {(200, "a")})
+    for name, seconds, then in (("for a moment", 0, "a"), ("for longer", 10, "b")):
+        tunnel.cut()
+        got = turn()
+        f.check(f"port closed {name}: b answers meanwhile", set(got.values()) == {(200, "b")}, got)
+        time.sleep(seconds)
+        tunnel.restore()
+        wait_for(lambda: "a" in f.healthy(), 20, "a to be back")
+        time.sleep(2.5)  # it says what it has loaded
+        got = turn()
+        f.check(f"port closed {name}: they go on at {then}", set(got.values()) == {(200, then)}, got)
+    f.check("the host was never restarted", a.stats()["loads"] == 0, a.stats())
+
+
 def black_hole():
     for host in BLACK_HOLES:
         with socket.socket() as s:
@@ -1196,6 +1224,42 @@ class CuttingProxy:
                         return
                     (behind if side is client else client).sendall(data)
                     asked = time.monotonic() if side is client else None
+
+
+class Tunnel:
+    """A tunnel to a host that can break and come back, while the host itself goes on."""
+
+    def __init__(self, target):
+        self.target, self.port, self.sides = target, free_port(), []
+        self.restore()
+
+    def restore(self):
+        self.server = socket.create_server(("127.0.0.1", self.port))
+        threading.Thread(target=self.accept, args=(self.server,), daemon=True).start()
+
+    def cut(self):
+        """Closes the port and all connections."""
+        for side in (self.server, *self.sides):
+            with contextlib.suppress(OSError):
+                side.shutdown(socket.SHUT_RDWR)
+        self.server.close()
+        self.sides.clear()
+
+    def accept(self, server):
+        with contextlib.suppress(OSError):
+            while True:
+                client, _ = server.accept()
+                behind = socket.create_connection(("127.0.0.1", self.target))
+                self.sides += [client, behind]
+                for source, sink in ((client, behind), (behind, client)):
+                    threading.Thread(target=self.relay, args=(source, sink), daemon=True).start()
+
+    @staticmethod
+    def relay(source, sink):
+        with contextlib.suppress(OSError):
+            while data := source.recv(65536):
+                sink.sendall(data)
+            sink.shutdown(socket.SHUT_WR)
 
 
 RANK = {n: {"X-Priority-Rank": str(n)} for n in (1, 2, 5)}

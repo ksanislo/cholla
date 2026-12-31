@@ -704,6 +704,23 @@ func pickModel(ctx context.Context, endpoint *domain.Endpoint, held map[string]s
 	return model, loaded(model), 0
 }
 
+// stillLoaded reports whether endpoint has a model for the request in memory, by what it has
+// reported after then. known is false until it has.
+func (p *PrioritySelector) stillLoaded(ctx context.Context, endpoint *domain.Endpoint, then time.Time) (loaded, known bool) {
+	if p.loadedModels == nil || endpoint.Peer || !endpoint.ReportsLoaded() {
+		return true, true
+	}
+	l := p.loadedModels
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	host := l.host(endpoint.URLString)
+	if !host.reportedAt.After(then) {
+		return false, false
+	}
+	_, loaded, _ = pickModel(ctx, endpoint, host.answerable())
+	return loaded, true
+}
+
 // modelCandidates returns the models that may answer the request on endpoint, most
 // preferred first. There is always at least one.
 func modelCandidates(ctx context.Context, endpoint *domain.Endpoint) []string {

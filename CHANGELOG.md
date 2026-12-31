@@ -5,10 +5,11 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 ## 0.10.1 - unreleased
 
 - **Hosts that go down or come back are noticed sooner:**
-  - A host whose port is closed gets no more requests after the first health check that finds it so, even with `offline_after`. A host that is only slow to answer still has as many tries as before.
+  - A host whose port is closed gets no more requests after the first health check that finds it so, even with `offline_after`. A host that is only slow to answer still has as many tries as before. Windows also refuses connections when it is too busy, so a host with it may be out for a moment then.
   - A host that is back is used again within about two check intervals. Until now it could take up to a minute.
   - A host that had died without a word, such as a machine without power, was put back into use for a moment after a request had found it dead. That is over.
-  - Requests that were lost in an outage no longer count against the host once it is back.
+  - A host that is out for only a moment, for example because a tunnel to it reconnects, keeps its chats. They are answered elsewhere meanwhile and then go back, unless the host says that it was restarted or no longer has the model loaded, or a second health check in a row has failed.
+  - Requests that were lost in an outage no longer count against the host once it is back. It gets all its requests again at once.
 - A request that goes on from an answer kept by a Saguaro (`previous_response_id`) no longer goes to another host while that Saguaro's cards are reserved. The other host does not know the answer, so the client got the wrong error. Now it gets the Saguaro's own.
 - Two rare cases are gone in which a model was loaded a second time, on another host, or a request went to a host that was just loading something else:
   - The client left while a host was loading the model that it had asked for.

@@ -241,8 +241,12 @@ func (p *LoadedModelsPoller) pollAll(ctx context.Context) {
 		}
 		if !endpoint.Status.IsRoutable() {
 			p.endWatch(endpoint.URLString)
-			p.sink.Forget(endpoint.URLString)
-			endpoint.Availability.SetVersion("") // it may come back as another one
+			if endpoint.Availability.Gone() {
+				p.sink.Forget(endpoint.URLString)
+				endpoint.Availability.SetVersion("") // it may come back as another one
+			} else {
+				p.sink.FleetStale(endpoint.URLString)
+			}
 			continue
 		}
 		if p.watching(endpoint.URLString) {

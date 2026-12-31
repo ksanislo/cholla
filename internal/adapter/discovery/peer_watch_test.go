@@ -114,12 +114,14 @@ func TestWatchPeer_Ends(t *testing.T) {
 		require.NoError(t, repo.UpdateEndpoint(t.Context(), endpoints[0]))
 	}
 	set(domain.StatusHealthy)
-	poller := NewLoadedModelsPoller(repo, noSink{}, createTestLogger())
+	sink := &fleetSink{reports: make(chan string, 9), asOf: make(chan time.Time, 9), stale: make(chan struct{}, 9)}
+	poller := NewLoadedModelsPoller(repo, sink, createTestLogger())
 	poller.pollAll(t.Context())
 	<-open
 	set(domain.StatusOffline)
 	poller.pollAll(t.Context())
 	assert.Empty(t, poller.watches, "nobody waits for a peer that is down")
+	assert.Len(t, sink.stale, 1, "it does not tell of changes now")
 	set(domain.StatusHealthy)
 	poller.Start()
 	<-open

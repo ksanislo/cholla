@@ -328,3 +328,68 @@ func TestHealthTick_OutdatedCheckIsNoRecovery(t *testing.T) {
 		assert.Len(t, recovered, 1)
 	})
 }
+
+// A closed port takes a host out at once, but what it held only counts as lost when a second
+// check in a row has failed. A tunnel that reconnects closes the port just as briefly.
+func TestHealthTick_WhatAHostHeldIsLostLater(t *testing.T) {
+	log := newHealthTestLogger(t)
+	const interval = 4 * time.Second
+	for _, tt := range []struct {
+		name         string
+		kill         func(*fakeFleet, string)
+		offlineAfter int
+		found        bool // by a request, before the first check
+		out          int  // checks after which it is out, and gone
+		gone         int
+	}{
+		{"port closed", (*fakeFleet).refuse, 3, false, 1, 2},
+		{"port closed, found by a request", (*fakeFleet).refuse, 3, true, 0, 2},
+		{"no answer", (*fakeFleet).blackHole, 1, false, 1, 2},
+		{"no answer, some misses allowed", (*fakeFleet).blackHole, 3, false, 3, 3},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fleet, repo := newFakeFleet(), copyingRepository{newMockRepository()}
+				repo.add(t, "host", interval, time.Second)
+				available := domain.NewAvailability(nil, false, 0)
+				repo.endpoints["http://host"].OfflineAfter, repo.endpoints["http://host"].Availability = tt.offlineAfter, available
+				told := make(chan struct{}, 9)
+				checker := NewHTTPHealthChecker(repo, log, fleet)
+				checker.SetUnhealthyCallback(UnhealthyCallbackFunc(func(context.Context, *domain.Endpoint) { told <- struct{}{} }))
+				state := func() *domain.Endpoint {
+					endpoints, err := repo.GetAll(t.Context())
+					require.NoError(t, err)
+					return endpoints[0]
+				}
+				check := func() {
+					time.Sleep(interval)
+					checker.checkWithSlot(t.Context(), state(), make(chan struct{}, 1))
+					synctest.Wait()
+				}
+				check()
+				before := time.Now()
+				tt.kill(fleet, "host")
+				if tt.found {
+					demoted := state()
+					demoted.Status, demoted.ConsecutiveFailures, demoted.LastChecked = domain.StatusOffline, 1, time.Now()
+					require.NoError(t, repo.UpdateEndpoint(t.Context(), demoted))
+				}
+				for n := 1; n <= 5; n++ {
+					check()
+					assert.Equal(t, n >= tt.out, !state().Status.IsRoutable(), "out after %d checks", n)
+					assert.Equal(t, n >= tt.gone, available.Gone(), "gone after %d checks", n)
+				}
+				assert.Len(t, told, 1, "said once")
+
+				fleet.revive("host")
+				check()
+				assert.False(t, available.Gone())
+				assert.True(t, available.GoneSince(before))
+				assert.False(t, available.GoneSince(time.Now()))
+				tt.kill(fleet, "host")
+				check()
+				assert.False(t, available.Gone(), "it counts anew")
+			})
+		})
+	}
+}

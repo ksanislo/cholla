@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -33,8 +34,8 @@ type DiscoveryService struct {
 	modelDiscovery *discovery.ModelDiscoveryService
 	registry       domain.ModelRegistry
 	endpointRepo   domain.EndpointRepository
-	// purgeDeadFn, when set, is called with the current routable endpoint list
-	// whenever a backend transitions to unhealthy. Wired by the proxy layer so sticky
+	// purgeDeadFn, when set, is called with the endpoints that are not dead
+	// whenever a backend has died. Wired by the proxy layer so sticky
 	// session entries for dead backends are evicted promptly rather than waiting for TTL.
 	// Stored atomically because SetPurgeDeadEndpointsFn is called from the main goroutine
 	// while the health-check goroutine may concurrently invoke the callback.
@@ -110,21 +111,21 @@ func (s *DiscoveryService) Start(ctx context.Context) error {
 	s.healthChecker = health.NewHTTPHealthCheckerWithDefaults(s.endpointRepo, s.logger)
 	s.healthChecker.SetTickInterval(s.config.HealthTickInterval)
 
-	// Purge sticky session entries for any backend that goes offline. The purgeFn is
+	// Purge sticky session entries for any backend that stays offline. The purgeFn is
 	// nil when sticky sessions are disabled, making this callback a cheap no-op then.
 	s.healthChecker.SetUnhealthyCallback(health.UnhealthyCallbackFunc(func(ctx context.Context, _ *domain.Endpoint) {
 		fn := s.purgeDeadFn.Load()
 		if fn == nil {
 			return
 		}
-		// Without the client: its view would read as every other endpoint being down. A
-		// paused endpoint is not dead either, and keeps the chats that did not need it.
-		routable, err := s.endpointRepo.GetRoutable(domain.WithPausedEndpoints(domain.WithClient(ctx, nil)))
+		// Without the client: its view would read as every other endpoint being down. One that
+		// is paused or only briefly out is not dead either, and keeps its chats.
+		endpoints, err := s.endpointRepo.GetAll(domain.WithClient(ctx, nil))
 		if err != nil {
-			s.logger.Warn("Failed to fetch routable endpoints for sticky session purge", "error", err)
+			s.logger.Warn("Failed to fetch endpoints for sticky session purge", "error", err)
 			return
 		}
-		(*fn)(routable)
+		(*fn)(slices.DeleteFunc(endpoints, func(e *domain.Endpoint) bool { return e.Availability.Gone() }))
 	}))
 
 	if err := s.healthChecker.StartChecking(ctx); err != nil {
@@ -292,8 +293,8 @@ func (s *DiscoveryService) SetStatsService(statsService *StatsService) {
 	s.statsService = statsService
 }
 
-// SetPurgeDeadEndpointsFn registers a function to call with the current routable
-// endpoint list whenever a backend transitions to unhealthy. Used by the proxy layer
+// SetPurgeDeadEndpointsFn registers a function to call with the endpoints that are not
+// dead whenever a backend has died. Used by the proxy layer
 // to evict sticky session entries for dead backends without waiting for TTL expiry.
 func (s *DiscoveryService) SetPurgeDeadEndpointsFn(fn func([]*domain.Endpoint)) {
 	s.purgeDeadFn.Store(&fn)

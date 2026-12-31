@@ -138,7 +138,7 @@ type Availability struct {
 	declinedLoads  sync.Map     // the same
 	lastSlots      atomic.Int64 // of whatever was loaded last; 0 is unknown
 	lastActive     atomic.Int64 // Unix nanoseconds; 0 is unknown
-	recovered      atomic.Int64 // the same
+	outage         outage
 	idleUnload     time.Duration
 	holdMu         sync.Mutex
 	factsMu        sync.Mutex // held to change facts
@@ -333,20 +333,6 @@ func (a *Availability) NoteActive(at time.Time) {
 			return
 		}
 	}
-}
-
-// NoteRecovered records that a health check begun at the given time was answered, after others
-// that were not.
-func (a *Availability) NoteRecovered(at time.Time) {
-	if a != nil {
-		a.recovered.Store(at.UnixNano())
-	}
-}
-
-// RecoveredSince reports whether the endpoint came back after the given time. What failed
-// since then, but began before, says nothing about it any more.
-func (a *Availability) RecoveredSince(began time.Time) bool {
-	return a != nil && a.recovered.Load() > began.UnixNano()
 }
 
 // Others returns how many requests from elsewhere the backend was running.

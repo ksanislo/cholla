@@ -306,13 +306,13 @@ func TestSettle_UndoOnlyItsOwn(t *testing.T) {
 	affinity := domain.StickyAffinity{Key: "k", Source: StickySourceConversation, Also: "id"}
 	ctx, home := chat(t.Context(), affinity), chatHome{url: "old"}
 	s.pin(ctx, affinity, pin{url: "old"})
-	_, undo := s.settle(ctx, home, "new", promptLength{})
-	_, _ = s.settle(chat(t.Context(), domain.StickyAffinity{Key: "id", Source: "s"}), home, "newer", promptLength{})
+	_, undo := s.settle(ctx, home, &domain.Endpoint{URLString: "new"}, promptLength{})
+	_, _ = s.settle(chat(t.Context(), domain.StickyAffinity{Key: "id", Source: "s"}), home, &domain.Endpoint{URLString: "newer"}, promptLength{})
 	undo()
 	if k, id := s.store.Get("k").Value().url, s.store.Get("id").Value().url; k != "old" || id != "newer" {
 		t.Error(k, id)
 	}
-	if _, undo = s.settle(ctx, chatHome{url: "old"}, "old", promptLength{}); undo != nil {
+	if _, undo = s.settle(ctx, chatHome{url: "old"}, &domain.Endpoint{URLString: "old"}, promptLength{}); undo != nil {
 		t.Error("it has not moved")
 	}
 }

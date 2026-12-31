@@ -135,6 +135,7 @@ func (r *StaticEndpointRepository) UpdateEndpoint(ctx context.Context, endpoint 
 	}
 
 	existing.Status = endpoint.Status
+	existing.Availability.SetOut(!endpoint.Status.IsRoutable())
 	existing.LastChecked = endpoint.LastChecked
 	existing.ConsecutiveFailures = endpoint.ConsecutiveFailures
 	existing.BackoffMultiplier = endpoint.BackoffMultiplier

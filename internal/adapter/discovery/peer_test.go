@@ -95,6 +95,12 @@ func TestLoadedModelsPoller_PeerVersion(t *testing.T) {
 	if err := repo.UpdateEndpoint(t.Context(), endpoints[0]); err != nil {
 		t.Fatal(err)
 	}
+	endpoints[0].Availability.NoteCheck(false, false)
+	poller.pollAll(t.Context())
+	if got := endpoints[0].Availability.Version(); got != "0.10.0" {
+		t.Errorf("an endpoint that is out for a moment has version %q", got)
+	}
+	endpoints[0].Availability.NoteCheck(false, false)
 	poller.pollAll(t.Context())
 	if got := endpoints[0].Availability.Version(); got != "" {
 		t.Errorf("an endpoint that is down still has version %q", got)

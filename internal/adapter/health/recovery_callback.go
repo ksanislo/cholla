@@ -25,8 +25,8 @@ func (n NoOpRecoveryCallback) OnEndpointRecovered(ctx context.Context, endpoint 
 	return nil
 }
 
-// UnhealthyCallback is called when an endpoint transitions from healthy (or unknown) to an
-// unhealthy state. Callers can use this to proactively clean up state tied to the dead backend
+// UnhealthyCallback is called once an endpoint has been out for so long that what it held counts
+// as lost (domain.Availability.Gone). Callers can use this to clean up state tied to the backend
 // (e.g. purging sticky session entries) rather than waiting for TTL expiry.
 type UnhealthyCallback interface {
 	OnEndpointUnhealthy(ctx context.Context, endpoint *domain.Endpoint)

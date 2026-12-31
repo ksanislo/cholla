@@ -74,7 +74,7 @@ Chat clients resend the whole history each turn, so turn N+1 contains turn N's r
 
 - **New chats are not pinned together.** A request with no assistant message is never looked up, so chats that share a system prompt still spread by the underlying balancer.
 - **With the [queue](queueing.md)**, a chat waits for its host while that is only full.
-- **Pins survive health flaps.** They are not purged when a backend goes unhealthy. The backend is checked when the next turn arrives: if it is routable the chat stays, otherwise it moves once and stays on the new backend.
+- **Pins survive outages.** They are not purged when a backend goes away. The backend is checked when the next turn arrives: if it is routable the chat stays, otherwise it moves once and stays on the new backend, unless the outage was [only a moment](#session-lifecycle).
 - **What is compared:** roles, text, images, tool calls and tool results. System and developer messages, `cache_control`, thinking or reasoning content and the spelling of tool call identifiers are ignored, because clients change those between turns.
 - **What is covered:** OpenAI chat completions, Anthropic Messages, Ollama `/api/chat`, and `/v1/responses` with a full `input` list. Requests using `previous_response_id`, `/v1/completions` and Ollama `/api/generate` fall through to the next source.
 
@@ -135,7 +135,7 @@ A [Saguaro](../integrations/backend/saguaro.md#keeping-chats-on-one-host) can li
 - **When the host has dropped the chat**, or was restarted since, the pin no longer counts. The next turn goes wherever a new chat would (`miss`), because every host would have to read it from the start.
 - **When a host has to be emptied for another model**, Olla first looks at how long hosts have been idle and how fast they load, then takes the one that loses the fewest tokens of chats used within the last hour.
 
-## Session lifecycle and eviction
+## Session lifecycle and eviction {#session-lifecycle}
 
 Sessions do not live forever. Three mechanisms remove them:
 
@@ -143,17 +143,19 @@ Sessions do not live forever. Three mechanisms remove them:
 
 **LRU eviction**: when the store reaches `max_sessions`, the least-recently-used entry is evicted to make room. Under normal load this should never occur; it acts as a safety cap to bound memory usage.
 
-**Health-based purge**: when the health checker transitions a backend to an unhealthy state, Olla immediately calls `PurgeDeadEndpoints` with the current routable set. Any session entry pointing to the now-dead backend is deleted without waiting for TTL. The next request for that session falls through to the underlying balancer. Pins from the `conversation` source are kept.
+**Health-based purge**: when a backend is out of use and a second health check in a row has failed, every session entry pointing to it is deleted without waiting for TTL. The next request for that session falls through to the underlying balancer. Pins from the `conversation` source are kept.
+
+**A shorter outage** ends no session, whatever the source. A chat that has a turn meanwhile gets it from another backend. If its own is back before a second check has failed, the chat returns to it, because that still has the history but for this turn. It does not if the backend reports its loaded models and the chat's is not among them, or if it says that it was started since.
 
 !!! note "Busy endpoints are not purged"
-    A backend in the **Busy** state is still considered routable (`IsRoutable() == true`). Sticky sessions are preserved through Busy transitions; the backend is overloaded but still serving. A purge fires only when an endpoint transitions **from** a routable state (Healthy, Busy, Warming) **to** any non-routable state (Unhealthy, Offline, Unknown, ConfigError, RateLimited). Unknown→Unhealthy does not trigger a purge because Unknown is already non-routable and nothing could have been pinned to it.
+    A backend in the **Busy** state is still considered routable (`IsRoutable() == true`). Sticky sessions are preserved through Busy transitions; the backend is overloaded but still serving. Only checks that leave it in a non-routable state (Unhealthy, Offline, ConfigError, RateLimited), or that go unanswered, count as failed.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Active: First request (miss)
     Active --> Active: Subsequent requests (hit, TTL refreshed)
     Active --> Expired: Idle longer than idle_ttl_seconds
-    Active --> Purged: Backend becomes unhealthy
+    Active --> Purged: Backend stays unhealthy
     Active --> Evicted: LRU cap (max_sessions) reached
     Expired --> [*]
     Purged --> [*]

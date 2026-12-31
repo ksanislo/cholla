@@ -591,7 +591,7 @@ func (a *Admission) dispatch(live []*domain.Endpoint) {
 		var turn *turnEnd
 		var undo func()
 		if a.sticky != nil {
-			turn, undo = a.sticky.settle(w.ctx, w.home, endpoint.URLString, w.length())
+			turn, undo = a.sticky.settle(w.ctx, w.home, endpoint, w.length())
 		}
 		if w.line != nil {
 			w.place = a.handOver(w, endpoint, turn)

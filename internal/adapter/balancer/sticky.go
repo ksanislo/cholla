@@ -51,19 +51,54 @@ type StickySessionWrapper struct {
 
 // pin is where a conversation was last answered.
 type pin struct {
-	// moved is when the conversation last changed its backend, zero if it never did.
-	moved time.Time
 	// ended is when that answer was complete, 0 before that. It is nil when nobody notes it.
 	ended *turnEnd
-	url   string
+	// availability is that of the backend, nil if it is not known.
+	availability *domain.Availability
+	// left is where the conversation goes back to, if it was answered here only because that
+	// backend was briefly out.
+	left *leftPin
+	url  string
 	// model is only known when the request left a choice.
 	model string
+	// moved is when the conversation last changed its backend, zero if it never did.
+	moved time.Time
 	// tags are the names under which the backend was told to keep the conversation.
 	tags []string
 	// length is that of the request, 0 if nobody noted it.
 	length promptLength
 	// degraded is set when model was not good enough for the request.
 	degraded bool
+}
+
+// leftPin is a pin whose backend went out of use at the given time.
+type leftPin struct {
+	at time.Time
+	pin
+}
+
+// backAt says whether a conversation goes back to where it was before it was answered elsewhere.
+// If not, wait is whether it may do so later.
+func (s *StickySessionWrapper) backAt(ctx context.Context, left *leftPin, affinity domain.StickyAffinity, endpoints []*domain.Endpoint) (back, wait bool) {
+	switch {
+	case left.availability.GoneSince(left.at):
+		return false, false
+	case left.availability.BrieflyOut():
+		return false, true
+	}
+	i := slices.IndexFunc(endpoints, func(e *domain.Endpoint) bool { return e.URLString == left.url })
+	if i < 0 || hasDropped(left.pin, affinity, endpoints) {
+		return false, false
+	}
+	// A backend that was started anew has nothing left of the conversation.
+	if state := left.availability.Report(); state != nil && state.StartedAt.After(left.at) {
+		return false, false
+	}
+	if s.observer == nil {
+		return true, false
+	}
+	loaded, known := s.observer.stillLoaded(ctx, endpoints[i], left.at)
+	return loaded, !known
 }
 
 // turnEnd is a time in Unix nanoseconds, for one goroutine to set and others to read.
@@ -81,6 +116,7 @@ type pinObserver interface {
 	ObservePinned(ctx context.Context, endpoint *domain.Endpoint)
 	// mayStay is false when the conversation had better move, although endpoint is up.
 	mayStay(ctx context.Context, endpoint *domain.Endpoint) bool
+	stillLoaded(ctx context.Context, endpoint *domain.Endpoint, then time.Time) (loaded, known bool)
 }
 
 // NewStickySessionWrapper wraps inner with sticky session affinity using cfg.
@@ -164,10 +200,10 @@ func (s *StickySessionWrapper) Select(ctx context.Context, endpoints []*domain.E
 				if s.observer != nil {
 					s.observer.ObservePinned(ctx, ep)
 				}
-				if affinity.Lookup != nil || pinned.restored || pinned.model != modelPicked(ctx, pinnedURL) {
+				if affinity.Lookup != nil || pinned.restored || pinned.decided || pinned.model != modelPicked(ctx, pinnedURL) {
 					// The key grows with the history, so the next turn looks for
 					// this turn's key rather than the one just matched.
-					s.pin(ctx, affinity, pin{url: pinnedURL, moved: pinned.moved})
+					s.pin(ctx, affinity, pinned.next(ep))
 				}
 				if outcome != nil {
 					outcome.Result = "hit"
@@ -185,7 +221,7 @@ func (s *StickySessionWrapper) Select(ctx context.Context, endpoints []*domain.E
 	}
 
 	// Record the affinity mapping for future turns.
-	s.pin(ctx, affinity, pin{url: chosen.URLString, moved: pinned.movedTo(chosen.URLString)})
+	s.pin(ctx, affinity, pinned.next(chosen))
 
 	result := "miss"
 	if pinned.url != "" {
@@ -267,13 +303,13 @@ func (s *StickySessionWrapper) PinnedModel(ctx context.Context) string {
 // that did not go through Select. length is that of the request.
 // The caller notes the end of the turn in ended, which may be nil. If chosen does not take
 // the request, undo puts the conversation back where it was; it is nil unless it moved.
-func (s *StickySessionWrapper) settle(ctx context.Context, home chatHome, chosen string, length promptLength) (ended *turnEnd, undo func()) {
+func (s *StickySessionWrapper) settle(ctx context.Context, home chatHome, chosen *domain.Endpoint, length promptLength) (ended *turnEnd, undo func()) {
 	affinity := constants.GetStickyAffinity(ctx)
 	result, source := "disabled", home.source
 	switch {
 	case affinity.Key == "":
 		source = "none"
-	case home.url == chosen:
+	case home.url == chosen.URLString:
 		result = "hit"
 	case home.url == "":
 		result = "miss"
@@ -285,7 +321,9 @@ func (s *StickySessionWrapper) settle(ctx context.Context, home chatHome, chosen
 		if result == "repin" {
 			undo = s.undoPin(affinity, ended)
 		}
-		s.pin(ctx, affinity, pin{url: chosen, ended: ended, moved: home.movedTo(chosen), length: length})
+		to := home.next(chosen)
+		to.ended, to.length = ended, length
+		s.pin(ctx, affinity, to)
 	}
 	if outcome, _ := constants.GetStickyOutcome(ctx); outcome != nil {
 		outcome.Result, outcome.Source = result, source
@@ -333,21 +371,21 @@ func (s *StickySessionWrapper) unpin(affinity domain.StickyAffinity) {
 	}
 }
 
-// PurgeDeadEndpoints removes session entries that point to backends no longer
-// present in the provided routable set. Callers can invoke this periodically
-// (e.g. on health-check updates) to reclaim store capacity proactively.
+// PurgeDeadEndpoints removes session entries that point to backends missing from
+// alive. Callers can invoke this periodically (e.g. on health-check updates) to
+// reclaim store capacity proactively.
 //
-// Conversation pins are kept: one failed probe must not scatter every chat on a
+// Conversation pins are kept: an outage must not scatter every chat on a
 // backend that is healthy again before their next turn. Select ignores a pin whose
 // backend is not routable, so a stale one is harmless.
-func (s *StickySessionWrapper) PurgeDeadEndpoints(routable []*domain.Endpoint) {
-	alive := make(map[string]struct{}, len(routable))
-	for _, ep := range routable {
-		alive[ep.URLString] = struct{}{}
+func (s *StickySessionWrapper) PurgeDeadEndpoints(alive []*domain.Endpoint) {
+	urls := make(map[string]struct{}, len(alive))
+	for _, ep := range alive {
+		urls[ep.URLString] = struct{}{}
 	}
 
 	s.store.Range(func(item *ttlcache.Item[string, pin]) bool {
-		if _, ok := alive[item.Value().url]; !ok && !strings.HasPrefix(item.Key(), conversationKeyPrefix) {
+		if _, ok := urls[item.Value().url]; !ok && !strings.HasPrefix(item.Key(), conversationKeyPrefix) {
 			s.store.Delete(item.Key())
 		}
 		return true

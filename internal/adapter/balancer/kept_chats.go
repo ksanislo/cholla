@@ -11,21 +11,28 @@ import (
 
 // chatHome is where a request's conversation was last answered.
 type chatHome struct {
-	// moved is when it last changed its endpoint.
-	moved time.Time
-	url   string
+	// left is where the conversation goes once that is back in use.
+	left *leftPin
+	url  string
 	// source is the key source that found it.
 	source string
 	model  string
 	// filed is an endpoint that could read the conversation back from a file, which is only
 	// worth something between endpoints that are otherwise equal.
 	filed string
+	// moved is when it last changed its endpoint.
+	moved time.Time
+	// pin is what is recorded of it there.
+	pin pin
 	// length is that of its last request, 0 if unknown.
 	length promptLength
 	// alone is set when no other conversation is likely to have been found in its place.
 	alone bool
 	// restored is set when the endpoint said so, and not a pin.
 	restored bool
+	// decided is set when it was answered elsewhere because of an outage, and whether it goes
+	// back is known now. Its pin does not say so yet.
+	decided bool
 }
 
 // promptLength is how long a conversation is.
@@ -43,6 +50,15 @@ func (h *chatHome) movedTo(url string) time.Time {
 	return h.moved
 }
 
+// next is the pin after the next turn has gone to chosen.
+func (h *chatHome) next(chosen *domain.Endpoint) pin {
+	to := pin{url: chosen.URLString, availability: chosen.Availability, moved: h.movedTo(chosen.URLString), left: h.left}
+	if to.left == nil && h.url != "" && h.url != to.url && h.pin.availability.BrieflyOut() {
+		to.left = &leftPin{at: time.Now(), pin: h.pin}
+	}
+	return to
+}
+
 // homeOf finds the conversation of a request by its pin. When there is none, as after a
 // restart, or its endpoint has dropped the conversation since, the endpoints' own lists of
 // what they keep decide.
@@ -53,9 +69,19 @@ func (s *StickySessionWrapper) homeOf(ctx context.Context, affinity domain.Stick
 	}
 	if item := s.findPin(affinity); item != nil {
 		pinned := item.Value()
+		if left := pinned.left; left != nil {
+			back, wait := s.backAt(ctx, left, affinity, endpoints)
+			home.decided = !wait
+			if back {
+				pinned = left.pin
+			} else if wait {
+				home.left = left
+			}
+		}
 		keepModel(ctx, pinned.model)
 		if !hasDropped(pinned, affinity, endpoints) {
 			home.url, home.model, home.moved, home.length = pinned.url, pinned.model, pinned.moved, pinned.length
+			home.pin, home.pin.left = pinned, nil
 			if item.Key() == affinity.Also {
 				home.source = affinity.AlsoSource
 			}
@@ -72,6 +98,7 @@ func (s *StickySessionWrapper) homeOf(ctx context.Context, affinity domain.Stick
 	home.filed = filed
 	if kept.endpoint != nil {
 		home.url, home.model, home.restored = kept.endpoint.URLString, kept.model, true
+		home.pin = pin{url: home.url, model: home.model, availability: kept.endpoint.Availability}
 		keepModel(ctx, kept.model)
 	}
 	return home

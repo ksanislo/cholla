@@ -79,7 +79,12 @@ func TestLoadedModelsPoller(t *testing.T) {
 			sink := &recordingSink{loaded: map[string][]string{}}
 			poller := NewLoadedModelsPoller(repo, sink, createTestLogger())
 
-			// Not routable yet: whatever it held before is forgotten, not polled.
+			// Not routable yet, so not polled. What it held is only forgotten once it counts as
+			// lost, because an outage may be over in a moment.
+			endpoints[0].Availability.NoteCheck(false, false)
+			poller.pollAll(t.Context())
+			assert.Zero(t, sink.forgets)
+			endpoints[0].Availability.NoteCheck(false, false)
 			poller.pollAll(t.Context())
 			assert.Equal(t, 1, sink.forgets)
 			assert.Empty(t, path)

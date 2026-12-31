@@ -1,7 +1,10 @@
 package services
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -41,5 +44,39 @@ func TestDiscoveryService_DiscoveryRoutingStrategy(t *testing.T) {
 		got, _, _ = s.registry.GetRoutableEndpointsForModel(domain.WithViaOlla(t.Context()), "unknown", nil)
 		assert.Empty(t, got, "a peer's request must not go back to a peer")
 		_ = s.Stop(t.Context())
+	}
+}
+
+// A host that is out for a moment keeps the chats pinned to it, also when another one is lost.
+func TestDiscoveryService_PurgeSparesWhatIsBrieflyOut(t *testing.T) {
+	host := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	cfg := config.DefaultConfig()
+	cfg.Discovery.ModelDiscovery.Enabled = false
+	cfg.Discovery.Static.Endpoints = nil
+	priority := 1
+	for name, url := range map[string]string{"lost": "http://127.0.0.1:1", "brief": host.URL} {
+		cfg.Discovery.Static.Endpoints = append(cfg.Discovery.Static.Endpoints, config.EndpointConfig{
+			Name: name, URL: url, Priority: &priority, CheckInterval: time.Hour, CheckTimeout: time.Second,
+		})
+	}
+	s := NewDiscoveryService(&cfg.Discovery, &cfg.ModelRegistry, nil, discoveryTestLogger(t))
+	require.NoError(t, s.Start(t.Context()))
+	defer func() { _ = s.Stop(t.Context()) }()
+	alive := make(chan int, 9)
+	s.SetPurgeDeadEndpointsFn(func(endpoints []*domain.Endpoint) {
+		if len(endpoints) == 1 {
+			assert.Equal(t, "brief", endpoints[0].Name)
+		}
+		alive <- len(endpoints)
+	})
+	host.Close()
+	for _, want := range []int{1, 0} {
+		require.NoError(t, s.healthChecker.RunHealthCheck(t.Context(), false))
+		select {
+		case got := <-alive:
+			assert.Equal(t, want, got)
+		case <-time.After(10 * time.Second):
+			t.Fatal("nothing purged")
+		}
 	}
 }
