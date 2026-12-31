@@ -183,7 +183,7 @@ class Fleet:
     """One Olla and its backends, owned by one scenario."""
 
     def __init__(self, opts, name, report):
-        self.olla_bin, self.mock_bin = opts.olla, opts.mock
+        self.olla_bin, self.mock_bin, self.old_peer = opts.olla, opts.mock, opts.old_peer
         self.dir = pathlib.Path(opts.workdir) / name
         self.dir.mkdir()
         self.procs, self.logs, self.open = [], [], []
@@ -603,9 +603,11 @@ def scenario_headers(f):
     f.check("endpoint headers override the client's", seen(b)[0] == ["low"], seen(b))
 
 
-def pair(f, xs, ys, peer_priority=50, x_side=None, y_side=None):
-    """Two Ollas that list each other as a peer. xs and ys are their own endpoints."""
+def pair(f, xs, ys, peer_priority=50, x_side=None, y_side=None, y_bin=None):
+    """Two Ollas that list each other as a peer. xs and ys are their own endpoints. y_bin runs
+    the second one from another binary."""
     y = f.sibling("y")
+    y.olla_bin = y_bin or y.olla_bin
     ports = free_port(), free_port()
     # Without swap_protect the ranking depends only on what the checks hold open.
     proxy = {"model_affinity": {"hot_overflow": 2, "swap_protect": "0s"}}
@@ -953,6 +955,58 @@ def scenario_peers_names(f):
     wait_for(lambda: {"a", "peer"} <= f.healthy() and "theirs" in listed(f), 25, "the restart")
     got = ask("default")
     f.check("the same after a start", got == (200, "a", "small") and not ranking_status(f).get("shadowed_models"), (got, ranking_status(f)))
+
+
+def other_name(f, y_bin=None):
+    """A peer has a model of ours under a short name, and ours as an alias for it."""
+    a, c = Mock(f, "a", ["big-long-name", "small"], "big-long-name"), Mock(f, "c", ["big", "small"], "big")
+    ranking = "ranking: [%s, small]\ntasks: {chat: big-long-name}\n"
+    pair(f, [endpoint(a, 100, 1, ["big-long-name"])], [endpoint(c, 100, 4, ["big"])],
+         x_side={"listing": "2s", "model_ranking_file": ranking_file(f, ranking % "big-long-name")},
+         y_side={"model_aliases": {"big-long-name": ["big"]}}, y_bin=y_bin)
+    wait_for(lambda: "big" in listed(f), 20, "the peer's models listed")
+
+    def told():
+        lines = [json.loads(line) for line in (f.dir / "olla.log").read_text().splitlines() if '"WARN"' in line]
+        return [e for e in lines if "already mean something here" in e["msg"]]
+
+    wait_for(told, 10, "the warning")
+    line = "'big-long-name': ['big-long-name', 'NAME-THERE']"
+    f.check("the log says what to write", [line in e.get("fix", "") for e in told()] == [True], told())
+
+    # What the log and the docs say, for the name itself and for tasks.
+    f.proc.terminate()
+    f.proc.wait(40)
+    path = f.dir / "olla.yaml"
+    config = json.loads(path.read_text())
+    config["model_aliases"] = {"big-long-name": ["big-long-name", "big"]}
+    path.write_text(json.dumps(config))
+    ranking_file(f, ranking % "[big-long-name, big]")
+    f.proc = f.spawn(f.proc.args, "olla")
+    wait_for(lambda: {"a", "peer"} <= f.healthy() and {"big", "chat"} <= listed(f), 25, "the restart")
+    time.sleep(2.5)  # the peer's report and the loaded models
+
+    def ask(model):
+        n = f"other name {time.monotonic()}"
+        r = f.send([user(n)], model)
+        return r.status, ran_on([a, c], n), r.model
+
+    got = ask("big-long-name"), ask("chat")
+    f.check("the host here comes first", got == ((200, "a", "big-long-name"),) * 2, got)
+    f.send([user("hold a")], "big-long-name", stream=True)
+    got = ask("big-long-name"), ask("chat")
+    f.check("when it is full the peer answers by its own name", got == ((200, "c", "big"),) * 2, got)
+
+
+def scenario_peers_other_name(f):
+    other_name(f)
+
+
+def scenario_peers_other_name_old(f):
+    if f.old_peer:
+        other_name(f, f.old_peer)
+    else:
+        f.check("an older peer has a model under another name", None, "needs --old-peer")
 
 
 def scenario_peers_rank_hosts(f):
@@ -2378,10 +2432,13 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("olla", help="path to the olla binary to test")
     ap.add_argument("--mock", help="path to a built ollamock (built with go when omitted)")
+    ap.add_argument("--old-peer", help="path to an older olla binary, to run as the peer of the tested one")
     ap.add_argument("--only", action="append", choices=SCENARIOS, help="run only this scenario (repeatable)")
     ap.add_argument("--keep-logs", action="store_true", help="keep process logs even when everything passes")
     opts = ap.parse_args()
     opts.olla = str(pathlib.Path(opts.olla).resolve(strict=True))
+    if opts.old_peer:
+        opts.old_peer = str(pathlib.Path(opts.old_peer).resolve(strict=True))
     opts.workdir = tempfile.mkdtemp(prefix="olla-fleet-")
     if opts.mock:
         opts.mock = str(pathlib.Path(opts.mock).resolve(strict=True))

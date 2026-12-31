@@ -128,7 +128,7 @@ func (w *rankingWatch) change(ctx context.Context, data []byte) error {
 	named := newModelNaming(w.app.Config, ranking, w.app.logger)
 	w.app.liveNaming.Store(named)
 	if w.app.ownNamesFn != nil {
-		w.app.ownNamesFn(named.owns)
+		w.app.ownNamesFn(named.useOf)
 	}
 	w.onChange(ranking)
 	return nil

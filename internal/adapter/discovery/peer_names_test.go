@@ -78,8 +78,13 @@ func TestPeerNames(t *testing.T) {
 	check("an own host has the model", "north", "default", "min:big", "small")
 	check("an own host", "own", "big:latest", "small")
 
-	tasks := func(names ...string) OwnNameFn {
-		return func(name string, nameOnly bool) bool { return slices.Contains(names, name) }
+	tasks := func(names ...string) NameUseFn {
+		return func(name string) domain.NameUse {
+			if slices.Contains(names, name) {
+				return domain.NameDefined
+			}
+			return domain.NameUnused
+		}
 	}
 	service.SetOwnNames(t.Context(), tasks("default", "chat"))
 	check("a task here", "north", "min:big", "small")
@@ -102,12 +107,22 @@ func TestPeerNames(t *testing.T) {
 	for name, want := range map[string]int{"Big": 1, "default": 1, "chat": 2, "far": 1} {
 		told := 0
 		for line := range strings.Lines(log.String()) {
-			if _, names, ok := strings.Cut(line, "names="); ok && slices.Contains(strings.Split(strings.Trim(names, "\"\n"), ", "), name) {
+			if _, names, ok := strings.Cut(line, "names="); ok {
+				names, _, _ = strings.Cut(names, " fix=")
+				if !slices.Contains(strings.Split(strings.Trim(names, "\"\n"), ", "), name) {
+					continue
+				}
 				told++
 			}
 		}
 		if told != want {
 			t.Errorf("%s was warned about %d times, want %d, once for each peer:\n%s", name, told, want, log.String())
+		}
+	}
+
+	for name, want := range map[string]bool{"Big": true, "far": true, "small": true, "default": false, "chat": false} {
+		if got := strings.Contains(log.String(), fmt.Sprintf("'%s': ['%[1]s', 'NAME-THERE']", name)); got != want {
+			t.Errorf("%s: the log says how to use the peer for it: %v, want %v\n%s", name, got, want, log.String())
 		}
 	}
 
@@ -118,7 +133,7 @@ func TestPeerNames(t *testing.T) {
 	for i := range 2 * maxHeldNames {
 		many = append(many, entry(fmt.Sprintf("x%d", i), "alias"))
 	}
-	service.SetOwnNames(t.Context(), func(string, bool) bool { return true })
+	service.SetOwnNames(t.Context(), func(string) domain.NameUse { return domain.NameDefined })
 	list("south", many...)
 	if got := len(service.listings.warned[endpoints["south"].URLString]); got > maxHeldNames {
 		t.Errorf("%d names of a peer are remembered", got)

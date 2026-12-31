@@ -300,9 +300,9 @@ func (s *DiscoveryService) SetPurgeDeadEndpointsFn(fn func([]*domain.Endpoint)) 
 }
 
 // SetOwnNames says which names mean something here, whatever peers call theirs.
-func (s *DiscoveryService) SetOwnNames(ctx context.Context, own discovery.OwnNameFn) {
+func (s *DiscoveryService) SetOwnNames(ctx context.Context, useOf discovery.NameUseFn) {
 	if s.modelDiscovery != nil {
-		s.modelDiscovery.SetOwnNames(ctx, own)
+		s.modelDiscovery.SetOwnNames(ctx, useOf)
 	}
 }
 

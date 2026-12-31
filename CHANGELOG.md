@@ -5,6 +5,7 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 ## Unreleased
 
 - **Your own names count:** a task, alias or model of a linked gateway can no longer stop your ranking file from loading, nor answer for a name that means something at your side. The log says once which names are left out. See [Peers](docs/content/concepts/peers.md#names).
+- **Check before you upgrade:** if a linked gateway has one of your models under another name and offers yours only as an alias, it stops helping with that model until you list both names under `model_aliases`. The log gives the line. See [the same model under another name](docs/content/concepts/peers.md#other-name).
 - A model that a host no longer lists disappears from the model lists and is no longer looked for there.
 - **`max_rank` holds at every host.** Once a linked gateway was configured, a client with `max_rank: 2` could reach hosts that know only `low`, `normal` and `high` as `normal`. Every known rank header and body field is now held to the limit without any setting. Below a limit of 5 such hosts are told `low`, also with `rank_header` set.
 - **An endpoint's own `headers` win** over what a client sends and what Cholla makes of it. If they set a rank, that endpoint is told no other.

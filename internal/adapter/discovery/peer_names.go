@@ -20,14 +20,13 @@ const fleetKindModel = "model"
 // peer chooses them.
 const maxHeldNames = 256
 
-// OwnNameFn reports whether name has a meaning here that a peer must not change. nameOnly is
-// set for one that is no model at the peer, but stands for others there.
-type OwnNameFn func(name string, nameOnly bool) bool
+// NameUseFn says what a name means here, apart from the models that hosts have.
+type NameUseFn func(name string) domain.NameUse
 
 // listings holds what every endpoint lists, so that it can be decided again which of a peer's
 // names count when the names here or the models of another endpoint change.
 type listings struct {
-	own    OwnNameFn // nil until it is known
+	useOf  NameUseFn // nil until it is known
 	byURL  map[string]*listing
 	warned map[string]map[string]struct{} // names by endpoint URL
 	mu     sync.Mutex
@@ -59,10 +58,10 @@ func markNamesOnly(endpoint *domain.Endpoint, models []*domain.ModelInfo, body [
 
 // SetOwnNames says which names have a meaning here, and applies that to what peers offer. Call
 // it again whenever the names change.
-func (s *ModelDiscoveryService) SetOwnNames(ctx context.Context, own OwnNameFn) {
+func (s *ModelDiscoveryService) SetOwnNames(ctx context.Context, useOf NameUseFn) {
 	s.listings.mu.Lock()
 	defer s.listings.mu.Unlock()
-	s.listings.own = own
+	s.listings.useOf = useOf
 	s.settlePeers(ctx, "")
 }
 
@@ -129,16 +128,25 @@ func (s *ModelDiscoveryService) usable(l *listing) []*domain.ModelInfo {
 	if !l.endpoint.Peer {
 		return l.models
 	}
-	var held []string
+	var held, renamed []string
 	kept := make([]*domain.ModelInfo, 0, len(l.models))
 	for _, model := range l.models {
-		if (s.listings.own != nil && s.listings.own(model.Name, model.NameOnly)) || (model.NameOnly && s.modelElsewhere(l, model.Name)) {
+		use := domain.NameUnused
+		if s.listings.useOf != nil {
+			use = s.listings.useOf(model.Name)
+		}
+		isModel := use == domain.NameRanked || (model.NameOnly && (use == domain.NameUnused || use == domain.NamePattern) && s.modelElsewhere(l, model.Name))
+		switch {
+		case use == domain.NameDefined, model.NameOnly && (use != domain.NameUnused || isModel):
 			held = append(held, model.Name)
-		} else {
+			if isModel {
+				renamed = append(renamed, model.Name)
+			}
+		default:
 			kept = append(kept, model)
 		}
 	}
-	s.warnHeld(l.endpoint, held)
+	s.warnHeld(l.endpoint, held, renamed)
 	return kept
 }
 
@@ -154,8 +162,9 @@ func (s *ModelDiscoveryService) modelElsewhere(peer *listing, name string) bool 
 	return false
 }
 
-// warnHeld names each held back name once, however often the peer lists it.
-func (s *ModelDiscoveryService) warnHeld(peer *domain.Endpoint, names []string) {
+// warnHeld names each held back name once, however often the peer lists it. Those in renamed are
+// models here. The peer may well have the same model under another name, which it does not tell.
+func (s *ModelDiscoveryService) warnHeld(peer *domain.Endpoint, names, renamed []string) {
 	known := s.listings.warned[peer.URLString]
 	if known == nil {
 		known = make(map[string]struct{})
@@ -164,16 +173,25 @@ func (s *ModelDiscoveryService) warnHeld(peer *domain.Endpoint, names []string) 
 		}
 		s.listings.warned[peer.URLString] = known
 	}
-	var news []string
+	var news, lines []string
 	for _, name := range names {
 		if _, told := known[name]; told || len(known) >= maxHeldNames {
 			continue
 		}
 		known[name] = struct{}{}
 		news = append(news, cleanNote(name))
+		if slices.Contains(renamed, name) {
+			// In YAML's single quotes, which a log does not escape again.
+			quoted := "'" + strings.ReplaceAll(cleanNote(name), "'", "''") + "'"
+			lines = append(lines, quoted+": ["+quoted+", 'NAME-THERE']")
+		}
 	}
-	if len(news) > 0 {
-		s.logger.Warn("Names that a peer offers already mean something here, so the peer is not asked for them",
-			"peer", peer.Name, "names", strings.Join(news, ", "))
+	if len(news) == 0 {
+		return
 	}
+	fields := []any{"peer", peer.Name, "names", strings.Join(news, ", ")}
+	if len(lines) > 0 {
+		fields = append(fields, "fix", "if the peer has the same model under another name, add to the config here: model_aliases: {"+strings.Join(lines, ", ")+"}")
+	}
+	s.logger.Warn("Names that a peer offers already mean something here, so the peer is not asked for them", fields...)
 }

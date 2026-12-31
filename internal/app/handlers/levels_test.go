@@ -102,8 +102,8 @@ func TestWatchRanking(t *testing.T) {
 			return []*domain.Endpoint{{Name: "a", URLString: "http://a"}, {Name: "p", URLString: "http://p", Peer: true}}
 		}}
 		app.liveNaming.Store(newModelNaming(cfg, cfg.Ranking(), log))
-		var owns func(string, bool) bool
-		app.WatchOwnNames(func(own func(string, bool) bool) { owns = own })
+		var useOf func(string) domain.NameUse
+		app.WatchOwnNames(func(use func(string) domain.NameUse) { useOf = use })
 		var changes []*config.ModelRanking
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
@@ -133,7 +133,7 @@ func TestWatchRanking(t *testing.T) {
 		assert.Equal(t, "Small", task("coding"))
 		assert.Equal(t, "Big", task("talk"), "a peer has that name too")
 		assert.Empty(t, status.ShadowedModels)
-		assert.True(t, owns("talk", false), "whoever decides about a peer's names hears of the change")
+		assert.Equal(t, domain.NameDefined, useOf("talk"), "whoever decides about a peer's names hears of the change")
 		assert.Equal(t, []string{"Gone"}, status.MissingModels)
 		assert.Equal(t, map[string]string{"coding": "Small", "talk": "Big"}, status.Tasks)
 		assert.Len(t, changes, 1)
@@ -185,22 +185,20 @@ func TestOwnNames(t *testing.T) {
 	ranked, plain := newModelNaming(cfg, ranking, log), newModelNaming(cfg, nil, log)
 	for _, tt := range []struct {
 		name          string
-		model, alias  bool // whether it is ours when it is a model at the peer, or only a name
-		plain, plain2 bool // the same without a ranking
+		ranked, plain domain.NameUse // with a ranking and without
 	}{
-		{"coding", true, true, false, false},
-		{"Code", true, true, false, false},
-		{"old-thing", false, true, false, false},
-		{"big:latest", false, true, false, false},
-		{"min:big", true, true, false, false},
-		{"min:theirs", true, true, false, false},
-		{"fast", true, true, true, true},
-		{"mid", false, true, false, true},
-		{"far-task", true, true, true, true},
-		{"theirs", false, false, false, false},
+		{"coding", domain.NameDefined, domain.NameUnused},
+		{"Code", domain.NameDefined, domain.NameUnused},
+		{"old-thing", domain.NamePattern, domain.NameUnused},
+		{"big:latest", domain.NameRanked, domain.NameUnused},
+		{"min:big", domain.NameDefined, domain.NameUnused},
+		{"min:theirs", domain.NameDefined, domain.NameUnused},
+		{"fast", domain.NameDefined, domain.NameDefined},
+		{"mid", domain.NameListed, domain.NameListed},
+		{"far-task", domain.NameDefined, domain.NameDefined},
+		{"theirs", domain.NameUnused, domain.NameUnused},
 	} {
-		got := []bool{ranked.owns(tt.name, false), ranked.owns(tt.name, true), plain.owns(tt.name, false), plain.owns(tt.name, true)}
-		assert.Equal(t, []bool{tt.model, tt.alias, tt.plain, tt.plain2}, got, tt.name)
+		assert.Equal(t, []domain.NameUse{tt.ranked, tt.plain}, []domain.NameUse{ranked.useOf(tt.name), plain.useOf(tt.name)}, tt.name)
 	}
 }
 
