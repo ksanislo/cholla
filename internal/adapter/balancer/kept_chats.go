@@ -20,10 +20,19 @@ type chatHome struct {
 	// filed is an endpoint that could read the conversation back from a file, which is only
 	// worth something between endpoints that are otherwise equal.
 	filed string
-	// length is how many tokens its last request had, 0 if unknown.
-	length int64
+	// length is that of its last request, 0 if unknown.
+	length promptLength
+	// alone is set when no other conversation is likely to have been found in its place.
+	alone bool
 	// restored is set when the endpoint said so, and not a pin.
 	restored bool
+}
+
+// promptLength is how long a conversation is.
+type promptLength struct {
+	tokens int64
+	// counted is false when it is only guessed from the size of the body.
+	counted bool
 }
 
 // movedTo is moved after the next turn has gone to url.
@@ -50,6 +59,9 @@ func (s *StickySessionWrapper) homeOf(ctx context.Context, affinity domain.Stick
 			if item.Key() == affinity.Also {
 				home.source = affinity.AlsoSource
 			}
+			// A session ID may be that of a title or a subagent too. It only finds what the
+			// history does not if that is looked at first, and then moves nobody else.
+			home.alone = affinity.Source == StickySourceConversation && (item.Key() != affinity.Also || !affinity.AlsoFirst)
 			return home
 		}
 	}

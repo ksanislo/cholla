@@ -300,7 +300,7 @@ func (c *HTTPHealthChecker) checkEndpoint(ctx context.Context, endpoint *domain.
 	}
 
 	isSuccess := result.Status == domain.StatusHealthy
-	nextInterval, newMultiplier := calculateBackoff(&endpointCopy, isSuccess)
+	nextInterval, newMultiplier := calculateBackoff(&endpointCopy, keepsPace(endpoint, &result))
 
 	if !isSuccess {
 		endpointCopy.ConsecutiveFailures++

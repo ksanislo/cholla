@@ -109,9 +109,12 @@ func (hc *HealthClient) Check(ctx context.Context, endpoint *domain.Endpoint) (r
 	// ConfigError and RateLimited are not service failures. The backend is up and
 	// responding; counting them as failures would trip the CB on misconfigured
 	// credentials or a throttled endpoint, hiding the real cause from the operator.
-	if lastErr != nil {
+	switch {
+	case lastErr != nil:
 		hc.circuitBreaker.RecordFailure(healthCheckURL, attempt)
-	} else {
+	case peerWithoutHosts(endpoint, &result):
+		hc.circuitBreaker.RecordSuccess(healthCheckURL, attempt)
+	default:
 		switch result.Status {
 		case domain.StatusConfigError, domain.StatusRateLimited:
 			// Do not trip the circuit breaker; this is an operator or rate error, not downtime.
@@ -127,6 +130,18 @@ func (hc *HealthClient) Check(ctx context.Context, endpoint *domain.Endpoint) (r
 	}
 
 	return result, nil
+}
+
+// peerWithoutHosts reports whether the answer is that of a peer which is up but has no host
+// to offer. It gets no requests then, but keeps being asked at the usual pace: it backs off
+// from its own hosts already, and a second wait on top would only add to that one.
+func peerWithoutHosts(endpoint *domain.Endpoint, result *domain.HealthCheckResult) bool {
+	return endpoint.Peer && result.StatusCode == http.StatusServiceUnavailable
+}
+
+// keepsPace reports whether the next check comes after the usual interval.
+func keepsPace(endpoint *domain.Endpoint, result *domain.HealthCheckResult) bool {
+	return result.Status == domain.StatusHealthy || peerWithoutHosts(endpoint, result)
 }
 
 func (hc *HealthClient) performSingleCheck(ctx context.Context, endpoint *domain.Endpoint, healthCheckURL string) (domain.HealthCheckResult, error) {

@@ -80,7 +80,10 @@ func TestOlderSaguaro_UnbackedContext(t *testing.T) {
 func TestCapacityReport_AdvisedIsNeverMoreThanThereIs(t *testing.T) {
 	capacity, err := parseCapacity(200, []byte(`{"format":1,"state":"ready","slots":{"total":2,"advised":9,"busy":-1}}`))
 	require.NoError(t, err)
-	assert.Equal(t, slotReport{total: 2, counted: true}, capacity.report(time.Now()))
+	assert.Equal(t, slotReport{total: 2, all: 2, counted: true}, capacity.report(time.Now()))
+	capacity, err = parseCapacity(200, []byte(`{"format":1,"state":"ready","slots":{"total":16,"advised":4}}`))
+	require.NoError(t, err)
+	assert.Equal(t, slotReport{total: 4, all: 16, counted: true}, capacity.report(time.Now()))
 	_, err = parseCapacity(404, []byte(`{"format":1,"state":"ready"}`))
 	require.Error(t, err)
 }

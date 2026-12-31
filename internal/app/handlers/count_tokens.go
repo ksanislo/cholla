@@ -31,6 +31,10 @@ const (
 	// countRetry is how long a host that cannot count is not asked again.
 	countRetry = 10 * time.Minute
 
+	// countPause is the same for one that did not answer. Clients count before every turn, and
+	// each count would wait for it again.
+	countPause = time.Minute
+
 	maxCountReply = 4 << 10
 )
 
@@ -55,6 +59,14 @@ func (c *tokenCounts) unable(endpoint *domain.Endpoint) bool {
 	until, _ := c.without.Load(endpoint.URLString)
 	again, ok := until.(time.Time)
 	return ok && time.Now().Before(again)
+}
+
+// noAnswer notes that endpoint did not answer the count of r. It says nothing about the
+// endpoint when the client has left.
+func (c *tokenCounts) noAnswer(r *http.Request, endpoint *domain.Endpoint) {
+	if r.Context().Err() == nil {
+		c.without.Store(endpoint.URLString, time.Now().Add(countPause))
+	}
 }
 
 // writeHostCount answers with a host's own count, or returns false if none can say.
@@ -133,11 +145,13 @@ func (a *Application) askCount(r *http.Request, endpoint *domain.Endpoint, body 
 	req.Header.Del("Accept-Encoding")
 	resp, err := a.counts.httpClient().Do(req)
 	if err != nil {
+		a.counts.noAnswer(r, endpoint)
 		return 0, false
 	}
 	defer resp.Body.Close()
 	reply, err := io.ReadAll(io.LimitReader(resp.Body, maxCountReply))
 	if err != nil {
+		a.counts.noAnswer(r, endpoint)
 		return 0, false
 	}
 	if resp.StatusCode == http.StatusNotFound && gjson.GetBytes(reply, "error.code").String() != "model_not_found" {

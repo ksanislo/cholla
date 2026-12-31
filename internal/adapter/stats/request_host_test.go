@@ -105,6 +105,26 @@ func TestNoteHostRequests_AnswerComesFirst(t *testing.T) {
 	assert.Equal(t, domain.EndAnswer, got.End)
 }
 
+// The host's times are without its pauses, but those measured here are not.
+func TestWithHostReport_Paused(t *testing.T) {
+	t.Parallel()
+	seconds, unknown := domain.Known[float64], domain.Maybe[float64]{}
+	record := turnRecord("m", "s", 100, 10, 2, 5)
+	record.TotalS, record.ReadMayWait, record.WriteTPS = 10, true, seconds(2)
+	record.OutputTokens = domain.Known[int64](10)
+	times := func(row domain.HostRequest) [5]domain.Maybe[float64] {
+		got := withHostReport(&record, &row)
+		assert.False(t, got.ReadMayWait)
+		return [5]domain.Maybe[float64]{got.WaitS, got.ReadS, got.WriteS, got.PausedS, got.WriteTPS}
+	}
+	assert.Equal(t, [5]domain.Maybe[float64]{seconds(3), seconds(1), seconds(2), seconds(4), seconds(5)},
+		times(domain.HostRequest{ReadS: seconds(1), WriteS: seconds(2), PausedS: seconds(4)}))
+	assert.Equal(t, [5]domain.Maybe[float64]{record.WaitS, unknown, unknown, seconds(4), unknown},
+		times(domain.HostRequest{ReadS: seconds(1), PausedS: seconds(4)}), "the pause would count twice")
+	assert.Equal(t, [5]domain.Maybe[float64]{record.WaitS, unknown, unknown, seconds(4), seconds(25)},
+		times(domain.HostRequest{TPS: seconds(25), PausedS: seconds(4)}), "the host's speed is without them")
+}
+
 func TestAwaited_IsBounded(t *testing.T) {
 	t.Parallel()
 	log := newRequestLog(10)

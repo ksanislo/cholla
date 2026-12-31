@@ -1,0 +1,320 @@
+package balancer
+
+import (
+	"context"
+	"math/rand/v2"
+	"testing"
+	"time"
+
+	"github.com/thushan/olla/internal/core/domain"
+)
+
+// joinGate has m loaded everywhere; percent is each endpoint's join_at_percent.
+func joinGate(t *testing.T, limits, percent []int) *gate {
+	t.Helper()
+	g := newGate(t, queueConfig(), true, limits...)
+	for i, at := range percent {
+		g.endpoints[i].JoinAtPercent = at
+	}
+	g.sticky.cfg.ReturnToPriority = true
+	g.report("m", "m", "m")
+	return g
+}
+
+// next is where a new conversation would go.
+func (g *gate) next(ctx context.Context) string {
+	g.t.Helper()
+	place, err := g.Admit(ctx, &domain.Ticket{NoWait: true}, g.endpoints)
+	if err != nil {
+		return "none"
+	}
+	place.Release()
+	return place.Endpoint.Name
+}
+
+func TestJoin_AtTheMark(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		limits  []int
+		percent []int
+		running []int
+		want    string
+	}{
+		{"below the mark", []int{16, 2}, []int{0, 50}, []int{7, 0}, "a"},
+		{"at the mark", []int{16, 2}, []int{0, 50}, []int{8, 0}, "b"},
+		{"it is the fuller one then", []int{16, 2}, []int{0, 50}, []int{9, 2}, "a"},
+		{"and the emptier one again", []int{16, 2}, []int{0, 50}, []int{12, 1}, "b"},
+		{"equal shares", []int{16, 2}, []int{0, 50}, []int{8, 1}, "a"},
+		{"a small host with a big one behind it", []int{2, 16}, []int{0, 50}, []int{1, 7}, "b"},
+		{"all places of the others count", []int{16, 2, 4}, []int{0, 0, 50}, []int{8, 0, 0}, "a"},
+		{"of two hosts", []int{16, 2, 4}, []int{0, 0, 50}, []int{9, 0, 0}, "c"},
+		{"without the setting", []int{16, 2}, nil, []int{15, 0}, "a"},
+		{"without the setting, full", []int{16, 2}, nil, []int{16, 0}, "b"},
+		{"100 waits until they are full", []int{4, 2}, []int{0, 100}, []int{3, 0}, "a"},
+		{"nobody has a higher priority", []int{4, 2}, []int{50, 0}, []int{0, 0}, "a"},
+		{"two join, the higher one first", []int{4, 2, 2}, []int{0, 50, 50}, []int{2, 0, 0}, "b"},
+		{"the first one counts for the second", []int{4, 4, 2}, []int{0, 50, 50}, []int{3, 0, 0}, "b"},
+		{"the first is fuller than the main one", []int{4, 2, 2}, []int{0, 50, 50}, []int{2, 2, 0}, "c"},
+		{"all full", []int{2, 2, 2}, []int{0, 50, 50}, []int{2, 2, 2}, "none"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				g := joinGate(t, tt.limits, tt.percent)
+				for i, n := range tt.running {
+					g.running(g.endpoints[i].Name, n)
+				}
+				if got := g.next(modelCtx(t, "m")); got != tt.want {
+					t.Errorf("with the queue: %s, want %s", got, tt.want)
+				}
+				if tt.want == "none" {
+					return
+				}
+				live := g.live()
+				if got, err := g.selector.Select(modelCtx(t, "m"), live); err != nil || got.Name != tt.want {
+					t.Errorf("without it: %v, %v, want %s", got, err, tt.want)
+				}
+				// The same when nobody says what is loaded.
+				g.selector.loadedModels = nil
+				if got, err := g.selector.Select(modelCtx(t, "m"), live); err != nil || got.Name != tt.want {
+					t.Errorf("without reports: %v, %v, want %s", got, err, tt.want)
+				}
+			})
+		})
+	}
+}
+
+func TestJoin_WhichHostsCount(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		setup func(g *gate, ctx context.Context) (context.Context, []*domain.Endpoint)
+		want  string
+	}{
+		{"both, one is empty", func(g *gate, ctx context.Context) (context.Context, []*domain.Endpoint) { return ctx, g.endpoints }, "a"},
+		{"offline", func(g *gate, ctx context.Context) (context.Context, []*domain.Endpoint) {
+			g.set("a", true)
+			return ctx, g.endpoints
+		}, "c"},
+		{"not for this key", func(g *gate, ctx context.Context) (context.Context, []*domain.Endpoint) {
+			return ctx, g.endpoints[1:]
+		}, "c"},
+		{"the key has no place left there", func(g *gate, ctx context.Context) (context.Context, []*domain.Endpoint) {
+			client := &domain.Client{Name: "u", Keychain: map[string]domain.ClientCredential{"a": {MaxConcurrent: 1}}}
+			ctx = as(ctx, client)
+			g.take(ctx, "a")
+			return ctx, g.endpoints
+		}, "c"},
+		{"other model loaded", func(g *gate, ctx context.Context) (context.Context, []*domain.Endpoint) {
+			g.report("x", "m", "m")
+			return ctx, g.endpoints
+		}, "c"},
+		{"none left", func(g *gate, ctx context.Context) (context.Context, []*domain.Endpoint) {
+			g.set("a", true)
+			g.set("b", true)
+			return ctx, g.endpoints
+		}, "c"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				// b is at the mark, and a would bring the two far below it.
+				g := joinGate(t, []int{16, 2, 2}, []int{0, 0, 50})
+				g.running("b", 1)
+				ctx, endpoints := tt.setup(g, modelCtx(t, "m"))
+				place, err := g.Admit(ctx, &domain.Ticket{NoWait: true}, endpoints)
+				if err != nil || place.Endpoint.Name != tt.want {
+					t.Errorf("%v, %v, want %s", place, err, tt.want)
+				}
+			})
+		})
+	}
+}
+
+func TestJoin_ContextThatDoesNotFit(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := joinGate(t, []int{16, 2}, []int{0, 50})
+		g.endpoints[0].Availability = domain.NewAvailability(nil, false, 0)
+		g.endpoints[0].Availability.SetBackend(domain.BackendState{At: time.Now(), Loaded: []string{"m"}, ContextUse: &domain.ContextUse{AsOf: time.Now(), Total: 1000, Active: 900}})
+		for tokens, want := range map[int64]string{50: "a", 500: "b"} {
+			place, err := g.Admit(modelCtx(t, "m"), &domain.Ticket{NoWait: true, Tokens: tokens}, g.endpoints)
+			if err != nil || place.Endpoint.Name != want {
+				t.Errorf("%d tokens: %v, %v, want %s", tokens, place, err, want)
+				continue
+			}
+			place.Release()
+		}
+	})
+}
+
+func TestJoin_Peer(t *testing.T) {
+	loaded := true
+	for _, tt := range []struct {
+		name string
+		mine int // running there for us
+		free int
+		main int
+		want string
+	}{
+		{"below the mark", 0, 2, 3, "a"},
+		{"at the mark", 0, 2, 4, "b"},
+		{"half of what it has for us is in use", 1, 1, 4, "a"},
+		{"and the main host is fuller", 1, 1, 5, "b"},
+		{"nothing left there", 0, 0, 7, "a"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				g := joinGate(t, []int{8, 9}, []int{0, 50})
+				peer := g.endpoints[1]
+				peer.Peer, peer.MaxActive = true, 0
+				g.running("a", tt.main)
+				g.running("b", tt.mine)
+				report := domain.FleetReport{Free: tt.free, Models: []domain.FleetModel{{ID: "m", Loaded: &loaded, Slots: domain.FleetSlots{Loaded: tt.free}}}}
+				g.models.SetFleet(peer.URLString, &report, time.Now())
+				if got := g.next(modelCtx(t, "m")); got != tt.want {
+					t.Errorf("got %s, want %s", got, tt.want)
+				}
+			})
+		})
+	}
+}
+
+func TestJoin_FullPeerCounts(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		loaded := true
+		g := joinGate(t, []int{4, 9, 2}, []int{0, 0, 50})
+		peer := g.endpoints[1]
+		peer.Peer, peer.MaxActive = true, 0
+		g.running("a", 1)
+		g.running("b", 4)
+		g.models.SetFleet(peer.URLString, &domain.FleetReport{Models: []domain.FleetModel{{ID: "m", Loaded: &loaded}}}, time.Now())
+		if got := g.next(modelCtx(t, "m")); got != "c" {
+			t.Errorf("%s: 5 of 8 places are in use", got)
+		}
+	})
+}
+
+func TestJoin_GoingBack(t *testing.T) {
+	yes, no := true, false
+	for _, tt := range []struct {
+		name    string
+		running int // of 10 on a
+		own     *bool
+		off     bool // sticky_sessions.return_to_priority
+		want    string
+	}{
+		{"at the mark", 5, nil, false, "b"},
+		{"a little below", 4, nil, false, "b"},
+		{"clearly below", 3, nil, false, "a"},
+		{"never from this one", 0, &no, false, "b"},
+		{"only from this one", 0, &yes, true, "a"},
+		{"switched off", 0, nil, true, "b"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				g := joinGate(t, []int{10, 4, 4}, []int{0, 50, 0})
+				g.sticky.cfg.ReturnToPriority = !tt.off
+				g.endpoints[1].ReturnToPriority = tt.own
+				g.running("a", 5)
+				ctx := session(modelCtx(t, "m"), "k")
+				g.take(ctx, "b").Release()
+				for range 5 - tt.running {
+					g.selector.DecrementConnections(g.endpoints[0])
+				}
+				if got := g.next(ctx); got != tt.want {
+					t.Errorf("got %s, want %s", got, tt.want)
+				}
+				// A chat on a host without the setting goes back as ever.
+				if tt.own == &no {
+					g.running("a", 10)
+					g.running("b", 4)
+					other := session(modelCtx(t, "m"), "other")
+					g.take(other, "c").Release()
+					for range 10 {
+						g.selector.DecrementConnections(g.endpoints[0])
+					}
+					if got := g.next(other); got != "a" {
+						t.Errorf("the other chat is on %s", got)
+					}
+				}
+			})
+		})
+	}
+}
+
+// A conversation must not get to a host below its mark on the way back from another one.
+func TestJoin_NotAsAWayBack(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := joinGate(t, []int{4, 4, 4}, []int{0, 50, 0})
+		g.report("", "", "m")
+		ctx := session(modelCtx(t, "m"), "k")
+		g.take(ctx, "c").Release()
+		g.speeds("a", 500, 20) // not worth reading it again
+		g.speeds("b", 9000, 90)
+		g.speeds("c", 3000, 60)
+		g.report("m", "m", "m")
+		ask := func() string {
+			place, err := g.Admit(ctx, &domain.Ticket{NoWait: true, PromptTokens: 10_000}, g.endpoints)
+			if err != nil {
+				t.Fatal(err)
+			}
+			place.Release()
+			return place.Endpoint.Name
+		}
+		if got := ask(); got != "c" {
+			t.Errorf("%s, but a is empty", got)
+		}
+		g.running("a", 2)
+		if got := ask(); got != "b" {
+			t.Errorf("%s, now that b may take it", got)
+		}
+	})
+}
+
+func TestJoin_NeverBelowTheMark(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := joinGate(t, []int{16, 2, 4}, []int{0, 0, 50})
+		random := rand.New(rand.NewPCG(1, 2))
+		used := func() int64 {
+			return g.selector.activeRequests(g.endpoints[0]) + g.selector.activeRequests(g.endpoints[1])
+		}
+		var places []*domain.Place
+		joined := 0
+		for range 5000 {
+			if len(places) > 0 && random.IntN(30) < len(places) {
+				i := random.IntN(len(places))
+				places[i].Release()
+				places = append(places[:i], places[i+1:]...)
+				continue
+			}
+			before := used()
+			g.report("m", "m", "m")
+			place, err := g.Admit(modelCtx(t, "m"), &domain.Ticket{NoWait: true}, g.endpoints)
+			if err != nil {
+				continue
+			}
+			places = append(places, place)
+			if place.Endpoint.Name == "c" {
+				joined++
+				if before*2 < 18 {
+					t.Fatalf("joined with %d of 18 places in use", before)
+				}
+			}
+		}
+		if joined == 0 {
+			t.Error("it never joined")
+		}
+		for _, place := range places {
+			place.Release()
+		}
+		g.assertIdle()
+	})
+}
+
+func TestJoin_ALoadGoesByPriority(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := joinGate(t, []int{16, 2}, []int{0, 50})
+		g.report("", "", "")
+		g.running("a", 1) // something that is not in its list
+		if got := g.next(modelCtx(t, "m")); got != "a" {
+			t.Errorf("%s loads the model, want a", got)
+		}
+	})
+}

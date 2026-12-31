@@ -33,19 +33,41 @@ ANTHROPIC = "/olla/anthropic/v1/messages"
 BLACK_HOLES = ("192.0.2.1", "10.255.255.1")
 LONG_SYSTEM = "You are a careful assistant for a shared deployment. " * 100
 
+# Below the ports that systems hand out by themselves, or an outgoing connection could take
+# one while the process that owns it is restarting.
+PORTS = range(20000, 32000)
+PORTS_PER_RUN = 500
+
+
+def run_ports():
+    """Yields the ports of this run. It listens on the first of its block to the end, which
+    keeps other runs away from the rest."""
+    for first in PORTS[::PORTS_PER_RUN]:
+        with socket.socket() as claim:
+            try:
+                claim.bind(("127.0.0.1", first))
+                claim.listen()
+            except OSError:
+                continue
+            for port in range(first + 1, first + PORTS_PER_RUN):
+                with socket.socket() as s:
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # as servers do
+                    try:
+                        s.bind(("127.0.0.1", port))
+                    except OSError:
+                        continue
+                yield port
+            raise RuntimeError(f"a run needs more than {PORTS_PER_RUN} ports")
+    raise RuntimeError(f"no block of ports is free between {PORTS.start} and {PORTS.stop}")
+
+
 _port_lock = threading.Lock()
-_ports_used = set()
+_ports = run_ports()
 
 
 def free_port():
     with _port_lock:
-        while True:
-            with socket.socket() as s:
-                s.bind(("127.0.0.1", 0))
-                port = s.getsockname()[1]
-            if port not in _ports_used:
-                _ports_used.add(port)
-                return port
+        return next(_ports)
 
 
 def bearer(key):
@@ -84,6 +106,11 @@ class Reply:
         self.headers = resp.headers
         self.body = b"" if stream else resp.read()
         if not stream:
+            # Olla gives the place back just after the last byte. It answers a second request
+            # on the connection only after that, so the next check finds the place free.
+            with contextlib.suppress(OSError, http.client.HTTPException):
+                conn.request("GET", "/internal/health")
+                conn.getresponse().read()
             conn.close()
 
     def drain(self):
@@ -570,6 +597,7 @@ def scenario_headers(f):
     f.check("header and body priority reach the backend", seen(a) == (["high"], "high"), seen(a))
     f.send([user("hi")], headers=high, path=ANTHROPIC)
     f.check("header survives Anthropic translation", seen(a)[0] == ["high"], seen(a))
+    f.check("a translated body comes with its length", int(a.last_request()["headers"].get("Content-Length", ["0"])[0]) > 0, a.last_request()["headers"])
     f.send([user("hi")], "only-b", headers=high)
     f.check("endpoint headers override the client's", seen(b)[0] == ["low"], seen(b))
 
@@ -739,7 +767,7 @@ def scenario_peers_clients(f):
     f.check("Anthropic clients cross too", (r.status, seen(c)[0]) == (200, ["Bearer x-main-on-c"]), (r.status, seen(c)))
     f.send([user("claims high")], model="y-only", headers={**batch, "X-Saguaro-Priority": "high"})
     got = seen(c)[1], c.last_request()["headers"].get("X-Saguaro-Rank")
-    f.check("a cap at home holds on the peer's host", got == ("normal", ["2"]), got)
+    f.check("a cap at home holds on the peer's host", got == (None, ["2"]), got)
 
     report = fleet_report(y, key["x-main@y"])[1]
     f.check("a visitor's report covers only the other side's hosts", "y-only" in report and "x-only" not in report, set(report))
@@ -765,6 +793,19 @@ def scenario_peers_clients(f):
         r = f.send([user(big)], headers=headers)
         f.check(f"{name} at the peer sends the work elsewhere", (r.status, r.endpoint) == (200, "a"), (r.status, r.endpoint, r.body[:200]))
     f.check("and the peer stays in use", "peer" in f.healthy(), f.healthy())
+    # The other side's host has been answering with y-only, and its report says so.
+    wait_for(lambda: fleet_report(y, key["x-main@y"])[1]["m"]["step"] == "idle_swap", 5, "the peer to report its loaded model")
+    time.sleep(0.5)
+    r = f.send([user("one over")], stream=True, headers=main)
+    f.check("a full host takes one more before the peer changes its model",
+            (r.status, r.endpoint, c.stats()["loaded"]) == (200, "a", "y-only"), (r.status, r.endpoint, c.stats()))
+    r = f.send([user("two over")], stream=True, headers=batch)
+    f.check("then the peer does, with that user's key", (r.status, r.endpoint, seen(c)[0], c.stats()["loaded"])
+            == (200, "peer", ["Bearer x-batch-on-c"], "m"), (r.status, r.endpoint, seen(c), c.stats()))
+    f.close_streams()
+    f.send([user("hold a")], stream=True, headers=main)
+    wait_for(lambda: fleet_report(y, key["x-main@y"])[1]["m"]["free"] == 4, 5, "the peer's places to be free again")
+    time.sleep(0.5)
     chat_main, chat_batch = Chat(f, "overflow main"), Chat(f, "overflow batch")
     got = [(chat.say(headers=h).endpoint, chat.say(headers=h).endpoint) for chat, h in ((chat_main, main), (chat_batch, batch))]
     f.check("both users overflow to the peer and stay there", got == [("peer", "peer")] * 2, got)
@@ -790,14 +831,19 @@ def scenario_peers_rank(f):
     wait_for(lambda: "far" in listed(f, home), 20, "models listed across peers")
     time.sleep(2.2)
 
+    def ranks():
+        lines = (y.dir / "olla.log").read_text().splitlines(keepends=True)
+        return [e["rank"] for line in lines if line.endswith("\n") and '"Request completed"' in line and "rank" in (e := json.loads(line))]
+
     def ask(where=f, model="far", rank=None, **body):
         n = f"rank {time.monotonic()}"
+        before = len(ranks())
         r = where.send([user(n)], model, headers={**bearer(home), **({"X-Saguaro-Rank": str(rank)} if rank is not None else {})}, **body)
         got = s.last_request()
-        ranks = [e["rank"] for line in (y.dir / "olla.log").read_text().splitlines()
-                 if '"Request completed"' in line and "rank" in (e := json.loads(line))]
+        # The line is written after the answer has gone out.
+        wait_for(lambda: len(ranks()) > before, 5, "the request in the log")
         fields = {k for k in got["body"] if k.lower() in ("rank", "priority")}
-        return r.status, (got["headers"].get("X-Saguaro-Rank") or [None])[0], (got["headers"].get("X-Saguaro-Priority") or [None])[0], fields, ranks[-1]
+        return r.status, (got["headers"].get("X-Saguaro-Rank") or [None])[0], (got["headers"].get("X-Saguaro-Priority") or [None])[0], fields, ranks()[-1]
 
     for label, want, kw in [
         ("a rank of 9 counts as 5 there", 5, {"rank": 9}), ("one below the limit stays", 2, {"rank": 2}),
@@ -815,6 +861,35 @@ def scenario_peers_rank(f):
     f.check("which it does from who may say so", got == (200, "9", "high", set(), 9), got)
     got = ask(y, rank=0)
     f.check("0 becomes 1 on the way out only", got == (200, "1", None, set(), 0), got)
+
+
+def scenario_peers_rank_plain(f):
+    """A peer that has no reason to know a Saguaro's header hears the lowered rank as well."""
+    key, b = "alice-at-x-0123456789", Mock(f, "b", ["m"], "m")
+    y, port = f.sibling("y"), free_port()
+    y.start_olla([endpoint(b, 100, 0, ["m"])], port=port, proxy={"rank_routing": {"enabled": True}})
+    f.start_olla([{"name": "peer", "url": f"http://127.0.0.1:{port}", "peer": True, "priority": 50, "check_interval": "2s", "check_timeout": "1s", "_models": ["m"]}], key=key,
+                 clients=[{"name": "alice", "key": key, "keychain": {"peer": {"shared": True}}, "max_rank": 2}])
+    log = y.dir / "olla.log"
+
+    def rank_there(headers, extra):
+        text = f"plain {time.monotonic()}"
+        seen = len(log.read_text().splitlines())
+        r = f.send([user(text)], "m", headers={**bearer(key), **headers}, **extra)
+        ranks = []
+
+        def logged():
+            ranks[:] = [e["rank"] for line in log.read_text().splitlines()[seen:] if '"Request completed"' in line and "rank" in (e := json.loads(line))]
+            return ranks
+        wait_for(logged, 5, "the request in the log")
+        return r.status, ranks[-1]
+
+    for label, headers, extra, want in [
+        ("no rank", {}, {}, 2), ("its own header", {"X-Saguaro-Rank": "9"}, {}, 2), ("the older header", {"X-Priority-Rank": "9"}, {}, 2),
+        ("the word", {"X-Saguaro-Priority": "high"}, {}, 2), ("the body", {}, {"priority": 9}, 2), ("one below the limit", {"X-Saguaro-Rank": "1"}, {}, 1),
+    ]:
+        got = rank_there(headers, extra)
+        f.check(f"{label} arrives within the limit", got == (200, want), got)
 
 
 def scenario_overtake(f):
@@ -835,6 +910,28 @@ def scenario_overtake(f):
     f.check("its report changes nothing about that", got == (503, 200), got)
     got = ask(5, "o").status, ask(7, "o").status, ask(8, "o").status, ask(9, "o").status
     f.check("an older host only knows urgent requests", got == (200, 503, 200, 503), got)
+
+    f.close_streams()
+    time.sleep(2.5)
+    a.post("/_mock/behaviour", {"mode": "slow", "latency_ms": 3000}, settle=False)
+    whole = [Later(f, [user(f"in one piece {n}")], stream=False, headers={"X-Saguaro-Rank": "2"}) for n in range(2)]
+    time.sleep(0.5)
+    got = ask(8).status
+    f.check("answers that are not streamed are not made to pause", got == 503, got)
+    a.post("/_mock/behaviour", {"mode": "ok"}, settle=False)
+    for w in whole:
+        w.thread.join(30)
+
+    f.close_streams()
+    a.set(settle=False, capacity=True, advised_slots=1, extra={"priority_range": [0, 9]})
+
+    def load_of_a():
+        return next(e for e in get_json(f.port, "/internal/stats/queue")[1]["endpoints"] if e["name"] == "a")
+    # The mock was slow to answer health checks too, so it may only come back now.
+    wait_for(lambda: "a" in f.healthy() and [load_of_a().get(k) for k in ("max_active", "running", "others")] == [1, 0, 0],
+             30, "the host's new limit")
+    got = [ask(r).status for r in (2, 8, 9)]
+    f.check("nobody goes ahead where a slot is left that is not advised", got == [200, 503, 503], got)
 
 
 def scenario_peers_overtake(f):
@@ -864,6 +961,48 @@ def scenario_peers_overtake(f):
     time.sleep(2.5)
     places, r = fleet_report(y, away)[1]["far"].get("overtake"), ask(f, 8)
     f.check("not ahead of what equals its limit there", places is None and r.status == 503, (places, r.status))
+
+
+def scenario_peers_changes(f):
+    """Two Ollas tell each other of changes at once, and share their places under load."""
+    fast = {"tps": 40, "chunks": 12}
+    a, b = Mock(f, "a", ["m"], "m", **fast), Mock(f, "b", ["m"], "m", **fast)
+    only_b = Mock(f, "c", ["n"], "n")
+    queue = {"proxy": {"queue": {**QUEUE, "max_wait": "60s"}}}
+    y = pair(f, [endpoint(a, 100, 2, ["m"])], [endpoint(b, 100, 2, ["m"]), endpoint(only_b, 90, 1, ["n"])], x_side=queue, y_side=queue)
+    wait_for(lambda: "n" in listed(f), 20, "models listed across peers")
+    time.sleep(2.5)
+
+    first = get_json(y.port, "/olla/fleet")[1]["revision"]
+    start = time.monotonic()
+    again = get_json(y.port, f"/olla/fleet?wait=1s&after={first}")[1]
+    took = time.monotonic() - start
+    f.check("a report waits for a change", again["revision"] == first and 0.9 < took < 2 and again["held_ms"] >= 900, (took, again.get("held_ms")))
+
+    hold = y.send([user("holds n")], "n", stream=True)
+    waiting = Later(f, [user("wants n")], model="n")
+    f.check("a request waits for the peer's only place", waiting.waits(3), waiting.result(0))
+    freed = time.monotonic()
+    hold.close()
+    waiting.thread.join(5)
+    took = time.monotonic() - freed
+    f.check("and has it within half a second", waiting.result()[1] == 200 and took < 0.5, (took, waiting.result()))
+    f.close_streams()
+
+    for round in range(3):
+        burst = [Later(side, [user(f"burst {round} {i} {side.port}")]) for i in range(20) for side in (f, y)]
+        got = [b.result(60) for b in burst]
+        for b_ in burst:
+            b_.reply and b_.reply.drain()
+        f.check(f"burst {round}: all 40 are answered", {s for _, s in got} == {200}, [g for g in got if g[1] != 200])
+    peaks = a.stats()["peak_in_flight"], b.stats()["peak_in_flight"]
+    f.check("and never more than two on a host", peaks == (2, 2), peaks)
+
+    y.proc.send_signal(signal.SIGTERM)
+    start = time.monotonic()
+    y.proc.wait(40)
+    took = time.monotonic() - start
+    f.check("an open wait does not hold up a shutdown", took < 5, f"{took:.1f}s")
 
 
 def scenario_client_keys(f):
@@ -1240,6 +1379,30 @@ def scenario_saguaro(f):
 
 def http_name(name):
     return "-".join(part.capitalize() for part in name.split("-"))
+
+
+def scenario_saguaro_starting(f):
+    """An older Saguaro loads its model again and says so without a Retry-After."""
+    s = Saguaro(f, "s", ["m"], 4)
+    b, c = Mock(f, "b", ["m"], "m"), Mock(f, "c", ["m"], "m")
+    for queue in (False, True):
+        s.set(settle=False, refuse="starting")
+        f.start_olla([saguaro_endpoint(s, 100, 0, ["m"]), endpoint(b, 90, 1, ["m"]), endpoint(c, 80, 1, ["m"])],
+                     proxy={"queue": QUEUE} if queue else {})
+        how = "with" if queue else "without"
+        before = s.stats()["requests"]
+        r = f.send([user("right after the start")])
+        f.check(f"{how} the queue another host answers", host_and_status(r) == ("b", 200) and s.stats()["requests"] == before + 1,
+                (host_and_status(r), s.stats()["requests"] - before, r.body[:200]))
+        f.check(f"{how} the queue the host stays healthy", "s" in f.healthy(), f.healthy())
+        if queue:
+            held = [f.send([user(f"hold {i}")], stream=True) for i in range(2)]
+            f.check("the other hosts are full", {h.endpoint for h in held} == {"b", "c"}, [h.endpoint for h in held])
+            late = Later(f, [user("waits for the start")])
+            f.check("with all others full it waits", late.waits(1.5), late.result(0))
+            s.set(settle=False, refuse="")
+            f.check("and is answered once the model is there", late.result(15) == ("s", 200), late.result(0))
+            f.close_streams()
 
 
 def scenario_saguaro_loaded_only(f):
@@ -1747,7 +1910,10 @@ def scenario_return_to_priority(f):
     chat = Chat(f, "displaced chat")
     got = chat.say().endpoint, chat.say().endpoint
     f.check("a chat stays while the main host would have to load", got == ("b", "b") and a.stats()["loads"] == 0, got)
-    a.set(unloaded=False)
+    a.set(unloaded=False, refuse="busy")
+    r = chat.say()
+    f.check("it stays when the main host declines", (r.endpoint, r.sticky) == ("b", "hit"), (r.endpoint, r.sticky))
+    a.set(refuse="")
     r = chat.say()
     f.check("it goes to the main host once that has the model", (r.endpoint, r.sticky) == ("a", "repin"), (r.endpoint, r.sticky))
     a.set(busy=4)
@@ -1756,6 +1922,37 @@ def scenario_return_to_priority(f):
     a.set(busy=0)
     hosts, sticky, _ = run_turns(chat, 2)
     f.check("and the chat stays", set(hosts) == {"a"} and set(sticky) == {"hit"}, (hosts, sticky))
+
+
+def scenario_join(f):
+    """Hosts with a lower priority share the load once the main one is half full."""
+    a, b, c = Saguaro(f, "a", ["m"], 6), Saguaro(f, "b", ["m"], 2), Saguaro(f, "c", ["m"], 2)
+    for s in (a, b, c):
+        s.set(settle=False, capacity=True)
+    f.start_olla([saguaro_endpoint(a, 100, 0, ["m"]), saguaro_endpoint(b, 60, 0, ["m"], join_at_percent=50, return_to_priority=False),
+                  saguaro_endpoint(c, 50, 0, ["m"], join_at_percent=50)], proxy={"queue": QUEUE})
+
+    def hold(n):
+        return [f.send([user(f"join {time.monotonic()}")], stream=True).endpoint for _ in range(n)]
+
+    got = hold(3)
+    f.check("the main host is filled to the mark first", got == ["a"] * 3, got)
+    stays, returns = Chat(f, "stays"), Chat(f, "returns")
+    r = stays.say()
+    f.check("the next chat begins on the first one that joins", r.endpoint == "b", r.endpoint)
+    got = hold(6)
+    f.check("then the emptiest gets the next", got == ["b", "c", "a", "b", "c", "a"], got)
+    f.close_streams()
+    time.sleep(2.5)
+    got = hold(3)
+    f.check("back below the mark it is the main host again", got == ["a"] * 3, got)
+    b_full = hold(1)
+    r = returns.say()
+    f.check("both have joined", (b_full, r.endpoint) == (["b"], "c"), (b_full, r.endpoint))
+    f.close_streams()
+    time.sleep(2.5)
+    got = [(r.endpoint, r.sticky) for r in (stays.say(), returns.say())]
+    f.check("a chat stays where the host keeps its chats, and goes back from the other", got == [("b", "hit"), ("a", "repin")], got)
 
 
 def scenario_saguaro_reports(f):
@@ -1799,6 +1996,9 @@ def scenario_saguaro_reports(f):
     a.set(settle=False, fail={"status": 500, "error": {"message": "x", "started": True}})
     got = host_and_status(ask())
     f.check("one that was is not repeated", got == ("a", 500), got)
+    a.set(settle=False, fail={"status": 503, "error": {"message": "the engine said nothing for 600 s and has been ended", "code": "model_loading"}})
+    got = host_and_status(ask())
+    f.check("nor one that may have been, as an older host does not say", got == ("a", 503), got)
     a.set(settle=False, fail={"status": 404, "error": {"code": "model_not_found", "message": "x"}})
     got = host_and_status(ask())
     f.check("nor does a missing model make the host unhealthy", got == ("b", 200) and "a" in f.healthy(), got)
@@ -2015,6 +2215,8 @@ def scenario_home(f):
     f.check("with the fields, to the host that the peer prefers", (body.get("temperature"), body.get("top_p"), body.get("chat_template_kwargs"))
             == (0.2, 0.8, {"enable_thinking": False}), body)
     f.check("and not to the other", not far_1.last_request().get("body"), far_1.last_request())
+    # The peer may have written its last report while the request before this one still ran.
+    wait_for(lambda: state("peer")["places"] == 8, 5, "the peer's report")
     own, house, now = state("card-b"), places({"X-None": "1"}), state("card-b")
     f.check("not drained while requests run", (now["state"], now["places"], now["running"], now["drained"]) == ("held", 0, 0, False), now)
     f.check("each client sees its own", (own["running"], house["running"], house["places_total"]) == (0, 1, 8), (own, house))

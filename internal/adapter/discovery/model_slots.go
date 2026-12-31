@@ -37,7 +37,8 @@ type slotReport struct {
 	traits    domain.ModelTraits
 	context   int64
 	busy      int64
-	total     int64
+	total     int64 // that are to be used
+	all       int64 // that exist
 	queued    int64
 	waiting   int64 // begun or not, but in no slot
 	// counted is set when busy is an answer rather than a default.
@@ -57,7 +58,7 @@ func parseSlots(body []byte) (slotReport, error) {
 	if slots == nil {
 		return slotReport{}, errors.New("no slots listed")
 	}
-	report := slotReport{total: int64(len(slots)), counted: true}
+	report := slotReport{total: int64(len(slots)), all: int64(len(slots)), counted: true}
 	for _, slot := range slots {
 		if slot.Processing {
 			report.busy++

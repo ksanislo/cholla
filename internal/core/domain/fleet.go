@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"time"
 )
 
 const (
@@ -13,6 +14,10 @@ const (
 
 	// FleetNoLimit is a slot count on hosts that have no limit.
 	FleetNoLimit = -1
+
+	// FleetWait is how long an Olla asks a peer to wait for something new to report. It is
+	// well below the time after which proxies in between give up.
+	FleetWait = 20 * time.Second
 
 	// FleetPath is where an Olla reports what its own hosts can do.
 	FleetPath = "/olla/fleet"
@@ -33,9 +38,14 @@ const (
 // OpenAI model list, so one URL serves model discovery, health checks and routing.
 type FleetReport struct {
 	Object string `json:"object"`
+	// Revision names what the report says. It is another one after every change, and after a
+	// restart. Peers that cannot wait for changes leave it out.
+	Revision string `json:"revision,omitempty"`
 	// Models has one entry for each name a request may use.
 	Models  []FleetModel `json:"data"`
 	Version int          `json:"version"`
+	// HeldMs is how long the request had been waiting when the report was written.
+	HeldMs int64 `json:"held_ms,omitempty"`
 	// Free is the free slots over all hosts, or FleetNoLimit.
 	Free      int  `json:"free"`
 	Available bool `json:"available"`

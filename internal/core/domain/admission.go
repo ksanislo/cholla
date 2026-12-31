@@ -24,12 +24,24 @@ type Admitter interface {
 type Place struct {
 	Endpoint *Endpoint
 	release  func()
+	refused  func()
 	once     sync.Once
 }
 
 // NewPlace takes what to do when the request ends.
 func NewPlace(endpoint *Endpoint, release func()) *Place {
 	return &Place{Endpoint: endpoint, release: release}
+}
+
+// OnRefusal says what to do if the endpoint does not take the request after all. It is for
+// whoever gives the place, before it is used.
+func (p *Place) OnRefusal(undo func()) { p.refused = undo }
+
+// Refused notes that the request got no answer here, so that nothing remains of the choice.
+func (p *Place) Refused() {
+	if p.refused != nil {
+		p.refused()
+	}
 }
 
 // Release gives the place back. Only the first call counts.
@@ -43,8 +55,8 @@ func (p *Place) Release() {
 type Ticket struct {
 	// Arrived is when the request first asked for a place.
 	Arrived time.Time
-	// declined holds until when each endpoint, by URL, is not to be asked again.
-	declined map[string]time.Time
+	// declined holds when each endpoint, by URL, turned the request away.
+	declined map[string]refusal
 	// Number orders requests of the same rank. 0 until the first Admit.
 	Number uint64
 	// Waited is the time spent waiting so far.
@@ -55,6 +67,12 @@ type Ticket struct {
 	Tokens int64
 	// PromptTokens is Tokens without the answer.
 	PromptTokens int64
+	// SentHome is set when the host that the request's conversation was to move to did not
+	// take it. The conversation then stays where it was, if it can.
+	SentHome bool
+	// Whole is set when the answer is sent in one piece. The client then sees nothing while it
+	// is paused, and the wait for its headers may run out.
+	Whole bool
 	// NoWait refuses the request at once when no place is free.
 	NoWait bool
 }
@@ -62,14 +80,20 @@ type Ticket struct {
 // Decline keeps the request away from an endpoint that said "not now".
 func (t *Ticket) Decline(endpointURL string, until time.Time) {
 	if t.declined == nil {
-		t.declined = make(map[string]time.Time, 1)
+		t.declined = make(map[string]refusal, 1)
 	}
-	t.declined[endpointURL] = until
+	t.declined[endpointURL] = refusal{at: time.Now(), until: until}
 }
+
+// refusal is an endpoint's "not now".
+type refusal struct{ at, until time.Time }
+
+// DeclinedAt is when endpointURL last turned the request away, zero if it never did.
+func (t *Ticket) DeclinedAt(endpointURL string) time.Time { return t.declined[endpointURL].at }
 
 // Declined reports whether endpointURL asked not to be tried yet.
 func (t *Ticket) Declined(endpointURL string, now time.Time) bool {
-	return now.Before(t.declined[endpointURL])
+	return now.Before(t.declined[endpointURL].until)
 }
 
 type ticketContextKey struct{}

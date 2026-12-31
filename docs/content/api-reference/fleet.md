@@ -10,6 +10,8 @@ keywords: olla fleet, peer, loaded models, capacity
 
 What this Olla's own hosts can do for the caller right now. It exists for [peers](../concepts/peers.md), and is also a valid OpenAI model list. Hosts are not named, and other Ollas behind this one are left out.
 
+With `?after=<revision>&wait=20s` the answer comes as soon as the report differs from the one with that `revision`, or after the wait with the same one. Changes are gathered for 75 ms. The wait is at most 30 seconds and stays below `server.read_timeout` and `server.write_timeout`. A caller can have four requests waiting, and all together 64; one more is answered at once.
+
 | Status | Meaning |
 |---|---|
 | `200` | At least one model can be served |
@@ -21,6 +23,7 @@ What this Olla's own hosts can do for the caller right now. It exists for [peers
   "version": 1,
   "available": true,
   "free": 5,
+  "revision": "9f2c41d07ab3e655",
   "data": [
     {
       "id": "large-chat",
@@ -39,6 +42,8 @@ What this Olla's own hosts can do for the caller right now. It exists for [peers
 | Field | Description |
 |---|---|
 | `version` | Format version. Readers must ignore a version they do not know; added fields do not change it |
+| `revision` | Names what this report says. It changes with everything the caller could notice, and with a restart |
+| `held_ms` | How long the request had been waiting when the report was written |
 | `free` (top level) | Free slots over all hosts; `-1` when a host has no limit |
 | `data[].id` | A name requests may use |
 | `data[].kind` | `model`, `alias` ([model alias](../concepts/model-aliases.md)) or `quality` (`min:<tier>`, see [quality tiers](../concepts/quality-tiers.md)) |

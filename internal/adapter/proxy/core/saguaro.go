@@ -28,12 +28,38 @@ var (
 )
 
 const (
+	saguaroLoading     = "model_loading"
 	saguaroNoSuchModel = "model_not_found"
 	saguaroTooLong     = "context_length_exceeded"
+
+	// saguaroLoadingWait is the Retry-After that a Saguaro sends while it loads. Some of the
+	// refusals in saguaroNotBegun come without one.
+	saguaroLoadingWait = "5"
+
+	// The rest of the refusal "card 0 has 900 MiB free and the load needs 20000 MiB of it".
+	saguaroCard, saguaroCardNeeds = "card ", " MiB free and the load needs "
 
 	// maxSaguaroClient is the longest name that a Saguaro shows.
 	maxSaguaroClient = 32
 )
+
+// saguaroNotBegun is how the messages begin that a Saguaro before 1.4.5 only sends before a
+// request reaches its engine. Its other 503s look the same, but may end a request halfway.
+var saguaroNotBegun = []string{
+	"the model is starting",
+	"the model is loading",
+	"loading model ",
+	"the model is reloading",
+	"Saguaro is updating",
+}
+
+// begunUnlessSaid is for a 503 that does not say whether the request had started.
+func begunUnlessSaid(message string) bool {
+	if strings.HasPrefix(message, saguaroCard) && strings.Contains(message, saguaroCardNeeds) {
+		return false
+	}
+	return !slices.ContainsFunc(saguaroNotBegun, func(text string) bool { return strings.HasPrefix(message, text) })
+}
 
 // saguaroRefusal reads what a Saguaro says in its errors about whether it began with the
 // request. known is false if it does not say, as older versions do not. refusal is nil if
@@ -47,15 +73,23 @@ func saguaroRefusal(resp *http.Response, endpoint *domain.Endpoint) (refusal err
 	if !ok {
 		return nil, false
 	}
-	fields := gjson.GetManyBytes(body, "error.code", "error.started")
+	fields := gjson.GetManyBytes(body, "error.code", "error.started", "error.message")
 	code, started := fields[0].String(), fields[1]
+	if status == http.StatusServiceUnavailable {
+		if !started.IsBool() && begunUnlessSaid(fields[2].String()) {
+			return nil, true
+		}
+		if resp.Header.Get(headerRetryAfter) == "" && !started.Bool() && (code == saguaroLoading || !started.IsBool()) && mayRunElsewhere(body) {
+			resp.Header.Set(headerRetryAfter, saguaroLoadingWait)
+		}
+	}
 	switch {
 	case status == http.StatusBadRequest && code == saguaroTooLong:
 		return hostRefusal(ErrTooLong, resp, endpoint, body), true
 	case status == http.StatusNotFound && code == saguaroNoSuchModel:
 		endpoint.Availability.WantListing()
 		return hostRefusal(ErrNoSuchModel, resp, endpoint, body), true
-	case status < http.StatusInternalServerError || !started.IsBool():
+	case status < http.StatusInternalServerError, status != http.StatusServiceUnavailable && !started.IsBool():
 		return nil, false
 	case started.Bool() || !mayRunElsewhere(body):
 		return nil, true
@@ -89,13 +123,17 @@ func setSaguaroHeaders(ctx context.Context, out http.Header, endpoint *domain.En
 	dropHeader(out, constants.HeaderXSaguaroChatTag)
 	dropHeader(out, constants.HeaderXSaguaroRequestID)
 	rank, _ := constants.GetRequestRank(ctx)
-	if endpoint != nil && endpoint.Peer && rank.ByTask {
-		// The peer reads whichever of these its config names.
-		for _, name := range rankHeaders {
+	if endpoint != nil && endpoint.Peer && rank.Claimed {
+		// Which of these the peer reads depends on its config, so all say the same. Left as
+		// they came, one could still hold more than the client's max_rank here.
+		for _, name := range slices.Concat(rankHeaders, rank.Headers) {
 			dropHeader(out, name)
 		}
-		out.Set(constants.HeaderXSaguaroRank, strconv.Itoa(rank.Rank))
-		out.Set(constants.HeaderXPriorityRank, strconv.Itoa(rank.Rank))
+		for _, name := range append([]string{constants.HeaderXSaguaroRank, constants.HeaderXPriorityRank}, rank.Headers...) {
+			if !strings.EqualFold(name, constants.HeaderXSaguaroPriority) {
+				out.Set(name, strconv.Itoa(rank.Rank))
+			}
+		}
 	}
 	if endpoint == nil || !endpoint.IsSaguaro() {
 		return
@@ -139,19 +177,29 @@ func dropHeader(header http.Header, name string) {
 	}
 }
 
-// saysOwnRank reports whether endpoint is told the request's rank in a header, in place of
-// whatever the client wrote into the body.
-func saysOwnRank(ctx context.Context, endpoint *domain.Endpoint) bool {
+// ownRankFields are the body fields that must go because endpoint is told the request's rank
+// in a header. There are none when the body may stay as the client wrote it.
+func ownRankFields(ctx context.Context, r *http.Request, endpoint *domain.Endpoint) []string {
 	if endpoint.Peer {
-		rank, _ := constants.GetRequestRank(ctx)
-		return rank.ByTask
+		// A peer takes the rank of any request, and before a header it believes the body. What
+		// is no rank stays: a backend there may have a use of its own for the field.
+		if rank, _ := constants.GetRequestRank(ctx); rank.Claimed {
+			return slices.Concat(rankFields, rank.Fields)
+		}
+		return nil
 	}
-	return endpoint.IsSaguaro()
+	if endpoint.IsSaguaro() && Generates(r.Method, r.URL.Path) {
+		return rankFields
+	}
+	return nil
 }
 
-// WithoutRank removes the rank fields of body, repeats and other capitalisations included.
-// It returns body itself when there are none.
-func WithoutRank(body []byte) []byte {
+// WithoutRank removes the rank fields of body that a Saguaro knows.
+func WithoutRank(body []byte) []byte { return withoutFields(body, rankFields) }
+
+// withoutFields removes the named top-level fields of body, repeats and other
+// capitalisations included. It returns body itself when there are none.
+func withoutFields(body []byte, names []string) []byte {
 	if !bytes.HasPrefix(bytes.TrimLeft(body, " \t\r\n"), []byte("{")) {
 		return body
 	}
@@ -162,7 +210,7 @@ func WithoutRank(body []byte) []byte {
 			begin = key.Index
 		}
 		end = value.Index + len(value.Raw)
-		if slices.ContainsFunc(rankFields, func(name string) bool { return strings.EqualFold(name, key.String()) }) {
+		if slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, key.String()) }) {
 			found = true
 		} else {
 			kept = append(kept, body[key.Index:end])

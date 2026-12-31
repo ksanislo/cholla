@@ -127,7 +127,11 @@ const (
 // RequestRank is how important a client said its request is.
 type RequestRank struct {
 	Band RankBand
-	Rank int
+	// Headers and Fields are the names under which the config looks for a rank. A peer may
+	// look under the same ones, so whatever they say must not contradict Rank.
+	Headers []string
+	Fields  []string
+	Rank    int
 	// Claimed is set when the request, its task or its client's limit says so. Otherwise Rank
 	// is only the default here.
 	Claimed bool
@@ -178,4 +182,7 @@ type StickyAffinity struct {
 	// first. Nil means Key itself. Only sources whose key changes every turn set it,
 	// and an empty non-nil list then means a new conversation.
 	Lookup []string
+	// AlsoFirst is set when Also counts before the conversation's history. Whatever else
+	// carries that key can then move the conversation.
+	AlsoFirst bool
 }

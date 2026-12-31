@@ -111,7 +111,7 @@ go run ./test/cmd/ollamock --addr 127.0.0.1:19440 --name mock-tei-class  --model
 |---|---|
 | `status` | What `/health` reports: `ok`, `loading`, `reloading`, `updating`, `failed`. Anything but `ok` turns requests away |
 | `unloaded` | The model is not in memory; the next request loads it and counts in `loads` |
-| `refuse` | `busy` (503 with `Retry-After`), `wait_expired` (503 without), or empty |
+| `refuse` | `busy` (503 with `Retry-After`), `wait_expired` or `starting` (503 without), or empty |
 | `busy` | Slots taken by requests from elsewhere |
 | `keeps_chats` | Serve `GET /chats` with the chats named by `X-Saguaro-Chat-Tag`, and `chats_rev` in `/capacity`. `POST /_mock/chats` replaces the list |
 | `request_state` | Serve `GET /requests`, with this state for all requests that run, such as `writing` or `paused`, and fixed token counts |

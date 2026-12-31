@@ -120,10 +120,11 @@ A chat that began while the main host was away or full would otherwise stay on a
 
 - **Only if it pays.** When both hosts report their speed, as newer [Saguaros](../integrations/backend/saguaro.md) do, the chat moves if reading it again takes less time than its next ten turns would save, with 2,000 tokens read and 500 written per turn. When one does not, the priority alone decides. A host that already [has most of the chat in memory](#kept-chats) always gets it.
 - **Not back and forth.** A chat that has changed its host stays there for at least five minutes, unless the host is lost or too full.
-- **Always after a compaction.** When the client has shortened its history to less than 60% of the request before, or the host has little of the chat left, most of it has to be read again anyway. The chat then goes back whatever the speeds are and however recently it moved.
+- **Always after a compaction.** When the client has shortened its history to less than 60% of the request before, or the host has little of the chat left, most of it has to be read again anyway. The chat then goes back whatever the speeds are and however recently it moved. A shorter request only counts as the same chat with `conversation` listed first: a session ID, key or address may belong to several chats of different lengths. How much the host has left counts either way.
+- **Its old host is not given up before the new one answers.** If the better host refuses the request or cannot be reached, the chat goes on where it was.
 - A host that the [task](model-ranking.md) lists in `prefer_hosts` keeps its chats.
 
-`return_to_priority: false` turns this off.
+`return_to_priority: false` turns this off, and on an endpoint it does so for the chats there, for example when that host is as fast as the main one. A chat on a host that [joined early](load-balancing.md#join-at-percent) goes back only when the others are well below its mark.
 
 ## When hosts say which chats they keep {#kept-chats}
 

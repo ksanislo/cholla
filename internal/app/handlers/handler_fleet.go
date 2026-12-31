@@ -23,17 +23,36 @@ const (
 // FleetFn reports what requests for offers would meet on endpoints.
 type FleetFn func(ctx context.Context, endpoints []*domain.Endpoint, offers []balancer.FleetOffer) domain.FleetReport
 
-// fleetHandler tells another Olla what this one's own hosts can do for the caller. Peers
-// are left out whoever asks: two Ollas would otherwise vouch for each other's hosts and
-// keep reporting them after both sides had gone down.
+// fleetHandler tells another Olla what this one's own hosts can do for the caller. With
+// "after" it answers once that differs from the report of that revision, or after "wait".
 func (a *Application) fleetHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
+	report := a.awaitFleetReport(r)
+	if report == nil {
+		return // the caller has left
+	}
+	w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
+	w.Header().Set("Cache-Control", "no-store")
+	if !report.Available {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}
+	if err := json.NewEncoder(w).Encode(report); err != nil {
+		a.logger.Debug("Failed to write fleet report", "error", err)
+	}
+}
+
+// fleetReport describes this Olla's own hosts. Peers are left out whoever asks: two Ollas
+// would otherwise vouch for each other's hosts and keep reporting them after both sides had
+// gone down.
+func (a *Application) fleetReport(ctx context.Context) *domain.FleetReport {
 	healthy, err := a.discoveryService.GetHealthyEndpoints(ctx)
 	if err != nil {
 		a.logger.Error("Failed to list endpoints for the fleet report", "error", err)
 	}
 	client := domain.ClientFrom(ctx)
 	own := slices.DeleteFunc(domain.WithoutPeers(healthy), func(e *domain.Endpoint) bool { return !client.Allows(e) })
+	// They come in random order, and the first one decides how a name is spelt. A report that
+	// reads differently each time would count as news.
+	slices.SortFunc(own, func(x, y *domain.Endpoint) int { return strings.Compare(x.Name, y.Name) })
 
 	// Places kept for more important requests are not free for a caller that cannot send any.
 	if limit := rankCap(ctx); limit != nil && a.Config.ReservesSlots() {
@@ -47,15 +66,8 @@ func (a *Application) fleetHandler(w http.ResponseWriter, r *http.Request) {
 	} else {
 		report = balancer.NewPrioritySelector(a.statsCollector).Fleet(ctx, own, offers)
 	}
-
-	w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
-	w.Header().Set("Cache-Control", "no-store")
-	if !report.Available {
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}
-	if err := json.NewEncoder(w).Encode(report); err != nil {
-		a.logger.Debug("Failed to write fleet report", "error", err)
-	}
+	report.Revision = revisionOf(&report)
+	return &report
 }
 
 // fleetOffers lists every name a request may use with the models behind it on endpoints.
@@ -80,8 +92,8 @@ func (a *Application) fleetOffers(ctx context.Context, endpoints []*domain.Endpo
 			add(config.QualityClassPrefix+tier.Name, fleetKindQuality, named.quality.models(0, rank, nil), 0)
 		}
 	}
-	for alias, models := range named.aliases {
-		add(alias, fleetKindAlias, models, named.contextOf(alias))
+	for _, alias := range slices.Sorted(maps.Keys(named.aliases)) {
+		add(alias, fleetKindAlias, named.aliases[alias], named.contextOf(alias))
 	}
 	for _, endpoint := range endpoints {
 		models, err := a.modelRegistry.GetModelsForEndpoint(ctx, endpoint.URLString)

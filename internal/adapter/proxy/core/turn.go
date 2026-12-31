@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
+
+	"github.com/tidwall/gjson"
 
 	"github.com/thushan/olla/internal/core/domain"
 	"github.com/thushan/olla/internal/core/ports"
@@ -21,14 +24,24 @@ type turn struct {
 	queues bool
 }
 
-func newTurn(ctx context.Context, r *http.Request, selector domain.EndpointSelector, bodyBytes int) turn {
+func newTurn(ctx context.Context, r *http.Request, selector domain.EndpointSelector, body []byte) turn {
 	t := turn{selector: selector}
 	if admitter, ok := selector.(domain.Admitter); ok && Generates(r.Method, r.URL.Path) {
 		t.admitter, t.queues = admitter, admitter.Queues()
 		t.ticket = domain.TicketFrom(ctx)
-		t.ticket.BodyBytes = int64(bodyBytes)
+		t.ticket.BodyBytes, t.ticket.Whole = int64(len(body)), answersWhole(r.URL.Path, body)
 	}
 	return t
+}
+
+// answersWhole reports whether the answer to a request comes in one piece.
+func answersWhole(path string, body []byte) bool {
+	if stream := gjson.GetBytes(body, "stream"); stream.IsBool() {
+		return !stream.Bool()
+	}
+	// Only Ollama's own API streams unless it is told not to.
+	path = strings.TrimSuffix(path, "/")
+	return !strings.HasSuffix(path, "/api/chat") && !strings.HasSuffix(path, "/api/generate")
 }
 
 // measure tells the queue how much context memory the request will take.

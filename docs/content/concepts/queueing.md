@@ -91,8 +91,11 @@ When every host is full, a request does not have to wait if a [Saguaro](../integ
 
 - **Who can go ahead:** a request whose [rank](load-balancing.md#route-by-request-rank) is higher than that of one that this Olla has running there. With 16 requests of rank 2 on 16 places, one of rank 8 makes 17: 16 answer and one waits on the host, until another ends.
 - **Never more than can wait:** each request over the limit needs a less important one that makes way. Requests that did not come through this Olla have an unknown rank, so none is expected to.
+- **Only streamed answers are made to pause.** The client of an answer in one piece hears nothing meanwhile, and the wait for its headers (`response_header_timeout`) could run out. A host pauses the least important answer first, so nobody goes ahead of one that is not streamed, nor of those that rank higher than it.
+- **Not past who waits here.** Nobody goes ahead on a host that a request of the same or a higher rank already waits for. Because waiting raises the rank, a steady stream of important requests cannot keep a less important one waiting for ever. Rank 9 is the exception: waiting raises no request that far here, so one that comes with rank 9 only stays behind others that came with it. Keep that rank for the few requests somebody is waiting for, such as a voice assistant's, and cap the rest with `max_rank`.
 - **Only when nothing is free.** A free place on another allowed host comes first, except for a chat, which goes ahead on its own host. Otherwise the host with the least important running request is taken.
-- **`max_active` counts requests that are being answered**, so the ones that wait on the host come on top of it. `max_concurrent` of a client stays a hard limit, and the one that waits still counts.
+- **Only on a host that is really full.** A Saguaro pauses an answer when all its slots are taken. With a `max_active` below its number of slots, or when it advises fewer than it has, it would run one more instead, so the limit is kept and the request waits here.
+- **`max_active` counts requests that are being answered**, so with all slots in use the ones that wait on the host come on top of it. `max_concurrent` of a client stays a hard limit, and the one that waits still counts.
 - An older Saguaro, without `priority_range`, does this only for ranks 8 and 9 over ranks up to 7. Other backends never pause an answer, so nothing changes for them.
 
 ### When it does not wait
@@ -115,7 +118,7 @@ A waiting request gets no bytes at all, so the client's time limit for the start
 
 ### With peers
 
-A [peer](peers.md) does not make another Olla's requests wait. It refuses them with `Retry-After: 2`, and the Olla that has the client does the waiting and tries its other hosts meanwhile. Turn the queue on at both. `/olla/fleet` reports free places without the reserved ones to an Olla whose key has a low `max_rank`, and how many requests could [go ahead of a running one](#overtake), which the peer then accepts although it is full.
+A [peer](peers.md) does not make another Olla's requests wait. It refuses them with `Retry-After: 2`, and the Olla that has the client does the waiting and tries its other hosts meanwhile. It hears [at once](peers.md#how-soon-a-change-is-known) when a place is free there. Turn the queue on at both. `/olla/fleet` reports free places without the reserved ones to an Olla whose key has a low `max_rank`, and how many requests could [go ahead of a running one](#overtake), which the peer then accepts although it is full.
 
 ## Watching it
 

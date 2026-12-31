@@ -151,6 +151,8 @@ type Application struct {
 	// closure so the handler layer does not need to import the balancer package.
 	stickyStatsFn    func() *balancer.StickyStats
 	fleetFn          FleetFn
+	occupancyFn      func() <-chan struct{}
+	fleetWaits       fleetWaits
 	peerFreeFn       PeerFreeFn
 	admissionStatsFn AdmissionStatsFn
 	modelsOnFn       ModelsOnFn

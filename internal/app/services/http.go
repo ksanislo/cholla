@@ -153,6 +153,7 @@ func (s *HTTPService) Start(ctx context.Context) error {
 	if s.proxySvc != nil {
 		s.application.SetStickyStatsFn(s.proxySvc.StickyStats)
 		s.application.SetFleetFn(s.proxySvc.Fleet)
+		s.application.SetOccupancyFn(s.proxySvc.OccupancyChange)
 		s.application.SetPeerFreeFn(s.proxySvc.PeerFree)
 		s.application.SetAdmissionStatsFn(s.proxySvc.AdmissionStats)
 		s.application.SetModelsOnFn(s.proxySvc.ModelsOn)
@@ -379,6 +380,9 @@ func (s *HTTPService) Stop(ctx context.Context) error {
 		if s.proxySvc != nil {
 			// They would use up the time that running requests have to finish.
 			s.proxySvc.CloseQueue()
+		}
+		if s.application != nil {
+			s.application.CloseFleetWaits()
 		}
 
 		if err := s.server.Shutdown(shutdownCtx); err != nil {

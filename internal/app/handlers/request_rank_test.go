@@ -153,7 +153,7 @@ func TestRequestRank_EveryRoute(t *testing.T) {
 				w := h.send(tt.body, tt.header)
 				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 				assert.Equal(t, !tt.disabled, spy.ranked)
-				assert.Equal(t, tt.want, spy.rank)
+				assert.Equal(t, tt.want, withoutNames(spy.rank))
 				assert.Equal(t, tt.header, gotHeader)
 				if route.name != "anthropic-translation" {
 					assert.JSONEq(t, tt.body, gotBody)
@@ -350,7 +350,13 @@ func TestInjectRank_ForSaguaro(t *testing.T) {
 			ctx, _, ok := a.injectRankFromBody(r.Context(), httptest.NewRecorder(), r, pr)
 			require.True(t, ok)
 			got, _ := constants.GetRequestRank(ctx)
-			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.want, withoutNames(got))
 		})
 	}
+}
+
+// withoutNames leaves only what the request's rank is, not where the config looks for it.
+func withoutNames(rank domain.RequestRank) domain.RequestRank {
+	rank.Headers, rank.Fields = nil, nil
+	return rank
 }

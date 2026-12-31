@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -141,6 +142,7 @@ func (a *Application) injectRank(ctx context.Context, w http.ResponseWriter, r *
 	if limit := rankCap(ctx); limit != nil && rank.Rank > *limit {
 		rank.Rank, rank.Claimed = *limit, true
 	}
+	rank.Headers, rank.Fields = rankNames(&cfg)
 	if !a.Config.UsesRank() {
 		// Nothing here depends on it, but the endpoint is told.
 		ctx = constants.WithRequestRank(ctx, rank)
@@ -154,6 +156,13 @@ func (a *Application) injectRank(ctx context.Context, w http.ResponseWriter, r *
 	}
 	ctx = constants.WithRequestRank(ctx, *pr.rank)
 	return ctx, r.WithContext(ctx)
+}
+
+// rankNames are the headers and body fields that cfg reads a rank from.
+func rankNames(cfg *config.RankRoutingConfig) (headers, fields []string) {
+	unset := func(name string) bool { return name == "" }
+	headers = slices.DeleteFunc(append([]string{cfg.RankHeader}, cfg.Headers...), unset)
+	return headers, slices.DeleteFunc([]string{cfg.RankField, cfg.BodyField}, unset)
 }
 
 func rankCap(ctx context.Context) *int {

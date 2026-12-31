@@ -21,8 +21,8 @@ type HostRequest struct {
 	Output     Maybe[int64]   `json:"output_tokens"`
 	TPS        Maybe[float64] `json:"tok_s"` // of the last seconds while live, then of the whole answer without its pauses
 	PausedS    Maybe[float64] `json:"paused_s"`
-	ReadS      Maybe[float64] `json:"read_s"`
-	WriteS     Maybe[float64] `json:"write_s"`
+	ReadS      Maybe[float64] `json:"read_s"`  // without the queue and the pauses
+	WriteS     Maybe[float64] `json:"write_s"` // as well
 	// Others is how many requests ran beside it on average.
 	Others Maybe[float64] `json:"others_running"`
 }

@@ -74,7 +74,7 @@ func parseCapacity(status int, body []byte) (*saguaroCapacity, error) {
 
 // report puts the answer in the terms of a slot list. asOf is when it was asked for.
 func (c *saguaroCapacity) report(asOf time.Time) slotReport {
-	report := slotReport{busy: max(0, c.Slots.Busy), total: max(0, c.Slots.Total), context: max(0, c.Context.Advised), counted: true}
+	report := slotReport{busy: max(0, c.Slots.Busy), total: max(0, c.Slots.Total), all: max(0, c.Slots.Total), context: max(0, c.Context.Advised), counted: true}
 	if advised := c.Slots.Advised; advised > 0 && (report.total == 0 || advised < report.total) {
 		report.total = advised
 	}

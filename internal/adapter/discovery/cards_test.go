@@ -22,6 +22,9 @@ func TestCardsTaken(t *testing.T) {
 	}{
 		{0, 1, false}, {2, 9, false}, {4, 1, false}, {6, 9, false}, {14, 9, false}, {16, 9, true},
 		{18, 1, true}, {20, 9, true}, {22, 4, true}, {24, -1, true}, {32, 4, false},
+		// Unknown is not for ever, but starts anew with each answer.
+		{34, 9, false}, {44, 9, true}, {50, -1, true}, {100, -1, true}, {105, 9, true}, {110, -1, true}, {168, -1, true}, {170, -1, false},
+		{180, -1, false}, {182, 9, false}, {192, 9, true},
 	} {
 		other := step.other * gib
 		hardware := &domain.Hardware{Cards: []domain.Card{{}, {Other: &other}}}

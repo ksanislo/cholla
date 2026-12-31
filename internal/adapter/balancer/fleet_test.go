@@ -209,3 +209,70 @@ func TestPrioritySelector_PicksTheModelLoadedOnThePeer(t *testing.T) {
 		t.Errorf("got %s, want Small", model)
 	}
 }
+
+func TestSetFleet_Watched(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := newGate(t, queueConfig(), false, 1)
+		peer := g.endpoints[0]
+		peer.Peer = true
+		full := domain.FleetReport{Revision: "full", Models: []domain.FleetModel{slotReport("m", true, domain.FleetSlots{})}}
+		free := domain.FleetReport{Revision: "free", Models: []domain.FleetModel{slotReport("m", true, domain.FleetSlots{Loaded: 1})}}
+		if g.models.SetFleet(peer.URLString, &free, time.Now()) {
+			t.Error("nothing is on its way")
+		}
+		time.Sleep(domain.FleetWait)
+		place := g.take(modelCtx(t, "m"), "a") // the report is still good
+		if !g.models.SetFleet(peer.URLString, &full, time.Now()) {
+			t.Error("the report may not have counted what was just sent")
+		}
+		time.Sleep(settleTime)
+		if g.models.SetFleet(peer.URLString, &full, time.Now()) {
+			t.Error("a later one has")
+		}
+		place.Release()
+
+		// A request that the peer refused goes there again as soon as that has a place, and
+		// not after the two seconds it was told.
+		got, start := make(chan time.Duration), time.Now()
+		go func() {
+			ticket := &domain.Ticket{}
+			ticket.Decline(peer.URLString, time.Now().Add(2*time.Second))
+			place, err := g.Admit(modelCtx(t, "m"), ticket, g.endpoints)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			got <- time.Since(start)
+			place.Release()
+		}()
+		time.Sleep(100 * time.Millisecond)
+		g.models.SetFleet(peer.URLString, &free, time.Now())
+		if took := <-got; took != 100*time.Millisecond {
+			t.Errorf("after %v", took)
+		}
+
+		time.Sleep(loadedStateTTL + time.Second)
+		g.models.FleetStale(peer.URLString)
+		if _, ok := g.selector.PeerFree(peer); ok {
+			t.Error("nobody tells of changes any more, so the report is too old")
+		}
+	})
+}
+
+const settleTime = 2 * peerReportLag
+
+func TestSignal(t *testing.T) {
+	var s signal
+	s.notify()
+	first := s.next()
+	if s.next() != first {
+		t.Error("all wait for the same change")
+	}
+	s.notify()
+	<-first
+	select {
+	case <-s.next():
+		t.Error("nothing has changed since")
+	default:
+	}
+}

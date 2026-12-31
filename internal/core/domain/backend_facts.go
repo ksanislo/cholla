@@ -202,6 +202,15 @@ func (a *Availability) RanksRunning() bool {
 	return state != nil && len(state.PriorityRange) > 0
 }
 
+// AllSlots is how many requests the backend runs at once before others have to wait inside
+// it, or 0 if that is not known.
+func (a *Availability) AllSlots() int64 {
+	if state := a.backendState(backendMaxAge); state != nil {
+		return state.AllSlots
+	}
+	return 0
+}
+
 // WantListing asks for a new list of the backend's models, because it turned out not to
 // have one that it listed.
 func (a *Availability) WantListing() {

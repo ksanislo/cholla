@@ -28,11 +28,14 @@ func (s *recordingSink) SetLoaded(endpointURL string, models []string, _ time.Ti
 	s.loaded[endpointURL] = models
 }
 
-func (s *recordingSink) SetFleet(_ string, report *domain.FleetReport, _ time.Time) {
+func (s *recordingSink) SetFleet(_ string, report *domain.FleetReport, _ time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reports = append(s.reports, report)
+	return false
 }
+
+func (s *recordingSink) FleetStale(string) {}
 
 func (s *recordingSink) Forget(string) {
 	s.mu.Lock()

@@ -13,6 +13,8 @@ import (
 type placeOptions struct {
 	// blocked endpoints are not chosen, but a model loaded on one still counts as loaded.
 	blocked func(*domain.Endpoint) bool
+	// only narrows the choice, unless it is nil. The others still say how full the hosts are.
+	only []*domain.Endpoint
 	// suits narrows loadedOnly to certain models, unless it is nil.
 	suits func(model string) bool
 	// filed is an endpoint that has the conversation in a file, or "". It wins among equals.
@@ -31,6 +33,10 @@ type placeOptions struct {
 	loadedOnly bool
 }
 
+func (o *placeOptions) mayChoose(endpoint *domain.Endpoint) bool {
+	return o.only == nil || slices.Contains(o.only, endpoint)
+}
+
 // selectPlace is Select for requests that can wait: it returns nil rather than an endpoint
 // without a free place. endpoints are all that could serve the request, full ones included,
 // because a model loaded on a full one is worth waiting for.
@@ -40,12 +46,13 @@ func (p *PrioritySelector) selectPlace(ctx context.Context, endpoints []*domain.
 	}
 	if !p.weighsModels(ctx, endpoints) {
 		free := slices.DeleteFunc(slices.Clone(endpoints), func(e *domain.Endpoint) bool {
-			return opts.blocked(e) || !p.hasRoom(ctx, e)
+			return opts.blocked(e) || !opts.mayChoose(e) || !p.hasRoom(ctx, e)
 		})
+		free = p.withoutHeldBack(ctx, free, slices.DeleteFunc(slices.Clone(endpoints), opts.blocked))
 		if len(free) == 0 {
 			return nil
 		}
-		return p.selectByPriority(filedAmongEquals(free, opts.filed), wantedModel(ctx))
+		return p.selectByPriority(filedAmongEquals(free, opts.filed), wantedModel(ctx), p.wantedFill(ctx))
 	}
 
 	l := p.loadedModels
@@ -62,6 +69,10 @@ func (p *PrioritySelector) selectPlace(ctx context.Context, endpoints []*domain.
 		p.considerDowngrade(ctx, &candidate, now)
 		candidates = append(candidates, candidate)
 	}
+	holdBack(candidates)
+	for i := range candidates {
+		candidates[i].blocked = candidates[i].blocked || !opts.mayChoose(candidates[i].endpoint)
+	}
 	l.markLastOfTask(candidates, opts.live, now)
 	var picked []*domain.Endpoint
 	if opts.arriving || opts.loadedOnly {
@@ -72,7 +83,7 @@ func (p *PrioritySelector) selectPlace(ctx context.Context, endpoints []*domain.
 	if len(picked) == 0 {
 		return nil
 	}
-	chosen := p.selectByPriority(filedAmongEquals(preferred(ctx, candidates, picked), opts.filed), chosenModel(candidates))
+	chosen := p.selectByPriority(filedAmongEquals(preferred(ctx, candidates, picked), opts.filed), chosenModel(candidates), candidateFill(candidates))
 	p.commit(ctx, candidates, chosen, now)
 	return chosen
 }

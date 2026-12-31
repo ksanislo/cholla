@@ -38,7 +38,10 @@ type Endpoint struct {
 	// Availability says whether the endpoint may be given new requests at this moment.
 	Availability *Availability `json:"-"`
 	// Headers holds verbatim outbound headers copied from endpoint config at load time.
-	Headers               map[string]string `json:"-"`
+	Headers map[string]string `json:"-"`
+	// ReturnToPriority says whether conversations here go back to an endpoint with a higher
+	// priority, or is nil for the setting of sticky_sessions.
+	ReturnToPriority      *bool
 	Name                  string
 	Type                  string `json:"type,omitempty"`
 	Status                EndpointStatus
@@ -79,6 +82,9 @@ type Endpoint struct {
 	MaxOtherVRAM int64
 	// ReservedSlots of those are only for requests that are not of low rank.
 	ReservedSlots int
+	// JoinAtPercent is how full the endpoints with a higher priority must be before this one
+	// gets new conversations and shares the load with them. 0 waits until they are full.
+	JoinAtPercent int
 	// ContextSize is the operator's limit on a request's tokens here; 0 is none.
 	ContextSize int64
 	// Peer marks another Olla, which stands for all the hosts behind it.

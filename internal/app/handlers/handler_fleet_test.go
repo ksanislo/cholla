@@ -107,3 +107,25 @@ func TestMarkUnserved(t *testing.T) {
 		assert.Equal(t, via, w.Header().Get(constants.HeaderXOllaUnserved) != "")
 	}
 }
+
+func TestFleetReport_SameRevisionInAnyOrder(t *testing.T) {
+	hosts := []*domain.Endpoint{
+		{Name: "a", URLString: "http://a", Status: domain.StatusHealthy, MaxActive: 2},
+		{Name: "b", URLString: "http://b", Status: domain.StatusHealthy, MaxActive: 1},
+	}
+	log := &mockStyledLogger{}
+	aliases := map[string][]string{"Default": {"Model-A"}, "default": {"model-a"}}
+	discovery := &mockDiscoveryServiceWithHealthy{}
+	app := &Application{
+		Config: config.DefaultConfig(), logger: log, statsCollector: &mockStatsCollector{}, discoveryService: discovery,
+		aliasResolver: registry.NewAliasResolverWithUnification(aliases, log, false),
+		modelRegistry: &fleetRegistry{models: map[string][]string{"http://a": {"Model-A"}, "http://b": {"model-a"}}},
+	}
+	seen := map[string]bool{}
+	for range 40 {
+		slices.Reverse(hosts)
+		discovery.endpoints = slices.Clone(hosts)
+		seen[app.fleetReport(t.Context()).Revision] = true
+	}
+	assert.Len(t, seen, 1, "nothing has changed")
+}
