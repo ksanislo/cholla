@@ -155,6 +155,10 @@ Olla also tries another host when
 
 Two are passed on instead: `wait_expired`, because the client's own `X-Saguaro-Max-Wait` ran out, and an engine that stopped unexpectedly, because the same request might stop the next one. See [Retry Behaviour](../../configuration/reference.md#retry-behaviour).
 
+### What Olla's key may do {#key}
+
+For requests that need another model than the one loaded, the key that Olla uses needs `"manage": "load"` in Saguaro's settings, next to `"max_priority": 9` for the [priority](#priority). Without it Saguaro answers them with a `403`. Olla passes that on to the client and does not try another host, because it looks the same as any other `403` for the key. If the key is not to load models, set [`only_when_loaded`](#a-desktop-that-must-not-be-woken), so that Olla only asks for what is loaded.
+
 ## Cards that others use too {#shared-cards}
 
 A Saguaro from 1.4.5 on reports how much memory other programs hold on its cards. `pause_when_vram_other_gb: 6` on the endpoint keeps new requests away while that is more than 6 GiB on any card, for example during a game. It is off by default. The change has to last for about 10 seconds, both ways. Running answers go on, and the [status](../../api-reference/system.md) shows `cards in use by another program`. A Saguaro that does not report this is never paused, and one that stops reporting it is used again after a minute.
@@ -166,7 +170,7 @@ A request's [rank](../../concepts/load-balancing.md#route-by-request-rank) goes 
 - Higher ranks go first in Saguaro's waiting line. A host that reports a `priority_range` also lets a request with a higher rank take the place of a running answer with a lower one, which goes on afterwards. With the [queue](../../concepts/queueing.md#overtake), Olla sends such a request although all places are taken.
 - A rank of 0 is sent as 1. Saguaro would run it only while nobody else is there, and it might never finish. In Olla's own queue it remains 0.
 - An older Saguaro uses the rank for its waiting line only. Ranks 8 and 9 are sent as `X-Saguaro-Priority: high` as well there.
-- **The key that Olla uses needs `"max_priority": 9` in Saguaro's settings.** Without it everything above 5 counts as 5.
+- **The key that Olla uses needs `"max_priority": 9` in Saguaro's settings.** Without it everything above 5 counts as 5. From 1.4.5 on this one setting is enough, for the priority and the rank alike. To let requests load another model, the key needs [one more](#key).
 
 ## Keeping chats on one host
 

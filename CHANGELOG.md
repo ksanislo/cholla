@@ -6,6 +6,7 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 
 - When a Saguaro has no room to load a model, the status, the dashboard and the log say why in a sentence, also with newer versions that send a code such as `cards_in_use`. The log only said `blocked` until now.
 - A request during which a Saguaro's engine crashed is not sent to another host, also when the newer versions say so only with the code `engine_crashed`. The same request might bring that host down, too.
+- The [Saguaro page](docs/content/integrations/backend/saguaro.md#key) says what Cholla's key there must be allowed to do: `"max_priority": 9`, and `"manage": "load"` to load another model.
 
 ## 0.10.1 - 2026-12-31
 
