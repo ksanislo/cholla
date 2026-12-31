@@ -58,7 +58,7 @@ type ModelHost struct {
 }
 
 // addModelExtras adds what the hosts report, then what the names suggest.
-func (a *Application) addModelExtras(ctx context.Context, models []ModelSummary, endpoints []*domain.Endpoint, endpointIDs map[string]string) {
+func (a *Application) addModelExtras(ctx context.Context, models []ModelSummary, endpoints []*domain.Endpoint, endpointIDs map[string]string, behind []behindHost) {
 	if domain.ClientFrom(ctx) == nil {
 		byID := make(map[string]*domain.Endpoint, len(endpoints))
 		loaded := make(map[string]loadedOn, len(endpoints))
@@ -69,6 +69,7 @@ func (a *Application) addModelExtras(ctx context.Context, models []ModelSummary,
 		quality := a.naming().quality
 		for i := range models {
 			addHosts(&models[i], byID, loaded)
+			addBehind(&models[i], behind)
 			quality.addLevel(&models[i], models[i].Name)
 		}
 	}

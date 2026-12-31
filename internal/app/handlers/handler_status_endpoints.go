@@ -42,9 +42,11 @@ type EndpointSummary struct {
 	// that has none loaded.
 	LoadedModels []domain.LoadedModelStatus `json:"loaded_models,omitzero"`
 	PausedStatus
-	Priority     int   `json:"priority"`
-	ModelCount   int   `json:"model_count"`
-	RequestCount int64 `json:"request_count"`
+	// Hosts are those behind a linked gateway, if it shows them.
+	Hosts        []PeerHostStatus `json:"hosts,omitempty"`
+	Priority     int              `json:"priority"`
+	ModelCount   int              `json:"model_count"`
+	RequestCount int64            `json:"request_count"`
 	// Additive dashboard fields, existing fields above are unchanged.
 	// min/max latency follow the same plain-zero convention as RequestCount
 	// for no-traffic endpoints; avg_latency_ms is a pointer so a no-traffic
@@ -95,6 +97,7 @@ func (a *Application) endpointsStatusHandler(w http.ResponseWriter, r *http.Requ
 		summary := a.buildEndpointSummaryOptimised(endpoint, endpointStats, connectionStats, modelMap, endpointIDs[endpoint.URLString])
 		summary.PausedStatus = pausedStatus(ctx, endpoint)
 		summary.LoadedModels = a.loadedModelStatus(ctx, endpoint)
+		summary.Hosts = a.peerHostStatuses(ctx, endpoint, summary.ID)
 		summaries = append(summaries, summary)
 	}
 
@@ -373,6 +376,7 @@ func hashEndpointSummary(h hash.Hash, s *EndpointSummary) {
 	hashEtagString(h, s.Issues)
 	hashPausedStatus(h, &s.PausedStatus)
 	hashLoadedModels(h, s.LoadedModels)
+	hashPeerHosts(h, s.Hosts)
 	hashEtagInt64(h, int64(s.Priority))
 	hashEtagInt64(h, int64(s.ModelCount))
 	hashEtagInt64(h, s.RequestCount)

@@ -56,6 +56,9 @@ type CatalogueHost struct {
 	// Clients names the clients that may use the endpoint. It is nil if no keys are needed,
 	// and for a client.
 	Clients []string `json:"clients,omitzero"`
+	// Via names the peer that the host is behind, and ViaID is that one's ID.
+	Via   string `json:"via,omitempty"`
+	ViaID string `json:"via_id,omitempty"`
 	// Peer is set for another Olla, which stands for all of its hosts.
 	Peer           bool `json:"peer,omitempty"`
 	OnlyWhenLoaded bool `json:"only_when_loaded,omitempty"`
@@ -145,19 +148,32 @@ func (a *Application) modelCatalogue(ctx context.Context, modelMap map[string]*d
 		names[endpoint.URLString] = endpoint.Name
 	}
 	summaries := a.buildModelSummaries(merged, names, endpointIDs, aliases)
+	var behind []behindHost // a client is not told what is behind a peer
 	if unrestricted {
+		behind = hostsBehind(entries, endpointIDs)
+		summaries = append(summaries, onlyBehind(summaries, behind)...)
 		summaries = append(summaries, a.rankedOnly(summaries, entries)...)
 	}
-	a.addModelExtras(ctx, summaries, endpoints, endpointIDs)
+	a.addModelExtras(ctx, summaries, endpoints, endpointIDs, behind)
 
 	catalogue := &ModelCatalogue{Hosts: make([]CatalogueHost, 0, len(entries)), Models: make([]CatalogueModel, 0, len(summaries))}
 	for i := range entries {
 		catalogue.Hosts = append(catalogue.Hosts, a.catalogueHost(&entries[i], endpointIDs, unrestricted))
+		for j := range behind {
+			if behind[j].peer == entries[i].endpoint {
+				catalogue.Hosts = append(catalogue.Hosts, behind[j].column(endpointIDs[behind[j].peer.URLString]))
+			}
+		}
 	}
 	for i := range summaries {
 		model := CatalogueModel{ModelSummary: summaries[i], Marks: make([]ModelMark, 0, len(entries))}
 		for j := range entries {
 			model.Marks = append(model.Marks, a.markOf(&entries[j], model.Name))
+			for k := range behind {
+				if behind[k].peer == entries[j].endpoint {
+					model.Marks = append(model.Marks, behind[k].markOf(model.Name))
+				}
+			}
 			names := entries[j].aliasesOf(model.Name)
 			model.addAliases(names)
 			for _, alias := range names {

@@ -113,7 +113,7 @@ func (a *Application) modelsStatusHandler(w http.ResponseWriter, r *http.Request
 
 	allModels := a.buildModelSummaries(modelMap, endpointNames, endpointIDs, aliases)
 
-	a.addModelExtras(ctx, allModels, endpoints, endpointIDs)
+	a.addModelExtras(ctx, allModels, endpoints, endpointIDs, nil)
 
 	response := ModelStatusResponse{
 		Timestamp:      time.Now(),
