@@ -129,9 +129,9 @@ At a full peer that is not enough: others wait there too, and a freed place is t
 - **It counts as waiting at both.** `max_queued`, `max_queued_per_client` and `max_queued_bytes` apply at each. If the peer's queue is full, the request waits here.
 - **It counts for its key's `max_concurrent`** all the time, so that this limit always holds. For the peer's `max_active` at your side it counts only from when it begins, so that less important requests in line there never keep another client's more important one from joining. When several begin, more can then run there than your `max_active` for the peer, but never more than the peer itself allows.
 - **Each time is a new request to the peer**, with its whole body: up to 12 a minute for each of the three, 3 for the others. A body of 1 MB is then sent as 12 MB a minute. They count for the peer's [request limits](../configuration/reference.md). One that these refuse waits at your side until the peer's `Retry-After` is over.
-- **When the client leaves**, both forget it at once.
+- **When the client leaves**, both forget it at once. If that happens in the first 22 seconds and before the answer begins, your Olla counts the request as given up and names no host for it, even if one at the peer had just begun.
 - **When your Olla stops**, the client gets a `503` with `Retry-After` at once, as if it had waited here. When the peer stops, the request goes on waiting at your side.
-- **When the connection breaks** while it waits there, the client gets a `502` that says so. A host may have begun by then, so the request is not sent again. It is if the peer could not be reached in the first place.
+- **When the connection breaks** while it waits there, the client gets a `502` that says so. A host may have begun by then, so the request is not sent again. It is if the peer could not be reached in the first place, or did not get all of it.
 
 A free place anywhere comes first, and a chat still waits for its own host as long as that is worth it. A peer that is too old for this, or has no queue, refuses with `Retry-After: 2` when it is full, as does yours when an older one asks. The request then waits at your side only.
 
