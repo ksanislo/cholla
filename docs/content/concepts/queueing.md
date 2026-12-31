@@ -92,7 +92,8 @@ When every host is full, a request does not have to wait if a [Saguaro](../integ
 - **Who can go ahead:** a request whose [rank](load-balancing.md#route-by-request-rank) is higher than that of one that this Olla has running there. With 16 requests of rank 2 on 16 places, one of rank 8 makes 17: 16 answer and one waits on the host, until another ends.
 - **Never more than can wait:** each request over the limit needs a less important one that makes way. Requests that did not come through this Olla have an unknown rank, so none is expected to.
 - **Only when nothing is free.** A free place on another allowed host comes first, except for a chat, which goes ahead on its own host. Otherwise the host with the least important running request is taken.
-- **`max_active` counts requests that are being answered**, so the ones that wait on the host come on top of it. `max_concurrent` of a client stays a hard limit, and the one that waits still counts.
+- **Only on a host that is really full.** A Saguaro pauses an answer when all its slots are taken. With a `max_active` below its number of slots, or when it advises fewer than it has, it would run one more instead, so the limit is kept and the request waits here.
+- **`max_active` counts requests that are being answered**, so with all slots in use the ones that wait on the host come on top of it. `max_concurrent` of a client stays a hard limit, and the one that waits still counts.
 - An older Saguaro, without `priority_range`, does this only for ranks 8 and 9 over ranks up to 7. Other backends never pause an answer, so nothing changes for them.
 
 ### When it does not wait

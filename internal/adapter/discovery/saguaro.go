@@ -100,6 +100,7 @@ func (p *LoadedModelsPoller) pollSaguaro(ctx context.Context, endpoint *domain.E
 		report.traits.Quant = p.healthQuant(ctx, endpoint, model)
 	}
 	state.ContextUse, state.ContextsUnproven = report.use, report.unproven
+	state.AllSlots = report.all
 	state.Running, state.Queued, state.IdleSince = report.busy, report.queued, report.idleSince
 	state.Slots, state.Contexts = make(map[string]int64, len(names)), make(map[string]int64, len(names))
 	state.Traits = make(map[string]domain.ModelTraits, len(names))

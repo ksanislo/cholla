@@ -81,6 +81,9 @@ type BackendState struct {
 	Loaded []string
 	// Others counts requests running there that did not come through this Olla.
 	Others int64
+	// AllSlots is how many requests the backend really runs at once, where Slots may say how
+	// many are advised. 0 if it did not say.
+	AllSlots int64
 	// Running counts all requests running there, and Queued those that wait inside it.
 	Running int64
 	Queued  int64

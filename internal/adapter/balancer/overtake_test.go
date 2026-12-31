@@ -20,7 +20,7 @@ func (g *gate) saguaro(i int, isNew bool, others int64) {
 	if e.Availability == nil {
 		e.Availability = domain.NewAvailability(nil, false, 0)
 	}
-	state := domain.BackendState{At: time.Now(), Loaded: []string{"m"}, Others: others}
+	state := domain.BackendState{At: time.Now(), Loaded: []string{"m"}, Others: others, AllSlots: int64(e.MaxActive)}
 	if isNew {
 		state.PriorityRange = []int{0, 9}
 	}
@@ -74,6 +74,46 @@ func TestOvertake_Counts(t *testing.T) {
 				g.assertIdle()
 				if ranks := g.priority.ranks.on(g.endpoints[0].URLString); ranks != (rankCounts{}) {
 					t.Errorf("left over: %v", ranks)
+				}
+			})
+		})
+	}
+}
+
+func TestOvertake_NotWithSlotsLeft(t *testing.T) {
+	for _, tt := range []struct {
+		name            string
+		limit           int
+		advised, all, n int64
+	}{
+		{"max_active below the slots", 2, 0, 16, 0},
+		{"advised below the slots", 9, 2, 16, 0},
+		{"slots not known", 2, 0, 0, 0},
+		{"as many as the slots", 2, 0, 2, 3},
+		{"max_active above the slots", 9, 2, 2, 3},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				g := newGate(t, queueConfig(), false, tt.limit)
+				g.report("m")
+				e := g.endpoints[0]
+				e.Type, e.Availability = domain.ProfileSaguaro, domain.NewAvailability(nil, false, 0)
+				state := domain.BackendState{At: time.Now(), Loaded: []string{"m"}, AllSlots: tt.all, PriorityRange: []int{0, 9}}
+				if tt.advised > 0 {
+					state.Slots = map[string]int64{"m": tt.advised}
+				}
+				e.Availability.SetBackend(state)
+				for range 2 {
+					g.take(claims(modelCtx(t, "m"), 2), "a")
+				}
+				var over int64
+				for _, rank := range []int{2, 8, 8, 9} {
+					if _, err := g.Admit(claims(modelCtx(t, "m"), rank), &domain.Ticket{NoWait: true}, g.endpoints); err == nil {
+						over++
+					}
+				}
+				if over != tt.n {
+					t.Errorf("%d over the limit, want %d", over, tt.n)
 				}
 			})
 		})

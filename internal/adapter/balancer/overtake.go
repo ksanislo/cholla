@@ -85,9 +85,15 @@ func displaceable(endpoint *domain.Endpoint, running *rankCounts, rank int) int6
 // places are in use. Each one over the limit needs a running request that makes way, and the
 // lowest have done so already for those that are over it now. Requests that did not come
 // through here have an unknown rank, so they are never expected to.
+//
+// A backend with more places than the limit would pause nobody and run them all, so there
+// the limit is kept.
 func beyond(endpoint *domain.Endpoint, running *rankCounts, rank int, active, limit int64) int64 {
 	if limit <= 0 || active < limit {
 		return 0 // there is a place, or one that is kept from this request
+	}
+	if all := endpoint.Availability.AllSlots(); all == 0 || limit < all {
+		return 0
 	}
 	return max(0, displaceable(endpoint, running, rank)-(active-limit))
 }

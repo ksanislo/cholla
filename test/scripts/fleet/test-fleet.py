@@ -873,6 +873,12 @@ def scenario_overtake(f):
     got = ask(5, "o").status, ask(7, "o").status, ask(8, "o").status, ask(9, "o").status
     f.check("an older host only knows urgent requests", got == (200, 503, 200, 503), got)
 
+    f.close_streams()
+    a.set(settle=False, capacity=True, advised_slots=1, extra={"priority_range": [0, 9]})
+    time.sleep(2.5)
+    got = [ask(r).status for r in (2, 8, 9)]
+    f.check("nobody goes ahead where a slot is left that is not advised", got == [200, 503, 503], got)
+
 
 def scenario_peers_overtake(f):
     a, s = Mock(f, "a", ["m"], "m"), Saguaro(f, "s", ["far"], 1)
