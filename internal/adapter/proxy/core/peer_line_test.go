@@ -110,3 +110,32 @@ func TestExecuteWithRetry_PeerLine(t *testing.T) {
 		})
 	}
 }
+
+// An answer in one piece shows nothing until it is complete.
+func TestExecuteWithRetry_PeerLineIsOver(t *testing.T) {
+	for _, tt := range []struct {
+		after time.Duration
+		began int
+	}{{21 * time.Second, 0}, {25 * time.Second, 1}} {
+		synctest.Test(t, func(t *testing.T) {
+			peer := &domain.Endpoint{Name: "peer", URLString: "http://peer", Peer: true, Status: domain.StatusHealthy}
+			keeper := &lineKeeper{peer: peer}
+			h := NewRetryHandler(&testDiscoveryService{}, logger.NewPlainStyledLogger(slog.New(slog.DiscardHandler)))
+			r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{}`))
+			progress := domain.NewRequestProgress(domain.RequestAbout{})
+			ctx, leave := context.WithCancel(domain.WithRequestProgress(t.Context(), progress))
+			err := h.ExecuteWithRetry(ctx, httptest.NewRecorder(), r.WithContext(ctx), []*domain.Endpoint{peer}, keeper, &ports.RequestStats{},
+				func(ctx context.Context, _ http.ResponseWriter, _ *http.Request, _ *domain.Endpoint, _ *ports.RequestStats) error {
+					time.Sleep(tt.after)
+					assert.Equal(t, tt.began == 0, progress.Snapshot().InLine)
+					leave()
+					return ctx.Err()
+				})
+			require.ErrorIs(t, err, context.Canceled)
+			assert.Equal(t, tt.began, keeper.began)
+			at := progress.Snapshot()
+			assert.Equal(t, tt.began, at.Attempts)
+			assert.Equal(t, tt.began == 1, at.Host == "peer", "its record names the host that ran it")
+		})
+	}
+}

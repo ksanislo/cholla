@@ -74,6 +74,9 @@ func OnlyWaited(err error) bool {
 	return ok && keepsTurn(refusal)
 }
 
+// lineMargin is for the way to a peer and back, after the longest wait there.
+const lineMargin = 2 * time.Second
+
 // WaitsAtPeer reports whether the request first waits at endpoint for a place. At a peer that
 // lets one wait, the same context goes with the request to its hosts, where it does not.
 func WaitsAtPeer(ctx context.Context, endpoint *domain.Endpoint) bool {

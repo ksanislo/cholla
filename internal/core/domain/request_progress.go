@@ -205,6 +205,16 @@ func (p *RequestProgress) JoinLine() {
 	p.inLine = true
 }
 
+// LeaveLine notes that the wait at the peer must be over, although no answer has come.
+func (p *RequestProgress) LeaveLine() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.inLine = false
+}
+
 // NoteQueued notes how long the request waited for a place at the peer it was sent to. It
 // counts as sent after that.
 func (p *RequestProgress) NoteQueued(waited time.Duration) {

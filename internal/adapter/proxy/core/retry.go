@@ -530,13 +530,21 @@ func (h *RetryHandler) executeProxyAttempt(ctx context.Context, w *ResponseStart
 	pickLoaded(ctx, place.Endpoint)
 	domain.RequestProgressFrom(ctx).Attempt(place.Endpoint, ResolvedModelName(ctx, place.Endpoint, requestedModel(stats)))
 	if place.Line != nil {
-		domain.RequestProgressFrom(ctx).JoinLine()
+		progress := domain.RequestProgressFrom(ctx)
+		progress.JoinLine()
+		// A peer that has not given it back by then runs it, and an answer in one piece may
+		// take long to show.
+		begun := time.AfterFunc(place.Line.Longest+lineMargin, func() {
+			place.Began()
+			progress.LeaveLine()
+		})
+		defer begun.Stop()
 	}
 	err := proxyFunc(ctx, w, r, place.Endpoint, stats)
 	if err != nil && !w.Started() {
 		place.Refused()
 	}
-	if OnlyWaited(err) || place.Line != nil && !w.Started() && IsClientAbort(ctx, err) {
+	if OnlyWaited(err) || place.InLine() && !w.Started() && IsClientAbort(ctx, err) {
 		// Most likely no host had it, and one that had says so at the peer.
 		domain.RequestProgressFrom(ctx).TakeBack()
 	}
