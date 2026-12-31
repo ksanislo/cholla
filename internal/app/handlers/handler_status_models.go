@@ -96,6 +96,7 @@ func (a *Application) modelsStatusHandler(w http.ResponseWriter, r *http.Request
 		http.Error(w, "Failed to get endpoints", http.StatusInternalServerError)
 		return
 	}
+	endpoints = usableEndpoints(ctx, endpoints)
 
 	endpointNames := make(map[string]string, len(endpoints))
 	// IDs derive once from the endpoint set so colliding siblings get the

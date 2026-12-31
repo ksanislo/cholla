@@ -432,6 +432,7 @@ func (a *Application) getEndpointIssues(endpoint *domain.Endpoint, stats ports.E
 	return strings.Join(issues, ", ")
 }
 
+// getEndpointCounts returns the endpoints that the request may hear of.
 func (a *Application) getEndpointCounts(ctx context.Context) (all, healthy, routable []*domain.Endpoint, err error) {
 	if all, err = a.repository.GetAll(ctx); err != nil {
 		return
@@ -443,7 +444,7 @@ func (a *Application) getEndpointCounts(ctx context.Context) (all, healthy, rout
 	if routable, err = a.repository.GetRoutable(ctx); err != nil {
 		return
 	}
-	return
+	return usableEndpoints(ctx, all), usableEndpoints(ctx, healthy), usableEndpoints(ctx, routable), nil
 }
 
 // etagSep terminates each hashed field so adjacent fields cannot collide:

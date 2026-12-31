@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/thushan/olla/internal/adapter/converter"
 	"github.com/thushan/olla/internal/adapter/proxy/core"
 	"github.com/thushan/olla/internal/adapter/security"
+	"github.com/thushan/olla/internal/adapter/stats"
 	"github.com/thushan/olla/internal/adapter/translator/anthropic"
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/constants"
@@ -307,6 +309,55 @@ func TestClients_VisibleModels(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, byEndpoint, 1)
 	assert.Contains(t, byEndpoint, urls[domain.ProfileLmStudio])
+}
+
+// What came through an Olla goes to no peer, and so hears of none in any list.
+func TestLists_WithoutPeersViaOlla(t *testing.T) {
+	t.Parallel()
+	const peer = "llamacpp-1"
+	for _, withClients := range []bool{true, false} {
+		f, _ := newClientFleet(t, true, nil)
+		app := f.app
+		if app.statsCollector == nil {
+			app.statsCollector = stats.NewCollector(f.styledLogger)
+		}
+		endpoints, err := app.repository.GetAll(t.Context())
+		require.NoError(t, err)
+		client := &domain.Client{Name: "alice", Keychain: map[string]domain.ClientCredential{}}
+		for _, endpoint := range endpoints {
+			endpoint.Peer = endpoint.Name == peer
+			client.Keychain[endpoint.Name] = domain.ClientCredential{Shared: true}
+		}
+		trans, err := anthropic.NewTranslator(f.styledLogger, config.AnthropicTranslatorConfig{})
+		require.NoError(t, err)
+		for name, tt := range map[string]struct {
+			handler   http.HandlerFunc
+			target    string
+			peer, own string
+		}{
+			"unified":             {app.unifiedModelsHandler, "/olla/models", ctxKeysLlamacppModel, ctxKeysVllmModel},
+			"unified, all":        {app.unifiedModelsHandler, "/olla/models?include_unavailable=true", ctxKeysLlamacppModel, ctxKeysVllmModel},
+			"one by name":         {app.unifiedModelByAliasHandler, "/olla/models/" + ctxKeysLlamacppModel, peer, "found"},
+			"openai":              {app.openaiModelsHandler, "/olla/proxy/v1/models", ctxKeysLlamacppModel, ctxKeysVllmModel},
+			"anthropic":           {app.translatorModelsHandler(trans), "/olla/anthropic/v1/models", ctxKeysLlamacppModel, ctxKeysVllmModel},
+			"status":              {app.statusHandler, "/internal/status", peer, "vllm-1"},
+			"status of endpoints": {app.endpointsStatusHandler, "/internal/status/endpoints", peer, "vllm-1"},
+			"status of models":    {app.modelsStatusHandler, "/internal/status/models?catalogue=true", peer, "vllm-1"},
+		} {
+			ask := func(ctx context.Context) string {
+				if withClients {
+					ctx = domain.WithClient(ctx, client)
+				}
+				w := httptest.NewRecorder()
+				tt.handler(w, httptest.NewRequest(http.MethodGet, tt.target, nil).WithContext(ctx))
+				return w.Body.String()
+			}
+			assert.Contains(t, ask(t.Context()), tt.peer, name)
+			via := ask(domain.WithViaOlla(t.Context()))
+			assert.NotContains(t, via, tt.peer, name)
+			assert.Contains(t, via, tt.own, name)
+		}
+	}
 }
 
 func TestClients_StickyKeysAreSeparate(t *testing.T) {

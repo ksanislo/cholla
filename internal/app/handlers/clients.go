@@ -278,21 +278,35 @@ func (a *Application) visibleEndpointURLs(ctx context.Context) (map[string]struc
 	if domain.ClientFrom(ctx) == nil {
 		return nil, nil //nolint:nilnil // nil means everything is visible
 	}
+	return a.endpointURLs(ctx, domain.AllowedEndpoints)
+}
+
+// listedEndpointURLs is visibleEndpointURLs for what a request is told of the models and
+// endpoints here. One that came through an Olla hears nothing of the peers, which it cannot
+// reach.
+func (a *Application) listedEndpointURLs(ctx context.Context) (map[string]struct{}, error) {
+	if domain.ClientFrom(ctx) == nil && !domain.IsViaOlla(ctx) {
+		return nil, nil //nolint:nilnil // nil means everything is visible
+	}
+	return a.endpointURLs(ctx, usableEndpoints)
+}
+
+func (a *Application) endpointURLs(ctx context.Context, choose func(context.Context, []*domain.Endpoint) []*domain.Endpoint) (map[string]struct{}, error) {
 	endpoints, err := a.repository.GetAll(ctx)
 	if err != nil {
 		return nil, err
 	}
 	visible := make(map[string]struct{}, len(endpoints))
-	for _, endpoint := range domain.AllowedEndpoints(ctx, endpoints) {
+	for _, endpoint := range choose(ctx, endpoints) {
 		visible[endpoint.URLString] = struct{}{}
 	}
 	return visible, nil
 }
 
-// visibleModels leaves out models, and copies of models, on endpoints the client may not
+// visibleModels leaves out models, and copies of models, on endpoints the request may not
 // use. Names that only such an endpoint uses go too.
 func (a *Application) visibleModels(ctx context.Context, models []*domain.UnifiedModel) ([]*domain.UnifiedModel, error) {
-	visible, err := a.visibleEndpointURLs(ctx)
+	visible, err := a.listedEndpointURLs(ctx)
 	if err != nil || visible == nil {
 		return models, err
 	}
@@ -342,7 +356,7 @@ func (a *Application) visibleModelMap(ctx context.Context) (map[string]*domain.E
 	if err != nil {
 		return nil, err
 	}
-	visible, err := a.visibleEndpointURLs(ctx)
+	visible, err := a.listedEndpointURLs(ctx)
 	if err != nil || visible == nil {
 		return models, err
 	}

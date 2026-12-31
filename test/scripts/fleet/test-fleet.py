@@ -3489,6 +3489,9 @@ def scenario_peers_all_hosts(f):
     f.check("the other side sees only the hosts here", "y-only" in report and "x-only" not in report, set(report))
     names = lambda headers: [h["name"] for h in get_json(y.port, "/olla/places", headers=headers)[1]["hosts"]]
     f.check("also in the places", names(visitor) == ["c"], names(visitor))
+    models = lambda headers: {m["id"] for m in get_json(y.port, "/olla/proxy/v1/models", headers=headers)[1]["data"]}
+    f.check("and in the list of models", "y-only" in models(visitor) and "x-only" not in models(visitor), models(visitor))
+    f.check("the key alone, without the other Olla, reaches the link", "x-only" in models(bearer(away)), models(bearer(away)))
     r = y.send([user("bounce")], "x-only", headers=visitor)
     f.check("what came through an Olla is not sent back", r.status in (404, 503) and ran_on([a, c], "bounce") is None, (r.status, r.endpoint))
     hold_a.touch()
