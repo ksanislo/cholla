@@ -11,6 +11,10 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
   - A host that is out for only a moment, for example because a tunnel to it reconnects, keeps its chats. They are answered elsewhere meanwhile and then go back, unless the host says that it was restarted or no longer has the model loaded, or a second health check in a row has failed.
   - Requests that were lost in an outage no longer count against the host once it is back. It gets all its requests again at once.
 - A request that goes on from an answer kept by a Saguaro (`previous_response_id`) no longer goes to another host while that Saguaro's cards are reserved. The other host does not know the answer, so the client got the wrong error. Now it gets the Saguaro's own.
+- **What a Saguaro says is read better:**
+  - A model that has been at work for longer than its idle time no longer counts as about to be unloaded, so requests keep going to it.
+  - How much of a chat a host still has is no longer overestimated when the chat went another way there. A chat without a known host goes where most of it can really be used.
+  - The list of the chats that a host keeps is read again every 30 seconds. Until now it was only read when a chat was added or dropped there, so newer turns were missing. A chat that a host drops right after its turn may be noticed up to 30 seconds later than before.
 - Two rare cases are gone in which a model was loaded a second time, on another host, or a request went to a host that was just loading something else:
   - The client left while a host was loading the model that it had asked for.
   - A host changed its model while new requests came in all the time.
