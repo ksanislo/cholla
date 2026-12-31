@@ -40,6 +40,10 @@ Between reports Olla subtracts what it has sent since, so a burst does not all g
 
 If the report cannot be read, the peer is treated like any endpoint that does not say what it has loaded.
 
+## Different versions
+
+Each side shows the other's version in the hosts section of its [dashboard](../configuration/dashboard.md), with a warning when the first two numbers differ. That is only a hint: two gateways never refuse to work together because of their versions, and one that is too old to tell its version simply shows none. See [Versions and Releases](../about/versions.md).
+
 ## What keeps two Ollas from going in circles
 
 - **A request is forwarded once.** Olla never sends a peer a request that already came through an Olla, whatever the configuration. It recognises them by the `Via` and `X-Proxied-By` headers. A proxy between the two must not remove both.

@@ -37,8 +37,9 @@ curl -X GET http://localhost:40114/version
 
 ```json
 {
-  "name": "Olla",
-  "version": "0.1.0",
+  "name": "Cholla",
+  "version": "0.10.0",
+  "based_on": "Olla 0.2.0",
   "edition": "community",
   "description": "High-performance proxy and load balancer for LLM infrastructure",
   "build": {
@@ -61,9 +62,10 @@ curl -X GET http://localhost:40114/version
     }
   },
   "links": {
-    "homepage": "https://github.com/thushan/olla",
-    "documentation": "https://github.com/thushan/olla#readme",
-    "releases": "https://github.com/thushan/olla/releases/latest"
+    "homepage": "https://github.com/ksanislo/cholla",
+    "documentation": "https://github.com/ksanislo/cholla#readme",
+    "releases": "https://github.com/ksanislo/cholla/releases",
+    "upstream": "https://github.com/thushan/olla"
   }
 }
 ```
@@ -73,7 +75,8 @@ curl -X GET http://localhost:40114/version
 | Field | Type | Description |
 |-------|------|-------------|
 | `name` | string | Application name |
-| `version` | string | Olla version |
+| `version` | string | Cholla's [version](../about/versions.md) |
+| `based_on` | string | The program that Cholla is a fork of, with its version |
 | `edition` | string | Build edition |
 | `description` | string | Application description |
 | `build` | object | Build metadata |
@@ -87,7 +90,7 @@ curl -X GET http://localhost:40114/version
 | `api` | object | API metadata |
 | `api.version` | string | Public API version |
 | `api.endpoints` | object | Map of named endpoints to their paths |
-| `links` | object | Project links (homepage, documentation, releases) |
+| `links` | object | Project links (homepage, documentation, releases, upstream) |
 
 ---
 
@@ -175,8 +178,9 @@ curl -X GET http://localhost:40114/internal/status
     "total_traffic": "1.5 GB",
     "uptime": "2h30m15s",
     "start_time": "2026-04-15T08:00:00Z",
-    "version": "0.1.0",
+    "version": "0.10.0",
     "commit": "abc123de",
+    "based_on": "Olla 0.2.0",
     "active_connections": 3,
     "security_violations": 0,
     "total_requests": 1523,
@@ -234,8 +238,9 @@ The `last_check`, `next_check`, and relative strings on every status payload ren
 | `total_traffic` | string | Human-readable total bytes proxied |
 | `uptime` | string | Human-readable process uptime (relative, excluded from the ETag hash) |
 | `start_time` | string | RFC3339 process start time (absolute, hashed) |
-| `version` | string | Olla build version |
-| `commit` | string | Olla build commit |
+| `version` | string | Cholla's [version](../about/versions.md) |
+| `commit` | string | Commit it was built from |
+| `based_on` | string | The program that Cholla is a fork of, with its version |
 | `active_connections` | integer | Total active connections across all endpoints |
 | `security_violations` | integer | Total rate-limit + size-limit violations |
 | `total_requests` | integer | Total proxy requests since startup |
@@ -299,7 +304,7 @@ curl -X GET http://localhost:40114/internal/status/endpoints
 }
 ```
 
-An endpoint that reports its loaded models also has `loaded_models`, which is empty when none is loaded, and with a ranking file the response has `model_ranking`: the ranking and tasks in force, and what is wrong with the file, if anything. See [Model Ranking and Tasks](../concepts/model-ranking.md#seeing-what-happens). A Saguaro that [lists its models](../integrations/backend/saguaro.md#installed-models) has `installed_models`: those it could load, with what is known of them. From 1.4.5 on it also has `host`: `started_at`, the last load `error`, a `load` under way, why it is `blocked`, its `hardware` (cards and memory in bytes, `vram_other` is what other programs use) and `priority_range`. Clients with a key see none of these.
+An endpoint that reports its loaded models also has `loaded_models`, which is empty when none is loaded, and with a ranking file the response has `model_ranking`: the ranking and tasks in force, and what is wrong with the file, if anything. See [Model Ranking and Tasks](../concepts/model-ranking.md#seeing-what-happens). A Saguaro that [lists its models](../integrations/backend/saguaro.md#installed-models) has `installed_models`: those it could load, with what is known of them. From 1.4.5 on it also has `host`: `started_at`, the last load `error`, a `load` under way, why it is `blocked`, its `hardware` (cards and memory in bytes, `vram_other` is what other programs use) and `priority_range`. `host` also has the `program` and `version` that a Saguaro or a [linked gateway](../concepts/peers.md) reports, and `version_differs` when a gateway's version differs from this one's in the first two numbers. Clients with a key see none of these.
 
 ### Response Fields
 

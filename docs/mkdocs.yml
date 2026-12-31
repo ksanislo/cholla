@@ -128,6 +128,7 @@ nav:
       - Notes: notes/overview.md
       - Usage: usage.md
       - Release Notes: about/release-notes.md
+      - Versions and Releases: about/versions.md
       - About: about.md
       - Compare:
         - Overview: compare/overview.md
