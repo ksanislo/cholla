@@ -13,7 +13,7 @@ func TestDashboard_TitleAndLinks(t *testing.T) {
 	validate := func(change func(*Config)) error {
 		cfg := DefaultConfig()
 		cfg.Dashboard.Enabled = true
-		cfg.Discovery.Static.Endpoints = []EndpointConfig{{Name: "host-a"}}
+		cfg.Discovery.Static.Endpoints = []EndpointConfig{{Name: "host-a"}, {Name: "site", Peer: true}}
 		change(cfg)
 		return cfg.Validate()
 	}
@@ -24,6 +24,8 @@ func TestDashboard_TitleAndLinks(t *testing.T) {
 		c.Dashboard.Title = "Our models é"
 		c.Dashboard.Links = []DashboardLink{{Name: "Host A", URL: "https://host-a.example/x?y=1", Endpoint: "host-a"}, {Name: "Docs", URL: "http://docs.example:8080"}}
 	}))
+	require.NoError(t, validate(link(DashboardLink{Name: "x", URL: "https://a.example", Endpoint: "site/gpu-1"})), "a host behind a peer")
+	require.ErrorContains(t, validate(link(DashboardLink{Name: "x", URL: "https://a.example", Endpoint: "host-a/gpu-1"})), "host-a/gpu-1")
 	for _, url := range []string{"", "host-a.example", "//host-a.example", "javascript:alert(1)", "JAVASCRIPT:alert(1)", "data:text/html,x", "ftp://host-a.example",
 		"https://", "https://:443", "https://me:secret@host-a.example", "https://host-a.example/\n", "https://x.example/" + strings.Repeat("a", 2048)} {
 		err := validate(link(DashboardLink{Name: "x", URL: url}))

@@ -18,8 +18,9 @@ const (
 
 // DashboardLink is a link to another page. With Endpoint it is shown on that host's card.
 type DashboardLink struct {
-	Name     string `yaml:"name" json:"name"`
-	URL      string `yaml:"url" json:"url"`
+	Name string `yaml:"name" json:"name"`
+	URL  string `yaml:"url" json:"url"`
+	// Endpoint is the host to show it with. One behind a peer is PEER/HOST.
 	Endpoint string `yaml:"endpoint,omitempty" json:"endpoint,omitempty"`
 }
 
@@ -75,7 +76,10 @@ func (c *Config) validateDashboard() error {
 		return err
 	}
 	for i, link := range c.Dashboard.Links {
-		if link.Endpoint != "" && !slices.ContainsFunc(c.Discovery.Static.Endpoints, func(e EndpointConfig) bool { return e.Name == link.Endpoint }) {
+		if link.Endpoint != "" && !slices.ContainsFunc(c.Discovery.Static.Endpoints, func(e EndpointConfig) bool {
+			// A peer's hosts are not known yet, so only the peer can be checked.
+			return e.Name == link.Endpoint || e.Peer && strings.HasPrefix(link.Endpoint, e.Name+"/")
+		}) {
 			return fmt.Errorf("dashboard.links[%d]: no endpoint is named %q", i, link.Endpoint)
 		}
 	}
