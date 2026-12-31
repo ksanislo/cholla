@@ -34,22 +34,23 @@ type networkClient struct {
 	acceptWrongKey bool
 }
 
+// parseTrustedNetwork has errors that never repeat text, which may be a key in the wrong place.
 func parseTrustedNetwork(text string) (netip.Prefix, error) {
 	network, err := netip.ParsePrefix(text)
 	if err != nil {
 		addr, addrErr := netip.ParseAddr(text)
 		if addrErr != nil || addr.Zone() != "" {
-			return netip.Prefix{}, fmt.Errorf("trusted_networks: %q is not a network such as 192.0.2.0/24", text)
+			return netip.Prefix{}, errors.New("is not a network such as 192.0.2.0/24")
 		}
 		network = netip.PrefixFrom(addr, addr.BitLen())
 	}
 	if network != network.Masked() {
-		return netip.Prefix{}, fmt.Errorf("trusted_networks: %q has bits set after its prefix, did you mean %s?", text, network.Masked())
+		return netip.Prefix{}, errors.New("has bits set after its prefix; write the first address of the network")
 	}
 	if !slices.ContainsFunc(notPublic, func(outer netip.Prefix) bool {
 		return outer.Bits() <= network.Bits() && outer.Contains(network.Addr())
 	}) {
-		return netip.Prefix{}, fmt.Errorf("trusted_networks: %q includes public addresses, which would let strangers in without a key", text)
+		return netip.Prefix{}, errors.New("includes public addresses, which would let strangers in without a key")
 	}
 	return network, nil
 }
@@ -65,14 +66,14 @@ func (r *ClientRegistry) addNetworks(c *config.ClientConfig, client *Authenticat
 		return errors.New("show_hosts needs a key, the report with the hosts is not open to trusted_networks")
 	}
 	entry := networkClient{client: client, acceptWrongKey: c.AcceptWrongKey}
-	for _, text := range c.TrustedNetworks {
+	for i, text := range c.TrustedNetworks {
 		network, err := parseTrustedNetwork(text)
 		if err != nil {
-			return err
+			return fmt.Errorf("trusted_networks: entry %d %w", i+1, err)
 		}
-		for i := range r.networks {
-			if slices.ContainsFunc(r.networks[i].networks, network.Overlaps) {
-				return fmt.Errorf("trusted_networks: %q overlaps with a network of client %q", text, r.networks[i].client.Client.Name)
+		for j := range r.networks {
+			if slices.ContainsFunc(r.networks[j].networks, network.Overlaps) {
+				return fmt.Errorf("trusted_networks: entry %d overlaps with a network of client %q", i+1, r.networks[j].client.Client.Name)
 			}
 		}
 		entry.networks = append(entry.networks, network)

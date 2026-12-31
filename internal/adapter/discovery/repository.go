@@ -216,12 +216,12 @@ func (r *StaticEndpointRepository) build(configs []config.EndpointConfig) (map[s
 
 		healthCheckURL, err := url.Parse(healthCheckURLString)
 		if err != nil {
-			return nil, fmt.Errorf("invalid health check URL %q: %w", healthCheckURLString, err)
+			return nil, fmt.Errorf("endpoint %q: health_check_url could not be parsed", cfg.Name)
 		}
 
 		modelURL, err := url.Parse(modelURLString)
 		if err != nil {
-			return nil, fmt.Errorf("invalid model URL %q: %w", modelURLString, err)
+			return nil, fmt.Errorf("endpoint %q: model_url could not be parsed", cfg.Name)
 		}
 
 		newEndpoint := &domain.Endpoint{

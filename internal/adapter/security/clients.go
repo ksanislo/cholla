@@ -235,6 +235,10 @@ func newAuthenticatedClient(c *config.ClientConfig, endpoints map[string]*config
 	}
 	for name, entry := range c.Keychain {
 		credential, err := resolveKeychainEntry(entry, endpoints[name])
+		if err != nil && endpoints[name] == nil && strings.Contains(name, ":") {
+			// As in {gpu:secret} without the space.
+			return nil, errors.New("keychain: no endpoint has the name of an entry with a colon in it; is a space missing after it?")
+		}
 		if err != nil {
 			return nil, fmt.Errorf("keychain endpoint %q: %w", name, err)
 		}

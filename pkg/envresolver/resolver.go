@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -44,15 +45,14 @@ func Expand(s string) string {
 }
 
 // ExpandStrict is like Expand but returns an error when a placeholder has no
-// environment value and no default. The error message names the variable but
-// never echoes the surrounding string or any partial value, so secrets in
-// adjacent placeholders do not leak into logs.
+// environment value and no default. The error does not name the variable: it may
+// be a secret that somebody put between the braces.
 func ExpandStrict(s string) (string, error) {
 	if s == "" || !strings.Contains(s, "${") {
 		return s, nil
 	}
 
-	var missing []string
+	missing := false
 
 	expanded := tokenPattern.ReplaceAllStringFunc(s, func(token string) string {
 		expr := token[2 : len(token)-1]
@@ -70,17 +70,13 @@ func ExpandStrict(s string) (string, error) {
 		// an explicit empty value is a valid (if unusual) operator choice
 		// and is handled by the downstream empty-token validation.
 		if !set {
-			missing = append(missing, name)
+			missing = true
 		}
 		return ""
 	})
 
-	if len(missing) > 0 {
-		errs := make([]error, len(missing))
-		for i, name := range missing {
-			errs[i] = fmt.Errorf("required environment variable %q is not set", name)
-		}
-		return "", errors.Join(errs...)
+	if missing {
+		return "", errors.New("it needs an environment variable that is not set")
 	}
 
 	return expanded, nil
@@ -108,12 +104,24 @@ func ExpandWithFile(value, fileValue string) (string, error) {
 	if hasFile {
 		raw, err := os.ReadFile(fileValue)
 		if err != nil {
-			// Report the path but not any partial content.
-			return "", fmt.Errorf("reading secret file %q: %w", fileValue, err)
+			return "", fileError(fileValue, err)
 		}
 		return strings.TrimSpace(string(raw)), nil
 	}
 
 	// Plain value path: still expand any ${VAR} placeholders inside it.
 	return Expand(value), nil
+}
+
+// fileError names the file only if its directory exists. Anything else may be a
+// secret that somebody put where the path belongs.
+func fileError(path string, err error) error {
+	if wrong, ok := errors.AsType[*os.PathError](err); ok {
+		err = wrong.Err // without the path
+	}
+	dir := filepath.Dir(path)
+	if info, statErr := os.Stat(dir); dir == "." || dir == filepath.Dir(dir) || statErr != nil || !info.IsDir() {
+		return fmt.Errorf("reading secret file: %w (its path is not shown, because it is in no existing directory)", err)
+	}
+	return fmt.Errorf("reading secret file %q: %w", path, err)
 }

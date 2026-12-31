@@ -15,7 +15,7 @@ func TestTrustedNetworks_Errors(t *testing.T) {
 	for network, want := range map[string]string{
 		"0.0.0.0/0": "public", "::/0": "public", "8.8.8.0/24": "public", "10.0.0.0/7": "public", "192.168.0.0/15": "public",
 		"172.0.0.0/8": "public", "128.0.0.0/1": "public", "2000::/3": "public", "fc00::/6": "public", "1.1.1.1": "public",
-		"::ffff:10.0.0.0/104": "public", "::ffff:0:0/96": "public", "192.0.2.7/24": "did you mean 192.0.2.0/24",
+		"::ffff:10.0.0.0/104": "public", "::ffff:0:0/96": "public", "192.0.2.7/24": "bits set after its prefix",
 		"": "not a network", "localhost": "not a network", "fe80::1%eth0": "not a network", "10.0.0.0/33": "not a network",
 	} {
 		_, err := NewClientRegistry(clientsConfig(config.ClientConfig{Name: "home", TrustedNetworks: []string{network}}))

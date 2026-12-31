@@ -124,11 +124,12 @@ else
     echo "-------------------" >&2
 fi
 
-# Test 3: error output mentions the missing variable name
-if grep -qF "$MISSING_VAR" "$OLLA_LOG"; then
-    pass "error mentions missing variable name (${MISSING_VAR})"
+# Test 3: the error says what is missing, but not the name, which may be a key that
+# somebody put between the braces
+if grep -qF "environment variable that is not set" "$OLLA_LOG" && ! grep -qF "$MISSING_VAR" "$OLLA_LOG"; then
+    pass "error says that a variable is missing, without its name"
 else
-    fail "error mentions missing variable name (${MISSING_VAR})" "variable name not found in output"
+    fail "error says that a variable is missing, without its name" "text not found, or the name is in the output"
 fi
 
 rm -f "$CONFIG"

@@ -1,9 +1,11 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"reflect"
+	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -48,7 +50,25 @@ type UnknownKey struct {
 	Line int
 }
 
+// settingName is what a misspelt setting looks like, and a secret hardly ever.
+var settingName = regexp.MustCompile(`^[a-z_-]{1,30}$`)
+
+// String leaves out the key's name where it may be a secret: with a colon in it, as in
+// {key:secret} without the space, and under clients and endpoints whenever it does not look
+// like a setting.
 func (k UnknownKey) String() string {
+	parent, name := "", k.Path
+	if dot := strings.LastIndexByte(k.Path, '.'); dot >= 0 {
+		parent, name = k.Path[:dot], k.Path[dot+1:]
+	}
+	for _, section := range []string{clientsKey, "discovery.static.endpoints"} {
+		if rest, inside := strings.CutPrefix(k.Path, section); inside && rest != "" && !settingName.MatchString(name) {
+			return fmt.Sprintf("in %s (line %d)", settingOf(k.Path, section), k.Line)
+		}
+	}
+	if strings.Contains(name, ":") {
+		return fmt.Sprintf("in %s (line %d)", cmp.Or(parent, "the file"), k.Line)
+	}
 	return fmt.Sprintf("%s (line %d)", k.Path, k.Line)
 }
 
@@ -224,4 +244,12 @@ func structKeys(t reflect.Type) (fields map[string]reflect.Type, freeForm bool) 
 		fields[name] = f.Type
 	}
 	return fields, freeForm
+}
+
+// settingOf returns the entry of section that path is in, such as "clients[0]".
+func settingOf(path, section string) string {
+	if end := strings.IndexByte(path[len(section):], ']'); end >= 0 {
+		return path[:len(section)+end+1]
+	}
+	return section
 }

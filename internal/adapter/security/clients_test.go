@@ -51,7 +51,7 @@ func TestNewClientRegistry_Errors(t *testing.T) {
 		"key twice":         {[]string{`"bob"`, `"alice"`}, []config.ClientConfig{{Name: "alice", Key: testClientKey}, {Name: "bob", Key: testClientKey}}},
 		"key and file":      {[]string{`"alice"`, "both"}, []config.ClientConfig{{Name: "alice", Key: testClientKey, KeyFile: empty}}},
 		"empty file":        {[]string{`"alice"`}, []config.ClientConfig{{Name: "alice", KeyFile: empty}}},
-		"unset variable":    {[]string{`"alice"`, "OLLA_TEST_UNSET"}, []config.ClientConfig{{Name: "alice", Key: "${OLLA_TEST_UNSET}"}}},
+		"unset variable":    {[]string{`"alice"`, "not set"}, []config.ClientConfig{{Name: "alice", Key: "${OLLA_TEST_UNSET}"}}},
 		"key with a space":  {[]string{`"alice"`, "printable"}, []config.ClientConfig{{Name: "alice", Key: "client-secret 0123456789"}}},
 		"max_rank":          {[]string{`"alice"`, "max_rank"}, []config.ClientConfig{{Name: "alice", Key: testClientKey, MaxRank: &badRank}}},
 		"negative limit":    {[]string{`"alice"`, "requests_per_minute"}, []config.ClientConfig{{Name: "alice", Key: testClientKey, MaxRank: &rank, RequestsPerMinute: -1}}},

@@ -35,7 +35,7 @@ func resolveAuth(name string, cfg *config.AuthConfig) (resolvedAuth, error) {
 		return resolveBasicAuth(name, cfg)
 	default:
 		// unreachable; validateAuth guards this
-		return resolvedAuth{}, fmt.Errorf("endpoint %q: unknown auth type %q", name, cfg.Type)
+		return resolvedAuth{}, fmt.Errorf("endpoint %q: unknown auth type", name)
 	}
 }
 
@@ -135,7 +135,7 @@ func precomputeAuthHeaders(r resolvedAuth) (headerName, headerValue string) {
 // process fails fast with a clear message that names the offending endpoint.
 func validateAuth(name string, cfg *config.AuthConfig) error {
 	if !constants.IsValidAuthType(cfg.Type) {
-		return fmt.Errorf("endpoint %q: auth.type %q is not valid (must be bearer, api_key, or basic)", name, cfg.Type)
+		return fmt.Errorf("endpoint %q: auth.type is not valid (must be bearer, api_key, or basic)", name)
 	}
 
 	switch cfg.Type {

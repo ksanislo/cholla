@@ -414,21 +414,34 @@ func parse(data []byte, configFilename string, live bool) (*Config, error) {
 	return config, nil
 }
 
-// quotedValue is how the YAML package repeats the beginning of a value that it cannot use.
-var quotedValue = regexp.MustCompile("`[^`]*`")
+// yamlLine is how the YAML package begins an error that it knows the place of.
+var yamlLine = regexp.MustCompile(`^(?:yaml: )?line (\d+): `)
 
-// withoutValues takes the values out of an error about the file, since one may be a key that
-// was put in the wrong place. The line numbers stay.
+// withoutValues replaces an error of the YAML package by one that says where, and what only in
+// words of our own. Its texts repeat values of the file in many forms, and any of them may be
+// a key that was put in the wrong place or not put in quotes.
 func withoutValues(err error) error {
-	wrong, ok := errors.AsType[*yaml.TypeError](err)
-	if !ok {
-		return err
+	all := []string{err.Error()}
+	if wrong, ok := errors.AsType[*yaml.TypeError](err); ok {
+		all = wrong.Errors
 	}
-	lines := make([]string, 0, len(wrong.Errors))
-	for _, line := range wrong.Errors {
-		lines = append(lines, quotedValue.ReplaceAllString(line, "a value"))
+	lines := make([]string, 0, len(all))
+	for _, text := range all {
+		place := yamlLine.FindStringSubmatch(text)
+		switch {
+		case place == nil && strings.HasPrefix(text, "yaml: unknown anchor"):
+			lines = append(lines, "a value begins with * and is not in quotes")
+		case place == nil:
+			lines = append(lines, "a value cannot be read, it may need quotes")
+		case strings.HasPrefix(text[len(place[0]):], "mapping key"):
+			lines = append(lines, "line "+place[1]+": a setting is there twice")
+		case strings.HasPrefix(text[len(place[0]):], "cannot unmarshal"):
+			lines = append(lines, "line "+place[1]+": a value of the wrong kind")
+		default:
+			lines = append(lines, "line "+place[1]+": this is not valid YAML")
+		}
 	}
-	return errors.New(strings.Join(lines, "; "))
+	return errors.New(strings.Join(slices.Compact(lines), "; "))
 }
 
 func ApplyConfigCaches(config *Config) {

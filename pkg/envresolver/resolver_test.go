@@ -180,7 +180,7 @@ func TestExpandStrict_LookupEnvSemantics(t *testing.T) {
 	t.Run("unset_var_returns_error", func(t *testing.T) {
 		_, err := ExpandStrict("${OLLA_STRICT_LOOKUP_UNSET_XYZ_ABC}")
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "OLLA_STRICT_LOOKUP_UNSET_XYZ_ABC")
+		assert.NotContains(t, err.Error(), "OLLA_STRICT_LOOKUP_UNSET_XYZ_ABC")
 	})
 
 	t.Run("explicit_empty_no_error", func(t *testing.T) {
@@ -219,20 +219,18 @@ func TestExpandStrict(t *testing.T) {
 			want:  "fallback",
 		},
 		{
-			name:    "missing_var_returns_error",
-			input:   "${OLLA_STRICT_NOT_SET_ZZZ}",
-			wantErr: true,
-			// Must name the variable so the operator knows what to set.
-			errContains: []string{"OLLA_STRICT_NOT_SET_ZZZ"},
-			// Must NOT echo the ${...} token; that leaks the unresolved
-			// placeholder literally into logs.
-			errAbsent: []string{"${"},
+			name:        "missing_var_returns_error",
+			input:       "${OLLA_STRICT_NOT_SET_ZZZ}",
+			wantErr:     true,
+			errContains: []string{"environment variable that is not set"},
+			// Must NOT echo what is between the braces, which may be a secret.
+			errAbsent: []string{"${", "OLLA_STRICT_NOT_SET_ZZZ"},
 		},
 		{
-			name:        "multiple_missing_vars_all_reported",
-			input:       "${OLLA_MISSING_ONE} ${OLLA_MISSING_TWO}",
-			wantErr:     true,
-			errContains: []string{"OLLA_MISSING_ONE", "OLLA_MISSING_TWO"},
+			name:      "multiple_missing_vars_none_named",
+			input:     "${OLLA_MISSING_ONE} ${OLLA_MISSING_TWO}",
+			wantErr:   true,
+			errAbsent: []string{"OLLA_MISSING_ONE", "OLLA_MISSING_TWO"},
 		},
 		{
 			name:  "empty_string_no_error",
