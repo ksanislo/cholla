@@ -5,7 +5,7 @@
   import SortableTable, { type Column, type SortState } from '../components/SortableTable.svelte';
   import StatusBanner from '../components/StatusBanner.svelte';
   import { requests } from '../lib/stores/requests.svelte';
-  import { classesText, countText, DASH, endsText, endText, lostCount, promptText, secondsText, speedText, timesText } from '../lib/requests';
+  import { classesText, countText, DASH, endsText, endText, leftOutText, promptText, secondsText, speedText, timesText } from '../lib/requests';
   import { fmtAgo, fmtInt } from '../lib/format';
   import { getNow } from '../lib/clock.svelte';
   import type { RequestSummary } from '../lib/types';
@@ -50,7 +50,7 @@
 
   const number = { sortable: true, num: true, align: 'right' } as const;
   const shared: Column[] = [
-    { key: 'count', label: 'Turns', ...number, title: 'Requests that ended; those that failed or were given up are left out of all other columns' },
+    { key: 'count', label: 'Turns', ...number, title: 'Requests that ended; those that failed, were given up, or whose end is unknown are left out of all other columns' },
     { key: 'turn', label: 'Time per turn', ...number, title: 'Mean, from the arrival of a request to the end of its answer' },
     { key: 'median', label: 'Median', ...number, hideNarrow: true, title: 'Half of the turns took less' },
     { key: 'p90', label: '90%', ...number, hideNarrow: true, title: 'Nine of ten turns took less' },
@@ -69,13 +69,18 @@
   const fastest: SortState = { key: 'turn', dir: 'asc' };
 </script>
 
+<!-- The same markup as in SortableTable, whose padding is on what is inside the th. -->
+{#snippet headings(columns: [label: string, cls?: string][])}
+  {#each columns as [label, cls]}<th class={cls}><span class="sort-btn" style="cursor:default">{label}</span></th>{/each}
+{/snippet}
+
 {#snippet summaryTable(rows: SummaryRow[], columns: Column[], ofModels: boolean)}
   <SortableTable {columns} {rows} initialSort={fastest} rowId={(r) => r.id} tableClass="requests">
     {#snippet rowSnippet({ row, cellClass })}
       {@const s = row.summary}
       <td class="col-sticky request-name"><strong>{row.name}</strong></td>
       {#if ofModels}<td>{s.host}</td>{/if}
-      <td class={cellClass('count')} title={endsText(s.ends)}>{fmtInt(s.count)}{#if lostCount(s.ends) > 0}<div class="request-dim">{fmtInt(lostCount(s.ends))} lost</div>{/if}</td>
+      <td class={cellClass('count')} title={endsText(s.ends)}>{fmtInt(s.count)}{#if leftOutText(s.ends)}<div class="request-dim">{leftOutText(s.ends)}</div>{/if}</td>
       <td class={cellClass('turn')} title={classesText(s.classes)}>{secondsText(s.turn_s?.mean)}</td>
       <td class={cellClass('median')}>{secondsText(s.turn_s?.median)}</td>
       <td class={cellClass('p90')}>{secondsText(s.turn_s?.p90)}</td>
@@ -98,7 +103,7 @@
           <div class="table-scroll">
             <table class="requests">
               <thead>
-                <tr><th>State</th><th>Model</th><th>Host</th><th>Client</th><th class="align-right">Since</th><th class="align-right hide-narrow">Prompt</th><th class="align-right">Output</th><th class="align-right hide-narrow">Write/s</th></tr>
+                <tr>{@render headings([['State'], ['Model'], ['Host'], ['Client'], ['Since', 'align-right'], ['Prompt', 'align-right hide-narrow'], ['Output', 'align-right'], ['Write/s', 'align-right hide-narrow']])}</tr>
               </thead>
               <tbody>
                 {#each data.live as r}
@@ -142,7 +147,7 @@
           <div class="table-scroll">
             <table class="requests">
               <thead>
-                <tr><th>Ended</th><th>Model</th><th>Host</th><th>Client</th><th>With</th><th class="align-right">Took</th><th class="align-right hide-narrow">Wait / read / write</th><th class="align-right hide-narrow">Prompt</th><th class="align-right">Output</th></tr>
+                <tr>{@render headings([['Ended'], ['Model'], ['Host'], ['Client'], ['With'], ['Took', 'align-right'], ['Wait / read / write', 'align-right hide-narrow'], ['Prompt', 'align-right hide-narrow'], ['Output', 'align-right']])}</tr>
               </thead>
               <tbody>
                 {#each data.recent as r}
@@ -151,7 +156,7 @@
                     <td class="request-name"><strong>{r.model || DASH}</strong>{#if r.task}<div class="request-dim">for {r.task}</div>{/if}</td>
                     <td>{r.host || DASH}</td>
                     <td>{r.client || DASH}</td>
-                    <td>{endText(r.end)}</td>
+                    <td>{r.end === 'unknown' ? 'unknown' : endText(r.end)}</td>
                     <td class="num align-right">{secondsText(r.total_s)}</td>
                     <td class="num align-right hide-narrow" title={r.read_may_wait ? 'At most this long for reading: the host does not say how long the request waited there' : undefined}>{timesText(r)}{#if r.paused_s}<div class="request-dim">paused {secondsText(r.paused_s)}</div>{/if}</td>
                     <td class="num align-right hide-narrow">{promptText(r)}</td>

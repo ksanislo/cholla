@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { classesText, endsText, lostCount, parseRequests, promptText, secondsText, speedText, timesText } from './requests';
+import { classesText, endsText, leftOutText, parseRequests, promptText, secondsText, speedText, timesText } from './requests';
 
 describe('parseRequests', () => {
   it('keeps what is not known apart from 0', () => {
@@ -37,7 +37,10 @@ describe('texts', () => {
   it('counts how requests ended', () => {
     const ends = { answer: 5, error: 1, client_gone: 2, tool_call: 9 };
     expect(endsText(ends)).toBe('9 tool call, 5 answer, 2 client gone, 1 error');
-    expect(lostCount(ends)).toBe(3);
+    expect(leftOutText(ends)).toBe('3 lost');
+    expect(leftOutText({ answer: 9, unknown: 2 })).toBe('2 of unknown end');
+    expect(leftOutText({ error: 1, unknown: 2 })).toBe('1 lost, 2 of unknown end');
+    expect(leftOutText({ answer: 9 })).toBe('');
     expect(classesText([{ class: '<8k', count: 3, ends: {}, write_tps: 50 }])).toBe('<8k to read: 3, turn —, read —/s, write 50/s');
   });
 });

@@ -33,7 +33,7 @@ What is not known is left out and never counted as 0. Olla does not change a req
 
 ## How it is added up
 
-There is a line for each model on each host, and one for each task. Requests that failed or were given up are counted, and left out of everything else.
+There is a line for each model on each host, and one for each task. Requests that failed, were given up, or whose end is not known are counted, and left out of everything else.
 
 - **Time per turn** runs from the arrival of a request to the end of its answer.
 - **Waiting** ends when a host begins with the request, if the host says when that was. If not, it ends when the request is sent. It includes attempts on hosts that failed.

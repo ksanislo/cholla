@@ -39,7 +39,7 @@ describe('RequestsPanel', () => {
       models: [
         { model: 'wordy', host: 'box', count: 9, ends: { answer: 9 }, turn_s: spread(40), output_tokens: spread(3000), write_tps: 100, classes: [] },
         { model: 'silent', host: 'box', count: 1, ends: { error: 1 }, classes: [] },
-        { model: 'brief', host: 'box', count: 10, ends: { answer: 8, client_gone: 2 }, turn_s: spread(12), output_tokens: spread(500), write_tps: 50, classes: [], estimate: { seconds: 11, samples: 8 } },
+        { model: 'brief', host: 'box', count: 12, ends: { answer: 8, client_gone: 2, unknown: 2 }, turn_s: spread(12), output_tokens: spread(500), write_tps: 50, classes: [], estimate: { seconds: 11, samples: 8 } },
       ],
       tasks: [{ task: 'coding', count: 4, ends: { answer: 4 }, turn_s: spread(12), classes: [] }],
       recent: [{ id: '0', started: now, ended: now, end: 'token_limit', model: 'brief', host: 'box', attempts: 1, total_s: 12 }],
@@ -54,7 +54,9 @@ describe('RequestsPanel', () => {
     expect(text('requests-live')).toContain('1,200 (800 cached)');
     const order = [...document.querySelectorAll('[data-testid="requests-models"] tbody tr')].map((r) => r.querySelector('strong')?.textContent);
     expect(order).toEqual(['brief', 'wordy', 'silent']);
-    expect(text('requests-models')).toContain('2 lost');
+    expect(text('requests-models')).toContain('2 lost, 2 of unknown end');
+    // The padding that keeps headings in line with their cells is on the inside.
+    for (const th of document.querySelectorAll('th')) expect(th.querySelector('.sort-btn')?.textContent).toBeTruthy();
     expect(text('requests-tasks')).toContain('coding');
     expect(text('requests-recent')).toContain('token limit');
     expect(text('requests-recent')).toContain('— / — / —');

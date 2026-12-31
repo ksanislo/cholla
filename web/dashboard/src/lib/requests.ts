@@ -107,7 +107,7 @@ const END_NAMES: Record<string, string> = {
   token_limit: 'token limit',
   error: 'error',
   client_gone: 'client gone',
-  unknown: 'unknown',
+  unknown: 'of unknown end',
 };
 
 export const endText = (end: string): string => END_NAMES[end] ?? end;
@@ -120,8 +120,11 @@ export function endsText(ends: Record<string, number>): string {
     .join(', ');
 }
 
-/** Those that say nothing about speed, because they failed or were given up. */
-export const lostCount = (ends: Record<string, number>): number => (ends.error ?? 0) + (ends.client_gone ?? 0);
+/** Those that no time or speed is worked out from: failed or given up, and of unknown end. */
+export function leftOutText(ends: Record<string, number>): string {
+  const lost = (ends.error ?? 0) + (ends.client_gone ?? 0);
+  return [lost && `${fmtInt(lost)} lost`, ends.unknown && `${fmtInt(ends.unknown)} of unknown end`].filter(Boolean).join(', ');
+}
 
 /** A line per class of prompts, for a tooltip. */
 export function classesText(classes: RequestSummary['classes']): string {
