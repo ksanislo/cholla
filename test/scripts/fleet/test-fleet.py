@@ -919,7 +919,12 @@ def scenario_overtake(f):
 
     f.close_streams()
     a.set(settle=False, capacity=True, advised_slots=1, extra={"priority_range": [0, 9]})
-    time.sleep(2.5)
+
+    def load_of_a():
+        return next(e for e in get_json(f.port, "/internal/stats/queue")[1]["endpoints"] if e["name"] == "a")
+    # The mock was slow to answer health checks too, so it may only come back now.
+    wait_for(lambda: "a" in f.healthy() and [load_of_a().get(k) for k in ("max_active", "running", "others")] == [1, 0, 0],
+             30, "the host's new limit")
     got = [ask(r).status for r in (2, 8, 9)]
     f.check("nobody goes ahead where a slot is left that is not advised", got == [200, 503, 503], got)
 
