@@ -193,21 +193,21 @@ func walkFleet(model *domain.FleetModel, taken int, lowRank bool) (step string, 
 
 // peerState is what a peer last reported, and what it has been sent since.
 type peerState struct {
-	changedAt time.Time
-	models    map[string]*domain.FleetModel
+	changedAt     time.Time
+	noRecallUntil time.Time
+	models        map[string]*domain.FleetModel
 	// revision is that of the last report, and changedAt when it was first seen.
 	revision string
 	// sent holds when each request it may not have counted yet was sent, oldest first.
 	sent []time.Time
 	// free is the places that it had for us over all its hosts, or noLimit.
-	free int
-	// waits is whether requests may wait there, and patience for how long at a time.
-	waits    bool
+	free     int
 	patience time.Duration
+	// waits is whether requests may wait there, and patience for how long at a time.
+	waits bool
 	// recalls is whether it can be asked for a waiting request back, and noRecallUntil when to
 	// try that again after it did not work.
-	recalls       bool
-	noRecallUntil time.Time
+	recalls bool
 }
 
 // SetFleet records a peer's report. asOf is a time at which the peer had not written it yet.
