@@ -32,7 +32,9 @@ func (f *RequestFields) ForModel(model string) map[string]json.RawMessage {
 type RequestTask struct {
 	// Fields are added to the request; nil if there are none.
 	Fields *RequestFields
-	Name   string
+	// Rank replaces the rank that the request claims, unless it is nil.
+	Rank *int
+	Name string
 	// PreferHosts names the endpoints to use first, in this order.
 	PreferHosts []string
 }

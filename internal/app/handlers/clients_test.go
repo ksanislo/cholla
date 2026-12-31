@@ -361,7 +361,7 @@ func TestClients_MaxRank(t *testing.T) {
 		name, priority, saguaro, body string
 		wantP, wantS, wantBody, rank  string
 	}{
-		{"silent", "", "", "", "low", "low", "", "2"},
+		{"silent", "", "", "", "low", "low", "", "1"},
 		{"within the cap", "1", "low", `1`, "1", "low", `1`, "1"},
 		{"headers", "9", "high", "", "3", "low", "", "3"},
 		{"body", "", "", `9`, "low", "low", `3`, "3"},

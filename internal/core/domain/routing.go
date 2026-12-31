@@ -128,7 +128,26 @@ const (
 type RequestRank struct {
 	Band RankBand
 	Rank int
+	// Claimed is set when the request, its task or its client's limit says so. Otherwise Rank
+	// is only the default here.
+	Claimed bool
+	// ByTask is set when the request's task decided it, whatever the request claims.
+	ByTask bool
 }
+
+// MinSentRank is the lowest rank that a backend is told. One of 0 would only run there while
+// nobody else does, and might never finish.
+const MinSentRank = 1
+
+// HighRank is what the word "high" stands for, and from UrgentRank on an older backend is
+// told that word.
+const (
+	HighRank   = 9
+	UrgentRank = 8
+)
+
+// Sent is the rank as a backend is told it.
+func (r RequestRank) Sent() int { return max(MinSentRank, r.Rank) }
 
 // StickyOutcome carries the result of a sticky session selection back to the
 // handler layer via context. The handler allocates it, passes it in context,

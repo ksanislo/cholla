@@ -59,6 +59,9 @@ type ModelTask struct {
 	Set    map[string]any            `yaml:"set"`
 	SetFor map[string]map[string]any `yaml:"set_for"`
 	Force  map[string]any            `yaml:"force"`
+	// Rank is how important the task's requests are, from 0 to 9, whatever they say
+	// themselves. nil leaves that to them.
+	Rank *int `yaml:"rank"`
 	// AtLeast is the model to load, and the worst that may answer unless Degrade is set.
 	AtLeast string `yaml:"at_least"`
 	// Prefer is nearest (the default) or best.
@@ -84,7 +87,7 @@ type ModelTask struct {
 	Degrade bool `yaml:"degrade"`
 }
 
-var modelTaskKeys = []string{"swap_protect", "at_least", "prefer", "order", "exclude", "requires", "load_better", "degrade", "context", "aliases", "prefer_hosts", "set", "set_for", "force"}
+var modelTaskKeys = []string{"swap_protect", "at_least", "prefer", "order", "exclude", "requires", "load_better", "degrade", "context", "aliases", "prefer_hosts", "set", "set_for", "force", "rank"}
 
 // UnmarshalYAML also takes the model alone.
 func (t *ModelTask) UnmarshalYAML(node *yaml.Node) error {
@@ -234,6 +237,8 @@ func (r *ModelRanking) validateTask(name string) error {
 		return fmt.Errorf("%s: prefer must be %q or %q, got %q", setting, TaskPreferNearest, TaskPreferBest, task.Prefer)
 	case task.Context < 0:
 		return fmt.Errorf("%s: context must be >= 0, got %d", setting, task.Context)
+	case task.Rank != nil && (*task.Rank < 0 || *task.Rank > domain.MaxRank):
+		return fmt.Errorf("%s: rank must be between 0 and %d, got %d", setting, domain.MaxRank, *task.Rank)
 	case task.SwapProtect != nil && *task.SwapProtect < 0:
 		return fmt.Errorf("%s: swap_protect must be >= 0, got %v", setting, *task.SwapProtect)
 	}
@@ -410,7 +415,7 @@ func (r *ModelRanking) Rule(task ModelTask) *LevelRule {
 
 	fields, _ := task.fields() // checked when the file was read
 	rule := &LevelRule{
-		Task:  &domain.RequestTask{Fields: fields, PreferHosts: task.PreferHosts},
+		Task:  &domain.RequestTask{Fields: fields, PreferHosts: task.PreferHosts, Rank: task.Rank},
 		Level: make(map[string]int), Requires: task.Requires, SwapProtect: task.SwapProtect, Context: task.Context,
 		LoadBetter: task.LoadBetter, PreferBest: task.Prefer == TaskPreferBest,
 	}
@@ -485,7 +490,8 @@ func (c *Config) CheckRanking(data []byte) (*ModelRanking, error) {
 		}
 	}
 	// A client's cap on its rank must hold whatever a task says.
-	reserved := []string{c.Proxy.RankRouting.RankField, c.Proxy.RankRouting.BodyField}
+	sources := c.RankSources()
+	reserved := []string{sources.RankField, sources.BodyField}
 	for name, task := range ranking.Tasks {
 		for _, values := range append(slices.Collect(maps.Values(task.SetFor)), task.Set, task.Force) {
 			for field := range values {

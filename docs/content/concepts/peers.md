@@ -65,6 +65,10 @@ A peer that turned a request down is asked again for the next one. The refusal c
 
 A link can die without a word, for example when a tunnel or router goes down. Olla notices when the other machine no longer acknowledges data or keep-alive probes, usually within 15 seconds. A request without an answer so far then goes to another endpoint, and a reply that had already begun ends with an error. A machine that is slow but alive keeps its requests, because its operating system acknowledges them however busy the model is. Behind a reverse proxy this only covers the link to the proxy. All endpoints are watched this way; unacknowledged data is only noticed early on Linux, and [`connection_keep_alive`](../configuration/reference.md) sets how soon a quiet connection is probed.
 
+### Priority {#priority}
+
+Each Olla applies its own `max_rank` to the user behind a request, so the lower limit of the two always wins: a rank of 9 from a user whose entry at the peer has `max_rank: 5` counts as 5 there, in the peer's queue and on its hosts, and a rank of 2 stays 2. A peer whose entry for you has no `max_rank` lets your users claim up to 9 on its hosts, so set one unless that is what you want.
+
 ## Conversations
 
 [Sticky sessions](sticky-sessions.md) with the `conversation` source work across both: your Olla keeps the chat on the peer, and the peer keeps it on one of its hosts. Enable it on both sides. Clients need no changes, on the OpenAI or the Anthropic API.

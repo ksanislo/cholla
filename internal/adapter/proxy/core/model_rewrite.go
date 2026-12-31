@@ -80,11 +80,13 @@ func ResolvedModelName(ctx context.Context, endpoint *domain.Endpoint, requested
 //   - the body does not contain a top-level "model" field
 //
 // It also adds the fields that a task gives its requests. That is done here, for each
-// attempt, because only now is it known which model will answer.
+// attempt, because only now is it known which model will answer. For the same reason the
+// body's own rank is taken out here, where the endpoint gets it in a header.
 func RewriteModelForAlias(ctx context.Context, r *http.Request, endpoint *domain.Endpoint) {
 	actualModel, ok := constants.GetEndpointModel(ctx, endpoint.GetURLString())
 	fields := domain.RequestTaskFrom(ctx).Fields
-	if !ok && fields == nil {
+	ownRank := saysOwnRank(ctx, endpoint) && Generates(r.Method, r.URL.Path)
+	if !ok && fields == nil && !ownRank {
 		return
 	}
 
@@ -108,6 +110,10 @@ func RewriteModelForAlias(ctx context.Context, r *http.Request, endpoint *domain
 	}
 	if fields != nil {
 		rewritten = addRequestFields(rewritten, r.URL.Path, actualModel, fields)
+	}
+
+	if ownRank {
+		rewritten = WithoutRank(rewritten)
 	}
 
 	// Replace the request body with the rewritten content

@@ -53,6 +53,7 @@ tasks:
     context: 262144           # only where a request may be this long, in tokens
     aliases: ["old-model:7b"] # more names for this task
     prefer_hosts: [gpu-2]     # use these first
+    rank: 8                   # how important its requests are, 0 to 9, whatever they claim
     set: {temperature: 0.2}   # request fields, see below
 
 lacks:                        # models that cannot do something
@@ -140,7 +141,7 @@ Of the hosts that would do equally well by the steps below, the first of these w
 
 ### Through a Peer {#through-a-peer}
 
-The first Olla settles the model and the fields, and sends both to a [peer](peers.md). It sends the task's name along in `X-Olla-Task`, and if the peer has a task of that name, its own `prefer_hosts` apply. The peer's `set`, `force` and levels do not.
+The first Olla settles the model and the fields, and sends both to a [peer](peers.md). It sends the task's name along in `X-Olla-Task`, and if the peer has a task of that name, its own `prefer_hosts` apply. The peer's `set`, `force`, `rank` and levels do not. A task's `rank` crosses with the request, and the [peer's own limit](peers.md#priority) applies to it.
 
 ## Which Model Answers
 

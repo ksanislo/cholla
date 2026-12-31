@@ -18,8 +18,11 @@ import (
 	"github.com/thushan/olla/internal/core/domain"
 )
 
-// normalRank is what the level word "normal" stands for.
-const normalRank = 5
+// What the level words "low" and "normal" stand for, as in Saguaro.
+const (
+	lowRank    = 1
+	normalRank = 5
+)
 
 // parseRank reads a rank written as a digit or as one of the older level words. Other
 // values are ignored rather than rejected: some backends use a "priority" field with a
@@ -28,11 +31,11 @@ func parseRank(value string) (int, bool) {
 	value = strings.ToLower(strings.TrimSpace(value))
 	switch value {
 	case "low":
-		return 2, true
+		return lowRank, true
 	case "normal":
 		return normalRank, true
 	case "high":
-		return 8, true
+		return domain.HighRank, true
 	}
 	if len(value) == 1 && value[0] >= '0' && value[0] <= '9' {
 		return int(value[0] - '0'), true
@@ -60,25 +63,26 @@ func bodyValue(body []byte, name string) string {
 }
 
 // resolveRank takes the first usable rank: the rank field and header, then the body
-// field, then the headers in order, then the default. body is nil when it was not read.
-func resolveRank(header http.Header, body []byte, cfg *config.RankRoutingConfig) int {
+// field, then the headers in order, then the default, for which claimed is false. body is
+// nil when it was not read.
+func resolveRank(header http.Header, body []byte, cfg *config.RankRoutingConfig) (rank int, claimed bool) {
 	if rank, ok := parseRankNumber(bodyValue(body, cfg.RankField)); ok {
-		return rank
+		return rank, true
 	}
 	if cfg.RankHeader != "" {
 		if rank, ok := parseRankNumber(header.Get(cfg.RankHeader)); ok {
-			return rank
+			return rank, true
 		}
 	}
 	if rank, ok := parseRank(bodyValue(body, cfg.BodyField)); ok {
-		return rank
+		return rank, true
 	}
 	for _, name := range cfg.Headers {
 		if rank, ok := parseRank(header.Get(name)); ok {
-			return rank
+			return rank, true
 		}
 	}
-	return cfg.DefaultRank
+	return cfg.DefaultRank, false
 }
 
 func rankBand(rank int, cfg *config.RankRoutingConfig) domain.RankBand {
@@ -100,8 +104,8 @@ func rankBand(rank int, cfg *config.RankRoutingConfig) domain.RankBand {
 // be applied to it.
 func (a *Application) injectRankFromBody(ctx context.Context, w http.ResponseWriter, r *http.Request, pr *proxyRequest) (_ context.Context, _ *http.Request, ok bool) {
 	var body []byte
-	cfg := &a.Config.Proxy.RankRouting
-	if (a.Config.UsesRank() || rankCap(ctx) != nil) && (cfg.BodyField != "" || cfg.RankField != "") {
+	cfg := a.Config.RankSources()
+	if (a.Config.UsesRank() || a.Config.SendsRank() || rankCap(ctx) != nil) && (cfg.BodyField != "" || cfg.RankField != "") {
 		body = a.bufferBody(r)
 	}
 	capped, err := a.capRank(ctx, r, body)
@@ -124,19 +128,28 @@ func (a *Application) injectRankFromBody(ctx context.Context, w http.ResponseWri
 // injectRank puts the request's rank into the context for the balancer. The response
 // header is set here, before an endpoint is chosen, so rejections and errors carry it.
 func (a *Application) injectRank(ctx context.Context, w http.ResponseWriter, r *http.Request, pr *proxyRequest, body []byte) (context.Context, *http.Request) {
-	cfg := &a.Config.Proxy.RankRouting
-	if !a.Config.UsesRank() {
+	cfg := a.Config.RankSources()
+	if !a.Config.UsesRank() && !a.Config.SendsRank() {
 		return ctx, r
 	}
-	rank := resolveRank(r.Header, body, cfg)
-	if limit := rankCap(ctx); limit != nil {
-		rank = min(rank, *limit)
+	var rank domain.RequestRank
+	rank.Rank, rank.Claimed = resolveRank(r.Header, body, &cfg)
+	if task := a.taskOf(r, pr); task != nil && task.Rank != nil {
+		rank = domain.RequestRank{Rank: *task.Rank, Claimed: true, ByTask: true}
 	}
-	pr.rank = &domain.RequestRank{Rank: rank}
+	if limit := rankCap(ctx); limit != nil && rank.Rank > *limit {
+		rank.Rank, rank.Claimed = *limit, true
+	}
+	if !a.Config.UsesRank() {
+		// Nothing here depends on it, but the endpoint is told.
+		ctx = constants.WithRequestRank(ctx, rank)
+		return ctx, r.WithContext(ctx)
+	}
+	pr.rank = &rank
 	if cfg.Enabled {
 		// Only the band changes how endpoints are chosen.
-		pr.rank.Band = rankBand(rank, cfg)
-		w.Header().Set(constants.HeaderXOllaRank, strconv.Itoa(rank))
+		pr.rank.Band = rankBand(rank.Rank, &cfg)
+		w.Header().Set(constants.HeaderXOllaRank, strconv.Itoa(rank.Rank))
 	}
 	ctx = constants.WithRequestRank(ctx, *pr.rank)
 	return ctx, r.WithContext(ctx)
@@ -175,14 +188,15 @@ func (a *Application) capRank(ctx context.Context, r *http.Request, body []byte)
 	if limit == nil {
 		return body, nil
 	}
-	cfg := &a.Config.Proxy.RankRouting
+	cfg := a.Config.RankSources()
 	levelLimit := *limit
 	if cfg.RankHeader != "" {
 		// The number carries the cap. A low level on top would do more than order the
 		// queue: backends may run it only while idle, so it could wait forever.
 		levelLimit = max(levelLimit, normalRank)
 		dropHeaderVariants(r.Header, cfg.RankHeader)
-		r.Header.Set(cfg.RankHeader, strconv.Itoa(min(resolveRank(r.Header, body, cfg), *limit)))
+		rank, _ := resolveRank(r.Header, body, &cfg)
+		r.Header.Set(cfg.RankHeader, strconv.Itoa(min(rank, *limit)))
 	}
 	for _, name := range cfg.Headers {
 		capHeaderRank(r.Header, name, cfg.DefaultRank, levelLimit)
@@ -253,9 +267,9 @@ func cappedRank(claim string, limit int) string {
 // rankWord is the highest level word within limit, or the lowest there is.
 func rankWord(limit int) string {
 	switch {
-	case limit >= 8:
+	case limit >= domain.HighRank:
 		return "high"
-	case limit >= 5:
+	case limit >= normalRank:
 		return "normal"
 	default:
 		return "low"

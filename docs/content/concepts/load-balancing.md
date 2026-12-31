@@ -291,7 +291,7 @@ proxy:
     normal_max: 6
 ```
 
-A rank is a whole number from 0 (least important) to 9, or one of the words `low` (2), `normal` (5) and `high` (8) in any case. Olla uses the first usable value from the top-level `body_field`, then `headers` in order, then `default_rank`. Anything else is ignored, never an error.
+A rank is a whole number from 0 (least important) to 9, or one of the words `low` (1), `normal` (5) and `high` (9) in any case. Olla uses the first usable value from the top-level `body_field`, then `headers` in order, then `default_rank`. Anything else is ignored, never an error.
 
 | Band | Default ranks | While an endpoint has a free slot | When every endpoint is at its limit |
 |---|---|---|---|
@@ -299,13 +299,14 @@ A rank is a whole number from 0 (least important) to 9, or one of the words `low
 | normal | 4 to 6 | Same as high | Same as high |
 | low | 0 to 3 | Takes free slots only, without the `hot_overflow` allowance | The lowest-priority endpoint, or with `loaded_models_url` the lowest-priority one it can share without evicting a model |
 
-- **High and normal are routed identically.** The difference between them is for the backend to act on: Olla forwards the header and body field unchanged. The [queue](queueing.md), if enabled, serves higher ranks first.
+- **High and normal are routed identically.** The difference between them is for the backend to act on: Olla forwards the header and body field unchanged, except to a [Saguaro](../integrations/backend/saguaro.md#priority), which gets the resulting rank. The [queue](queueing.md), if enabled, serves higher ranks first.
 - **Low does not evict models in use** while the model it wants is loaded somewhere. With `loaded_models_url`, it goes over the limit on the lowest-priority endpoint it can share instead.
 - **Existing sticky pins win at every rank.**
 - **Limits matter.** Without `max_active` or `priority_busy_threshold` no endpoint is ever full, so ranks change nothing.
 - **An endpoint's own `headers`** replace the client's when forwarding, but routing uses what the client sent.
 - **Check your clients first.** Some backends give a `priority` field another meaning, for example lower is more important. A value from 0 to 9 would be read as a rank. Set `body_field: ""` to use headers only.
-- **Ranks are not authenticated.** Any client can claim any rank.
+- **Ranks are not authenticated.** Any client can claim any rank, unless it has a [`max_rank`](../configuration/clients.md#capping-priority).
+- **A [task](model-ranking.md) can have a `rank`** that counts instead of what its requests claim, with rank routing or the queue as with any other rank.
 
 The rank used is returned in `X-Olla-Rank` and logged as `rank` and `rank_band`.
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // queueLoadBalancer is the only balancer that knows which endpoints have a free place.
@@ -16,6 +17,35 @@ const saguaroFormat = "saguaro"
 // such thing; the order of the queue and places kept free are the others.
 func (c *Config) UsesRank() bool {
 	return c.Proxy.RankRouting.Enabled || c.Proxy.Queue.Enabled || c.ReservesSlots()
+}
+
+// The names under which a Saguaro reads a request's rank.
+const (
+	saguaroRankHeader = "X-Saguaro-Rank"
+	saguaroRankField  = "rank"
+)
+
+// SendsRank reports whether an endpoint is told the rank of requests in Olla's own words: a
+// Saguaro, or another Olla, which may have one.
+func (c *Config) SendsRank() bool {
+	return slices.ContainsFunc(c.Discovery.Static.Endpoints, func(ep EndpointConfig) bool {
+		return ep.Peer || strings.EqualFold(ep.Type, saguaroFormat) || strings.EqualFold(ep.LoadedModelsFormat, saguaroFormat)
+	})
+}
+
+// RankSources says where a request's rank is read from. With a Saguaro or a peer that
+// includes the names that those read, even if the config does not mention them. A client
+// could otherwise claim there what its max_rank does not allow.
+func (c *Config) RankSources() RankRoutingConfig {
+	sources := c.Proxy.RankRouting
+	if sources.RankHeader == "" && c.SendsRank() &&
+		!slices.ContainsFunc(sources.Headers, func(name string) bool { return strings.EqualFold(name, saguaroRankHeader) }) {
+		sources.RankHeader = saguaroRankHeader
+	}
+	if sources.RankField == "" && strings.EqualFold(sources.RankHeader, saguaroRankHeader) && !strings.EqualFold(sources.BodyField, saguaroRankField) {
+		sources.RankField = saguaroRankField
+	}
+	return sources
 }
 
 // ReservesSlots reports whether an endpoint keeps places for more important requests.

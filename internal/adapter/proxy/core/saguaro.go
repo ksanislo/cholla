@@ -1,9 +1,12 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -81,15 +84,86 @@ func roomier(ctx context.Context, endpoints []*domain.Endpoint, model string, er
 // setSaguaroHeaders replaces the headers by which a gateway tells a Saguaro about a request.
 // Those of the caller never count, and nobody else gets them.
 func setSaguaroHeaders(ctx context.Context, out http.Header, endpoint *domain.Endpoint) {
-	out.Del(constants.HeaderXSaguaroClient)
+	dropHeader(out, constants.HeaderXSaguaroClient)
+	rank, _ := constants.GetRequestRank(ctx)
+	if endpoint != nil && endpoint.Peer && rank.ByTask {
+		// The peer reads whichever of these its config names.
+		for _, name := range rankHeaders {
+			dropHeader(out, name)
+		}
+		out.Set(constants.HeaderXSaguaroRank, strconv.Itoa(rank.Rank))
+		out.Set(constants.HeaderXPriorityRank, strconv.Itoa(rank.Rank))
+	}
 	if endpoint == nil || !endpoint.IsSaguaro() {
 		return
+	}
+	for _, name := range rankHeaders {
+		dropHeader(out, name)
+	}
+	if rank.Claimed {
+		out.Set(constants.HeaderXSaguaroRank, strconv.Itoa(rank.Sent()))
+		if rank.Rank >= domain.UrgentRank && !endpoint.Availability.RanksRunning() {
+			// Its rank only orders the waiting line, but this word makes others step aside.
+			out.Set(constants.HeaderXSaguaroPriority, "high")
+		}
 	}
 	if client := domain.ClientFrom(ctx); client != nil {
 		if name := saguaroClientName(client.Name); name != "" {
 			out.Set(constants.HeaderXSaguaroClient, name)
 		}
 	}
+}
+
+// rankHeaders are all the headers by which a Saguaro or a peer may be told a rank.
+var rankHeaders = []string{constants.HeaderXSaguaroRank, constants.HeaderXSaguaroPriority, constants.HeaderXPriorityRank}
+
+// rankFields are the body fields by which a Saguaro may be told a rank.
+var rankFields = []string{"rank", "priority"}
+
+// dropHeader also removes X_Name, which some servers read as X-Name.
+func dropHeader(header http.Header, name string) {
+	header.Del(name)
+	for other := range header {
+		if strings.EqualFold(strings.ReplaceAll(other, "_", "-"), name) {
+			delete(header, other)
+		}
+	}
+}
+
+// saysOwnRank reports whether endpoint is told the request's rank in a header, in place of
+// whatever the client wrote into the body.
+func saysOwnRank(ctx context.Context, endpoint *domain.Endpoint) bool {
+	if endpoint.Peer {
+		rank, _ := constants.GetRequestRank(ctx)
+		return rank.ByTask
+	}
+	return endpoint.IsSaguaro()
+}
+
+// WithoutRank removes the rank fields of body, repeats and other capitalisations included.
+// It returns body itself when there are none.
+func WithoutRank(body []byte) []byte {
+	if !bytes.HasPrefix(bytes.TrimLeft(body, " \t\r\n"), []byte("{")) {
+		return body
+	}
+	var kept [][]byte
+	begin, end, found := 0, 0, false
+	gjson.ParseBytes(body).ForEach(func(key, value gjson.Result) bool {
+		if end == 0 {
+			begin = key.Index
+		}
+		end = value.Index + len(value.Raw)
+		if slices.ContainsFunc(rankFields, func(name string) bool { return strings.EqualFold(name, key.String()) }) {
+			found = true
+		} else {
+			kept = append(kept, body[key.Index:end])
+		}
+		return true
+	})
+	if !found || !gjson.ValidBytes(body) {
+		return body
+	}
+	return slices.Concat(body[:begin], bytes.Join(kept, []byte(",")), body[end:])
 }
 
 func saguaroClientName(name string) string {

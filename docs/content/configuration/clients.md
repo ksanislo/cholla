@@ -132,8 +132,9 @@ An allowed request can still make a backend load a model or evict another, and w
 
 - A claim above the cap is rewritten, in the form it was sent: a digit stays a digit, a word stays a word. So is any value Olla does not know, such as `10`, `"9.0"` or `urgent`, because a backend might. The field counts in any capitalisation. The rest of the body is untouched.
 - A request that claims nothing would get the backend's default priority. If `default_rank` is above the cap, Olla adds the configured headers with the matching word (`low`, `normal` or `high`), or the body field when no headers are configured.
-- **Set `rank_header` if your backends have one** (Saguaro: `rank_header: X-Saguaro-Rank`, `rank_field: rank`). The cap is then sent as a number there, and level words are only held to `normal`. Without it the cap is sent as `low`, which some backends run only while they are otherwise idle, so a capped client could wait forever on a busy one. It also closes a gap: Olla cannot cap a header it is not told about.
-- `low` counts as rank 2, so a cap of 0 or 1 still forwards a claim of `low` in word form.
+- **Set `rank_header` if your backends have one.** With a Saguaro or a [peer](../concepts/peers.md) among the endpoints, `rank_header: X-Saguaro-Rank` and `rank_field: rank` are the default. The cap is then sent as a number there, and level words are only held to `normal`. Without it the cap is sent as `low`, which some backends run only while they are otherwise idle, so a capped client could wait forever on a busy one. It also closes a gap: Olla cannot cap a header it is not told about.
+- **A [Saguaro](../integrations/backend/saguaro.md#priority) only gets the capped rank**, as a number. Its other ways to name a priority are taken out of the request.
+- `low` counts as rank 1, so a cap of 0 still forwards a claim of `low` in word form to other backends.
 - While `body_field` is set, a capped client's body must be a plain JSON object, whatever its `Content-Type`. Anything else gets a `400`, and a compressed body a `415`. Uploads are therefore not possible with `max_rank`, even with `allow_all_paths`.
 
 ## Which Routes Need a Key

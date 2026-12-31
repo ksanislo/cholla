@@ -735,7 +735,8 @@ def scenario_peers_clients(f):
     r = f.send([user("anthropic abroad")], model="y-only", path=ANTHROPIC, headers={"X-Api-Key": key["x-main@x"]})
     f.check("Anthropic clients cross too", (r.status, seen(c)[0]) == (200, ["Bearer x-main-on-c"]), (r.status, seen(c)))
     f.send([user("claims high")], model="y-only", headers={**batch, "X-Saguaro-Priority": "high"})
-    f.check("a cap at home holds on the peer's host", seen(c)[1] == "low", seen(c))
+    got = seen(c)[1], c.last_request()["headers"].get("X-Saguaro-Rank")
+    f.check("a cap at home holds on the peer's host", got == ("normal", ["2"]), got)
 
     report = fleet_report(y, key["x-main@y"])[1]
     f.check("a visitor's report covers only the other side's hosts", "y-only" in report and "x-only" not in report, set(report))
@@ -769,6 +770,48 @@ def scenario_peers_clients(f):
     f.close_streams()
     r = f.send([user("peer lost its host")], headers=main)
     f.check("work goes home when the peer has no host", (r.status, r.endpoint) == (200, "a"), (r.status, r.endpoint))
+
+
+def scenario_peers_rank(f):
+    """Every Olla applies its own limit to the rank of what comes from another one."""
+    a, s = Mock(f, "a", ["m"], "m"), Saguaro(f, "s", ["far"])
+    s.set(settle=False, capacity=True, extra={"priority_range": [0, 9]})
+    home, away, back = "alice-at-x-0123456789", "alice-at-y-0123456789", "y-at-x-0123456789"
+    (f.dir / "ranking.yaml").write_text("ranking: [far, m]\ntasks: {voice: {at_least: far, rank: 9}}\n")
+    y = pair(f, [endpoint(a, 100, 2, ["m"])], [saguaro_endpoint(s, 100, 0, ["far"])],
+             x_side={"peer_key": away, "clients": [{"name": "alice", "key": home, "keychain": {"a": {"shared": True}, "peer": {"key": away}}, "max_rank": 9},
+                                                       {"name": "y", "key": back, "keychain": {"a": {"shared": True}}}],
+                     "model_ranking_file": str(f.dir / "ranking.yaml")},
+             y_side={"peer_key": back, "proxy": {"queue": QUEUE}, "clients": [{"name": "x", "key": away, "keychain": {"s": {"shared": True}}, "max_rank": 5},
+                                                            {"name": "local", "key": home, "keychain": {"s": {"shared": True}}}]})
+    wait_for(lambda: "far" in listed(f, home), 20, "models listed across peers")
+    time.sleep(2.2)
+
+    def ask(where=f, model="far", rank=None, **body):
+        n = f"rank {time.monotonic()}"
+        r = where.send([user(n)], model, headers={**bearer(home), **({"X-Saguaro-Rank": str(rank)} if rank is not None else {})}, **body)
+        got = s.last_request()
+        ranks = [e["rank"] for line in (y.dir / "olla.log").read_text().splitlines()
+                 if '"Request completed"' in line and "rank" in (e := json.loads(line))]
+        fields = {k for k in got["body"] if k.lower() in ("rank", "priority")}
+        return r.status, (got["headers"].get("X-Saguaro-Rank") or [None])[0], (got["headers"].get("X-Saguaro-Priority") or [None])[0], fields, ranks[-1]
+
+    for label, want, kw in [
+        ("a rank of 9 counts as 5 there", 5, {"rank": 9}), ("one below the limit stays", 2, {"rank": 2}),
+        ("a body cannot get past it", 5, {"rank": 1, "Priority": "high", "priority": 9, "Rank": 9}), ("nor a task", 5, {"model": "voice"}),
+    ]:
+        if "Rank" in kw:  # the field counts before the header
+            kw = {k: v for k, v in kw.items() if k not in ("rank", "Rank")} | {"extra_rank": True}
+        extra = kw.pop("extra_rank", False)
+        got = ask(**kw) if not extra else ask(**kw, RANK=9)
+        f.check(label, got == (200, str(want), None, set(), want), got)
+    s.set(extra={"priority_range": None})
+    got = ask(rank=9)
+    f.check("nor does an old host hear that it is urgent", got == (200, "5", None, set(), 5), got)
+    got = ask(y, rank=9)
+    f.check("which it does from who may say so", got == (200, "9", "high", set(), 9), got)
+    got = ask(y, rank=0)
+    f.check("0 becomes 1 on the way out only", got == (200, "1", None, set(), 0), got)
 
 
 def scenario_client_keys(f):
@@ -809,13 +852,13 @@ def scenario_rank(f):
     f.send([user("hold c")], stream=True, headers=low)
 
     for label, want, kw in [
-        ("low header", ("c", "2"), {"headers": low}),
+        ("low header", ("c", "1"), {"headers": low}),
         ("rank header", ("c", "1"), {"headers": {"X-Priority-Rank": "1", "X-Saguaro-Priority": "high"}}),
         ("body field over header", ("c", "0"), {"headers": {"X-Saguaro-Priority": "high"}, "priority": 0}),
-        ("Anthropic header", ("c", "2"), {"headers": low, "path": ANTHROPIC}),
+        ("Anthropic header", ("c", "1"), {"headers": low, "path": ANTHROPIC}),
         ("Anthropic body field", ("c", "3"), {"priority": 3, "path": ANTHROPIC}),
         ("no rank", ("a", "5"), {}),
-        ("high header", ("a", "8"), {"headers": {"X-Saguaro-Priority": "high"}}),
+        ("high header", ("a", "9"), {"headers": {"X-Saguaro-Priority": "high"}}),
         ("unusable body field", ("a", "5"), {"priority": 100}),
     ]:
         r = f.send([user(f"full, {label}")], **kw)
@@ -830,7 +873,7 @@ def scenario_rank(f):
     chat = Chat(f, "pinned while full")
     first = chat.say().endpoint
     r = chat.say(headers=low)
-    f.check("a pin wins over a low rank", (first, r.endpoint, r.sticky, r.rank) == ("a", "a", "hit", "2"),
+    f.check("a pin wins over a low rank", (first, r.endpoint, r.sticky, r.rank) == ("a", "a", "hit", "1"),
             (first, r.endpoint, r.sticky, r.rank))
 
 
@@ -1199,8 +1242,15 @@ def scenario_saguaro_clients(f):
                 == (("s", 200), (["Bearer alice-on-s"], None), "/v1/messages"), (host_and_status(r), key_seen(s), r.body))
     r = f.send([user("hi")], "chat", path=ANTHROPIC, headers={**bob, "X-Saguaro-Rank": "9"}, rank=8)
     got = s.last_request()
-    f.check("bob's rank is capped on the way through", got["headers"].get("X-Saguaro-Rank") == ["3"] and got["body"].get("rank") == 3
+    f.check("bob's rank is capped on the way through", got["headers"].get("X-Saguaro-Rank") == ["3"] and "rank" not in got["body"]
             and got["body"]["model"] == "m", (got["headers"], got["body"]))
+    r = f.send([user("hi")], "chat", headers={**bob, "X-Saguaro-Priority": "high"}, priority="high")
+    got = s.last_request()
+    f.check("he cannot claim high in other words", (got["headers"].get("X-Saguaro-Rank"), got["headers"].get("X-Saguaro-Priority"), got["body"].get("priority"))
+            == (["3"], None, None), (got["headers"], got["body"]))
+    r = f.send([user("hi")], "chat", headers={**alice, "X-Saguaro-Priority": "high"})
+    got = s.last_request()["headers"]
+    f.check("alice can, on an older host too", (got.get("X-Saguaro-Rank"), got.get("X-Saguaro-Priority")) == (["9"], ["high"]), got)
     r = f.send([user("count me")], path="/olla/anthropic/v1/messages/count_tokens", headers=alice)
     f.check("tokens are counted without a host", r.status == 200 and json.loads(r.body)["input_tokens"] > 0, (r.status, r.body))
     r = f.send([user("hi")], "n", path=ANTHROPIC, headers=alice)

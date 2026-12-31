@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,7 +33,7 @@ func rankConfig() config.RankRoutingConfig {
 func TestParseRank(t *testing.T) {
 	for value, want := range map[string]int{
 		"0": 0, "3": 3, "9": 9, " 7 ": 7,
-		"low": 2, "Normal": 5, "HIGH": 8,
+		"low": 1, "Normal": 5, "HIGH": 9,
 		"": -1, "10": -1, "-1": -1, "+5": -1, "05": -1, "5.5": -1, "urgent": -1, "100": -1,
 	} {
 		got, ok := parseRank(value)
@@ -60,7 +61,7 @@ func TestResolveRank(t *testing.T) {
 	}{
 		{"nothing given", `{}`, nil, 5},
 		{"body number", `{"priority":1}`, both, 1},
-		{"body word", ` {"priority":"High"}`, both, 8},
+		{"body word", ` {"priority":"High"}`, both, 9},
 		{"body zero is a rank", `{"priority":0}`, both, 0},
 		{"another meaning of priority", `{"priority":100}`, both, 7},
 		{"negative priority", `{"priority":-2}`, nil, 5},
@@ -70,20 +71,23 @@ func TestResolveRank(t *testing.T) {
 		{"not a JSON object", `--x {"priority":1}`, both, 7},
 		{"no body", ``, both, 7},
 		{"headers in order", `{}`, both, 7},
-		{"unusable header falls through", `{}`, headers("X-Priority-Rank", "soon", "X-Saguaro-Priority", "low"), 2},
+		{"unusable header falls through", `{}`, headers("X-Priority-Rank", "soon", "X-Saguaro-Priority", "low"), 1},
 		{"all unusable", `{"priority":"x"}`, headers("X-Priority-Rank", "12"), 5},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := rankConfig()
-			assert.Equal(t, tt.want, resolveRank(tt.header, []byte(tt.body), &cfg))
+			got, _ := resolveRank(tt.header, []byte(tt.body), &cfg)
+			assert.Equal(t, tt.want, got)
 		})
 	}
 
 	cfg := rankConfig()
 	cfg.BodyField = "x.rank"
-	assert.Equal(t, 1, resolveRank(nil, []byte(`{"x":{"rank":9},"x.rank":1}`), &cfg), "the field name is literal")
+	rank, claimed := resolveRank(nil, []byte(`{"x":{"rank":9},"x.rank":1}`), &cfg)
+	assert.Equal(t, []any{1, true}, []any{rank, claimed}, "the field name is literal")
 	cfg.BodyField = ""
-	assert.Equal(t, 5, resolveRank(nil, []byte(`{"priority":1,"":2}`), &cfg))
+	rank, claimed = resolveRank(nil, []byte(`{"priority":1,"":2}`), &cfg)
+	assert.Equal(t, []any{5, false}, []any{rank, claimed})
 }
 
 func TestRankBand(t *testing.T) {
@@ -117,12 +121,12 @@ func TestRequestRank_EveryRoute(t *testing.T) {
 			disabled           bool
 			want               domain.RequestRank
 		}{
-			{name: "body", body: `{` + chat + `,"priority":1}`, header: "high", want: domain.RequestRank{Band: "low", Rank: 1}},
-			{name: "header", body: `{` + chat + `}`, header: "high", want: domain.RequestRank{Band: "high", Rank: 8}},
+			{name: "body", body: `{` + chat + `,"priority":1}`, header: "high", want: domain.RequestRank{Band: "low", Rank: 1, Claimed: true}},
+			{name: "header", body: `{` + chat + `}`, header: "high", want: domain.RequestRank{Band: "high", Rank: 9, Claimed: true}},
 			{name: "default", body: `{` + chat + `}`, want: domain.RequestRank{Band: "normal", Rank: 5}},
-			{name: "rank 0", body: `{` + chat + `,"priority":0}`, want: domain.RequestRank{Band: "low"}},
-			{name: "with conversation key", body: `{` + chat + `,"priority":1}`, sticky: []string{balancer.StickySourceConversation}, want: domain.RequestRank{Band: "low", Rank: 1}},
-			{name: "with prefix key", body: `{` + chat + `,"pad":"` + strings.Repeat("x", 2000) + `","priority":1}`, sticky: []string{"prefix_hash"}, want: domain.RequestRank{Band: "low", Rank: 1}},
+			{name: "rank 0", body: `{` + chat + `,"priority":0}`, want: domain.RequestRank{Band: "low", Claimed: true}},
+			{name: "with conversation key", body: `{` + chat + `,"priority":1}`, sticky: []string{balancer.StickySourceConversation}, want: domain.RequestRank{Band: "low", Rank: 1, Claimed: true}},
+			{name: "with prefix key", body: `{` + chat + `,"pad":"` + strings.Repeat("x", 2000) + `","priority":1}`, sticky: []string{"prefix_hash"}, want: domain.RequestRank{Band: "low", Rank: 1, Claimed: true}},
 			{name: "disabled", body: `{` + chat + `,"priority":1}`, header: "high", disabled: true},
 		} {
 			t.Run(route.name+"/"+tt.name, func(t *testing.T) {
@@ -260,7 +264,7 @@ func TestCapRank_RankHeader(t *testing.T) {
 		{"rank field", `{"rank":9,"m":1}`, "", "", `{"rank":2,"m":1}`, "2", ""},
 		{"lower field kept", `{"rank":0}`, "9", "", `{"rank":0}`, "0", ""},
 		{"high level becomes normal", `{"priority":"high"}`, "", "high", `{"priority":"normal"}`, "2", "normal"},
-		{"low level is the client's choice", `{"m":1}`, "", "low", `{"m":1}`, "2", "low"},
+		{"low level is the client's choice", `{"m":1}`, "", "low", `{"m":1}`, "1", "low"},
 		{"both kinds", `{"rank":8,"priority":"high","Rank":7}`, "7", "high", `{"rank":2,"priority":"normal","Rank":2}`, "2", "normal"},
 	}
 	for _, tt := range tests {
@@ -299,12 +303,54 @@ func TestResolveRank_RankHeader(t *testing.T) {
 	}{
 		{`{"rank":3,"priority":"high"}`, h("7", "low"), 3},
 		{`{"priority":"high"}`, h("7", "low"), 7},
-		{`{"priority":"high"}`, h("high", "low"), 8},
-		{`{}`, h("", "low"), 2},
+		{`{"priority":"high"}`, h("high", "low"), 9},
+		{`{}`, h("", "low"), 1},
 		{`{"rank":10}`, h("", ""), 5},
 	} {
-		if got := resolveRank(tt.header, []byte(tt.body), cfg); got != tt.want {
+		if got, _ := resolveRank(tt.header, []byte(tt.body), cfg); got != tt.want {
 			t.Errorf("%s %v: got %d, want %d", tt.body, tt.header, got, tt.want)
 		}
+	}
+}
+
+func TestInjectRank_ForSaguaro(t *testing.T) {
+	ranking, err := config.ParseModelRanking([]byte("ranking: [Big]\ntasks: {voice: {at_least: Big, rank: 8}, chat: Big}\n"))
+	require.NoError(t, err)
+	limit := 5
+	for _, tt := range []struct {
+		name, task, body, header string
+		endpointType             string
+		capped                   bool
+		want                     domain.RequestRank
+	}{
+		{name: "nothing claimed", endpointType: "saguaro", want: domain.RequestRank{Rank: 5}},
+		{name: "field", body: `{"rank":9}`, endpointType: "saguaro", want: domain.RequestRank{Rank: 9, Claimed: true}},
+		{name: "header", header: "9", endpointType: "Saguaro", want: domain.RequestRank{Rank: 9, Claimed: true}},
+		{name: "capped", header: "9", capped: true, endpointType: "saguaro", want: domain.RequestRank{Rank: 5, Claimed: true}},
+		{name: "task", task: "voice", header: "2", endpointType: "saguaro", want: domain.RequestRank{Rank: 8, Claimed: true, ByTask: true}},
+		{name: "task, capped", task: "voice", capped: true, endpointType: "saguaro", want: domain.RequestRank{Rank: 5, Claimed: true, ByTask: true}},
+		{name: "another task", task: "chat", header: "2", endpointType: "saguaro", want: domain.RequestRank{Rank: 2, Claimed: true}},
+		{name: "no Saguaro", task: "voice", header: "2", endpointType: "vllm"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			cfg.Discovery.Static.Endpoints = []config.EndpointConfig{{Type: tt.endpointType}}
+			a := &Application{Config: cfg}
+			r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(cmp.Or(tt.body, "{}")))
+			if tt.header != "" {
+				r.Header.Set("X-Saguaro-Rank", tt.header)
+			}
+			if tt.capped {
+				r = r.WithContext(domain.WithClient(r.Context(), &domain.Client{Name: "c", MaxRank: &limit}))
+			}
+			pr := &proxyRequest{profile: domain.NewRequestProfile("/")}
+			if tt.task != "" {
+				pr.profile.SetInspectionMeta(inspectionMetaQualityFloor, &qualityFloor{rule: ranking.Rule(ranking.Tasks[tt.task])})
+			}
+			ctx, _, ok := a.injectRankFromBody(r.Context(), httptest.NewRecorder(), r, pr)
+			require.True(t, ok)
+			got, _ := constants.GetRequestRank(ctx)
+			assert.Equal(t, tt.want, got)
+		})
 	}
 }

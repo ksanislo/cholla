@@ -149,6 +149,15 @@ A `503` with a `Retry-After` header, such as while Saguaro loads a model, sends 
 
 Two are passed on instead: `wait_expired`, because the client's own `X-Saguaro-Max-Wait` ran out, and an engine that stopped unexpectedly, because the same request might stop the next one. See [Retry Behaviour](../../configuration/reference.md#retry-behaviour).
 
+## Priority {#priority}
+
+A request's [rank](../../concepts/load-balancing.md#route-by-request-rank) goes to Saguaro as `X-Saguaro-Rank`, after the client's `max_rank`. Every other way to name a priority there (`X-Saguaro-Priority` and the body fields `rank` and `priority`) is read by Olla and then taken out, so nobody gets past the limit. A request that claims nothing is sent without one, and the default of Olla's key counts.
+
+- Higher ranks go first in Saguaro's waiting line. A host that reports a `priority_range` also lets a request with a higher rank take the place of a running answer with a lower one, which goes on afterwards.
+- A rank of 0 is sent as 1. Saguaro would run it only while nobody else is there, and it might never finish. In Olla's own queue it remains 0.
+- An older Saguaro uses the rank for its waiting line only. Ranks 8 and 9 are sent as `X-Saguaro-Priority: high` as well there.
+- **The key that Olla uses needs `"max_priority": 9` in Saguaro's settings.** Without it everything above 5 counts as 5.
+
 ## Keeping chats on one host
 
 Saguaro names conversations by `X-Session-Id`, `X-Session-Affinity` or `prompt_cache_key`. Olla can pin by the same IDs:

@@ -98,7 +98,7 @@ func (a *Application) countOnHost(r *http.Request) (count int64, ok bool) {
 		for _, endpoint := range endpoints {
 			if slices.Contains(candidates[endpoint.URLString], model) && endpoint.Availability.IsLoaded(model) {
 				// One question is enough: a client counts before every turn.
-				return a.askCount(r, endpoint, core.WithModel(body, model))
+				return a.askCount(r, endpoint, core.WithoutRank(core.WithModel(body, model)))
 			}
 		}
 	}
