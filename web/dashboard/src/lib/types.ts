@@ -345,6 +345,8 @@ export interface ClientLoad {
   waiting: number;
   max_concurrent: number;
   longest_wait_ms: number;
+  refused: number;
+  given_up: number;
 }
 
 export interface EndpointLoad {
@@ -361,6 +363,10 @@ export interface QueueStats {
   max_wait: string;
   waiting: number;
   longest_wait_ms: number;
+  // Requests that never started, counted from since, which older versions leave out.
+  since: string;
+  refused: number;
+  given_up: number;
   clients: ClientLoad[];
   endpoints: EndpointLoad[];
 }

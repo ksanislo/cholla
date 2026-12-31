@@ -5,14 +5,19 @@
   import SortableTable, { type Column, type SortState } from '../components/SortableTable.svelte';
   import StatusBanner from '../components/StatusBanner.svelte';
   import { requests } from '../lib/stores/requests.svelte';
-  import { classesText, countText, DASH, endsText, endText, leftOutText, promptText, secondsText, speedText, timesText, timesTitle } from '../lib/requests';
+  import { queue } from '../lib/stores/queue.svelte';
+  import { classesText, countText, DASH, endsText, endText, leftOutText, notStartedByClient, notStartedText, promptText, secondsText, speedText, timesText, timesTitle } from '../lib/requests';
   import { fmtAgo, fmtInt } from '../lib/format';
   import { getNow } from '../lib/clock.svelte';
   import type { RequestSummary } from '../lib/types';
 
   $effect(() => {
     requests.start();
-    return () => requests.stop();
+    queue.start();
+    return () => {
+      requests.stop();
+      queue.stop();
+    };
   });
 
   const now = $derived(getNow());
@@ -119,6 +124,11 @@
             </table>
           </div>
         {/if}
+        {#if queue.data?.since}
+          <p class="request-refusals" data-testid="requests-refusals" title="Requests that never got to a host. They are in none of the tables">
+            Since {fmtAgo(queue.data.since, now)}: {notStartedText(queue.data) || 'none refused or given up while waiting'}{#each notStartedByClient(queue.data) as client}{' · '}{client}{/each}
+          </p>
+        {/if}
       </div>
 
       {#if data.kept === 0}
@@ -187,6 +197,12 @@
   .request-dim {
     font-size: 0.65rem;
     color: var(--text-faint);
+  }
+  .request-refusals {
+    margin: var(--space-2) 0 0;
+    font-size: 0.72rem;
+    color: var(--text-dim);
+    overflow-wrap: anywhere;
   }
   [data-request-state='writing'] {
     color: var(--accent);

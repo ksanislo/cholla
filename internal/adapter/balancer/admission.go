@@ -3,6 +3,7 @@ package balancer
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -69,6 +70,7 @@ type Admission struct {
 	waitedFor map[string]int
 	// late remembers when requests that ran out of time first arrived.
 	late        map[string]time.Time
+	since       time.Time // when the clients' notStarted began
 	waiting     []*waiter // by number
 	cfg         config.QueueConfig
 	queuedBytes int64
@@ -84,6 +86,8 @@ type clientLoad struct {
 	running map[string]int // by endpoint name
 	total   int
 	waiting int
+	// notStarted counts since the start.
+	notStarted domain.NotStarted
 }
 
 // contextPlace is the part of an endpoint's context memory that one request takes.
@@ -127,6 +131,7 @@ func NewAdmission(selector domain.EndpointSelector, priority *PrioritySelector, 
 		clients:          make(map[string]*clientLoad),
 		contexts:         make(map[string]map[*contextPlace]struct{}),
 		late:             make(map[string]time.Time),
+		since:            time.Now(),
 	}
 	if priority != nil && priority.loadedModels != nil {
 		priority.loadedModels.onFleet = a.wake
@@ -241,6 +246,33 @@ func (a *Admission) occupy(load *clientLoad, endpoint *domain.Endpoint, ticket *
 
 // Admit implements domain.Admitter.
 func (a *Admission) Admit(ctx context.Context, ticket *domain.Ticket, endpoints []*domain.Endpoint) (*domain.Place, error) {
+	place, err := a.admit(ctx, ticket, endpoints)
+	if err != nil {
+		a.countNotStarted(ctx, ticket, err)
+	}
+	return place, err
+}
+
+// countNotStarted leaves out the refusals after which the same request is tried again: with
+// NoWait here, and by the other Olla that forwarded it.
+func (a *Admission) countNotStarted(ctx context.Context, ticket *domain.Ticket, err error) {
+	if ticket.NoWait || domain.IsViaOlla(ctx) {
+		return
+	}
+	_, refused := errors.AsType[*domain.AdmissionError](err)
+	if !refused && ctx.Err() == nil {
+		return // no place was looked for
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if load := a.load(domain.ClientFrom(ctx)); refused {
+		load.notStarted.Refused++
+	} else {
+		load.notStarted.GivenUp++
+	}
+}
+
+func (a *Admission) admit(ctx context.Context, ticket *domain.Ticket, endpoints []*domain.Endpoint) (*domain.Place, error) {
 	if !a.cfg.Enabled {
 		return a.admitNow(ctx, endpoints)
 	}
@@ -703,7 +735,7 @@ func (a *Admission) Close() {
 
 // Stats reports what is running and waiting: for client alone, or everybody when nil.
 func (a *Admission) Stats(client *domain.Client, endpoints []*domain.Endpoint) domain.AdmissionStats {
-	stats := domain.AdmissionStats{Enabled: a.cfg.Enabled, Clients: []domain.ClientLoad{}, Endpoints: []domain.EndpointLoad{}}
+	stats := domain.AdmissionStats{Since: a.since, Enabled: a.cfg.Enabled, Clients: []domain.ClientLoad{}, Endpoints: []domain.EndpointLoad{}}
 	if a.cfg.Enabled {
 		stats.MaxWait = a.cfg.MaxWait.String()
 	}
@@ -717,12 +749,14 @@ func (a *Admission) Stats(client *domain.Client, endpoints []*domain.Endpoint) d
 	if client != nil {
 		load := a.load(client)
 		stats.Clients = append(stats.Clients, load.report(client.Name, longest[load]))
-		stats.Waiting, stats.LongestWaitMs = load.waiting, longest[load]
+		stats.Waiting, stats.LongestWaitMs, stats.NotStarted = load.waiting, longest[load], load.notStarted
 		return stats
 	}
 	for name, load := range a.clients {
 		stats.Clients = append(stats.Clients, load.report(name, longest[load]))
 		stats.LongestWaitMs = max(stats.LongestWaitMs, longest[load])
+		stats.Refused += load.notStarted.Refused
+		stats.GivenUp += load.notStarted.GivenUp
 	}
 	slices.SortFunc(stats.Clients, func(x, y domain.ClientLoad) int { return cmp.Compare(x.Name, y.Name) })
 	stats.Waiting, stats.QueuedBytes = len(a.waiting), a.queuedBytes
@@ -748,7 +782,7 @@ func (a *Admission) Stats(client *domain.Client, endpoints []*domain.Endpoint) d
 }
 
 func (c *clientLoad) report(name string, longestWaitMs int64) domain.ClientLoad {
-	load := domain.ClientLoad{Name: name, Running: c.total, Waiting: c.waiting, LongestWaitMs: longestWaitMs}
+	load := domain.ClientLoad{Name: name, Running: c.total, Waiting: c.waiting, LongestWaitMs: longestWaitMs, NotStarted: c.notStarted}
 	if c.limits == nil {
 		return load
 	}

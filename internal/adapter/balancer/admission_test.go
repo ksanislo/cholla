@@ -414,6 +414,65 @@ func TestAdmission_Refusals(t *testing.T) {
 	})
 }
 
+func TestAdmission_CountsWhatNeverStarted(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := newGate(t, queueConfig(), false, 1)
+		started := time.Now()
+		busy := g.take(t.Context(), "a")
+		agents, voice := as(t.Context(), &domain.Client{Name: "agents", Keychain: map[string]domain.ClientCredential{"a": {}}}),
+			as(t.Context(), &domain.Client{Name: "voice", Keychain: map[string]domain.ClientCredential{"a": {}}})
+
+		g.refused(agents, http.StatusServiceUnavailable) // out of time
+		leaving, leave := context.WithTimeout(agents, time.Second)
+		defer leave()
+		if _, err := g.admit(leaving); err == nil {
+			t.Fatal("got a place")
+		}
+		// The next two are tried again, here or by who sent them.
+		ticket := &domain.Ticket{NoWait: true}
+		if _, err := g.Admit(voice, ticket, g.endpoints); err == nil {
+			t.Fatal("got a place")
+		}
+		g.refused(domain.WithViaOlla(voice), http.StatusServiceUnavailable)
+		if got := g.Stats(nil, nil).NotStarted; got != (domain.NotStarted{Refused: 1, GivenUp: 1}) {
+			t.Errorf("total %+v", got)
+		}
+		ticket.NoWait = false
+		if _, err := g.Admit(voice, ticket, g.endpoints); err == nil {
+			t.Fatal("got a place")
+		}
+		busy.Release()
+		if place, err := g.admit(voice); err != nil {
+			t.Fatal(err)
+		} else {
+			place.Release()
+		}
+
+		all := g.Stats(nil, nil)
+		if !all.Since.Equal(started) || all.NotStarted != (domain.NotStarted{Refused: 2, GivenUp: 1}) {
+			t.Errorf("since %v, %+v", all.Since, all.NotStarted)
+		}
+		own := g.Stats(domain.ClientFrom(voice), nil)
+		if own.NotStarted != (domain.NotStarted{Refused: 1}) || len(own.Clients) != 1 || own.Clients[0].NotStarted != own.NotStarted {
+			t.Errorf("voice sees %+v", own)
+		}
+	})
+}
+
+func TestAdmission_CountsRefusalsWithoutQueue(t *testing.T) {
+	g := newGate(t, config.QueueConfig{}, false, 5)
+	client := &domain.Client{Name: "agents", MaxConcurrent: 1, Keychain: map[string]domain.ClientCredential{"a": {}}}
+	place, err := g.admit(as(t.Context(), client))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer place.Release()
+	g.refused(as(t.Context(), client), http.StatusTooManyRequests)
+	if got := g.Stats(nil, nil); got.Refused != 1 || got.Clients[0].Refused != 1 {
+		t.Errorf("got %+v", got)
+	}
+}
+
 func TestAdmission_PinnedChats(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		g := newGate(t, queueConfig(), true, 1, 1)

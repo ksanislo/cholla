@@ -14,12 +14,17 @@ export const parseQueue = guarded((raw: unknown): QueueStats | null => {
     max_wait: str(raw.max_wait),
     waiting: num(raw.waiting),
     longest_wait_ms: num(raw.longest_wait_ms),
+    since: str(raw.since),
+    refused: num(raw.refused),
+    given_up: num(raw.given_up),
     clients: list(raw.clients).map((c) => ({
       name: str(c.name),
       running: num(c.running),
       waiting: num(c.waiting),
       max_concurrent: num(c.max_concurrent),
       longest_wait_ms: num(c.longest_wait_ms),
+      refused: num(c.refused),
+      given_up: num(c.given_up),
       endpoints: Object.entries(isObj(c.endpoints) ? c.endpoints : {})
         .filter((e): e is [string, Record<string, unknown>] => isObj(e[1]))
         .map(([name, e]) => ({ name, running: num(e.running), max_concurrent: num(e.max_concurrent) }))
