@@ -3,6 +3,7 @@ package balancer
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/thushan/olla/internal/core/constants"
@@ -202,4 +203,86 @@ func TestOvertake_Peer(t *testing.T) {
 			t.Error("what was offered has been taken")
 		}
 	})
+}
+
+func TestOvertake_NotPastWhoWaits(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := newGate(t, queueConfig(), false, 1)
+		g.report("m")
+		g.saguaro(0, true, 0)
+		running := g.take(claims(modelCtx(t, "m"), 2), "a")
+		got := make(chan *domain.Place, 1)
+		go func() {
+			place, _ := g.admit(claims(modelCtx(t, "m"), 2))
+			got <- place
+		}()
+		// Requests of rank 8 come without a break for as long as a request may wait.
+		var last time.Duration
+		for i := range 180 {
+			g.report("m")
+			g.saguaro(0, true, 0)
+			place, err := g.Admit(claims(modelCtx(t, "m"), 8), &domain.Ticket{NoWait: true}, g.endpoints)
+			if err == nil {
+				if len(got) > 0 {
+					place.Release() // it had its turn
+					continue
+				}
+				last = time.Duration(i) * 3 * time.Second
+				go func() {
+					time.Sleep(3500 * time.Millisecond)
+					place.Release()
+				}()
+			} else if running != nil && g.priority.activeRequests(g.endpoints[0]) == 1 {
+				running.Release() // it can go on, and ends
+				running = nil
+			}
+			time.Sleep(3 * time.Second)
+		}
+		if last < 5*time.Minute || last > 7*time.Minute {
+			t.Errorf("the last one went ahead after %s, want about 6 minutes: then the other counts as 8 too", last)
+		}
+		select {
+		case place := <-got:
+			if place == nil {
+				t.Fatal("the one of rank 2 was refused")
+			}
+			place.Release()
+		default:
+			t.Error("the one of rank 2 still waits")
+		}
+	})
+}
+
+func TestOvertake_WhoWaitsElsewhereIsNoHindrance(t *testing.T) {
+	full := &domain.Client{Name: "full", MaxConcurrent: 1}
+	for _, tt := range []struct {
+		name string
+		wait func(t *testing.T) context.Context
+		want bool
+	}{
+		{"for the same host", func(t *testing.T) context.Context { return ranked(modelCtx(t, "m"), 9) }, false},
+		{"for another model on another host", func(t *testing.T) context.Context { return ranked(modelCtx(t, "x"), 9) }, true},
+		{"for its own limit", func(t *testing.T) context.Context { return as(ranked(modelCtx(t, "m"), 9), full) }, true},
+		{"for its chat's host", func(t *testing.T) context.Context { return session(ranked(modelCtx(t, "m"), 9), "chat") }, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				g := newGate(t, queueConfig(), true, 1, 1, 1)
+				g.sticky.cfg.MaxWaitSeconds = 60
+				g.report("m", "x", "m")
+				g.saguaro(0, true, 0)
+				g.take(as(claims(modelCtx(t, "m"), 5), full), "a")
+				g.take(modelCtx(t, "x"), "b")
+				g.take(session(modelCtx(t, "m"), "chat"), "c")
+				ctx, cancel := context.WithCancel(tt.wait(t))
+				defer cancel()
+				go func() { _, _ = g.admit(ctx) }()
+				synctest.Wait()
+				_, err := g.Admit(claims(modelCtx(t, "m"), 8), &domain.Ticket{NoWait: true}, g.endpoints)
+				if (err == nil) != tt.want {
+					t.Errorf("went ahead: %t, want %t", err == nil, tt.want)
+				}
+			})
+		})
+	}
 }

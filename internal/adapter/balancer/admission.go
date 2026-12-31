@@ -64,6 +64,9 @@ type Admission struct {
 	clients map[string]*clientLoad
 	// contexts holds the running requests of each endpoint, by URL, whose length is known.
 	contexts map[string]map[*contextPlace]struct{}
+	// waitedFor holds, by URL, the endpoints where a request waits that has its turn before
+	// the one being dispatched.
+	waitedFor map[string]struct{}
 	// late remembers when requests that ran out of time first arrived.
 	late        map[string]time.Time
 	waiting     []*waiter // by number
@@ -433,6 +436,7 @@ func (a *Admission) dispatch(live []*domain.Endpoint) {
 	slices.SortFunc(order, func(x, y *waiter) int {
 		return cmp.Or(cmp.Compare(a.urgency(y, now), a.urgency(x, now)), cmp.Compare(x.ticket.Number, y.ticket.Number))
 	})
+	a.waitedFor = make(map[string]struct{})
 	for _, w := range order {
 		if w.ctx.Err() != nil {
 			continue
@@ -499,11 +503,17 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 			pinned = endpoint
 		}
 	}
-	blocked := func(e *domain.Endpoint) bool {
-		return w.load.fullOn(e) || slices.Contains(declined, e.URLString) || !a.contextFits(e, w.ticket.Tokens)
-	}
+	barred := func(e *domain.Endpoint) bool { return w.load.fullOn(e) || slices.Contains(declined, e.URLString) }
+	blocked := func(e *domain.Endpoint) bool { return barred(e) || !a.contextFits(e, w.ticket.Tokens) }
 	if pinned != nil && !w.anywhere {
-		return a.placePinned(w, pinned, candidates, placeOptions{live: live, blocked: blocked}, now)
+		endpoint := a.placePinned(w, pinned, candidates, placeOptions{live: live, blocked: blocked}, now)
+		if endpoint == nil && !a.pinTooSlow(w, pinned, now) {
+			candidates = []*domain.Endpoint{pinned}
+		}
+		if endpoint == nil {
+			a.noteWaiting(w, candidates, barred)
+		}
+		return endpoint
 	}
 	endpoint := a.priority.selectPlace(w.ctx, candidates, placeOptions{
 		live: live, arriving: w.modelArrives(), blocked: blocked, filed: w.home.filed,
@@ -512,9 +522,31 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 		evictBusy: w.anywhere || domain.IsViaOlla(w.ctx) || now.Sub(w.ticket.Arrived) >= busyModelPatience,
 	})
 	if endpoint == nil {
-		endpoint = a.priority.overtake(w.ctx, candidates, blocked)
+		endpoint = a.priority.overtake(w.ctx, candidates, a.notAhead(blocked))
+	}
+	if endpoint == nil {
+		a.noteWaiting(w, candidates, barred)
 	}
 	return endpoint
+}
+
+// noteWaiting notes where w could get its place, for the requests whose turn comes later.
+// barred are the endpoints where only w itself is held back. The caller holds the lock.
+func (a *Admission) noteWaiting(w *waiter, candidates []*domain.Endpoint, barred func(*domain.Endpoint) bool) {
+	open := slices.DeleteFunc(slices.Clone(candidates), barred)
+	for _, endpoint := range a.priority.holders(w.ctx, open) {
+		a.waitedFor[endpoint.URLString] = struct{}{}
+	}
+}
+
+// notAhead adds to blocked the endpoints that a more urgent request waits for, or an equal
+// one that came first. If others kept going ahead of the running ones there, no place would
+// ever be free for it.
+func (a *Admission) notAhead(blocked func(*domain.Endpoint) bool) func(*domain.Endpoint) bool {
+	return func(e *domain.Endpoint) bool {
+		_, waited := a.waitedFor[e.URLString]
+		return waited || blocked(e)
+	}
 }
 
 // placePinned is findPlace for a conversation that pinned has the cache of, which is worth
@@ -526,7 +558,7 @@ func (a *Admission) placePinned(w *waiter, pinned *domain.Endpoint, candidates [
 	// Its host holds the conversation's cache, which is worth waiting for. One that is
 	// held, down or declining is not in this place, and the conversation moves on.
 	if opts.blocked(pinned) || !a.priority.takePinned(w.ctx, pinned) {
-		if a.priority.overtake(w.ctx, []*domain.Endpoint{pinned}, opts.blocked) != nil {
+		if a.priority.overtake(w.ctx, []*domain.Endpoint{pinned}, a.notAhead(opts.blocked)) != nil {
 			return pinned
 		}
 		if !a.pinTooSlow(w, pinned, now) {
@@ -537,7 +569,7 @@ func (a *Admission) placePinned(w *waiter, pinned *domain.Endpoint, candidates [
 		opts.loadedOnly, opts.filed = true, w.home.filed
 		endpoint := a.priority.selectPlace(w.ctx, candidates, opts)
 		if endpoint == nil {
-			endpoint = a.priority.overtake(w.ctx, candidates, opts.blocked)
+			endpoint = a.priority.overtake(w.ctx, candidates, a.notAhead(opts.blocked))
 		}
 		if endpoint != nil {
 			a.logMove(w, pinned, endpoint, now)

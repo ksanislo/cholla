@@ -149,6 +149,26 @@ func (p *PrioritySelector) overtake(ctx context.Context, endpoints []*domain.End
 	return chosen
 }
 
+// holders returns the endpoints that a request can wait for: those with a suitable model
+// loaded, or all if none has one.
+func (p *PrioritySelector) holders(ctx context.Context, endpoints []*domain.Endpoint) []*domain.Endpoint {
+	if len(endpoints) == 0 || !p.weighsModels(ctx, endpoints) {
+		return endpoints
+	}
+	l := p.loadedModels
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	hot := slices.DeleteFunc(slices.Clone(endpoints), func(e *domain.Endpoint) bool {
+		c := p.swapCandidate(ctx, l, e, now)
+		return !c.hot
+	})
+	if len(hot) == 0 {
+		return endpoints
+	}
+	return hot
+}
+
 func (p *PrioritySelector) overtakingOn(ctx context.Context, l *LoadedModels, endpoint *domain.Endpoint, rank int, now time.Time) (o overtaking, ok bool) {
 	if endpoint.Peer {
 		return p.overtakingAtPeer(ctx, l, endpoint, rank, now)
