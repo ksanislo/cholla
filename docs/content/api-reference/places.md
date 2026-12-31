@@ -39,4 +39,4 @@ For a [peer](../concepts/peers.md), `places` is what it last reported free, plus
 
 ## Who May Read It
 
-With [clients](../configuration/clients.md) configured, a client's key or a trusted network, as for other `/olla/` routes. The answer has only the hosts in the client's keychain, without addresses, models, the reason of a hold or other clients. A [viewer key](../configuration/dashboard.md#behind-a-reverse-proxy-that-does-the-login) shows all hosts and counts everybody's requests, as does Olla without clients.
+With [clients](../configuration/clients.md) configured, a client's key or a trusted network, as for other `/olla/` routes. The answer has only the hosts that the client may use, without addresses, models, the reason of a hold or other clients. A [viewer key](../configuration/dashboard.md#behind-a-reverse-proxy-that-does-the-login) shows all hosts and counts everybody's requests, as does Olla without clients.

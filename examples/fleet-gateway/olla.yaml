@@ -164,7 +164,8 @@ model_registry:
 
 # Users of this gateway. Once any is listed, every request needs a key. A name and a
 # key are enough for every host, also those added later. With a keychain a user only ever
-# reaches the hosts in it. Make a key and its hash with: olla --new-key
+# reaches the hosts in it, unless "hosts: all" stands beside it for a keychain that has only
+# exceptions. Make a key and its hash with: olla --new-key
 # clients:
 #   - name: agents
 #     key_hash: "sha256:..."

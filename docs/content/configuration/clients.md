@@ -57,7 +57,7 @@ Clients send their key as `Authorization: Bearer <key>` or `X-Api-Key: <key>`, s
 | `or_better` | `true` lets a better model answer when the client names one from the [ranking](../concepts/model-ranking.md). Default: `false` |
 | `any_model` | The task that answers [unknown and missing model names](#any-model). Default: they get a `404` |
 | `swap_protect` | Replaces [`proxy.model_affinity.swap_protect`](../concepts/load-balancing.md#avoid-swapping-models-that-are-in-use) for this client's chats, for example longer for agents that pause between turns |
-| `show_hosts` | `true` lets a linked gateway that uses this key [show the hosts in this keychain](../concepts/peers.md#hosts), with their models, hardware and errors, and ask for one of them by name. Needs a key. Default: `false` |
+| `show_hosts` | `true` lets a linked gateway that uses this key [show the hosts that this client may use](../concepts/peers.md#hosts), with their models, hardware and errors, and ask for one of them by name. Needs a key. Default: `false` |
 | `allow_all_paths` | `true` lifts the [restriction on paths](#what-a-client-can-call). Default: `false` |
 
 `${VAR}` and `_file` work as in [endpoint auth](endpoint-auth.md#environment-variable-interpolation). Changes count [without a restart](#changes).
@@ -185,7 +185,7 @@ Backends serve more than inference with the same key: unloading models, reading 
 | Docker Model Runner | The OpenAI paths under `/engines/v1/` and `/engines/{engine}/v1/` |
 | Others | `POST` `/completion`, `/infill`, `/generate`, `/embed`, `/predict` and similar; `GET /info`, `/version` |
 
-Audio and image paths are not included. For a client that needs them, or an administrator, set `allow_all_paths: true`. It opens **every** path of the endpoints in that client's keychain.
+Audio and image paths are not included. For a client that needs them, or an administrator, set `allow_all_paths: true`. It opens **every** path of the endpoints that the client may use.
 
 An allowed request can still make a backend load a model or evict another, and with Ollama's `keep_alive: 0` unload the one it used.
 

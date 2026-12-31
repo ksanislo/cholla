@@ -95,7 +95,7 @@ clients:
 
 It is off by default, and without `clients` nothing is sent. Both sides need version 0.11.0. A version before that does not start with `show_hosts` in its config, so take it out before you go back to one.
 
-**What the other side sees**, of the hosts in that client's keychain and no others:
+**What the other side sees**, of the hosts that this client may use and no others:
 
 - The name, type and state of the host: whether it is healthy, on hold, loading and what, or offline.
 - How many places it has, and how many are busy with requests of any client. With neither the [queue](queueing.md) nor a client's `max_concurrent` in use, places are not counted and not sent.
