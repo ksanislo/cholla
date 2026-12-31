@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/domain"
@@ -174,5 +175,40 @@ func TestPeerNames_Patterns(t *testing.T) {
 	}
 	if got := registry.names[other.URLString]; len(got) != 0 {
 		t.Errorf("a second peer has only names that are covered here: %v", got)
+	}
+}
+
+// Many names of peers and many models of hosts must not multiply, since every list that is read
+// settles all of them.
+func TestPeerNames_Many(t *testing.T) {
+	registry := &listRegistry{mockModelRegistry: &mockModelRegistry{}, names: map[string][]string{}}
+	service := NewModelDiscoveryService(nil, nil, registry, DiscoveryConfig{}, createTestLogger())
+	service.SetOwnNames(t.Context(), func(string) domain.NameUse { return domain.NameUnused })
+	models := func(prefix string, count int, nameOnly bool) (all []*domain.ModelInfo) {
+		for i := range count {
+			all = append(all, &domain.ModelInfo{Name: fmt.Sprintf("%s-%d", prefix, i), NameOnly: nameOnly})
+		}
+		return all
+	}
+	register := func(name string, peer bool, list []*domain.ModelInfo) {
+		t.Helper()
+		if err := service.register(t.Context(), &domain.Endpoint{Name: name, URLString: "http://" + name, Peer: peer}, list); err != nil {
+			t.Fatal(err)
+		}
+	}
+	register("north", true, models("theirs", 30_000, true))
+	for host := range 10 {
+		register(fmt.Sprintf("host%d", host), false, models(fmt.Sprintf("m%d", host), 200, false))
+	}
+	// The best of a few, so that a busy machine does not count. It is a few milliseconds, or
+	// more than a second when each name is looked for in all lists.
+	best := time.Hour
+	for range 3 {
+		began := time.Now()
+		register("host0", false, models("m0", 200, false))
+		best = min(best, time.Since(began))
+	}
+	if best > 500*time.Millisecond {
+		t.Errorf("settling took %s", best)
 	}
 }

@@ -62,7 +62,7 @@ func (s *ModelDiscoveryService) SetOwnNames(ctx context.Context, useOf NameUseFn
 	s.listings.mu.Lock()
 	defer s.listings.mu.Unlock()
 	s.listings.useOf = useOf
-	s.settlePeers(ctx, "")
+	s.settlePeers(ctx, s.modelOwners(), "")
 }
 
 // register gives the registry what endpoint lists, without the names of a peer that mean
@@ -75,20 +75,21 @@ func (s *ModelDiscoveryService) register(ctx context.Context, endpoint *domain.E
 	}
 	l := &listing{endpoint: endpoint, models: models}
 	s.listings.byURL[endpoint.URLString] = l
-	if err := s.offer(ctx, l, s.usable(l)); err != nil {
+	owners := s.modelOwners()
+	if err := s.offer(ctx, l, s.usable(l, owners)); err != nil {
 		return err
 	}
-	s.settlePeers(ctx, endpoint.URLString)
+	s.settlePeers(ctx, owners, endpoint.URLString)
 	return nil
 }
 
 // settlePeers decides again about the names of all peers but the one at except.
-func (s *ModelDiscoveryService) settlePeers(ctx context.Context, except string) {
+func (s *ModelDiscoveryService) settlePeers(ctx context.Context, owners map[string]owner, except string) {
 	for url, l := range s.listings.byURL {
 		if !l.endpoint.Peer || url == except {
 			continue
 		}
-		models := s.usable(l)
+		models := s.usable(l, owners)
 		if slices.Equal(namesOf(models), l.offered) {
 			continue
 		}
@@ -125,7 +126,7 @@ func namesOf(models []*domain.ModelInfo) []string {
 // usable leaves out the names of a peer that mean something else here: what the config and the
 // ranking file define, and for a name that is no model there, a model of another endpoint. Only
 // a model of an own host keeps a pattern here from covering a peer's model.
-func (s *ModelDiscoveryService) usable(l *listing) []*domain.ModelInfo {
+func (s *ModelDiscoveryService) usable(l *listing, owners map[string]owner) []*domain.ModelInfo {
 	if !l.endpoint.Peer {
 		return l.models
 	}
@@ -136,7 +137,7 @@ func (s *ModelDiscoveryService) usable(l *listing) []*domain.ModelInfo {
 		if s.listings.useOf != nil {
 			use = s.listings.useOf(model.Name)
 		}
-		here, elsewhere := s.hasModel(l, model.Name)
+		here, elsewhere := owners[config.QualityModelKey(model.Name)].besides(l)
 		var ours, isModel bool
 		switch use {
 		case domain.NameDefined:
@@ -163,18 +164,41 @@ func (s *ModelDiscoveryService) usable(l *listing) []*domain.ModelInfo {
 	return kept
 }
 
-// hasModel reports whether an own host has a model called name, and whether any endpoint but
-// peer has.
-func (s *ModelDiscoveryService) hasModel(peer *listing, name string) (here, elsewhere bool) {
-	key := config.QualityModelKey(name)
+// owner says who has a model.
+type owner struct {
+	peer *listing // nil without one
+	here bool     // an own host has it
+	many bool     // more than one peer has it
+}
+
+// besides reports whether an own host has the model, and whether any endpoint but peer has.
+func (o owner) besides(peer *listing) (here, elsewhere bool) {
+	return o.here, o.here || o.many || (o.peer != nil && o.peer != peer)
+}
+
+// modelOwners collects who has which model. It is made once for each time that the names of
+// peers are settled, as looking through all lists for each name takes seconds with many names.
+func (s *ModelDiscoveryService) modelOwners() map[string]owner {
+	owners := make(map[string]owner)
 	for _, l := range s.listings.byURL {
-		if l != peer && slices.ContainsFunc(l.models, func(m *domain.ModelInfo) bool {
-			return !m.NameOnly && config.QualityModelKey(m.Name) == key
-		}) {
-			here, elsewhere = here || !l.endpoint.Peer, true
+		for _, model := range l.models {
+			if model.NameOnly {
+				continue
+			}
+			key := config.QualityModelKey(model.Name)
+			o := owners[key]
+			switch {
+			case !l.endpoint.Peer:
+				o.here = true
+			case o.peer == nil:
+				o.peer = l
+			case o.peer != l:
+				o.many = true
+			}
+			owners[key] = o
 		}
 	}
-	return here, elsewhere
+	return owners
 }
 
 // warnHeld names each held back name once, however often the peer lists it. Those in renamed are
