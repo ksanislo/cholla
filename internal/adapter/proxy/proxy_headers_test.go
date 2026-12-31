@@ -333,3 +333,33 @@ func TestProxy_MultipleBackends_HostIsPerBackend(t *testing.T) {
 	// sufficient proxy — the plumbing is identical. An h2 variant would require
 	// httptest.NewUnstartedServer + TLS, which adds noise without extra coverage.
 }
+
+// An endpoint's own headers win over Olla's word for the model too.
+func TestAllProxies_ModelHeaderOfTheEndpointWins(t *testing.T) {
+	for _, suite := range []ProxyTestSuite{SherpaTestSuite{}, OllaTestSuite{}} {
+		for _, tt := range []struct {
+			headers map[string]string
+			want    string
+		}{
+			{nil, "m"},
+			{map[string]string{"x-model": "theirs"}, "theirs"},
+		} {
+			got := make(chan string, 1)
+			upstream := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				got <- r.Header.Get(constants.HeaderXModel)
+			}))
+			endpoint := createTestEndpoint("test", upstream.URL, domain.StatusHealthy)
+			endpoint.Headers = tt.headers
+			proxy, selector, _ := createTestProxyComponents(suite, []*domain.Endpoint{endpoint})
+			selector.endpoint = endpoint
+
+			req, stats, rlog := createTestRequestWithBody("POST", "/api/chat", `{"model":"m"}`)
+			req = req.WithContext(context.WithValue(req.Context(), constants.ContextModelKey, "m"))
+			_, err := executeProxyRequest(proxy, req, stats, rlog)
+			assert.NoError(t, err)
+			assert.Equal(t, tt.want, <-got, suite.Name())
+			assert.Equal(t, "m", stats.Model)
+			upstream.Close()
+		}
+	}
+}

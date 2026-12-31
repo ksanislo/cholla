@@ -179,6 +179,19 @@ func setOwnHeaders(ctx context.Context, out http.Header, endpoint *domain.Endpoi
 	}
 }
 
+// SetModelHeader tells endpoint which model a request is for, unless the config has its own word
+// for that.
+func SetModelHeader(out http.Header, endpoint *domain.Endpoint, model string) {
+	if endpoint != nil {
+		for own := range endpoint.Headers {
+			if constants.SameHeader(own, constants.HeaderXModel) {
+				return
+			}
+		}
+	}
+	out.Set(constants.HeaderXModel, model)
+}
+
 // fixesRank reports whether the config gives endpoint a header that tells it a rank.
 func fixesRank(ctx context.Context, endpoint *domain.Endpoint) bool {
 	if len(endpoint.Headers) == 0 {
