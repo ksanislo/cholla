@@ -51,6 +51,9 @@ jobs:
       # No ghcr login: without credentials a stray push would fail loudly
       # rather than quietly succeeding against the real registry.
 
+      - name: Work out the version
+        run: echo "CHOLLA_VERSION=$(sh ./scripts/version.sh)" >> "$GITHUB_ENV"
+
       - name: Run GoReleaser (build only, no publish)
         uses: goreleaser/goreleaser-action@v7
         with:

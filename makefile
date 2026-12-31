@@ -1,6 +1,8 @@
 PKG := github.com/thushan/olla/internal/version
 RUNTIME := Go v$(shell go version | awk '{print $$3}' | sed 's/go//')
-VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo "v0.0.0-dev")
+VERSION := $(shell sh ./scripts/version.sh)
+# .goreleaser.yml takes it from here, because goreleaser itself only knows Olla's tags.
+export CHOLLA_VERSION := $(VERSION)
 COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "none")
 DATE := $(shell date +%Y-%m-%dT%H:%M:%S%z)
 USER := $(shell git config user.name 2>/dev/null || whoami)
@@ -60,12 +62,12 @@ LDFLAGS := -ldflags "\
 # always embeds the current frontend; this is where the "build fresh every
 # time" guarantee is enforced for plain go builds.
 build: build-web
-	@echo "Building olla $(VERSION)..."
+	@echo "Building Cholla $(VERSION)..."
 	@go build $(LDFLAGS) -o bin/olla .
 
 # Build release version (optimised). build-web first for the same reason.
 build-release: build-web
-	@echo "Building olla $(VERSION) for release..."
+	@echo "Building Cholla $(VERSION) for release..."
 	@mkdir -p bin
 	@CGO_ENABLED=0 go build $(LDFLAGS) -a -installsuffix cgo -o bin/olla$(shell go env GOEXE) .
 
