@@ -35,14 +35,12 @@ type RateLimitValidator struct {
 	metrics ports.SecurityMetricsService
 	logger  logger.StyledLogger
 
-	globalLimiter *rate.Limiter
-	cleanupTicker *time.Ticker
-	stopCleanup   chan struct{}
-	rejectLog     *logger.Throttle
-	ipLimiters    *xsync.Map[string, *ipLimiterInfo]
-	trustedCIDRs  []*net.IPNet
-	// maxBodySize is the limit of the check behind this one, for reading refused requests.
-	maxBodySize             int64
+	globalLimiter           *rate.Limiter
+	cleanupTicker           *time.Ticker
+	stopCleanup             chan struct{}
+	rejectLog               *logger.Throttle
+	ipLimiters              *xsync.Map[string, *ipLimiterInfo]
+	trustedCIDRs            []*net.IPNet
 	globalRequestsPerMinute int
 	perIPRequestsPerMinute  int
 	burstSize               int
@@ -392,7 +390,6 @@ func (rl *RateLimitValidator) CreateMiddleware(reject RejectFunc) func(http.Hand
 						"reason", result.Reason)
 				}
 
-				DrainForOlla(r, rl.maxBodySize)
 				writeReject(w, r, reject, http.StatusTooManyRequests, "Too Many Requests")
 				return
 			}

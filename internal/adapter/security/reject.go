@@ -3,13 +3,17 @@ package security
 import (
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
 )
 
-// maxDrainedBody bounds what is read of a refused request without a body limit.
-const maxDrainedBody = 32 << 20
+// maxDrainedBody and maxDrainTime bound what is read of a refused request, so that nobody can
+// keep a connection busy with it. The body may be larger than any allowed one.
+const maxDrainedBody = 256 << 20
+
+var maxDrainTime = 10 * time.Second // a variable for the tests
 
 // RejectFunc writes a security rejection for routes whose clients expect a specific
 // error format (the translator routes answer in the translator's own error schema).
@@ -23,22 +27,25 @@ func MarkUnserved(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// DrainForOlla reads the body of a refused request, up to limit bytes, so that a calling
-// Olla can read the refusal: answering a body that is still arriving can end in a reset.
-func DrainForOlla(r *http.Request, limit int64) {
-	if r.Body == nil || !domain.IsViaOlla(r.Context()) {
+// DrainForOlla reads the body of a refused request, so that a calling Olla can read the
+// refusal: answering a body that is still arriving can end in a reset.
+func DrainForOlla(w http.ResponseWriter, r *http.Request) {
+	if r.Body == nil || r.ContentLength > maxDrainedBody || !domain.IsViaOlla(r.Context()) {
 		return
 	}
-	if limit <= 0 {
-		limit = maxDrainedBody
+	// Without a deadline a client could send a byte now and then. The server sets a new one
+	// for the next request on the connection.
+	if http.NewResponseController(w).SetReadDeadline(time.Now().Add(maxDrainTime)) != nil {
+		return
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, limit))
+	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, maxDrainedBody))
 }
 
 // writeReject sends a rejection through reject, or as plain text when reject is nil. No host
 // has seen the request, so a calling Olla may try elsewhere or go on waiting itself.
 func writeReject(w http.ResponseWriter, r *http.Request, reject RejectFunc, status int, message string) {
 	MarkUnserved(w, r)
+	DrainForOlla(w, r)
 	if reject == nil {
 		http.Error(w, message, status)
 		return

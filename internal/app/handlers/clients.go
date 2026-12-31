@@ -168,7 +168,7 @@ func (a *Application) rejectClient(w http.ResponseWriter, r *http.Request, patte
 	// Refused before any host saw it, so a calling Olla may try elsewhere.
 	security.MarkUnserved(w, r)
 	if client != "" {
-		security.DrainForOlla(r, a.Config.Server.RequestLimits.MaxBodySize)
+		security.DrainForOlla(w, r)
 	}
 
 	if reject := a.routeRegistry.GetRoutes()[pattern].Reject; reject != nil {

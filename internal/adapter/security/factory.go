@@ -24,7 +24,6 @@ type Adapters struct {
 func NewSecurityServices(cfg *config.Config, statsCollector ports.StatsCollector, logger logger.StyledLogger) (*Services, *Adapters) {
 	metricsAdapter := NewSecurityMetricsAdapter(statsCollector, logger)
 	rateLimitValidator := NewRateLimitValidator(cfg.Server.RateLimits, metricsAdapter, logger)
-	rateLimitValidator.maxBodySize = cfg.Server.RequestLimits.MaxBodySize
 	sizeValidator := NewSizeValidator(cfg.Server.RequestLimits, metricsAdapter, logger)
 
 	chain := ports.NewSecurityChain(
