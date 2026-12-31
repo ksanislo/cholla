@@ -1599,7 +1599,8 @@ def scenario_saguaro_chats(f):
     endpoints = [saguaro_endpoint(a, 100, 1, ["m"]), saguaro_endpoint(b, 90, 0, ["m"]), endpoint(other, 80, 2, ["x"])]
 
     def start():
-        f.start_olla([dict(e) for e in endpoints], proxy={"queue": QUEUE})
+        f.start_olla([dict(e) for e in endpoints], proxy={"queue": QUEUE, "sticky_sessions": {
+            "enabled": True, "key_sources": ["session_header", "conversation"], "return_to_priority": False}})
 
     def restart(meanwhile=lambda: None):
         f.close_streams()
@@ -1648,6 +1649,27 @@ def scenario_saguaro_chats(f):
     restart(lambda: (a.post("/_mock/chats", [], False), b.post("/_mock/chats", kept, False)))
     r = chat.say()
     f.check("but decides between equals", r.endpoint == "b", r.endpoint)
+
+
+def scenario_return_to_priority(f):
+    """A chat that began on a small host goes to the main one once that has the model and a place."""
+    a, b = Saguaro(f, "a", ["m"], 4), Saguaro(f, "b", ["m"], 2)
+    about = {"slots": 4, "context": 131072}
+    a.set(settle=False, capacity=True, unloaded=True, installed={"m": {**about, "extra": {"read_tps": 3000, "write_tps": 60}}})
+    b.set(settle=False, capacity=True, installed={"m": {**about, "slots": 2, "extra": {"read_tps": 500, "write_tps": 20}}})
+    f.start_olla([saguaro_endpoint(a, 100, 0, ["m"]), saguaro_endpoint(b, 60, 0, ["m"])], proxy={"queue": QUEUE})
+    chat = Chat(f, "displaced chat")
+    got = chat.say().endpoint, chat.say().endpoint
+    f.check("a chat stays while the main host would have to load", got == ("b", "b") and a.stats()["loads"] == 0, got)
+    a.set(unloaded=False)
+    r = chat.say()
+    f.check("it goes to the main host once that has the model", (r.endpoint, r.sticky) == ("a", "repin"), (r.endpoint, r.sticky))
+    a.set(busy=4)
+    r = f.send([user("another one")])
+    f.check("others use the small host while it is full", r.endpoint == "b", r.endpoint)
+    a.set(busy=0)
+    hosts, sticky, _ = run_turns(chat, 2)
+    f.check("and the chat stays", set(hosts) == {"a"} and set(sticky) == {"hit"}, (hosts, sticky))
 
 
 def scenario_saguaro_reports(f):

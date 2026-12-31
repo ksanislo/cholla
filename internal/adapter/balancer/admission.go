@@ -432,7 +432,7 @@ func (a *Admission) dispatch(live []*domain.Endpoint) {
 		}
 		var turn *turnEnd
 		if a.sticky != nil {
-			turn = a.sticky.settle(w.ctx, w.home.url, w.home.source, endpoint.URLString)
+			turn = a.sticky.settle(w.ctx, w.home, endpoint.URLString)
 		}
 		w.place = a.occupy(w.load, endpoint, w.ticket.Tokens, turn)
 		a.dequeue(w)
@@ -471,6 +471,9 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 		return w.load.fullOn(e) || w.ticket.Declined(e.URLString, now) || !a.contextFits(e, w.ticket.Tokens)
 	}
 	if pinned != nil && !w.anywhere {
+		if endpoint := a.returns(w, pinned, candidates, placeOptions{live: live, blocked: blocked}, now); endpoint != nil {
+			return endpoint
+		}
 		// Its host holds the conversation's cache, which is worth waiting for. One that is
 		// held, down or declining is not in this place, and the conversation moves on.
 		if w.load.fullOn(pinned) || !a.contextFits(pinned, w.ticket.Tokens) || !a.priority.takePinned(w.ctx, pinned) {
@@ -505,16 +508,21 @@ func (a *Admission) pinTooSlow(w *waiter, pinned *domain.Endpoint, now time.Time
 	if domain.IsViaOlla(w.ctx) {
 		return true // it may not wait here at all, and refusing it would move it further away
 	}
-	tokens := w.ticket.PromptTokens
-	if tokens == 0 {
-		tokens = w.ticket.BodyBytes / bytesPerToken
-	}
+	tokens := w.promptTokens()
 	speed := pinned.Availability.ReadSpeed(modelCandidates(w.ctx, pinned))
 	if speed <= 0 {
 		speed = assumedReadSpeed
 	}
 	reading := time.Duration(float64(tokens) / speed * float64(time.Second))
 	return w.ticket.Waited+now.Sub(w.since) >= min(max(reading, minPinPatience), ceiling)
+}
+
+// promptTokens is the length of the conversation, 0 if unknown.
+func (w *waiter) promptTokens() int64 {
+	if w.ticket.PromptTokens > 0 {
+		return w.ticket.PromptTokens
+	}
+	return w.ticket.BodyBytes / bytesPerToken
 }
 
 func (a *Admission) logMove(w *waiter, from, to *domain.Endpoint, now time.Time) {

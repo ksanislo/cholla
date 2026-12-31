@@ -154,6 +154,12 @@ func (c *ModelChoice) cost(model string) int {
 	return c.levels.Level[model]
 }
 
+// AsGood reports whether model is at least as good for the request as another one.
+func (c *ModelChoice) AsGood(model, other string) bool {
+	levels := c.Levels()
+	return levels == nil || model == other || levels.Level[model] >= levels.Level[other]
+}
+
 // Loadable reports whether model may be asked for where it is not loaded.
 func (c *ModelChoice) Loadable(model string) bool {
 	levels := c.Levels()

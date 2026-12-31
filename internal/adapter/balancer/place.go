@@ -13,6 +13,8 @@ import (
 type placeOptions struct {
 	// blocked endpoints are not chosen, but a model loaded on one still counts as loaded.
 	blocked func(*domain.Endpoint) bool
+	// suits narrows loadedOnly to certain models, unless it is nil.
+	suits func(model string) bool
 	// filed is an endpoint that has the conversation in a file, or "". It wins among equals.
 	filed string
 	// live lists every endpoint that takes requests, for this one or not.
@@ -63,7 +65,7 @@ func (p *PrioritySelector) selectPlace(ctx context.Context, endpoints []*domain.
 	l.markLastOfTask(candidates, opts.live, now)
 	var picked []*domain.Endpoint
 	if opts.arriving || opts.loadedOnly {
-		picked = cheapest(candidates, func(c *swapCandidate) bool { return c.hot && c.under(0) })
+		picked = cheapest(candidates, func(c *swapCandidate) bool { return c.hot && c.under(0) && (opts.suits == nil || opts.suits(c.model)) })
 	} else {
 		picked = rankPlaces(candidates, opts.spares(constants.GetModelChoice(ctx).Levels() != nil))
 	}

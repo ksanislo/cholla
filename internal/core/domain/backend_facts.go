@@ -166,17 +166,23 @@ func (a *Availability) BytesPerToken(model string) float64 {
 // ReadSpeed is how many tokens per second the backend reads of one chat with whichever of
 // models it has loaded, or 0 if it has none of them or does not say.
 func (a *Availability) ReadSpeed(models []string) float64 {
+	read, _ := a.Speeds(models)
+	return read
+}
+
+// Speeds is ReadSpeed together with how many tokens per second it writes.
+func (a *Availability) Speeds(models []string) (read, write float64) {
 	state := a.backendState(backendMaxAge)
 	if state == nil {
-		return 0
+		return 0, 0
 	}
-	var best float64
 	for _, model := range models {
 		if slices.Contains(state.Loaded, strings.ToLower(model)) {
-			best = max(best, a.factsOf(model).ReadTPS)
+			facts := a.factsOf(model)
+			read, write = max(read, facts.ReadTPS), max(write, facts.WriteTPS)
 		}
 	}
-	return best
+	return read, write
 }
 
 // Report returns the backend's last report, or nil if it is too old. It must not be

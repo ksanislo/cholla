@@ -280,8 +280,11 @@ type StickySessionConfig struct {
 	MaxWaitSeconds int `yaml:"max_wait_seconds"`
 	// PrefixHashBytes is how many leading bytes of the messages field to hash.
 	// Larger values increase hash uniqueness at the cost of slightly more CPU per request.
-	PrefixHashBytes int  `yaml:"prefix_hash_bytes"`
-	Enabled         bool `yaml:"enabled"`
+	PrefixHashBytes int `yaml:"prefix_hash_bytes"`
+	// ReturnToPriority lets a queued conversation leave its host for one with a higher
+	// priority that has a suitable model loaded and a free place.
+	ReturnToPriority bool `yaml:"return_to_priority"`
+	Enabled          bool `yaml:"enabled"`
 }
 
 // ProxyConfig holds proxy-specific configuration

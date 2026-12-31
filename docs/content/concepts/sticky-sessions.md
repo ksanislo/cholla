@@ -114,6 +114,16 @@ With the [queue](queueing.md) enabled, a chat waits for its own host while that 
 
 The new host is chosen by the usual rules, so it may have a lower priority. It must have a suitable model loaded: a move never loads one. If no such host is free, the chat waits on and takes the first place it can get. With `max_wait_seconds: 0` it moves only at the end of the queue's `max_wait`. A request from another Olla cannot wait here, so it goes to a free host at once.
 
+## Going back to a better host {#return}
+
+A chat that began while the main host was away or full would otherwise stay on a smaller one for as long as it lasts. With the [queue](queueing.md) enabled, its next turn goes to a host with a higher `priority` (`repin`) when that host is allowed for the request, has the model or a better suitable one loaded, and has a free place and enough context. This never loads a model.
+
+- **Only if it pays.** When both hosts report their speed, as newer [Saguaros](../integrations/backend/saguaro.md) do, the chat moves if reading it again takes less time than its next ten turns would save, with 2,000 tokens read and 500 written per turn. When one does not, the priority alone decides. A host that already [has most of the chat in memory](#kept-chats) always gets it.
+- **Not back and forth.** A chat that has changed its host stays there for at least five minutes, unless the host is lost or too full.
+- A host that the [task](model-ranking.md) lists in `prefer_hosts` keeps its chats.
+
+`return_to_priority: false` turns this off.
+
 ## When hosts say which chats they keep {#kept-chats}
 
 A [Saguaro](../integrations/backend/saguaro.md#keeping-chats-on-one-host) can list the conversations it keeps, on the card, in RAM or in a file. Olla gives each conversation a name for that list, a hash that says nothing about its content. This works with the `conversation` and `session_header` sources.
@@ -200,6 +210,8 @@ proxy:
     max_sessions: 10000         # LRU capacity; oldest entries are evicted when full
 
     max_wait_seconds: 60        # with the queue: longest wait for a full host while another is free
+
+    return_to_priority: true    # with the queue: go back to a host with a higher priority
 
     key_sources:                # ordered cascade, first match wins
       - "session_header"        # X-Olla-Session-ID header (explicit client opt-in)

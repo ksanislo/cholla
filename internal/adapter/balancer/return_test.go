@@ -1,0 +1,146 @@
+package balancer
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/thushan/olla/internal/core/constants"
+	"github.com/thushan/olla/internal/core/domain"
+)
+
+func (g *gate) speeds(name string, read, write float64) {
+	i := slices.IndexFunc(g.endpoints, func(e *domain.Endpoint) bool { return e.Name == name })
+	g.endpoints[i].Availability = domain.NewAvailability(nil, false, 0)
+	g.endpoints[i].Availability.SetBackend(domain.BackendState{At: time.Now(), Loaded: []string{"m"}, Traits: map[string]domain.ModelTraits{"m": {ReadTPS: read, WriteTPS: write}}})
+}
+
+func TestReturnToPriority(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		setup func(g *gate)
+		want  string
+	}{
+		{"speeds unknown", func(*gate) {}, "a"},
+		{"switched off", func(g *gate) { g.sticky.cfg.ReturnToPriority = false }, "b"},
+		{"same priority", func(g *gate) { g.endpoints[0].Priority = g.endpoints[1].Priority }, "b"},
+		{"other model loaded", func(g *gate) { g.report("x", "m") }, "b"},
+		{"nothing loaded", func(g *gate) { g.report("", "m") }, "b"},
+		{"full", func(g *gate) { g.running("a", 2) }, "b"},
+		{"down", func(g *gate) { g.set("a", true) }, "b"},
+		{"faster", func(g *gate) {
+			g.speeds("a", 3000, 60)
+			g.speeds("b", 500, 20)
+		}, "a"},
+		{"slower", func(g *gate) {
+			g.speeds("a", 500, 20)
+			g.speeds("b", 3000, 60)
+		}, "b"},
+		{"too little faster", func(g *gate) {
+			g.speeds("a", 1000, 21)
+			g.speeds("b", 1000, 20)
+		}, "b"},
+		{"slower, but it has the chat", func(g *gate) {
+			g.speeds("a", 500, 20)
+			g.speeds("b", 3000, 60)
+			g.keeps("a", domain.ChatInRAM, 60_000, "k")
+		}, "a"},
+		{"slower, and has only a file", func(g *gate) {
+			g.speeds("a", 500, 20)
+			g.speeds("b", 3000, 60)
+			g.keeps("a", domain.ChatOnFile, 60_000, "k")
+		}, "b"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				g := newGate(t, queueConfig(), true, 2, 2)
+				g.sticky.cfg.ReturnToPriority = true
+				g.report("", "m")
+				ctx := session(modelCtx(t, "m"), "k")
+				say := func() string {
+					place, err := g.Admit(ctx, &domain.Ticket{NoWait: true, PromptTokens: 100_000}, g.endpoints)
+					if err != nil {
+						t.Fatal(err)
+					}
+					place.Release()
+					return place.Endpoint.Name
+				}
+				if got := say(); got != "b" {
+					t.Fatalf("began on %s", got)
+				}
+				g.report("m", "m")
+				tt.setup(g)
+				if got := say(); got != tt.want {
+					t.Errorf("got %s, want %s", got, tt.want)
+				}
+				if got := outcome(ctx); (got == "repin") != (tt.want == "a") {
+					t.Error(got)
+				}
+			})
+		})
+	}
+}
+
+func TestReturnToPriority_NotTooOften(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := newGate(t, queueConfig(), true, 1, 2)
+		g.sticky.cfg.ReturnToPriority, g.sticky.cfg.MaxWaitSeconds = true, 1
+		g.report("m", "m")
+		ctx := session(modelCtx(t, "m"), "k")
+		say := func() string {
+			place, err := g.admit(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			place.Release()
+			return place.Endpoint.Name
+		}
+		if got := say(); got != "a" {
+			t.Fatal(got)
+		}
+		full := g.take(modelCtx(t, "m"), "a")
+		if got := say(); got != "b" {
+			t.Fatalf("%s: it does not wait long for a full host", got)
+		}
+		full.Release()
+		for range 4 {
+			g.report("m", "m")
+			if got := say(); got != "b" {
+				t.Fatalf("%s: it has only just moved", got)
+			}
+			time.Sleep(time.Minute)
+		}
+		time.Sleep(time.Minute)
+		g.report("m", "m")
+		if got := say(); got != "a" {
+			t.Errorf("%s, five minutes later", got)
+		}
+	})
+}
+
+func TestReturnToPriority_NotToAWorseModel(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := newGate(t, queueConfig(), true, 2, 2)
+		g.sticky.cfg.ReturnToPriority = true
+		for _, tt := range []struct{ first, loaded, want string }{{"big", "mid", "b"}, {"mid", "big", "a"}} {
+			g.report("", tt.first)
+			ctx := session(t.Context(), tt.first)
+			ask := func() string {
+				asked, _ := g.atLeast(ctx, nil, "mid", "big")
+				place, err := g.Admit(asked, &domain.Ticket{NoWait: true}, g.endpoints[:2])
+				if err != nil {
+					t.Fatal(err)
+				}
+				place.Release()
+				return place.Endpoint.Name
+			}
+			if constants.GetStickyAffinity(ctx).Key == "" || ask() != "b" {
+				t.Fatal("began elsewhere")
+			}
+			g.report(tt.loaded, tt.first)
+			if got := ask(); got != tt.want {
+				t.Errorf("%s to %s: %s", tt.first, tt.loaded, got)
+			}
+		}
+	})
+}

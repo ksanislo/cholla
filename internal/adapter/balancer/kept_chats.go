@@ -11,7 +11,9 @@ import (
 
 // chatHome is where a request's conversation was last answered.
 type chatHome struct {
-	url string
+	// moved is when it last changed its endpoint.
+	moved time.Time
+	url   string
 	// source is the key source that found it.
 	source string
 	model  string
@@ -20,6 +22,14 @@ type chatHome struct {
 	filed string
 	// restored is set when the endpoint said so, and not a pin.
 	restored bool
+}
+
+// movedTo is moved after the next turn has gone to url.
+func (h *chatHome) movedTo(url string) time.Time {
+	if h.url != "" && h.url != url {
+		return time.Now()
+	}
+	return h.moved
 }
 
 // homeOf finds the conversation of a request by its pin. When there is none, as after a
@@ -34,7 +44,7 @@ func (s *StickySessionWrapper) homeOf(ctx context.Context, affinity domain.Stick
 		pinned := item.Value()
 		keepModel(ctx, pinned.model)
 		if !hasDropped(pinned, affinity, endpoints) {
-			home.url, home.model = pinned.url, pinned.model
+			home.url, home.model, home.moved = pinned.url, pinned.model, pinned.moved
 			if item.Key() == affinity.Also {
 				home.source = affinity.AlsoSource
 			}
