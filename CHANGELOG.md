@@ -2,6 +2,12 @@
 
 What is new in each version of Cholla. The numbers are explained in [Versions and releases](docs/content/about/versions.md). For Olla, which Cholla is based on, see its [release notes](docs/content/about/release-notes.md).
 
+## 0.11.1 - unreleased
+
+- **A request that waits at a linked gateway comes back as soon as a host here has a place for it.** Until now it stayed there for up to 20 seconds. When a big host was held and came back, most of the waiting requests stood in line at a small linked gateway while the big host had free places. Now your gateway asks for a request back when its turn has come here, and keeps the place for it meanwhile. The other side gives it back only if it has not started it, so nothing is answered twice. Both sides need this version. With an older one on the other side, up to three requests at a time come back every 5 seconds, now also while your own host is held.
+- Only as many requests stand in line at a linked gateway as it has places for them. The rest waits here, where any place that comes free can take them. A more important request still joins the line there. An older version does not say how many places it has, so what your requests take there counts, and at least one.
+- A free place here goes to the most important request, then to the one that came first, no matter whether it waits here or at a linked gateway.
+
 ## 0.11.0 - 2026-12-31
 
 - **The dashboard shows the hosts behind a linked gateway like your own.** Each has its card, with its models, places, memory, version, load progress and last error, and a column on the Models page. A marker such as "via other-site" says where it is. The gateway keeps its own card with the places that you may use there. The operator of the other gateway has to allow it with `show_hosts: true` at the client whose key your gateway uses. It is off by default, since it shows names, hardware and error messages. Both sides need this version, and an older one does not start with the setting in its config. See [what the other side sees](docs/content/concepts/peers.md#hosts). Where requests go has not changed.
