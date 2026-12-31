@@ -256,7 +256,7 @@ func (h *RetryHandler) ExecuteWithRetry(
 
 		place, placeErr := turn.take(ctx, availableEndpoints, stats)
 		if placeErr != nil {
-			return placeErr
+			return turn.ended(placeErr, refusal)
 		}
 		endpoint := place.Endpoint
 

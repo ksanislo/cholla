@@ -88,6 +88,17 @@ func (t *turn) take(ctx context.Context, endpoints []*domain.Endpoint, stats *po
 	return place, err
 }
 
+// ended picks what to answer when the wait for a place ends. That the request was too large
+// for a peer says more than that the hosts left did not become free in time.
+func (t *turn) ended(err, refusal error) error {
+	busy, timedOut := errors.AsType[*domain.AdmissionError](err)
+	tooLarge, refused := errors.AsType[*RefusalError](refusal)
+	if timedOut && busy.Waited > 0 && !t.ticket.NoWait && refused && tooLarge.Status == http.StatusRequestEntityTooLarge {
+		return refusal
+	}
+	return err
+}
+
 // decline keeps the request in the queue after endpoint said "not now", but away from it
 // for as long as it asked. It returns false when the endpoint will not take it later either.
 func (t *turn) decline(endpoint *domain.Endpoint, err error) bool {

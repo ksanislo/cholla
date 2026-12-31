@@ -1167,6 +1167,26 @@ def scenario_peers_wait_limits(f):
         g.shutdown()
 
 
+def scenario_peers_wait_large(f):
+    """The peer accepts less than its caller. What it refuses says nothing against it."""
+    a, c = (Mock(f, host, ["m"], "m") for host in "ac")
+    hold = f.dir / "a.hold"
+    queue = {"proxy": {"queue": {**QUEUE, "max_wait": "4s"}}}
+    pair(f, [endpoint(a, 10, 8, ["m"], hold_files=[str(hold)])], [endpoint(c, 100, 8, ["m"])], x_side=queue,
+         y_side={**queue, "server": {"rate_limits": {"global_requests_per_minute": 0, "per_ip_requests_per_minute": 0},
+                                     "request_limits": {"max_body_size": 1 << 20, "max_header_size": 1 << 20}}})
+    large = [user("x" * (8 << 20))]
+    got = [host_and_status(f.send(large)) for _ in range(12)]
+    f.check("an own host serves what is too large for the peer", got == [("a", 200)] * 12, got)
+    hold.touch()
+    time.sleep(2.5)
+    late = [Later(f, large) for _ in range(6)]
+    got = [r.result(20)[1] for r in late]
+    f.check("with that host held it is still too large in the end", got == [413] * 6, got)
+    r = f.send([user("small")])
+    f.check("the peer still gets the others", host_and_status(r) == ("peer", 200), host_and_status(r))
+
+
 def scenario_peers_wait_restart(f):
     """The peer restarts while a request waits there."""
     y, c, _, held = held_pair(f, places=1, max_wait="40s")

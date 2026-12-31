@@ -216,3 +216,51 @@ func TestExecuteWithRetry_PeerLineBreaks(t *testing.T) {
 		})
 	}
 }
+
+// noPlace gives a place at the peer once, and then ends the wait with err.
+type noPlace struct {
+	domain.EndpointSelector
+	peer *domain.Endpoint
+	err  error
+}
+
+func (*noPlace) Queues() bool { return true }
+
+func (n *noPlace) Admit(context.Context, *domain.Ticket, []*domain.Endpoint) (*domain.Place, error) {
+	if peer := n.peer; peer != nil {
+		n.peer = nil
+		return domain.NewPlace(peer, func() {}), nil
+	}
+	return nil, n.err
+}
+
+func TestExecuteWithRetry_TooLargeInTheEnd(t *testing.T) {
+	timedOut := &domain.AdmissionError{Status: 503, Waited: time.Second}
+	for _, tt := range []struct {
+		name        string
+		err         error
+		status      int
+		noWait, big bool
+	}{
+		{"out of time", timedOut, 413, false, true},
+		{"shutting down", &domain.AdmissionError{Status: 503}, 413, false, false},
+		{"client gone", context.Canceled, 413, false, false},
+		{"another refusal", timedOut, 404, false, false},
+		{"another way to serve it", timedOut, 413, true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			peer := &domain.Endpoint{Name: "peer", URLString: "http://peer", Peer: true, Status: domain.StatusHealthy}
+			held := &domain.Endpoint{Name: "held", URLString: "http://held", Status: domain.StatusHealthy}
+			h := NewRetryHandler(&testDiscoveryService{}, logger.NewPlainStyledLogger(slog.New(slog.DiscardHandler)))
+			ctx := domain.WithTicket(t.Context(), &domain.Ticket{NoWait: tt.noWait})
+			r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{}`))
+			err := h.ExecuteWithRetry(ctx, httptest.NewRecorder(), r, []*domain.Endpoint{peer, held}, &noPlace{peer: peer, err: tt.err}, &ports.RequestStats{},
+				func(context.Context, http.ResponseWriter, *http.Request, *domain.Endpoint, *ports.RequestStats) error {
+					return &RefusalError{Endpoint: "peer", Status: tt.status}
+				})
+			_, big := errors.AsType[*RefusalError](err)
+			assert.Equal(t, tt.big, big, "%v", err)
+			assert.Equal(t, !tt.big, errors.Is(err, tt.err))
+		})
+	}
+}
