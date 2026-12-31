@@ -119,6 +119,31 @@ func hiddenModels(endpoint *domain.Endpoint) func(name string) bool {
 	return func(name string) bool { return name != "" && (hides(name) || hides(names.Of(name))) }
 }
 
+// hiddenNames lists, in lower case, the names that a host's own words must not mention either.
+func hiddenNames(endpoint *domain.Endpoint, loaded []domain.LoadedModelStatus, hides func(name string) bool) []string {
+	said := endpoint.Availability
+	known := []string{said.Coming()}
+	for _, model := range said.KeptAway() {
+		known = append(known, model.Name)
+	}
+	for _, model := range said.NotLoaded() {
+		known = append(known, model.Name)
+	}
+	for i := range loaded {
+		known = append(known, loaded[i].Model)
+	}
+	names := said.ModelNames()
+	var hidden []string
+	for _, name := range known {
+		for _, each := range append([]string{name, names.Of(name)}, names.AliasesOf(names.Of(name))...) {
+			if hides(each) {
+				hidden = append(hidden, strings.ToLower(each))
+			}
+		}
+	}
+	return hidden
+}
+
 // fleetHost leaves out the names that model_filter keeps from requests, as clients are not
 // told those, and when a request last needed a model.
 func (a *Application) fleetHost(endpoint *domain.Endpoint, listed *domain.EndpointModels) domain.FleetHost {
@@ -171,6 +196,7 @@ func (a *Application) fleetHost(endpoint *domain.Endpoint, listed *domain.Endpoi
 	}
 	slices.SortFunc(details.Models, func(x, y domain.FleetHostModel) int { return strings.Compare(x.Model, y.Model) })
 
+	cleanErrors(&details, hiddenNames(endpoint, loaded, hides))
 	host.Revision = detailsRevision(endpoint.Name, details)
 	host.Details = &details
 	return host

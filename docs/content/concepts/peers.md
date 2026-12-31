@@ -101,7 +101,7 @@ It is off by default, and without `clients` nothing is sent. Both sides need ver
 - How many places it has, and how many are busy with requests of any client. With neither the [queue](queueing.md) nor a client's `max_concurrent` in use, places are not counted and not sent.
 - Its loaded models, since when, and whether they are in use.
 - The models it could load, with their other names, size, format, context, places, abilities, speed and load time.
-- What it says about itself: program, version, start time, memory and cards with their use, the progress of a load, why it cannot load, and its last errors in its own words. Those may name a file on that host.
+- What it says about itself: program, version, start time, memory and cards with their use, the progress of a load, why it cannot load, and its last errors in its own words, without addresses and with only the last part of absolute paths. A text that names a filtered model is left out, and only the error's code is sent.
 
 **What is never sent:** addresses, keys, headers, the files and notes of holds, names of clients, anything about single requests, when a model was last needed, and models that a [`model_filter`](../configuration/filters.md) keeps away. Whoever has the client's key can read all this, not only the other gateway's dashboard.
 
