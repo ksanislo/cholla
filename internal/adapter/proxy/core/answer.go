@@ -292,7 +292,7 @@ func (f *answerFacts) readEnd(event gjson.Result) {
 		event.Get("done_reason").String(),
 	} {
 		if reason != "" {
-			f.End = endOf(reason)
+			f.End = domain.EndOf(reason)
 			return
 		}
 	}
@@ -318,19 +318,4 @@ func (f *answerFacts) readEnd(event gjson.Result) {
 	case "failed":
 		f.End = domain.EndError
 	}
-}
-
-// endOf translates the reasons that the APIs give for the end of an answer.
-func endOf(reason string) domain.RequestEnd {
-	switch reason {
-	case "tool_calls", "function_call", "tool_use":
-		return domain.EndToolCall
-	case "length", "max_tokens", "model_context_window_exceeded":
-		return domain.EndTokenLimit
-	case "error":
-		return domain.EndError
-	case "cancelled", "abort":
-		return domain.EndUnknown
-	}
-	return domain.EndAnswer
 }

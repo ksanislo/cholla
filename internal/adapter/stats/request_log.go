@@ -17,6 +17,11 @@ const (
 	// maxRecordedName bounds the names that a record keeps, some of which clients choose.
 	maxRecordedName = 200
 
+	// hostRowWait is how long after its end a request may still be reported by its host, and
+	// maxAwaited how many may wait for that at once.
+	hostRowWait = 30 * time.Second
+	maxAwaited  = 1000
+
 	// minWriteTime is the shortest writing time that says something about speed.
 	minWriteTime = 50 * time.Millisecond
 )
@@ -27,6 +32,9 @@ type RequestLog struct {
 	live map[*domain.RequestProgress]liveRequest
 	// chats finds the chat that a request continues, by the hashed keys of earlier turns.
 	chats map[uint64]chatTurn
+	// awaited are ended requests that their host has not reported as ended yet, by the name
+	// that the host knows them by.
+	awaited map[string]awaitedReport
 	// ended is a ring once it is full, with the oldest at next.
 	ended []endedRequest
 	next  int
@@ -38,9 +46,17 @@ type RequestLog struct {
 
 // liveRequest is what the log knows of a request beyond its progress.
 type liveRequest struct {
-	chat string
-	keys chatKeys
-	turn uint64
+	reportAt time.Time
+	report   *domain.HostRequest // the host's last word, or nil
+	chat     string
+	keys     chatKeys
+	turn     uint64
+}
+
+// awaitedReport is where the record of an ended request is.
+type awaitedReport struct {
+	record *domain.RequestRecord
+	place  int
 }
 
 // endedRequest holds a record, which is replaced and never changed, so that readers need no
@@ -65,8 +81,9 @@ func NewRequestLog() *RequestLog { return newRequestLog(maxRequestRecords) }
 
 func newRequestLog(limit int) *RequestLog {
 	return &RequestLog{
-		live:  make(map[*domain.RequestProgress]liveRequest),
-		chats: make(map[uint64]chatTurn),
+		awaited: make(map[string]awaitedReport),
+		live:    make(map[*domain.RequestProgress]liveRequest),
+		chats:   make(map[uint64]chatTurn),
 		// With a new seed after each start, a chat's name tells nothing about its key.
 		seed:  maphash.MakeSeed(),
 		limit: limit,
@@ -149,14 +166,21 @@ func (l *RequestLog) Finish(progress *domain.RequestProgress, outcome domain.Req
 	delete(l.live, progress)
 	record := newRecord(&at, now, outcome)
 	record.Chat = entry.chat
-	l.file(endedRequest{record: record, keys: entry.keys, turn: entry.turn})
+	reported := entry.report != nil && entry.report.ID == at.HostID && entry.report.State == hostEnded
+	if reported {
+		record = withHostReport(record, entry.report)
+	}
+	place := l.file(endedRequest{record: record, keys: entry.keys, turn: entry.turn})
+	if at.HostID != "" && !reported {
+		l.await(at.HostID, awaitedReport{record: record, place: place})
+	}
 }
 
-// file adds an ended request in place of the oldest. The caller holds the lock.
-func (l *RequestLog) file(ended endedRequest) {
+// file adds an ended request in place of the oldest, and returns where it is. The caller holds the lock.
+func (l *RequestLog) file(ended endedRequest) (place int) {
 	if len(l.ended) < l.limit {
 		l.ended = append(l.ended, ended)
-		return
+		return len(l.ended) - 1
 	}
 	oldest := l.ended[l.next]
 	for _, key := range oldest.keys {
@@ -164,8 +188,10 @@ func (l *RequestLog) file(ended endedRequest) {
 			delete(l.chats, key)
 		}
 	}
-	l.ended[l.next] = ended
+	place = l.next
+	l.ended[place] = ended
 	l.next = (l.next + 1) % l.limit
+	return place
 }
 
 // newRecord works out the times of a request that ended at now.

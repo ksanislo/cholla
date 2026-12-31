@@ -164,6 +164,7 @@ func (s *ProxyServiceWrapper) Start(ctx context.Context) error {
 		if s.statsCollector != nil {
 			s.loadedModelsPoller.CountOwnRequests(s.statsCollector.GetConnectionCount)
 		}
+		s.loadedModelsPoller.ReportRequests(s.requestLog)
 		s.loadedModelsPoller.Start()
 	}
 

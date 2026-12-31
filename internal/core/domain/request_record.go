@@ -16,7 +16,8 @@ type RequestRecord struct {
 	Task   string     `json:"task,omitempty"`
 	Chat   string     `json:"chat,omitempty"`
 	End    RequestEnd `json:"end"`
-	TotalS float64    `json:"total_s"`
+	// CachedFrom says where the host had the cached part: card, ram or file.
+	CachedFrom string `json:"cached_from,omitempty"`
 	// WaitS is the time until a host began with the request.
 	WaitS          Maybe[float64] `json:"wait_s,omitzero"`
 	ReadS          Maybe[float64] `json:"read_s,omitzero"`
@@ -27,8 +28,11 @@ type RequestRecord struct {
 	CachedTokens   Maybe[int64]   `json:"cached_tokens,omitzero"`
 	OutputTokens   Maybe[int64]   `json:"output_tokens,omitzero"`
 	ThinkingTokens Maybe[int64]   `json:"thinking_tokens,omitzero"`
-	Attempts       int            `json:"attempts"`
-	Stream         bool           `json:"stream"`
+	// OthersRunning is how many requests ran beside it on the host, on average.
+	OthersRunning Maybe[float64] `json:"others_running,omitzero"`
+	TotalS        float64        `json:"total_s"`
+	Attempts      int            `json:"attempts"`
+	Stream        bool           `json:"stream"`
 }
 
 // UncachedTokens is the part of the prompt that the host had to read.

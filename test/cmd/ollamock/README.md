@@ -114,6 +114,7 @@ go run ./test/cmd/ollamock --addr 127.0.0.1:19440 --name mock-tei-class  --model
 | `refuse` | `busy` (503 with `Retry-After`), `wait_expired` (503 without), or empty |
 | `busy` | Slots taken by requests from elsewhere |
 | `keeps_chats` | Serve `GET /chats` with the chats named by `X-Saguaro-Chat-Tag`, and `chats_rev` in `/capacity`. `POST /_mock/chats` replaces the list |
+| `request_state` | Serve `GET /requests`, with this state for all requests that run, such as `writing` or `paused`, and fixed token counts |
 | `expires_in` | Seconds until the idle unload, `0` for never |
 
 With `capacity: true` it also serves `GET /capacity` (format 1), a 404 otherwise. `advised_slots`, `advised_context`, `context_total` and `context_active` add those numbers, `target` the model that is coming.

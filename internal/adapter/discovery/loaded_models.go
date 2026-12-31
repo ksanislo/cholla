@@ -77,6 +77,11 @@ type LoadedModelsPoller struct {
 	noCapacity sync.Map
 	// chatRevs remembers which of a backend's chat lists was read last, by endpoint URL.
 	chatRevs sync.Map
+	// requests is who wants to know about requests, or nil. requestRevs remembers how far
+	// each host's list was read, and noRequests until when a host without one is not asked.
+	requests    RequestSink
+	requestRevs sync.Map
+	noRequests  sync.Map
 	// cards remembers which endpoints share their cards with other programs, by URL.
 	cards sync.Map
 	stop  sync.Once
@@ -168,7 +173,14 @@ func (p *LoadedModelsPoller) poll(ctx context.Context, endpoint *domain.Endpoint
 	case endpoint.LoadedModelsURLString == "":
 		return p.pollServer(ctx, endpoint, asOf)
 	case endpoint.LoadedModelsFormat == domain.LoadedModelsSaguaro:
-		return p.pollSaguaro(ctx, endpoint, asOf)
+		// One limit for all the questions, so that a slow host cannot delay the next poll.
+		limited, cancel := context.WithTimeout(ctx, loadedModelsTimeout)
+		defer cancel()
+		if err := p.pollSaguaro(limited, endpoint, asOf); err != nil {
+			return err
+		}
+		p.pollRequests(limited, endpoint) // last, because routing does not need it
+		return nil
 	}
 	running, err := p.fetch(ctx, endpoint)
 	if err != nil {

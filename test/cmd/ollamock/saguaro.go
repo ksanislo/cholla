@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +31,9 @@ type saguaroState struct {
 	Status string `json:"status"`
 	// Refuse is one of the constants above, or empty.
 	Refuse string `json:"refuse"`
+	// RequestState makes it a version with GET /requests, which gives this state to all that
+	// run, such as "writing" or "paused".
+	RequestState string `json:"request_state"`
 	mockCapacity
 	// ExpiresIn is the seconds until the idle unload that /api/ps reports, 0 for never.
 	ExpiresIn int `json:"expires_in"`
@@ -137,24 +141,29 @@ type saguaro struct {
 	lastReq *recordedRequest
 	port    *mockPort // nil in unit tests
 	chats   map[string]mockChat
-	model   string // the loaded one
-	state   saguaroState
-	rev     int // of chats
-	active  int
-	loads   int
-	swaps   int
-	seen    int
-	mu      sync.Mutex
+	// running and ended are the rows of GET /requests, by the number of the request.
+	runningRows map[int]map[string]any
+	endedRows   []map[string]any
+	model       string // the loaded one
+	state       saguaroState
+	rev         int // of chats
+	rowRev      int // of endedRows
+	active      int
+	loads       int
+	swaps       int
+	seen        int
+	mu          sync.Mutex
 }
 
 func newSaguaro(model string, slots int) *saguaro {
-	return &saguaro{model: model, chats: map[string]mockChat{}, state: saguaroState{Status: saguaroStatusOK, Slots: slots, Context: 131072}}
+	return &saguaro{model: model, chats: map[string]mockChat{}, runningRows: map[int]map[string]any{}, state: saguaroState{Status: saguaroStatusOK, Slots: slots, Context: 131072}}
 }
 
 func (srv *mockServer) saguaroHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("GET /slots", srv.wrap(srv.handleSaguaroSlots))
 	mux.HandleFunc("GET /capacity", srv.wrap(srv.handleSaguaroCapacity))
 	mux.HandleFunc("POST /v1/messages/count_tokens", srv.wrap(srv.handleSaguaroCount))
+	mux.HandleFunc("GET /requests", srv.wrap(srv.handleSaguaroRequests))
 	mux.HandleFunc("GET /chats", srv.wrap(srv.handleSaguaroChats))
 	mux.HandleFunc("POST /_mock/chats", srv.handleSetSaguaroChats)
 	mux.HandleFunc("POST /_mock/saguaro", srv.handleSetSaguaro)
@@ -195,6 +204,13 @@ func (srv *mockServer) saguaroInference(w http.ResponseWriter, r *http.Request, 
 		}
 		s.active++
 	}
+	number, began := s.seen, time.Now()
+	if status == saguaroStatusOK && refuse == "" {
+		s.runningRows[number] = map[string]any{
+			"id": r.Header.Get("X-Saguaro-Request-Id"), "client": r.Header.Get("X-Saguaro-Client"), "model": s.model,
+			"at": began.Unix(), "stream": resolveStream(req.Stream, false), "prompt_tokens": 1000, "reused": 400, "reused_from": "card", "output_tokens": 7, "tok_s": 12.5,
+		}
+	}
 	s.mu.Unlock()
 
 	switch {
@@ -209,6 +225,7 @@ func (srv *mockServer) saguaroInference(w http.ResponseWriter, r *http.Request, 
 	defer func() {
 		s.mu.Lock()
 		s.active--
+		s.endRow(number, time.Since(began).Seconds())
 		s.keepChat(r.Header.Get("X-Saguaro-Chat-Tag"), len(body)/4)
 		s.mu.Unlock()
 	}()
@@ -216,6 +233,39 @@ func (srv *mockServer) saguaroInference(w http.ResponseWriter, r *http.Request, 
 		sendWaiting(w)
 	}
 	inner(w, r)
+}
+
+// endRow moves a request to those that have ended. Half its time went into reading, and the
+// other half into writing. The caller holds the lock.
+func (s *saguaro) endRow(number int, seconds float64) {
+	row := s.runningRows[number]
+	delete(s.runningRows, number)
+	s.rowRev++
+	row["rev"], row["state"], row["finish"], row["read_s"], row["write_s"], row["others_running"] = s.rowRev, "ended", "stop", seconds/2, seconds/2, 0
+	s.endedRows = append(s.endedRows, row)
+	s.endedRows = s.endedRows[max(0, len(s.endedRows)-500):]
+}
+
+func (srv *mockServer) handleSaguaroRequests(w http.ResponseWriter, r *http.Request) {
+	s := srv.saguaro
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.RequestState == "" {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		return
+	}
+	after, _ := strconv.Atoi(r.URL.Query().Get("after"))
+	live, ended := []map[string]any{}, []map[string]any{}
+	for _, row := range s.runningRows {
+		row["state"] = s.state.RequestState
+		live = append(live, row)
+	}
+	for _, row := range s.endedRows {
+		if row["rev"].(int) > after { //nolint:forcetypeassert,errcheck // set above
+			ended = append(ended, row)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"rev": s.rowRev, "complete": true, "live": live, "ended": ended})
 }
 
 // keepChat records a conversation under each of its tags. The caller holds the lock.

@@ -53,10 +53,6 @@ func parseSaguaroHealth(status int, body []byte) (saguaroHealth, error) {
 // pollSaguaro reads what a Saguaro is doing. Only reading endpoints are used: its idle
 // timer restarts on generation alone, so watching it does not keep a model loaded.
 func (p *LoadedModelsPoller) pollSaguaro(ctx context.Context, endpoint *domain.Endpoint, asOf time.Time) error {
-	// One limit for all the questions, so that a slow host cannot delay the next poll.
-	ctx, cancel := context.WithTimeout(ctx, loadedModelsTimeout)
-	defer cancel()
-
 	own := p.ownRequests(endpoint.URLString)
 	capacity, err := p.readCapacity(endpoint.URLString, func() (*pollReply, error) {
 		return p.getURL(ctx, endpoint, util.ResolveURLPath(endpoint.URLString, capacityPath))
