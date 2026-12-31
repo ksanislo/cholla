@@ -1819,7 +1819,7 @@ def scenario_two_swaps(f):
         f.send([user(f"n {i}")], model="n")
         f.send([user(f"m {i}")], model="m")
         try:
-            wait_for(lambda: seen() == (True, False), 5, "the host's report to count")
+            wait_for(lambda: seen() == (True, False), 8, "two of the host's reports to count")
         except TimeoutError:  # the check below says what it was
             pass
         f.check(f"the host's own report counts after two loads, round {i + 1}",

@@ -11,7 +11,7 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 - **Versions of others:** the dashboard shows the version of linked gateways and of each Saguaro, and warns when a linked gateway is from another release. They keep working together all the same.
 - **Priority 9** goes ahead of requests that only waited their way up. Keep it for the few requests that somebody is waiting for, such as a voice assistant's.
 - Which model a host loads next goes by priority, also between hosts that have joined by `join_at_percent`.
-- When a host changed its model twice within two seconds, the gateway could believe in the wrong one for half a minute or longer. Linked gateways were told the same, so chats stayed on a full host instead of moving to the other gateway.
+- When a host changed its model twice within two seconds, the gateway could take the wrong one for loaded, for half a minute or, on a busy host, much longer. Linked gateways were told the same, so chats stayed on a full host instead of moving to the other gateway. Now what the host reports counts from its next report on. The model it no longer has can still count as loaded too, until one more report on an idle host, and up to 15 minutes while requests run there.
 - The log warns when `join_at_percent` cannot work, because a host does not report what it has loaded.
 - **Security:** a request with very deeply nested JSON could end the whole process. It now gets an error 400 that says why.
 - `make release-cholla` checks and builds a release.

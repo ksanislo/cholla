@@ -92,6 +92,7 @@ func (h *hostModels) noteLoaded(now time.Time) {
 		_, pending := h.pending[model]
 		return !loaded && !pending
 	}
+	maps.DeleteFunc(h.asked, func(model string, _ time.Time) bool { return gone(model) })
 	maps.DeleteFunc(h.since, func(model string, _ time.Time) bool { return gone(model) })
 	maps.DeleteFunc(h.needs, func(model string, _ map[int]time.Time) bool { return gone(model) })
 }
