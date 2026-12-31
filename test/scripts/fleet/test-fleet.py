@@ -16,6 +16,7 @@ import http.client
 import json
 import os
 import pathlib
+import select
 import shutil
 import signal
 import socket
@@ -183,7 +184,7 @@ class Fleet:
     """One Olla and its backends, owned by one scenario."""
 
     def __init__(self, opts, name, report):
-        self.olla_bin, self.mock_bin = opts.olla, opts.mock
+        self.olla_bin, self.mock_bin, self.older = opts.olla, opts.mock, opts.older
         self.dir = pathlib.Path(opts.workdir) / name
         self.dir.mkdir()
         self.procs, self.logs, self.open = [], [], []
@@ -193,6 +194,7 @@ class Fleet:
         """A second Olla in the same scenario, stopped together with this one."""
         other = Fleet.__new__(Fleet)
         other.olla_bin, other.mock_bin, other.check = self.olla_bin, self.mock_bin, self.check
+        other.older = self.older
         other.dir = self.dir / name
         other.dir.mkdir()
         other.procs, other.logs, other.open = self.procs, self.logs, self.open
@@ -602,9 +604,10 @@ def scenario_headers(f):
     f.check("endpoint headers override the client's", seen(b)[0] == ["low"], seen(b))
 
 
-def pair(f, xs, ys, peer_priority=50, x_side=None, y_side=None):
+def pair(f, xs, ys, peer_priority=50, x_side=None, y_side=None, y_bin=None):
     """Two Ollas that list each other as a peer. xs and ys are their own endpoints."""
     y = f.sibling("y")
+    y.olla_bin = y_bin or y.olla_bin
     ports = free_port(), free_port()
     # Without swap_protect the ranking depends only on what the checks hold open.
     proxy = {"model_affinity": {"hot_overflow": 2, "swap_protect": "0s"}}
@@ -1003,6 +1006,214 @@ def scenario_peers_changes(f):
     y.proc.wait(40)
     took = time.monotonic() - start
     f.check("an open wait does not hold up a shutdown", took < 5, f"{took:.1f}s")
+
+
+class CuttingProxy:
+    """A reverse proxy that gives up when nothing comes from behind it for so many seconds,
+    as nginx does with its proxy_read_timeout."""
+
+    def __init__(self, target, limit):
+        self.target, self.limit, self.cuts = target, limit, 0
+        self.server = socket.create_server(("127.0.0.1", 0))
+        self.port = self.server.getsockname()[1]
+        threading.Thread(target=self.accept, daemon=True).start()
+
+    def accept(self):
+        while True:
+            client, _ = self.server.accept()
+            threading.Thread(target=self.relay, args=(client,), daemon=True).start()
+
+    def relay(self, client):
+        asked = None  # when a request went on that has no answer yet
+        with client, contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", self.target)) as behind:
+            while True:
+                left = 60 if asked is None else max(0, asked + self.limit - time.monotonic())
+                ready, _, _ = select.select([client, behind], [], [], left)
+                if not ready and asked is not None:
+                    self.cuts += 1
+                    client.sendall(b"HTTP/1.1 504 Gateway Time-out\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    return
+                for side in ready:
+                    data = side.recv(65536)
+                    if not data:
+                        return
+                    (behind if side is client else client).sendall(data)
+                    asked = time.monotonic() if side is client else None
+
+
+RANK = {n: {"X-Priority-Rank": str(n)} for n in (1, 2, 5)}
+
+
+def held_pair(f, max_wait="120s", places=2, chunks=200, **kw):
+    """The own host of the first Olla is held, and that of the second full of rank 2 work."""
+    a, c = Mock(f, "a", ["m"], "m"), Mock(f, "c", ["m"], "m", chunks=chunks)
+    hold = f.dir / "a.hold"
+    queue = {"proxy": {"queue": {**QUEUE, "max_wait": max_wait}}}
+    y = pair(f, [endpoint(a, 100, 2, ["m"], hold_files=[str(hold)])], [endpoint(c, 100, places, ["m"])], x_side=queue, y_side=queue, **kw)
+    hold.touch()  # not before, or it would not look healthy to the other
+    time.sleep(2.5)
+    held = [y.send([user(f"agent {i}")], stream=True, headers=RANK[2]) for i in range(places)]
+    f.check("the second Olla is full", [host_and_status(r) for r in held] == [("c", 200)] * places, held)
+    return y, c, hold, held
+
+
+def scenario_peers_wait(f):
+    """A request without a place at its own Olla waits in the peer's queue, by its rank."""
+    y, c, hold, held = held_pair(f)
+    waiting = lambda: (queue_stats(f)["waiting"], queue_stats(y)["waiting"])
+    agents = [Later(y, [user(f"more agents {i}")], headers=RANK[2]) for i in range(2)]
+    wait_for(lambda: waiting() == (0, 2), 5, "agents to wait")
+    low = Later(f, [user("rank 1")], headers=RANK[1])
+    wait_for(lambda: waiting() == (1, 3), 5, "rank 1 to wait at both")
+    mine = Later(f, [user("rank 5")], headers=RANK[5])
+    wait_for(lambda: waiting() == (2, 4), 5, "rank 5 to wait at both")
+    load = queue_stats(f)
+    f.check("it waits at both, and runs at neither", load["clients"][0]["running"] == 0
+            and next(e for e in load["endpoints"] if e["name"] == "peer")["running"] == 0, load)
+    time.sleep(1)
+    states = [r["state"] for r in get_json(f.port, "/internal/stats/requests")[1]["live"]]
+    f.check("its state is shown as waiting", states == ["waiting"] * 2, states)
+    freed = time.monotonic()
+    held[0].close()
+    mine.thread.join(5)
+    took = time.monotonic() - freed
+    f.check("the next place there is for the higher rank", mine.result(0) == ("peer", 200) and took < 1, (took, mine.result(0)))
+    f.check("and it says how long it waited", int((mine.reply.headers.get("X-Olla-Queue-Time") or "0ms")[:-2]) >= 1000, dict(mine.reply.headers))
+    f.check("nobody else got one", all(r.waits(0.3) for r in (*agents, low)))
+    mine.reply.close()
+    held[1].close()
+    f.check("then come those of rank 2", [r.result(5) for r in agents] == [("c", 200)] * 2)
+    f.check("and rank 1 stands behind them", low.waits(1))
+    agents[0].reply.close()
+    f.check("until it has its turn", low.result(5) == ("peer", 200), low.result(0))
+    low.reply.close()
+    wait_for(lambda: c.stats()["in_flight"] == 1, 5, "one place to be free")
+
+    held = [agents[1].reply, y.send([user("agent")], stream=True, headers=RANK[2])]
+    agents = [Later(y, [user(f"behind {i}")], headers=RANK[2]) for i in range(2)]
+    wait_for(lambda: waiting() == (0, 2), 5, "agents to wait")
+    four = [Later(f, [user(f"four {i}")], headers=RANK[5]) for i in range(4)]
+    wait_for(lambda: waiting() == (4, 6), 5, "four to wait")
+    for r in held:
+        r.close()
+    wait_for(lambda: waiting() == (2, 4), 5, "two to begin")
+    f.check("four at once: two begin, before the agents", sum(r.reply is not None for r in four) == 2 and all(r.reply is None for r in agents))
+    for r in [r for r in four if r.reply]:
+        r.reply.close()
+    f.check("and then the others", [r.result(5) for r in four] == [("peer", 200)] * 4, [r.result(0) for r in four])
+
+    conn = http.client.HTTPConnection("127.0.0.1", f.port)
+    conn.request("POST", OPENAI, json.dumps({"model": "m", "messages": [user("leaves")]}), {"Content-Type": "application/json", **RANK[5]})
+    wait_for(lambda: waiting() == (1, 3), 5, "it to wait")
+    conn.close()
+    took = wait_for(lambda: waiting() == (0, 2), 5, "both to forget it")
+    f.check("a client that leaves gives up both turns at once", took < 1.5, took)
+
+    gone = [r["total_s"] for r in get_json(f.port, "/internal/stats/requests")[1]["recent"] if r["wait_s"] < 0.01]
+    f.check("and is not recorded, since no host had it", not gone, gone)
+
+    r = y.send([user("asks for no wait")], headers={"Via": "1.1 olla/v0.9", **RANK[5]})
+    f.check("an older Olla's request is refused at once", (r.status, r.headers.get("Retry-After"), r.headers.get("X-Olla-Unserved")) == (503, "2", "true"), dict(r.headers))
+    r = f.send([user("forged")], headers={"Via": "1.1 olla/v0.9", "X-Olla-Peer-Wait": "2s; id=x", **RANK[5]})
+    f.check("nothing goes on to a third", r.status == 503 and ran_on([c], "forged") is None, r.status)
+
+    for r in agents:
+        r.reply and r.reply.close()
+    f.close_streams()
+    for r in four:
+        r.reply.close()
+    wait_for(lambda: all(r.reply for r in agents), 5, "the agents to begin")
+    back = Later(f, [user("own host is back")], headers=RANK[5])
+    wait_for(lambda: waiting() == (1, 1), 5, "it to wait")
+    hold.unlink()
+    got = back.result(25)
+    f.check("a free host here takes it when its wait there ends", got == ("a", 200) and 15 < back.took < 23, got)
+    f.send([user("fill a")], stream=True, headers=RANK[5])
+    first, second = (Later(f, [user(f"own host is full {i}")], headers=RANK[5]) for i in range(2))
+    wait_for(lambda: waiting() == (2, 1), 5, "one to wait here and one there")
+    back.reply.close()
+    f.check("when the own host is full, one stays for its next place", wait_for(lambda: first.reply or second.reply, 3, "it") < 2
+            and "a" in [r.reply.endpoint for r in (first, second) if r.reply])
+    recent = [r for r in get_json(f.port, "/internal/stats/requests")[1]["recent"]]
+    ys = [r for r in get_json(y.port, "/internal/stats/requests")[1]["recent"]]
+    f.check("each Olla records a request once, however often it was handed over", len({r["id"] for r in recent}) == len(recent) and len({r["id"] for r in ys}) == len(ys)
+            and all((r["attempts"], r["wait_s"] > 15) == (1, True) for r in recent if r["host"] == "a" and r["total_s"] > 15), recent)
+
+
+def scenario_peers_wait_restart(f):
+    """The peer restarts while a request waits there."""
+    y, c, _, held = held_pair(f, places=1, max_wait="40s")
+    for how in (signal.SIGTERM, signal.SIGKILL):
+        mine = Later(f, [user(f"waits through {how.name}")], headers=RANK[5], timeout=60)
+        wait_for(lambda: queue_stats(y)["waiting"] == 1, 10, "it to wait at the peer")
+        y.proc.send_signal(how)
+        time.sleep(0.5)
+        for r in held:
+            r.close()
+        y.proc.wait(20)
+        ended = not mine.waits(0.5)
+        y.proc = y.spawn([y.olla_bin, "-c", str(y.dir / "olla.yaml")], f"olla-{how.name}")
+        wait_for(lambda: y.healthy() >= {"c"}, 20, "the peer to be back")
+        if how == signal.SIGTERM:
+            got = mine.result(30)
+            f.check("a clean restart only makes it wait longer", not ended and got == ("peer", 200), (ended, got))
+            held = [mine.reply]
+            wait_for(lambda: "m" in listed(f) and "peer" in f.healthy(), 20, "the first Olla to see it again")
+            time.sleep(2.5)
+        else:
+            # It may have begun, so what happens is up to the rules for a lost connection.
+            got = mine.result(60)
+            f.check("a killed peer leaves no request behind", got[1] in (502, 503) and ran_on([c], "SIGKILL") is None, got)
+
+
+def scenario_peers_wait_proxy(f):
+    """A reverse proxy between the two gives up on answers that take too long."""
+    y = f.sibling("far")
+    c = Mock(f, "c", ["m"], "m", chunks=200)
+    queue = {"queue": {**QUEUE, "max_wait": "120s"}}
+    y.start_olla([endpoint(c, 100, 2, ["m"])], proxy=queue)
+    proxies = {"like nginx": CuttingProxy(y.port, 60), "impatient": CuttingProxy(y.port, 6)}
+    sides = {}
+    for name, proxy in proxies.items():
+        sides[name] = f.sibling(name.replace(" ", "-"))
+        sides[name].start_olla([{"name": "peer", "url": f"http://127.0.0.1:{proxy.port}", "peer": True, "check_interval": "2s", "check_timeout": "1s"}], proxy=queue)
+    # The report of changes is held back for as long as a request, so it shows first what is cut.
+    wait_for(lambda: proxies["impatient"].cuts >= 2, 40, "the first Olla to learn")
+    time.sleep(3)
+    held = [y.send([user(f"agent {i}")], stream=True, headers=RANK[2]) for i in range(2)]
+    mine = {name: Later(side, [user(f"waits {name}")], headers=RANK[5], timeout=120) for name, side in sides.items()}
+    f.check("longer than a minute", mine["like nginx"].waits(62) and mine["impatient"].waits(0), [r.result(0) for r in mine.values()])
+    agent = Later(y, [user("agent behind")], headers=RANK[2])
+    cuts = {name: proxy.cuts for name, proxy in proxies.items()}
+    for r in held:
+        r.close()
+    for name, r in mine.items():
+        f.check(f"a proxy {name} does not end the wait", r.result(5) == ("peer", 200) and r.took > 60, (r.result(0), r.took, cuts))
+    f.check("and an agent that came later is behind", agent.waits(1))
+
+
+def scenario_peers_wait_older(f):
+    """One side does not know of the wait."""
+    if not f.older:
+        f.check("with an older version (--older)", None)
+        return
+    for side in ("second", "first"):
+        g = f.sibling(side)
+        x, y = Mock(g, "a", ["m"], "m"), Mock(g, "c", ["m"], "m")
+        hold = g.dir / "a.hold"
+        queue = {"proxy": {"queue": {**QUEUE, "max_wait": "60s"}}}
+        if side == "first":
+            g.olla_bin = f.older
+        other = pair(g, [endpoint(x, 100, 1, ["m"], hold_files=[str(hold)])], [endpoint(y, 100, 1, ["m"])], x_side=queue, y_side=queue,
+                     y_bin=f.older if side == "second" else f.olla_bin)
+        hold.touch()
+        time.sleep(2.5)
+        held = other.send([user("agent")], stream=True, headers=RANK[2])
+        mine = Later(g, [user("rank 5")], headers=RANK[5])
+        f.check(f"an older {side} Olla: the request waits at the first only", mine.waits(3) and queue_stats(other)["waiting"] == 0
+                and queue_stats(g)["waiting"] == 1, mine.result(0))
+        held.close()
+        f.check(f"an older {side} Olla: it gets the place when nobody waits there", mine.result(8) == ("peer", 200), mine.result(0))
 
 
 def scenario_client_keys(f):
@@ -2278,10 +2489,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("olla", help="path to the olla binary to test")
     ap.add_argument("--mock", help="path to a built ollamock (built with go when omitted)")
+    ap.add_argument("--older", help="path to an older olla binary, to test that both work together")
     ap.add_argument("--only", action="append", choices=SCENARIOS, help="run only this scenario (repeatable)")
     ap.add_argument("--keep-logs", action="store_true", help="keep process logs even when everything passes")
     opts = ap.parse_args()
     opts.olla = str(pathlib.Path(opts.olla).resolve(strict=True))
+    opts.older = opts.older and str(pathlib.Path(opts.older).resolve(strict=True))
     opts.workdir = tempfile.mkdtemp(prefix="olla-fleet-")
     if opts.mock:
         opts.mock = str(pathlib.Path(opts.mock).resolve(strict=True))
