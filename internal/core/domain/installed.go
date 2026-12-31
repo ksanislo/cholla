@@ -28,7 +28,9 @@ type InstalledModel struct {
 	Images   *bool
 	Name     string
 	Quant    string
+	Params   string        // how many parameters it has, such as "35B"
 	LoadTime time.Duration // 0 is unknown, as in the numbers below
+	Size     int64         // of its files, in bytes
 	Context  int64
 	Slots    int64
 	Loaded   bool
@@ -42,6 +44,8 @@ type InstalledModel struct {
 type ModelTraits struct {
 	Images *bool
 	Quant  string
+	Params string
+	Size   int64
 }
 
 // modelSwap is a load that a request of this Olla has caused. It is never changed.
@@ -75,7 +79,7 @@ func (a *Availability) SetInstalled(models []InstalledModel) {
 			if model.Context > 0 && (facts.context == 0 || (!running && (!model.Unproven || !promised))) {
 				facts.context, facts.unproven = model.Context, model.Unproven
 			}
-			facts.learnTraits(ModelTraits{Images: model.Images, Quant: model.Quant})
+			facts.learnTraits(ModelTraits{Images: model.Images, Quant: model.Quant, Params: model.Params, Size: model.Size})
 			if model.LoadTime > 0 {
 				facts.loadTime = model.LoadTime
 			}
@@ -118,6 +122,19 @@ func (a *Availability) NotLoaded() []InstalledModel {
 		rest = append(rest, model)
 	}
 	return rest
+}
+
+// About returns what the backend has said about model, whether that is loaded or not.
+func (a *Availability) About(model string) InstalledModel {
+	about := InstalledModel{Name: model}
+	if a == nil {
+		return about
+	}
+	facts := a.factsOf(model)
+	about.Images, about.Quant, about.Params, about.Size = facts.images, facts.quant, facts.params, facts.size
+	about.Context, about.Unproven, about.Slots, about.LoadTime = facts.context, facts.unproven, facts.slots, facts.loadTime
+	about.LoadFailed = a.loadFailed(model)
+	return about
 }
 
 // ListsInstalled reports whether the backend lists what it could load.

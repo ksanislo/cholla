@@ -229,7 +229,7 @@ func (srv *mockServer) handleSaguaroHealth(w http.ResponseWriter, _ *http.Reques
 	if state.Status == "loading" || state.Status == "failed" {
 		code = http.StatusServiceUnavailable
 	}
-	writeJSON(w, code, map[string]any{"status": state.Status, "model": model, "unloaded": state.Unloaded})
+	writeJSON(w, code, map[string]any{"status": state.Status, "model": model, "unloaded": state.Unloaded, "model_quant": "mock-q4"})
 }
 
 // handleSaguaroModels lists the aliases as models that name the one they stand for.
@@ -257,6 +257,7 @@ func installedList(state *saguaroState, loaded string, all bool) []map[string]an
 		if all {
 			entry["loaded"], entry["context_length"], entry["context_advised"] = name == loaded && !state.Unloaded, model.Context, model.Context
 			entry["slots"], entry["images"], entry["quant"], entry["load_s"] = model.Slots, !model.NoImages, "mock-q4", float64(model.LoadMS)/1000
+			entry["params"], entry["size_bytes"] = 35_000_000_000, 21_000_000_000
 		} else if name != loaded {
 			continue
 		}

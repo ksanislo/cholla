@@ -4,6 +4,7 @@
   import type { Column, SortState } from '../components/SortableTable.svelte';
   import StatusBanner from '../components/StatusBanner.svelte';
   import { fmtAgo } from '../lib/format';
+  import { contextRange, hostState, hostText, largest, paramCount, slotRange } from '../lib/models';
   import { stableId } from '../lib/dom-id';
   import { jumpToEndpoint } from '../lib/jump-to-endpoint';
   import { getNow as liveNow } from '../lib/clock.svelte';
@@ -16,7 +17,12 @@
   // SortableTable's `Row extends Record<string, unknown>` constraint; a
   // plain `ModelSummary & {...}` intersection does not.
   type ModelRow = Omit<ModelSummary, never> & {
+    params_count: number;
     size_bytes: number;
+    context_max: number;
+    images_known: number;
+    slots_max: number;
+    level_order: number;
     endpoints_count: number;
   };
 
@@ -44,14 +50,22 @@
   // p95/p99) are intentionally absent: nothing on the proxy path populates
   // them, so they would always read zero and mislead the operator. Wiring
   // that up on the proxy path is deferred to a later change.
-  const columns: Column[] = [
+  const ranked = $derived([...groups.flatMap((g) => g.models), ...flatRecent].some((m) => m.level));
+  const columns: Column[] = $derived([
     { key: 'name', label: 'Model', sortable: true, sticky: true },
-    { key: 'params', label: 'Params', sortable: true },
+    { key: 'params_count', label: 'Params', sortable: true, num: true },
     { key: 'quant', label: 'Quant', sortable: true },
     { key: 'size_bytes', label: 'Size', sortable: true, num: true, align: 'right' },
+    { key: 'context_max', label: 'Context', sortable: true, num: true, align: 'right', title: 'The longest chat in tokens, as a range where hosts differ' },
+    { key: 'images_known', label: 'Images', sortable: true, num: true, hideNarrow: true, title: 'Whether it reads pictures' },
+    { key: 'slots_max', label: 'Slots', sortable: true, num: true, align: 'right', hideNarrow: true, title: 'Requests at once per host, as a range where hosts differ' },
+    ...(ranked ? [{ key: 'level_order', label: 'Level', sortable: true, num: true, align: 'right', hideNarrow: true, title: 'Place in the model ranking, 1 is the best' } as Column] : []),
     { key: 'endpoints_count', label: 'Endpoints', sortable: true, num: true, align: 'right' },
-    { key: 'last_seen_at', label: 'Last seen', sortable: false },
-  ];
+    { key: 'last_seen_at', label: 'Last seen', sortable: false, hideNarrow: true },
+  ]);
+
+  const missing = $derived(models.data?.ranked_on_no_host ?? []);
+  const anyGuess = $derived([...groups.flatMap((g) => g.models), ...flatRecent].some((m) => m.guessed?.some((g) => g !== 'family')));
 
   // Derive a numeric size for sort/aria from the model's own size string.
   // Previously this preferred a summed per_endpoint bytes total, but
@@ -66,6 +80,11 @@
   function normalise(m: ModelSummary): ModelRow {
     return {
       ...m,
+      params_count: paramCount(m.params),
+      context_max: largest(m.hosts, 'context'),
+      images_known: m.images === undefined ? 0 : m.images ? 2 : 1,
+      slots_max: largest(m.hosts, 'slots'),
+      level_order: m.level || Number.MAX_SAFE_INTEGER, // unranked after the last level
       size_bytes: sizeBytesOf(m),
       endpoints_count: m.endpoints?.length ?? 0,
     };
@@ -111,6 +130,60 @@
   const flatInitialSort: SortState = { key: 'name', dir: 'asc' };
 </script>
 
+{#snippet guessable(text: string, guessed: boolean | undefined)}
+  {#if guessed}<em class="guess" title="Read from the model's name">{text}</em>{:else}{text}{/if}
+{/snippet}
+
+{#snippet cells(m: ModelRow, cellClass: (key: string) => string)}
+  <td class="col-sticky model-name">
+    <strong>{m.name}</strong>
+    {#if m.aliases?.length}
+      <div class="model-aliases">{m.aliases.join(', ')}</div>
+    {/if}
+    {#if m.tasks?.length}
+      <div class="model-aliases model-tasks" title="Tasks of the ranking that it may answer">for {m.tasks.join(', ')}</div>
+    {/if}
+  </td>
+  <td>
+    {@render guessable(m.params || '—', m.guessed?.includes('params'))}
+    {#if m.active_params}
+      <div class="model-aliases">{@render guessable(`${m.active_params} active`, m.guessed?.includes('active_params'))}</div>
+    {/if}
+  </td>
+  <td>{@render guessable(m.quant || '—', m.guessed?.includes('quant'))}</td>
+  <td class={cellClass('size_bytes')}>{m.size || '—'}</td>
+  <td class={cellClass('context_max')}>{contextRange(m) || '—'}</td>
+  <td class={cellClass('images_known')}>{m.images === undefined ? '—' : m.images ? 'yes' : 'no'}</td>
+  <td class={cellClass('slots_max')}>{slotRange(m) || '—'}</td>
+  {#if ranked}<td class={cellClass('level_order')}>{m.level || '—'}</td>{/if}
+  <td class={cellClass('endpoints_count')}>
+    {#if m.endpoints?.length}
+      <div class="endpoint-pills">
+        {#each m.endpoints as ep, i}
+          {@const id = m.endpoint_ids?.[i]}
+          {@const host = id ? m.hosts?.find((h) => h.id === id) : undefined}
+          {@const state = hostState(host)}
+          {#if id}
+            <button
+              type="button"
+              class="pill pill-link"
+              data-endpoint-id={id}
+              data-model-state={host?.state}
+              title={[`Open ${ep} in the Endpoints panel`, hostText(host)].filter(Boolean).join(' · ')}
+              onclick={() => jumpToEndpoint(id)}
+            >{ep}{#if state}{' '}<span class="host-state">{state}</span>{/if}</button>
+          {:else}
+            <span class="pill">{ep}</span>
+          {/if}
+        {/each}
+      </div>
+    {:else}
+      <span class="dash">0</span>
+    {/if}
+  </td>
+  <td class={cellClass('last_seen_at')}>{fmtAgo(m.last_seen_at, now) || 'never'}</td>
+{/snippet}
+
 <div
   id="panel-models"
   class="panel is-active"
@@ -138,6 +211,7 @@
       rows={emptyRows}
       initialSort={null}
       showScrollHint={true}
+      tableClass="models"
     >
       {#snippet groupSnippet({ sortRows, cellClass })}
         <!-- The grouped layout is rendered by iterating families here; each
@@ -155,76 +229,16 @@
           </tr>
           {#each sorted as m (m.name)}
             <tr id={domId(m)}>
-              <td class="col-sticky">
-                <strong>{m.name}</strong>
-                {#if m.aliases?.length}
-                  <div class="model-aliases">{m.aliases.join(', ')}</div>
-                {/if}
-              </td>
-              <td>{m.params || '—'}</td>
-              <td>{m.quant || '—'}</td>
-              <td class={cellClass('size_bytes')}>{m.size || '—'}</td>
-              <td class={cellClass('endpoints_count')}>
-                {#if m.endpoints?.length}
-                  <div class="endpoint-pills">
-                    {#each m.endpoints as ep, i}
-                      {@const id = m.endpoint_ids?.[i]}
-                      {#if id}
-                        <button
-                          type="button"
-                          class="pill pill-link"
-                          data-endpoint-id={id}
-                          title="Open {ep} in the Endpoints panel"
-                          onclick={() => jumpToEndpoint(id)}
-                        >{ep}</button>
-                      {:else}
-                        <span class="pill">{ep}</span>
-                      {/if}
-                    {/each}
-                  </div>
-                {:else}
-                  <span class="dash">0</span>
-                {/if}
-              </td>
-              <td>{fmtAgo(m.last_seen_at, now) || 'never'}</td>
+              {@render cells(m, cellClass)}
             </tr>
           {/each}
         {/each}
       {/snippet}
     </SortableTable>
   {:else if flatRecent.length}
-    <SortableTable {columns} rows={flatRecent.map(normalise)} initialSort={flatInitialSort} rowId={rowKey}>
+    <SortableTable {columns} rows={flatRecent.map(normalise)} initialSort={flatInitialSort} rowId={rowKey} tableClass="models">
       {#snippet rowSnippet({ row: m, cellClass })}
-        <td class="col-sticky">
-          <strong>{m.name}</strong>
-          {#if m.aliases?.length}
-            <div class="model-aliases">{m.aliases.join(', ')}</div>
-          {/if}
-        </td>
-        <td>{m.params || '—'}</td>
-        <td>{m.quant || '—'}</td>
-        <td class={cellClass('size_bytes')}>{m.size || '—'}</td>
-        <td class={cellClass('endpoints_count')}>
-          {#if m.endpoints?.length}
-            <div class="endpoint-pills">
-              {#each m.endpoints as ep, i}
-                {@const id = m.endpoint_ids?.[i]}
-                {#if id}
-                  <button
-                    type="button"
-                    class="pill pill-link"
-                    data-endpoint-id={id}
-                    title="Open {ep} in the Endpoints panel"
-                    onclick={() => jumpToEndpoint(id)}
-                  >{ep}</button>
-                {:else}
-                  <span class="pill">{ep}</span>
-                {/if}
-              {/each}
-            </div>
-          {:else}<span class="dash">0</span>{/if}
-        </td>
-        <td>{fmtAgo(m.last_seen_at, now) || 'never'}</td>
+        {@render cells(m, cellClass)}
       {/snippet}
     </SortableTable>
   {:else if models.hasData}
@@ -234,6 +248,10 @@
          telling the operator "no models" when the real story was "the
          request failed". -->
     <p class="panel-intro">No models discovered yet. Once backends respond to discovery, models will appear here.</p>
+  {/if}
+  {#if anyGuess}<p class="models-note"><em class="guess">Values in italics</em> are read from the model's name.</p>{/if}
+  {#if missing.length}
+    <p class="models-note ranked-missing">Ranked, on no host: {missing.join(', ')}</p>
   {/if}
   </div>
 </div>
@@ -254,6 +272,40 @@
   .pill-link:focus-visible {
     outline: var(--focus-ring);
     outline-offset: 1px;
+  }
+  .guess {
+    font-style: italic;
+    color: var(--text-dim);
+  }
+  .host-state {
+    color: var(--text-faint);
+  }
+  [data-model-state='loaded'] {
+    border-color: var(--accent);
+  }
+  .models-note {
+    margin: var(--space-2) 0 0;
+    font-size: 0.72rem;
+    color: var(--text-dim);
+    overflow-wrap: anywhere;
+  }
+  /* Long names wrap, so that the sticky column leaves room for the others. */
+  .model-name {
+    min-width: 150px;
+    max-width: 320px;
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 600px) {
+    :global(table.models .hide-narrow) {
+      display: none;
+    }
+    :global(table.models) {
+      min-width: 640px;
+    }
+    .model-name {
+      min-width: 120px;
+      max-width: 150px;
+    }
   }
   /* Quiet alias subtext under the model name in the sticky cell. */
   .model-aliases {

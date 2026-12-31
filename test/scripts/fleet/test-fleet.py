@@ -1506,6 +1506,11 @@ def scenario_installed_models(f):
 
     listed = shown("b")
     f.check("models that are not loaded are shown", [m["model"] for m in listed.get("installed_models", [])] == ["big", "mid"], listed)
+    page = get_json(f.port, "/internal/status/models?detailed=true&group=family")[1]
+    mid = next(m for g in page["model_groups"] for m in g["models"] if m["name"] == "mid")
+    where = {h["name"]: (h.get("state"), h.get("slots"), h.get("context")) for h in mid["hosts"]}
+    f.check("the models page has them with what the hosts say", (mid.get("params"), mid.get("quant"), mid.get("size"), mid["level"], mid["tasks"], where)
+            == ("35B", "mock-q4", "19.56 GB", 2, ["coding"], {"a": ("installed", 2, 131072), "b": ("installed", 2, 131072)}), mid)
     f.check("an older server is used as before", "installed_models" not in shown("old") and "small" in listed_models(f), shown("old"))
 
     image = {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]}

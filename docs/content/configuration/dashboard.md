@@ -41,7 +41,7 @@ listed in `allowed_hosts` is rejected, even if it resolves to an allowed IP.
 | Overview | Fleet status, success rate, average latency, traffic, connections, requests, failures, security violations, uptime, engine/balancer in use, and a live requests-per-second sparkline | `GET /internal/status` | 5s |
 | Overview (runtime cards) | Sticky sessions, translator and process stats; the sticky card hides when sticky sessions are off, and the translator card appears after the first translated or passthrough request | `GET /internal/stats/sticky`, `/internal/stats/translators`, `/internal/process` | 15s |
 | Endpoints | Per-endpoint name, type, status, priority, success rate, latency (avg/min/max), request count, connections, model count, health check timing, sanitised URL | `GET /internal/status/endpoints` | 5s |
-| Models | Model inventory grouped by family: name, aliases, parameter size, quantisation, size on disk, hosting endpoints, last seen | `GET /internal/status/models` | 15s |
+| Models | All available models grouped by family: name, aliases, parameters, quantisation, size on disk, context, whether they read images, slots, level in the [ranking](../concepts/model-ranking.md), the tasks they may answer, last seen, and per endpoint whether the model is loaded, installed, loading or offline | `GET /internal/status/models` | 15s |
 
 ![Endpoints panel - per-endpoint status, priority, success rate and latency, sortable by column](../assets/images/dashboard/endpoints-light.png#only-light)
 ![Endpoints panel - per-endpoint status, priority, success rate and latency, sortable by column](../assets/images/dashboard/endpoints-dark.png#only-dark)
@@ -76,6 +76,8 @@ The Overview starts with these parts. Each one only appears while its feature is
 | Hosts | Per host: the loaded models with their level; busy and total places, with those reserved for higher ranks and those taken by requests that did not come through this Olla; whether it is on hold, why and since when, or loading or paused; links to its page | `/internal/status/endpoints`, `/internal/stats/queue` |
 | Clients | Per client: running and waiting requests, its limits, and the longest wait. Above them the length of the [queue](../concepts/queueing.md) | `/internal/stats/queue` |
 | Model ranking | The [levels](../concepts/model-ranking.md), best first, where each model is loaded, and the task names that start at each level. A warning when the file could not be read again and an older version is in force | `/internal/status/endpoints` |
+
+On the Models page a value in italics is read from the model's name, because no host gave it. A size is never guessed. Ranked models that no host has are named below the table. On a phone the table keeps name, parameters, quantisation, size, context and endpoints.
 
 Places are only known with the `priority` balancer, and loaded models for endpoints that report them.
 

@@ -190,6 +190,29 @@ export interface ModelSummary {
   endpoint_ids?: string[];
   aliases?: string[];
   capabilities?: string[];
+  // Below: absent on older builds, and for a client's key.
+  images?: boolean;
+  active_params?: string;
+  // Fields read from the model's name, because no host gave them.
+  guessed?: string[];
+  tasks?: string[];
+  hosts?: ModelHost[];
+  // Place in the ranking, 1 for the best.
+  level?: number;
+}
+
+// What one endpoint says about a model. id matches endpoint_ids.
+export interface ModelHost {
+  name: string;
+  id: string;
+  state?: 'loaded' | 'installed' | 'loading' | 'offline';
+  paused?: string;
+  quant?: string;
+  context?: number;
+  slots?: number;
+  images?: boolean;
+  load_s?: number;
+  load_failed?: boolean;
 }
 
 export interface ModelGroupSummary {
@@ -204,6 +227,7 @@ export interface ModelStatusResponse {
   models_by_family: Record<string, string[]>;
   recent_models: ModelSummary[];
   model_groups?: ModelGroupSummary[];
+  ranked_on_no_host?: string[];
   total_models: number;
   total_families: number;
   total_endpoints: number;

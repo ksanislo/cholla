@@ -15,10 +15,12 @@ func TestParseInstalled(t *testing.T) {
 	assert.Nil(t, parseInstalled([]byte(`<html>`)))
 	got := parseInstalled([]byte(`{"object":"list","data":[
 		{"id":"A","loaded":true,"context_length":1000,"context_advised":800,"slots":4,"images":true,"quant":"q4","load_s":61.5,"new":{}},
-		{"id":"B","loaded":false,"context_length":2000}]}`))
+		{"id":"B","loaded":false,"context_length":2000,"params":" 7B ","size_bytes":4000},
+		{"id":"C","loaded":false,"params":1530000000},{"id":"D","loaded":false,"params":{"odd":1}}]}`))
 	assert.Equal(t, []domain.InstalledModel{
 		{Name: "A", Loaded: true, Context: 800, Slots: 4, Images: new(true), Quant: "q4", LoadTime: 61500 * time.Millisecond},
-		{Name: "B", Context: 2000, Unproven: true},
+		{Name: "B", Context: 2000, Unproven: true, Params: "7B", Size: 4000},
+		{Name: "C", Params: "1.5B", Unproven: true}, {Name: "D", Unproven: true},
 	}, got)
 }
 

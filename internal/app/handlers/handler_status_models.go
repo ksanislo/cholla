@@ -38,6 +38,7 @@ type ModelSummary struct {
 	EndpointIDs  []string   `json:"endpoint_ids,omitempty"`
 	Aliases      []string   `json:"aliases,omitempty"`
 	Capabilities []string   `json:"capabilities,omitempty"`
+	ModelExtras
 }
 
 // endpointNameID pairs an endpoint display name with its stable ID so the two
@@ -69,9 +70,11 @@ type ModelStatusResponse struct {
 	ModelsByFamily map[string][]string `json:"models_by_family"`
 	RecentModels   []ModelSummary      `json:"recent_models"`
 	ModelGroups    []ModelGroupSummary `json:"model_groups,omitempty"`
-	TotalModels    int                 `json:"total_models"`
-	TotalFamilies  int                 `json:"total_families"`
-	TotalEndpoints int                 `json:"total_endpoints"`
+	// RankedOnNoHost are models of the ranking that nothing has at the moment.
+	RankedOnNoHost []string `json:"ranked_on_no_host,omitempty"`
+	TotalModels    int      `json:"total_models"`
+	TotalFamilies  int      `json:"total_families"`
+	TotalEndpoints int      `json:"total_endpoints"`
 }
 
 func (a *Application) modelsStatusHandler(w http.ResponseWriter, r *http.Request) {
@@ -108,6 +111,8 @@ func (a *Application) modelsStatusHandler(w http.ResponseWriter, r *http.Request
 
 	allModels := a.buildModelSummaries(modelMap, endpointNames, endpointIDs, aliases)
 
+	a.addModelExtras(ctx, allModels, endpoints, endpointIDs)
+
 	response := ModelStatusResponse{
 		Timestamp:      time.Now(),
 		TotalModels:    len(allModels),
@@ -116,6 +121,9 @@ func (a *Application) modelsStatusHandler(w http.ResponseWriter, r *http.Request
 		RecentModels:   a.getRecentModels(allModels),
 	}
 
+	if status := a.rankingStatus.Load(); status != nil && domain.ClientFrom(ctx) == nil {
+		response.RankedOnNoHost = status.MissingModels
+	}
 	response.TotalFamilies = len(response.ModelsByFamily)
 
 	if detailed && groupBy == "family" {
@@ -615,6 +623,7 @@ func hashModelStatusResponse(resp *ModelStatusResponse) string {
 		hashModelGroupSummary(h, &resp.ModelGroups[i])
 	}
 
+	hashEtagStringSlice(h, resp.RankedOnNoHost)
 	hashEtagInt64(h, int64(resp.TotalModels))
 	hashEtagInt64(h, int64(resp.TotalFamilies))
 	hashEtagInt64(h, int64(resp.TotalEndpoints))
@@ -636,6 +645,7 @@ func hashModelSummary(h hash.Hash, m *ModelSummary) {
 	hashEtagStringSlice(h, m.Aliases)
 	hashEtagStringSlice(h, m.Capabilities)
 	hashEtagTimePtr(h, m.LastSeenAt)
+	hashModelExtras(h, &m.ModelExtras)
 }
 
 func hashModelGroupSummary(h hash.Hash, g *ModelGroupSummary) {

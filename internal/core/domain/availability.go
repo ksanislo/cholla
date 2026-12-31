@@ -98,7 +98,9 @@ type ContextUse struct {
 type modelFacts struct {
 	images   *bool
 	quant    string
+	params   string
 	loadTime time.Duration
+	size     int64
 	context  int64
 	slots    int64
 	unproven bool
@@ -110,6 +112,12 @@ func (f *modelFacts) learnTraits(traits ModelTraits) {
 	}
 	if traits.Quant != "" {
 		f.quant = traits.Quant
+	}
+	if traits.Params != "" {
+		f.params = traits.Params
+	}
+	if traits.Size > 0 {
+		f.size = traits.Size
 	}
 }
 

@@ -22,6 +22,7 @@ const saguaroAliasRefresh = time.Minute
 type saguaroHealth struct {
 	Status string `json:"status"`
 	Model  string `json:"model"`
+	Quant  string `json:"model_quant"`
 	// MaxContext is the longest context it may use, which is no promise that it fits in
 	// memory next to the others.
 	MaxContext int64 `json:"max_context"`
@@ -83,6 +84,9 @@ func (p *LoadedModelsPoller) pollSaguaro(ctx context.Context, endpoint *domain.E
 	if model != "" && (loaded || capacity != nil) {
 		names = p.saguaroNames(ctx, endpoint, model)
 	}
+	if loaded && report.traits.Quant == "" {
+		report.traits.Quant = p.healthQuant(ctx, endpoint, model)
+	}
 	state.ContextUse, state.ContextsUnproven = report.use, report.unproven
 	state.Running, state.Queued, state.IdleSince = report.busy, report.queued, report.idleSince
 	state.Slots, state.Contexts = make(map[string]int64, len(names)), make(map[string]int64, len(names))
@@ -131,9 +135,32 @@ func (p *LoadedModelsPoller) olderSaguaro(ctx context.Context, endpoint *domain.
 	if report.context == 0 {
 		report.context = health.MaxContext
 	}
-	report.unproven = health.Unbacked
+	report.unproven, report.traits.Quant = health.Unbacked, health.Quant
 	// No slots at all means that its engine is not running.
 	return report, health.Model, health.Model != "" && !health.Unloaded && (!answered || report.total > 0), nil
+}
+
+// healthQuant returns the format of the loaded model from /health, for a Saguaro that does
+// not give it with its capacity. It is only shown, so asking now and then is enough.
+func (p *LoadedModelsPoller) healthQuant(ctx context.Context, endpoint *domain.Endpoint, model string) string {
+	type answer struct {
+		at    time.Time
+		model string
+		quant string
+	}
+	if cached, ok := p.quants.Load(endpoint.URLString); ok {
+		if known, ok := cached.(answer); ok && known.model == model && time.Since(known.at) < saguaroAliasRefresh {
+			return known.quant
+		}
+	}
+	quant := ""
+	if got, err := p.getURL(ctx, endpoint, util.ResolveURLPath(endpoint.URLString, "/health")); err == nil {
+		if health, parseErr := parseSaguaroHealth(got.status, got.body); parseErr == nil && health.Model == model {
+			quant = health.Quant
+		}
+	}
+	p.quants.Store(endpoint.URLString, answer{at: time.Now(), model: model, quant: quant})
+	return quant
 }
 
 // saguaroNames returns every name for the loaded model. Saguaro lists its aliases as

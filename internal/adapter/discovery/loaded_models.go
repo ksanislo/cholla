@@ -67,6 +67,8 @@ type LoadedModelsPoller struct {
 	answered map[string]bool
 	// aliases remembers the names of a Saguaro's model by endpoint URL.
 	aliases sync.Map
+	// quants remembers the format of a Saguaro's model from /health, by endpoint URL.
+	quants sync.Map
 	// served remembers the models of each server that is polled by its slots alone.
 	served sync.Map
 	// slotFailures remembers why a model's slots could not be read, by endpoint URL.

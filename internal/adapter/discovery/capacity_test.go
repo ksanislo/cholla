@@ -8,11 +8,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/thushan/olla/internal/config"
+	"github.com/thushan/olla/internal/core/domain"
 )
 
 func TestPollSaguaro_Capacity(t *testing.T) {
 	const ready = `{"format":1,"state":"ready","model":"M","new_field":{},"slots":{"total":4,"busy":3,"advised":2},
-		"context":{"per_chat":1000,"advised":800,"total":3000,"active":700,"kept":900},"queued":0,"version":"9"}`
+		"context":{"per_chat":1000,"advised":800,"total":3000,"active":700,"kept":900},"queued":0,"version":"9","quant":"Q8_0"}`
 	for _, tt := range []struct {
 		name, body  string
 		loaded      []string
@@ -30,7 +31,7 @@ func TestPollSaguaro_Capacity(t *testing.T) {
 		},
 		{
 			name: "no promise that the context fits", loaded: []string{"M", "nick"}, limit: 4, contextUsed: -1,
-			body: `{"format":1,"state":"ready","model":"M","slots":{"total":4},"context":{"per_chat":1000,"total":3000}}`,
+			body: `{"format":1,"state":"ready","model":"M","slots":{"total":4},"context":{"per_chat":1000,"total":3000},"quant":"Q8_0"}`,
 		},
 		{name: "switching", body: `{"format":1,"state":"switching","model":"M","target":"N"}`, paused: "switching", coming: "N", contextUsed: -1},
 		{name: "a state of a later version", body: `{"format":1,"state":"napping"}`, paused: "napping", contextUsed: -1},
@@ -82,4 +83,18 @@ func TestCapacityReport_AdvisedIsNeverMoreThanThereIs(t *testing.T) {
 	assert.Equal(t, slotReport{total: 2, counted: true}, capacity.report(time.Now()))
 	_, err = parseCapacity(404, []byte(`{"format":1,"state":"ready"}`))
 	require.Error(t, err)
+}
+
+func TestPollSaguaro_QuantFromHealth(t *testing.T) {
+	fake := &fakeSaguaro{bodies: map[string]string{
+		"/capacity": `{"format":1,"state":"ready","model":"M","slots":{"total":2},"params":35000000000,"size_bytes":2.1e10}`,
+		"/health":   `{"status":"ok","model":"M","model_quant":"Q4_K"}`,
+	}}
+	poller, _, endpoint := saguaroPoller(t, fake, config.EndpointConfig{})
+	for range 3 {
+		poller.pollAll(t.Context())
+	}
+	about := endpoint.Availability.About("m")
+	assert.Equal(t, domain.InstalledModel{Name: "m", Quant: "Q4_K", Params: "35B", Size: 21_000_000_000, Slots: 2}, about)
+	assert.Equal(t, 1, fake.asked["GET /health"], "not at every poll")
 }

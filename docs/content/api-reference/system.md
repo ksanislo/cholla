@@ -395,8 +395,9 @@ Query parameters:
 | `total_models` | integer | Distinct model count across all endpoints |
 | `total_families` | integer | Distinct model family count |
 | `total_endpoints` | integer | Endpoints that reported at least one model |
-| `models_by_family` | object | Family name to sorted list of model names. Models with no reported family are grouped under `"unknown"` |
+| `models_by_family` | object | Family name to sorted list of model names. A family that no backend reports is read from the name; what is left goes under `"unknown"` |
 | `recent_models` | array | Up to 10 models sorted by descending `last_seen_at` |
+| `ranked_on_no_host` | []string \| omitted | Models of the [ranking](../concepts/model-ranking.md) that no endpoint has. Not shown to clients |
 | `model_groups` | array \| omitted | Per-family groups with detailed model records. Only present when `detailed=true&group=family` |
 
 **`recent_models[]` / `model_groups[].models[]` fields**:
@@ -415,6 +416,14 @@ Query parameters:
 | `endpoint_ids` | []string \| omitted | Opaque, process/config-relative endpoint anchors for every endpoint hosting this model, positionally paired with `endpoints`. Not durable database identifiers - the value is derived from the sanitised URL and positional `-N` suffixes can renumber when sanitised-URL siblings are added, removed, or renamed (see the [ID derivation contract](../about/release-notes.md#breaking-endpoint-id-derivation-changed)). Use this slice (not the names) as the click-through key to `/internal/status/endpoints`, since two endpoints can share a display name |
 | `aliases` | []string \| omitted | Other identifiers for the same unified model (alias names plus the canonical unified ID). Empty when the registry has no unified view or the model has a single identifier |
 | `capabilities` | []string \| omitted | Inferred capabilities (`text_generation`, `chat`, `vision`, `multimodal`, `embeddings`, `vector_search`, `rerank`, `classification`, `long_context`, `high_precision`) |
+| `active_params` | string \| omitted | Parameters used per token, for a mixture of experts |
+| `guessed` | []string \| omitted | Which of `family`, `params`, `active_params` and `quant` were read from the model's name, because no endpoint gave them |
+| `images` | boolean \| omitted | Whether an endpoint reads images with it |
+| `level` | integer \| omitted | Place in the ranking, 1 for the best |
+| `tasks` | []string \| omitted | Tasks that the model may answer |
+| `hosts` | array \| omitted | Per endpoint: `name`, `id` (as in `endpoint_ids`), `state` (`loaded`, `installed`, `loading` or `offline`; omitted if the endpoint does not say), `paused`, `quant`, `context`, `slots`, `images`, `load_s`, `load_failed` |
+
+A [client](../configuration/clients.md) sees only its own endpoints, without `images`, `level`, `tasks` and `hosts`, and `params`, `quant` and `size` only from discovery or the name.
 
 A model hosted on several endpoints has its scalar metadata (`family`, `params`, `quant`, `capabilities`, `size`) merged prefer-non-empty: the endpoint with the lowest sorted URL populates each empty field, and conflicting non-empty values keep the one already on the summary. This keeps the ETag stable across polls despite randomised map iteration.
 

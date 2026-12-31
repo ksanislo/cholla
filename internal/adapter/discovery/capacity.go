@@ -40,6 +40,8 @@ type saguaroCapacity struct {
 	State string   `json:"state"`
 	Model string   `json:"model"`
 	Quant string   `json:"quant"`
+	// Params and Size describe the model, like Quant.
+	Params paramCount `json:"params"`
 	// Target is the model that is coming, while loading or switching.
 	Target string `json:"target"`
 	Slots  struct {
@@ -47,8 +49,9 @@ type saguaroCapacity struct {
 		Busy    int64 `json:"busy"`
 		Advised int64 `json:"advised"`
 	} `json:"slots"`
-	Queued int64 `json:"queued"`
-	Format int   `json:"format"`
+	Size   float64 `json:"size_bytes"`
+	Queued int64   `json:"queued"`
+	Format int     `json:"format"`
 }
 
 func parseCapacity(status int, body []byte) (*saguaroCapacity, error) {
@@ -77,7 +80,9 @@ func (c *saguaroCapacity) report(asOf time.Time) slotReport {
 	if report.context == 0 && c.Context.PerChat > 0 {
 		report.context, report.unproven = c.Context.PerChat, true
 	}
-	report.queued, report.traits = max(0, c.Queued), domain.ModelTraits{Images: c.Images, Quant: c.Quant}
+	report.queued, report.traits = max(0, c.Queued), domain.ModelTraits{
+		Images: c.Images, Quant: c.Quant, Params: string(c.Params), Size: int64(max(0, c.Size)),
+	}
 	if c.IdleS != nil && *c.IdleS >= 0 {
 		report.idleSince = asOf.Add(-time.Duration(*c.IdleS * float64(time.Second)))
 	}
