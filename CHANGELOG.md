@@ -2,7 +2,7 @@
 
 What is new in each version of Cholla. The numbers are explained in [Versions and releases](docs/content/about/versions.md). For Olla, which Cholla is based on, see its [release notes](docs/content/about/release-notes.md).
 
-## 0.14.0 - unreleased
+## 0.14.0 - 2026-12-31
 
 - **A client needs no list of hosts any more.** A name and a key are enough: such a client may use every endpoint, linked gateways and those added later included, and a new host needs no change at any client. For exceptions write `hosts: all` and a keychain with only those: a key of its own, a `max_concurrent`, or `excluded: true`. A client with a keychain and no `hosts` still gets exactly what is listed. See [All hosts](docs/content/configuration/clients.md#all-hosts).
 - The log and `--validate-config` name each client that may use all hosts. The log warns if it needs no key.
