@@ -14,6 +14,7 @@ import (
 // Ways a Saguaro turns a request away, set as "refuse" on /_mock/saguaro.
 const (
 	saguaroRefuseBusy    = "busy"         // 503 with Retry-After: another host may take it
+	saguaroRefuseStart   = "starting"     // 503 without: what 1.4.4 says while its engine starts
 	saguaroRefuseExpired = "wait_expired" // 503 without: the client's own time limit ran out
 )
 
@@ -200,6 +201,9 @@ func (srv *mockServer) saguaroInference(w http.ResponseWriter, r *http.Request, 
 	switch {
 	case refuse == saguaroRefuseExpired:
 		writeSaguaroError(w, map[string]any{"message": "the request waited too long", "type": "server_error", "code": "wait_expired", "saguaro_code": "ERR-10"})
+		return
+	case refuse == saguaroRefuseStart:
+		writeSaguaroError(w, map[string]any{"message": "the model is starting; try again in a moment", "type": "invalid_request_error", "saguaro_code": "ERR-2"})
 		return
 	case status != saguaroStatusOK || refuse == saguaroRefuseBusy:
 		w.Header().Set("Retry-After", "1")
@@ -489,7 +493,7 @@ func (srv *mockServer) handleSetSaguaro(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	if !slices.Contains([]string{"", saguaroRefuseBusy, saguaroRefuseExpired}, next.Refuse) || strings.TrimSpace(next.Status) == "" {
+	if !slices.Contains([]string{"", saguaroRefuseBusy, saguaroRefuseStart, saguaroRefuseExpired}, next.Refuse) || strings.TrimSpace(next.Status) == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown status or refuse"})
 		return
 	}

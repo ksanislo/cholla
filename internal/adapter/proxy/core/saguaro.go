@@ -27,8 +27,15 @@ var (
 )
 
 const (
+	saguaroLoading     = "model_loading"
 	saguaroNoSuchModel = "model_not_found"
 	saguaroTooLong     = "context_length_exceeded"
+
+	// Until 1.4.4 a request that comes while the engine starts is refused with this, as a
+	// bad request with the status 503 and without a Retry-After.
+	saguaroStarting = "the model is starting"
+	// saguaroLoadingWait is the Retry-After that a Saguaro sends for this in other places.
+	saguaroLoadingWait = "5"
 
 	// maxSaguaroClient is the longest name that a Saguaro shows.
 	maxSaguaroClient = 32
@@ -46,8 +53,13 @@ func saguaroRefusal(resp *http.Response, endpoint *domain.Endpoint) (refusal err
 	if !ok {
 		return nil, false
 	}
-	fields := gjson.GetManyBytes(body, "error.code", "error.started")
+	fields := gjson.GetManyBytes(body, "error.code", "error.started", "error.message")
 	code, started := fields[0].String(), fields[1]
+	if status == http.StatusServiceUnavailable && resp.Header.Get(headerRetryAfter) == "" &&
+		(code == saguaroLoading || strings.HasPrefix(fields[2].String(), saguaroStarting)) && !started.Bool() && mayRunElsewhere(body) {
+		resp.Header.Set(headerRetryAfter, saguaroLoadingWait)
+		return hostRefusal(ErrUnavailable, resp, endpoint, body), true
+	}
 	switch {
 	case status == http.StatusBadRequest && code == saguaroTooLong:
 		return hostRefusal(ErrTooLong, resp, endpoint, body), true

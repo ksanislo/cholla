@@ -1292,6 +1292,30 @@ def http_name(name):
     return "-".join(part.capitalize() for part in name.split("-"))
 
 
+def scenario_saguaro_starting(f):
+    """An older Saguaro loads its model again and says so without a Retry-After."""
+    s = Saguaro(f, "s", ["m"], 4)
+    b, c = Mock(f, "b", ["m"], "m"), Mock(f, "c", ["m"], "m")
+    for queue in (False, True):
+        s.set(settle=False, refuse="starting")
+        f.start_olla([saguaro_endpoint(s, 100, 0, ["m"]), endpoint(b, 90, 1, ["m"]), endpoint(c, 80, 1, ["m"])],
+                     proxy={"queue": QUEUE} if queue else {})
+        how = "with" if queue else "without"
+        before = s.stats()["requests"]
+        r = f.send([user("right after the start")])
+        f.check(f"{how} the queue another host answers", host_and_status(r) == ("b", 200) and s.stats()["requests"] == before + 1,
+                (host_and_status(r), s.stats()["requests"] - before, r.body[:200]))
+        f.check(f"{how} the queue the host stays healthy", "s" in f.healthy(), f.healthy())
+        if queue:
+            held = [f.send([user(f"hold {i}")], stream=True) for i in range(2)]
+            f.check("the other hosts are full", {h.endpoint for h in held} == {"b", "c"}, [h.endpoint for h in held])
+            late = Later(f, [user("waits for the start")])
+            f.check("with all others full it waits", late.waits(1.5), late.result(0))
+            s.set(settle=False, refuse="")
+            f.check("and is answered once the model is there", late.result(15) == ("s", 200), late.result(0))
+            f.close_streams()
+
+
 def scenario_saguaro_loaded_only(f):
     s, b = Saguaro(f, "s", ["m"]), Mock(f, "b", ["m", "other"], "other")
     s.set(settle=False, unloaded=True)
