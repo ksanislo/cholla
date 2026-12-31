@@ -215,8 +215,19 @@ export interface ModelRanking {
   shadowed_models?: string[];
 }
 
+/** How the gateway's config file is doing. Absent for a client and without a file. */
+export interface ConfigStatus {
+  loaded_at: string;
+  file: string;
+  /** Why the file as it is now is not used. */
+  error?: string;
+  /** Settings changed in the file that only a restart applies. */
+  needs_restart?: string[];
+}
+
 export interface EndpointStatusResponse {
   model_ranking?: ModelRanking;
+  config?: ConfigStatus;
   timestamp: string;
   endpoints: EndpointSummary[];
   total_count: number;

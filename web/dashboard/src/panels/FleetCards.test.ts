@@ -64,6 +64,19 @@ describe('FleetCards', () => {
     expect(anchors.every((a) => a.rel.includes('noopener'))).toBe(true);
   });
 
+  it('says what is wrong with the config file, and nothing if it is fine', async () => {
+    const other = { enabled: false, clients: [], endpoints: [] };
+    const config = { loaded_at: new Date(Date.now() - 150e3).toISOString(), file: 'c' };
+    await show({ endpoints: [base], config: { ...config, error: `client "a": ${EVIL}`, needs_restart: ['server.port', EVIL] } }, other, {});
+    const text = part('config')!.textContent!.replace(/\s+/g, ' ');
+    expect(text).toContain(`the clients and hosts read 2m ago stay in force: client "a": ${EVIL}`);
+    expect(text).toContain(`only used after a restart: server.port, ${EVIL}`);
+    expect(document.querySelector('img[onerror]')).toBeNull();
+
+    await show({ endpoints: [base], config }, other, {});
+    expect(part('config')).toBeNull();
+  });
+
   it('shows versions, and warns of linked gateways from another release', async () => {
     const peer = { ...base, id: 'p', peer: true, type: 'openai-compatible' };
     await show(

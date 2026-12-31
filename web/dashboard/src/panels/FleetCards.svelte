@@ -34,6 +34,7 @@
   const otherRelease = $derived(versionWarning(list, overview.data?.system?.version));
   const loose = $derived(looseLinks(links, cards));
   const ranking = $derived(endpoints.data?.model_ranking);
+  const config = $derived(endpoints.data?.config);
   const levels = $derived(ranking ? rankingLevels(ranking, list) : []);
   const clients = $derived(queue.data?.clients ?? []);
   const showClients = $derived(!!queue.data && (queue.data.enabled || clients.length > 0));
@@ -49,6 +50,22 @@
   <nav class="site-links" aria-label="Other pages">
     {#each loose as link}{@render pageLink(link)}{/each}
   </nav>
+{/if}
+
+{#if config?.error || config?.needs_restart?.length}
+  <div class="section" data-testid="fleet-config">
+    {#if config.error}
+      <div class="banner stale" role="alert">
+        <span class="glyph" aria-hidden="true">◐</span>
+        <span class="banner-message">The config file cannot be used, the clients and hosts read {fmtAgo(config.loaded_at, now)} stay in force: {config.error}</span>
+      </div>
+    {/if}
+    {#if config.needs_restart?.length}
+      <div class="banner stale" role="status">
+        <span class="banner-message">Changed in the config file, but only used after a restart: {config.needs_restart.join(', ')}</span>
+      </div>
+    {/if}
+  </div>
 {/if}
 
 {#each sections as section (section.id)}
