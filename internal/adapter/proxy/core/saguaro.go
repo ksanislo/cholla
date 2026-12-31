@@ -31,15 +31,34 @@ const (
 	saguaroNoSuchModel = "model_not_found"
 	saguaroTooLong     = "context_length_exceeded"
 
-	// Until 1.4.4 a request that comes while the engine starts is refused with this, as a
-	// bad request with the status 503 and without a Retry-After.
-	saguaroStarting = "the model is starting"
-	// saguaroLoadingWait is the Retry-After that a Saguaro sends for this in other places.
+	// saguaroLoadingWait is the Retry-After that a Saguaro sends while it loads. Some of the
+	// refusals in saguaroNotBegun come without one.
 	saguaroLoadingWait = "5"
+
+	// The rest of the refusal "card 0 has 900 MiB free and the load needs 20000 MiB of it".
+	saguaroCard, saguaroCardNeeds = "card ", " MiB free and the load needs "
 
 	// maxSaguaroClient is the longest name that a Saguaro shows.
 	maxSaguaroClient = 32
 )
+
+// saguaroNotBegun is how the messages begin that a Saguaro before 1.4.5 only sends before a
+// request reaches its engine. Its other 503s look the same, but may end a request halfway.
+var saguaroNotBegun = []string{
+	"the model is starting",
+	"the model is loading",
+	"loading model ",
+	"the model is reloading",
+	"Saguaro is updating",
+}
+
+// begunUnlessSaid is for a 503 that does not say whether the request had started.
+func begunUnlessSaid(message string) bool {
+	if strings.HasPrefix(message, saguaroCard) && strings.Contains(message, saguaroCardNeeds) {
+		return false
+	}
+	return !slices.ContainsFunc(saguaroNotBegun, func(text string) bool { return strings.HasPrefix(message, text) })
+}
 
 // saguaroRefusal reads what a Saguaro says in its errors about whether it began with the
 // request. known is false if it does not say, as older versions do not. refusal is nil if
@@ -55,10 +74,13 @@ func saguaroRefusal(resp *http.Response, endpoint *domain.Endpoint) (refusal err
 	}
 	fields := gjson.GetManyBytes(body, "error.code", "error.started", "error.message")
 	code, started := fields[0].String(), fields[1]
-	if status == http.StatusServiceUnavailable && resp.Header.Get(headerRetryAfter) == "" &&
-		(code == saguaroLoading || strings.HasPrefix(fields[2].String(), saguaroStarting)) && !started.Bool() && mayRunElsewhere(body) {
-		resp.Header.Set(headerRetryAfter, saguaroLoadingWait)
-		return hostRefusal(ErrUnavailable, resp, endpoint, body), true
+	if status == http.StatusServiceUnavailable {
+		if !started.IsBool() && begunUnlessSaid(fields[2].String()) {
+			return nil, true
+		}
+		if resp.Header.Get(headerRetryAfter) == "" && !started.Bool() && (code == saguaroLoading || !started.IsBool()) && mayRunElsewhere(body) {
+			resp.Header.Set(headerRetryAfter, saguaroLoadingWait)
+		}
 	}
 	switch {
 	case status == http.StatusBadRequest && code == saguaroTooLong:
@@ -66,7 +88,7 @@ func saguaroRefusal(resp *http.Response, endpoint *domain.Endpoint) (refusal err
 	case status == http.StatusNotFound && code == saguaroNoSuchModel:
 		endpoint.Availability.WantListing()
 		return hostRefusal(ErrNoSuchModel, resp, endpoint, body), true
-	case status < http.StatusInternalServerError || !started.IsBool():
+	case status < http.StatusInternalServerError, status != http.StatusServiceUnavailable && !started.IsBool():
 		return nil, false
 	case started.Bool() || !mayRunElsewhere(body):
 		return nil, true

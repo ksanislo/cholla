@@ -142,7 +142,11 @@ Olla then sends requests only while the wanted model is loaded, and stops a minu
 
 ## When a host says no
 
-A `503` with a `Retry-After` header, such as while Saguaro loads a model, sends the request to another host. So does one without the header that says the model is loading or starting, as 1.4.4 does while its engine starts. If no other host is free, the [queue](../../concepts/queueing.md) keeps the request. From 1.4.5 on Saguaro also says with every `5xx` whether it had `started` on the request: if not, another host gets it, and if so the client gets the error, because it may be the request's fault. Olla also tries another host when
+From 1.4.5 on Saguaro says with every `5xx` whether it had `started` on the request. If not, another host gets it, and if so the client gets the error, because it may be the request's fault. If no other host is free, the [queue](../../concepts/queueing.md) keeps a request that got a `503`.
+
+Older versions do not say it, and send the same `503` with `Retry-After` when a request ends halfway, for example because the engine got stuck. Olla then goes by the message: a request moves to another host only if the message says that the model is starting, loading or reloading, that Saguaro is updating, or that a card has too little memory free for the load. Any other `503` goes to the client.
+
+Olla also tries another host when
 
 - the host does not have the model after all (`404` `model_not_found`). Its list is then read again, and it stays healthy.
 - the request is too long (`400` `context_length_exceeded`) and another host is known to have room for it. Otherwise the client gets the `400`.

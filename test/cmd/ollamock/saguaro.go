@@ -64,6 +64,17 @@ type mockFailure struct {
 	Status int            `json:"status"`
 }
 
+// UnmarshalJSON starts afresh, or an answer would keep the fields of the one set before.
+func (f *mockFailure) UnmarshalJSON(data []byte) error {
+	type plain mockFailure
+	var next plain
+	if err := json.Unmarshal(data, &next); err != nil {
+		return err
+	}
+	*f = mockFailure(next)
+	return nil
+}
+
 // mockCapacity is what GET /capacity says beyond the slots. Without Capacity there is no such
 // path, as in older versions. A number that is 0 is left out, which means unknown.
 type mockCapacity struct {
