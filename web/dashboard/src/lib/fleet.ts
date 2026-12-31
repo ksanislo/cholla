@@ -1,7 +1,7 @@
 // Pure view logic for the fleet cards: hosts, clients and the model ranking.
 // Every name in here comes from a host or a file, so it is only ever rendered
 // as text, and links are checked again although the backend has done so.
-import type { ClientLoad, DashboardSettings, EndpointLoad, EndpointSummary, HostReport, InstalledModel, ModelRanking, QueueStats, SiteLink } from './types';
+import type { ClientLoad, DashboardSettings, EndpointLoad, EndpointSummary, HostReport, InstalledModel, ModelRanking, PeerHost, QueueStats, SiteLink } from './types';
 import { fmtBytes } from './format';
 import { guarded, isObj, num, str } from './runtime';
 
@@ -59,25 +59,48 @@ export const parseSettings = guarded((raw: unknown): DashboardSettings | null =>
 });
 
 export interface HostCard {
-  endpoint: EndpointSummary;
+  // A host behind a linked gateway says the same as an own one, but for holds and issues.
+  endpoint: PeerHost & Partial<Pick<EndpointSummary, 'issues' | 'holds' | 'url' | 'join_at_percent' | 'hosts'>>;
   load: EndpointLoad | null;
   links: SiteLink[];
+  // The linked gateway that the host is behind.
+  via?: EndpointSummary;
+}
+
+/** What to call a host behind a linked gateway where there is only room for a name. */
+export const nameVia = (host: PeerHost, via: EndpointSummary): string => `${host.name} (via ${via.name})`;
+
+/** The marker on such a host's card, with what keeps requests from its gateway. */
+export function viaText(via: EndpointSummary): string {
+  const why = via.paused === 'held' ? 'on hold here' : (via.paused ?? (via.status === 'healthy' ? '' : via.status));
+  return `via ${via.name}${why ? ` (${why})` : ''}`;
+}
+
+function peerHostCard(host: PeerHost, via: EndpointSummary, links: SiteLink[]): HostCard {
+  const p = host.places;
+  return {
+    endpoint: host,
+    load: p ? { name: host.name, running: p.running ?? 0, others: p.others ?? 0, max_active: p.max_active ?? 0, reserved_slots: p.reserved_slots ?? 0 } : null,
+    links: links.filter((l) => l.endpoint === `${via.name}/${host.name}`),
+    via,
+  };
 }
 
 /** The hosts, or none when nothing is known of them beyond what the herd table shows. */
 export function hostCards(endpoints: EndpointSummary[], queue: QueueStats | null, links: SiteLink[]): HostCard[] {
-  const cards = endpoints.map((endpoint) => {
+  const cards = endpoints.flatMap((endpoint): HostCard[] => {
     // Loads carry only a name, which without client keys need not be unique.
     const loads = queue?.endpoints.filter((e) => e.name === endpoint.name) ?? [];
     const namesakes = endpoints.filter((e) => e.name === endpoint.name).length;
-    return {
+    const own = {
       endpoint,
       load: loads.length === 1 && namesakes === 1 ? loads[0] : null,
       links: links.filter((l) => l.endpoint !== '' && l.endpoint === endpoint.name),
     };
+    return [own, ...(endpoint.hosts ?? []).map((h) => peerHostCard(h, endpoint, links))];
   });
   const known = cards.some(
-    (c) => c.endpoint.loaded_models || c.endpoint.host?.version || c.endpoint.paused || c.links.length > 0 || (c.load && c.load.max_active > 0)
+    (c) => c.via || c.endpoint.loaded_models || c.endpoint.host?.version || c.endpoint.paused || c.links.length > 0 || (c.load && c.load.max_active > 0)
   );
   return known ? cards : [];
 }
@@ -146,12 +169,16 @@ export interface RankingLevel {
 export function rankingLevels(ranking: ModelRanking, endpoints: EndpointSummary[]): RankingLevel[] {
   const missing = new Set((ranking.missing_models ?? []).map(modelKey));
   const tasks = Object.entries(ranking.tasks ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  const hosts = endpoints.flatMap((e) => [
+    { name: e.name, loaded: e.loaded_models },
+    ...(e.hosts ?? []).map((h) => ({ name: nameVia(h, e), loaded: h.loaded_models })),
+  ]);
   return (ranking.ranking ?? []).map((models) => ({
     models: models.map((model) => ({
       model,
-      loadedOn: endpoints
-        .filter((e) => (e.loaded_models ?? []).some((l) => modelKey(l.model) === modelKey(model)))
-        .map((e) => e.name),
+      loadedOn: hosts
+        .filter((h) => (h.loaded ?? []).some((l) => modelKey(l.model) === modelKey(model)))
+        .map((h) => h.name),
       missing: missing.has(modelKey(model)),
     })),
     tasks: tasks.filter(([, atLeast]) => models.some((m) => modelKey(m) === modelKey(atLeast))).map(([name]) => {

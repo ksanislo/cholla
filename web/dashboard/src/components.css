@@ -539,6 +539,13 @@ tbody tr:hover .col-sticky {
   align-items: center;
   gap: 6px;
 }
+.endpoint-cell .ep-behind {
+  max-width: 260px;
+  font-size: 0.65rem;
+  color: var(--text-faint);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .endpoint-cell .ep-name .name-text {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1212,6 +1219,11 @@ button.card-name:hover {
   color: var(--text-dim);
   font-size: 0.72rem;
   overflow-wrap: anywhere;
+}
+.card-via {
+  padding: 1px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
 }
 .model-name {
   font-weight: 700;

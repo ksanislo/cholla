@@ -148,6 +148,7 @@
               <StatusTag status={e.status} />
               <span class="name-text" title={e.name}>{e.name}</span>
             </span>
+            {#if e.hosts?.length}<div class="ep-behind">with {e.hosts.map((h) => h.name).join(', ')}</div>{/if}
           </div>
         </td>
         <td>{e.type}</td>

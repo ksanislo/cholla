@@ -87,6 +87,36 @@ describe('FleetCards', () => {
     expect(document.querySelector('img[onerror]')).toBeNull();
   });
 
+  it('shows hosts behind a linked gateway like own ones, with a marker', async () => {
+    const gpu = {
+      id: 'x', name: 'gpu', type: 'saguaro', status: 'healthy', places: { running: 1, others: 1, max_active: 4 },
+      loaded_models: [{ model: `Big-${EVIL}`, in_use: true }], installed_models: [{ model: 'Small' }],
+      host: { program: 'Saguaro', version: '1.4.5', error: { message: EVIL }, hardware: { ram_total: 68719476736, ram_available: 34359738368 } },
+    };
+    const site = { ...base, id: 'p', name: `site-${EVIL}`, type: 'openai-compatible', paused: 'held', join_at_percent: 50, host: { program: 'Cholla', version: '0.11.0' } };
+    await show(
+      {
+        endpoints: [
+          { ...base, name: 'gpu', host: { version: '1' } },
+          { ...site, hosts: [gpu, { id: 'y', name: 'other', type: 'ollama', status: 'offline', paused: 'loading', coming_model: 'Mid' }] },
+        ],
+        model_ranking: { loaded_at: '', file: 'r', ranking: [[`Big-${EVIL}`]] },
+      },
+      { enabled: true, waiting: 0, clients: [], endpoints: [{ name: site.name, running: 1, others: 0, max_active: 3 }] },
+      { links: [{ name: 'Its page', url: 'https://x.example', endpoint: `${site.name}/gpu` }] }
+    );
+    const cards = [...part('hosts')!.querySelectorAll('article')];
+    const texts = cards.map((c) => c.textContent!.replace(/\s+/g, ' '));
+    expect(cards.map((c) => c.getAttribute('aria-label'))).toEqual(['gpu', site.name, `gpu (via ${site.name})`, `other (via ${site.name})`]);
+    for (const want of ['1 / 3 places busy', `gateway to gpu, other. The places above are what you may use there`, 'on hold', '50% full', 'Cholla 0.11.0']) expect(texts[1]).toContain(want);
+    for (const want of [`via ${site.name} (on hold here)`, '2 / 4 places busy', `Big-${EVIL}`, 'level 1 of 1 · in use', 'can load Small', `last load failed: ${EVIL}`, 'memory 32.00 GB of 64.00 GB', 'Saguaro 1.4.5']) expect(texts[2]).toContain(want);
+    expect(texts[0]).not.toContain('via');
+    expect(texts[3]).toContain('loading Mid');
+    expect(cards[2].querySelector('a')!.getAttribute('href')).toBe('https://x.example');
+    expect(part('ranking')!.textContent).toContain(`loaded on gpu (via ${site.name})`);
+    expect(document.querySelector('img[onerror]')).toBeNull();
+  });
+
   it('does not warn when all are from the same release', async () => {
     await show({ endpoints: [{ ...base, host: { program: 'Cholla', version: '0.9.2' } }] }, { enabled: false, clients: [], endpoints: [], waiting: 0 }, { links: [] });
     expect(part('hosts')!.textContent).toContain('Cholla 0.9.2');

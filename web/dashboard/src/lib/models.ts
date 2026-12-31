@@ -84,6 +84,9 @@ export function hostNote(h: CatalogueHost): string {
   return h.paused ? pausedText(h.paused) : '';
 }
 
+/** The line below the host's name in the table. */
+export const columnNote = (h: CatalogueHost): string => [h.via && `via ${h.via}`, hostNote(h)].filter(Boolean).join(', ');
+
 const COVERS = {
   installed: 'all that it has',
   loaded: 'only the model it runs, not what else is installed',

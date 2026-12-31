@@ -5,7 +5,7 @@
   import SortableTable from '../components/SortableTable.svelte';
   import type { Column } from '../components/SortableTable.svelte';
   import StatusBanner from '../components/StatusBanner.svelte';
-  import { contextRange, coversText, hostNote, largestContext, markText, paramCount, settingsText, sizeBytes } from '../lib/models';
+  import { columnNote, contextRange, coversText, hostNote, largestContext, markText, paramCount, settingsText, sizeBytes } from '../lib/models';
   import { stableId } from '../lib/dom-id';
   import { jumpToEndpoint } from '../lib/jump-to-endpoint';
   import type { CatalogueModel } from '../lib/types';
@@ -39,7 +39,7 @@
     { key: 'quant', label: 'Quant', sortable: true, hideNarrow: true },
     { key: 'context', label: 'Context', sortable: true, num: true, align: 'right', hideNarrow: true, title: 'The longest chat in tokens, as a range where hosts differ' },
     { key: 'images', label: 'Images', sortable: true, num: true, hideNarrow: true, title: 'Whether it reads pictures' },
-    ...hosts.map((h) => ({ key: `on:${h.id}`, label: h.name, note: hostNote(h), sortable: true, num: true, cls: 'model-host', title: h.peer ? 'A linked gateway, with all its hosts' : undefined })),
+    ...hosts.map((h) => ({ key: `on:${h.id}`, label: h.name, note: columnNote(h), sortable: true, num: true, cls: 'model-host', title: h.via ? `A host behind the linked gateway ${h.via}` : h.peer ? 'A linked gateway, with all its hosts' : undefined })),
   ]);
 
   // undefined is what is not known, which the table puts last either way.
@@ -136,11 +136,11 @@
           <tbody>
             {#each hosts as h}
               <tr>
-                <td><button type="button" class="host-link" data-endpoint-id={h.id} title="Open it on the Endpoints page" onclick={() => jumpToEndpoint(h.id)}>{h.name}</button></td>
+                <td><button type="button" class="host-link" data-endpoint-id={h.via_id ?? h.id} title="Open {h.via ?? 'it'} on the Endpoints page" onclick={() => jumpToEndpoint(h.via_id ?? h.id)}>{h.name}</button>{#if h.via}{' '}<span class="model-dim">via {h.via}</span>{/if}</td>
                 <td>{hostNote(h) || 'ready'}</td>
                 <td class="host-text">{coversText(h)}</td>
                 {#if limited}<td class="host-text">{settingsText(h) || '—'}</td>{/if}
-                {#if keyed}<td class="host-text">{h.clients?.length ? h.clients.join(', ') : 'none'}</td>{/if}
+                {#if keyed}<td class="host-text">{h.via ? `those of ${h.via}` : h.clients?.length ? h.clients.join(', ') : 'none'}</td>{/if}
               </tr>
             {/each}
           </tbody>

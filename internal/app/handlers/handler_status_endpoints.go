@@ -43,10 +43,12 @@ type EndpointSummary struct {
 	LoadedModels []domain.LoadedModelStatus `json:"loaded_models,omitzero"`
 	PausedStatus
 	// Hosts are those behind a linked gateway, if it shows them.
-	Hosts        []PeerHostStatus `json:"hosts,omitempty"`
-	Priority     int              `json:"priority"`
-	ModelCount   int              `json:"model_count"`
-	RequestCount int64            `json:"request_count"`
+	Hosts []PeerHostStatus `json:"hosts,omitempty"`
+	// JoinAtPercent is the setting of that name. A client is not shown it.
+	JoinAtPercent int   `json:"join_at_percent,omitempty"`
+	Priority      int   `json:"priority"`
+	ModelCount    int   `json:"model_count"`
+	RequestCount  int64 `json:"request_count"`
 	// Additive dashboard fields, existing fields above are unchanged.
 	// min/max latency follow the same plain-zero convention as RequestCount
 	// for no-traffic endpoints; avg_latency_ms is a pointer so a no-traffic
@@ -97,6 +99,9 @@ func (a *Application) endpointsStatusHandler(w http.ResponseWriter, r *http.Requ
 		summary := a.buildEndpointSummaryOptimised(endpoint, endpointStats, connectionStats, modelMap, endpointIDs[endpoint.URLString])
 		summary.PausedStatus = pausedStatus(ctx, endpoint)
 		summary.LoadedModels = a.loadedModelStatus(ctx, endpoint)
+		if domain.ClientFrom(ctx) == nil {
+			summary.JoinAtPercent = endpoint.JoinAtPercent
+		}
 		summary.Hosts = a.peerHostStatuses(ctx, endpoint, summary.ID)
 		summaries = append(summaries, summary)
 	}

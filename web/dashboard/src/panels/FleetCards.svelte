@@ -7,7 +7,7 @@
   import { overview } from '../lib/stores/overview.svelte';
   import { queue } from '../lib/stores/queue.svelte';
   import { settings } from '../lib/stores/settings.svelte';
-  import { cardsText, clientLabel, hardwareText, hostCards, installedText, levelText, loadText, looseLinks, places, rankingLevels, shortWait, versionWarning } from '../lib/fleet';
+  import { cardsText, clientLabel, hardwareText, hostCards, installedText, levelText, loadText, looseLinks, nameVia, places, rankingLevels, shortWait, versionWarning, viaText } from '../lib/fleet';
   import { fmtAgo, fmtDuration, fmtInt } from '../lib/format';
   import { issueList } from '../lib/herd';
   import { jumpToEndpoint } from '../lib/jump-to-endpoint';
@@ -54,12 +54,16 @@
       </div>
     {/if}
     <div class="card-grid" data-state={degraded(endpoints.status)}>
-      {#each cards as { endpoint: e, load, links: pages }, i (`${e.id}-${i}`)}
-        <article class="fleet-card" aria-label={e.name}>
+      {#each cards as { endpoint: e, load, links: pages, via }, i (`${e.id}-${i}`)}
+        <article class="fleet-card" aria-label={via ? nameVia(e, via) : e.name}>
           <header>
-            <button type="button" class="card-name" title="Open {e.name} in the Endpoints panel" onclick={() => jumpToEndpoint(e.id ?? e.url ?? e.name)}>{e.name}</button>
+            <button type="button" class="card-name" title="Open {(via ?? e).name} in the Endpoints panel" onclick={() => jumpToEndpoint((via ?? e).id ?? (via ?? e).url ?? (via ?? e).name)}>{e.name}</button>
             <StatusTag status={e.status} issues={issueList(e.issues)} />
           </header>
+
+          {#if via}
+            <div class="card-dim"><span class="card-via" title="This host is behind the linked gateway {via.name}, which decides what runs on it">{viaText(via)}</span></div>
+          {/if}
 
           {#if e.paused}
             <div class="card-pause">
@@ -110,6 +114,16 @@
               {/if}
               {#if p.detail}<span class="card-dim">{p.detail}</span>{/if}
             </div>
+          {/if}
+
+          {#if e.hosts?.length}
+            <div class="card-dim">
+              gateway to {e.hosts.map((h) => h.name).join(', ')}{#if load && load.max_active > 0}. The places above are what you may use there, over all of them together{/if}
+            </div>
+          {/if}
+
+          {#if e.join_at_percent}
+            <div class="card-dim">gets new chats once the hosts before it are {e.join_at_percent}% full</div>
           {/if}
 
           {#if hardwareText(e.host)}

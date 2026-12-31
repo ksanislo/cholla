@@ -122,6 +122,16 @@ export interface EndpointSummary {
   // What a request could make the endpoint load, without the loaded ones.
   installed_models?: InstalledModel[];
   host?: HostReport;
+  // The setting: how full the others are before this one gets new chats.
+  join_at_percent?: number;
+  // For a linked gateway: the hosts behind it, if it shows them.
+  hosts?: PeerHost[];
+}
+
+// A host behind a linked gateway. Its name is only unique there.
+export interface PeerHost
+  extends Pick<EndpointSummary, 'id' | 'name' | 'type' | 'status' | 'paused' | 'coming_model' | 'loaded_models' | 'installed_models' | 'host'> {
+  places?: Partial<EndpointLoad>;
 }
 
 export interface LoadError {
@@ -280,6 +290,9 @@ export interface CatalogueHost {
   clients?: string[];
   model_filter?: { include?: string[]; exclude?: string[] };
   peer?: boolean;
+  // For a host behind a linked gateway: that one's name and id.
+  via?: string;
+  via_id?: string;
   only_when_loaded?: boolean;
 }
 
