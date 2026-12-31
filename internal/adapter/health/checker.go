@@ -301,6 +301,9 @@ func (c *HTTPHealthChecker) checkEndpoint(ctx context.Context, endpoint *domain.
 
 	isSuccess := result.Status == domain.StatusHealthy
 	nextInterval, newMultiplier := calculateBackoff(&endpointCopy, isSuccess)
+	if peerWithoutHosts(endpoint, &result) {
+		nextInterval, newMultiplier = endpoint.CheckInterval, 1
+	}
 
 	if !isSuccess {
 		endpointCopy.ConsecutiveFailures++

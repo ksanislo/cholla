@@ -1,14 +1,18 @@
 package health
 
 import (
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/logger"
 )
 
 func TestToleratesMiss(t *testing.T) {
@@ -58,5 +62,33 @@ func TestCheck_LoadingSaguaroIsPausedNotDown(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, tt.status, result.Status, tt.body)
 		assert.Equal(t, tt.paused, endpoint.Availability.Paused(), tt.body)
+	}
+}
+
+func TestCheck_PeerWithoutHostsIsAskedAsOften(t *testing.T) {
+	var asked atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	for _, peer := range []bool{true, false} {
+		repo := newMockRepository()
+		checker := NewHTTPHealthChecker(repo, logger.NewPlainStyledLogger(slog.New(slog.DiscardHandler)), http.DefaultClient)
+		endpoint := rlEndpoint(t, srv.URL)
+		endpoint.Peer, endpoint.CheckInterval, endpoint.BackoffMultiplier = peer, 2*time.Second, 1
+		require.NoError(t, repo.UpdateEndpoint(t.Context(), endpoint))
+		asked.Store(0)
+		for range 5 {
+			endpoints, err := repo.GetAll(t.Context())
+			require.NoError(t, err)
+			checker.checkEndpoint(t.Context(), endpoints[0])
+		}
+		endpoints, err := repo.GetAll(t.Context())
+		require.NoError(t, err)
+		wait := endpoints[0].NextCheckTime.Sub(endpoints[0].LastChecked)
+		assert.Equal(t, peer, wait == 2*time.Second, "peer %v waits %v", peer, wait)
+		assert.Equal(t, peer, asked.Load() == 5, "the circuit breaker stays closed for a peer only")
+		assert.Equal(t, 5, endpoints[0].ConsecutiveFailures)
 	}
 }
