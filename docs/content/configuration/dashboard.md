@@ -78,7 +78,7 @@ The Overview starts with these parts. Each one only appears while its feature is
 |------|---------------|-----------|
 | Links | Your own [links](#title-and-links) to other pages | `GET /internal/ui/settings.json` |
 | Hosts | Per host: the loaded models with their level; busy and total places, with those reserved for higher ranks and those taken by requests that did not come through this Olla; whether it is on hold, why and since when, or loading or paused; links to its page. The hosts behind a linked gateway that [shows them](../concepts/peers.md#hosts) are among them, marked "via peer" and its name | `/internal/status/endpoints`, `/internal/stats/queue` |
-| Peers | Per [linked gateway](../concepts/peers.md): its state and version, the places that you may use there over all its hosts, holds, and the names of its hosts. If those do not say which models they have loaded, its card does | `/internal/status/endpoints`, `/internal/stats/queue` |
+| Peers | Per [linked gateway](../concepts/peers.md): its state and version, the places that you may use there over all its hosts, holds, and the names of its hosts. The loaded models are on the cards of those hosts, if it shows them, and never on its own | `/internal/status/endpoints`, `/internal/stats/queue` |
 | Clients | Per client: running and waiting requests, its limits, and the longest wait. Above them the length of the [queue](../concepts/queueing.md) | `/internal/stats/queue` |
 | Model ranking | The [levels](../concepts/model-ranking.md), best first, where each model is loaded, and the task names that start at each level. A warning when the file could not be read again and an older version is in force | `/internal/status/endpoints` |
 
