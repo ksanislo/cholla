@@ -49,6 +49,9 @@ func TestDeclined_Saguaro(t *testing.T) {
 		{name: "the client's own deadline", status: 503, body: `{"error":{"code":"wait_expired","started":false}}`},
 		{name: "too long", status: 400, body: tooLong, want: ErrTooLong},
 		{name: "another 400", status: 400, body: `{"error":{"code":"bad"}}`},
+		{name: "its cards are reserved", status: 503, retryAfter: "60", body: `{"error":{"code":"cards_held","started":false}}`, want: ErrCardsHeld},
+		{name: "the same without a word on the start", status: 503, retryAfter: "60", body: `{"error":{"code":"cards_held"}}`, want: ErrCardsHeld},
+		{name: "reserved after the start", status: 503, retryAfter: "60", body: `{"error":{"code":"cards_held","started":true}}`},
 		{name: "no such model", status: 404, body: `{"error":{"code":"model_not_found"}}`, want: ErrNoSuchModel},
 		{name: "another 404", status: 404, body: `not found`},
 		{name: "a page", status: 500, body: strings.Repeat("x", maxRefusalBody+1)},
@@ -83,27 +86,41 @@ func TestDeclined_Saguaro(t *testing.T) {
 // model, and waiting for this one does not help.
 func TestSaguaroWontSwitch(t *testing.T) {
 	const pinned = `{"error":{"message":"big is installed, but this server is pinned to small","type":"invalid_request_error","saguaro_code":"ERR-6"}}`
+	const inUse = `{"error":{"message":"a request is running or waiting; unload when idle"}}`
 	host := &domain.Endpoint{Name: "s", URLString: "http://s", Type: domain.ProfileSaguaro, Availability: domain.NewAvailability(nil, false, 0)}
-	declined := func(path, body string, endpoint *domain.Endpoint) error {
+	declined := func(path, sent, body string, endpoint *domain.Endpoint) error {
 		resp := answer(http.StatusConflict, "", body)
 		defer func() { _ = resp.Body.Close() }()
 		resp.Request = httptest.NewRequest(http.MethodPost, path, http.NoBody)
+		SetReplayableBody(resp.Request, []byte(sent))
 		return retryHandlerWith(proxyconfig.RetryPolicy{}).Declined(resp, endpoint)
 	}
 	for _, tt := range []struct {
-		name, path, body string
-		want             error
+		name, path, sent, body string
+		want                   error
 	}{
-		{"chat", "/v1/chat/completions", pinned, ErrWontSwitch},
-		{"Ollama's API, as 1.4.4 says it", "/api/chat", `{"error":"big is installed, but this server is pinned to small"}`, ErrWontSwitch},
-		{"an answer of its own to continue", "/v1/responses", `{"error":{"message":"previous response is not a completed or incomplete generation"}}`, nil},
-		{"unloading by hand", "/models/unload", `{"error":{"message":"a request is running or waiting; unload when idle"}}`, nil},
+		{"chat", "/v1/chat/completions", "{}", pinned, ErrWontSwitch},
+		{"Ollama's API, as 1.4.4 says it", "/api/chat", `{"messages":[{}]}`, `{"error":"big is installed, but this server is pinned to small"}`, ErrWontSwitch},
+		{"a first answer", "/v1/responses", `{"previous_response_id":null}`, pinned, ErrWontSwitch},
+		{"an answer of its own to continue", "/v1/responses", `{"previous_response_id":"r1"}`, `{"error":{"message":"in any words"}}`, nil},
+		{"unloading by hand", "/models/unload", "{}", inUse, nil},
+		{"unloading with Ollama's API", "/api/generate", `{"model":"m","keep_alive":0}`, inUse, nil},
+		{"and as a chat", "/api/chat", `{"model":"m","messages":[],"keep_alive":"0s"}`, inUse, nil},
+		{"loading", "/api/generate", `{"model":"m","keep_alive":"5m"}`, pinned, ErrWontSwitch},
+		{"loading for the usual time", "/api/chat", `{"model":"m"}`, pinned, ErrWontSwitch},
+		{"text, and unloading after it", "/api/generate", `{"model":"m","prompt":"x","keep_alive":0}`, pinned, ErrWontSwitch},
+		{"a chat, and unloading after it", "/api/chat", `{"model":"m","messages":[{}],"keep_alive":0}`, pinned, ErrWontSwitch},
+		{"the code of 1.4.5", "/v1/chat/completions", "{}", `{"error":{"code":"model_switch_refused","message":"x"}}`, ErrWontSwitch},
+		{"the code says more than the request", "/v1/responses", `{"previous_response_id":"r1"}`, `{"error":{"code":"model_switch_refused"}}`, ErrWontSwitch},
+		{"but not about loading", "/models/load", "{}", `{"error":{"code":"model_switch_refused"}}`, nil},
+		{"another code", "/v1/chat/completions", "{}", `{"error":{"code":"other","message":"big is installed"}}`, nil},
+		{"a body that says nothing", "/v1/responses", "?", pinned, nil},
 	} {
-		if err := declined(tt.path, tt.body, host); !errors.Is(err, tt.want) {
+		if err := declined(tt.path, tt.sent, tt.body, host); !errors.Is(err, tt.want) {
 			t.Errorf("%s: %v, want %v", tt.name, err, tt.want)
 		}
 	}
-	if err := declined("/v1/messages", pinned, &domain.Endpoint{Name: "v", Type: "vllm"}); err != nil {
+	if err := declined("/v1/messages", "{}", pinned, &domain.Endpoint{Name: "v", Type: "vllm"}); err != nil {
 		t.Errorf("other backends mean something else: %v", err)
 	}
 
@@ -114,7 +131,7 @@ func TestSaguaroWontSwitch(t *testing.T) {
 			func(_ context.Context, _ http.ResponseWriter, _ *http.Request, e *domain.Endpoint, _ *ports.RequestStats) error {
 				tried = append(tried, e.Name)
 				if e == host {
-					return declined("/v1/chat/completions", pinned, e)
+					return declined("/v1/chat/completions", "{}", pinned, e)
 				}
 				return nil
 			})
@@ -338,6 +355,27 @@ func TestSaguaro_GetsTheRankOnce(t *testing.T) {
 	} {
 		if got := string(WithoutRank([]byte(body))); got != want {
 			t.Errorf("%s became %s, want %s", body, got, want)
+		}
+	}
+}
+
+// Whoever refuses to load a model must not be thought to load it.
+func TestNoteLoad(t *testing.T) {
+	for _, tt := range []struct {
+		err               error
+		expects, declines bool
+	}{{ErrUnavailable, true, false}, {ErrCardsHeld, false, true}, {ErrNoSuchModel, false, true}, {ErrWontSwitch, false, true}, {ErrNotStarted, false, false}} {
+		host := &domain.Endpoint{Name: "s", URLString: "http://s", Type: domain.ProfileSaguaro, Availability: domain.NewAvailability(nil, false, 0)}
+		host.Availability.SetInstalled([]domain.InstalledModel{{Name: "m"}})
+		noteLoad(t.Context(), host, "m", &RefusalError{Cause: tt.err})
+		if got := host.Availability.Swapping(); got != tt.expects {
+			t.Errorf("%v: expects a load: %v", tt.err, got)
+		}
+		if got := host.Availability.DeclinedLoadSince("m", time.Now().Add(-time.Minute)); got != tt.declines {
+			t.Errorf("%v: declined: %v", tt.err, got)
+		}
+		if !host.Availability.MayLoad("m") {
+			t.Errorf("%v: the next request may ask for it again", tt.err)
 		}
 	}
 }

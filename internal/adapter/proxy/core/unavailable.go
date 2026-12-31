@@ -110,7 +110,9 @@ func mayRunElsewhere(body []byte) bool {
 // is now loading the model asked for, and remembers one that will not load it. It has to come
 // before the request's place is free.
 func noteLoad(ctx context.Context, endpoint *domain.Endpoint, model string, err error) {
-	if !errors.Is(err, ErrUnavailable) && !errors.Is(err, ErrWontSwitch) {
+	// 1.4.4 says that it does not have the model while its cards are reserved.
+	wontLoad := errors.Is(err, ErrWontSwitch) || errors.Is(err, ErrCardsHeld) || errors.Is(err, ErrNoSuchModel)
+	if !errors.Is(err, ErrUnavailable) && !wontLoad {
 		return
 	}
 	if choice := constants.GetModelChoice(ctx); choice != nil {
@@ -120,7 +122,7 @@ func noteLoad(ctx context.Context, endpoint *domain.Endpoint, model string, err 
 	} else if target, ok := constants.GetEndpointModel(ctx, endpoint.URLString); ok {
 		model = target
 	}
-	if errors.Is(err, ErrWontSwitch) {
+	if wontLoad {
 		endpoint.Availability.DeclineLoad(model)
 		return
 	}

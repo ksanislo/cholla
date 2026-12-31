@@ -1427,10 +1427,18 @@ def scenario_peers_wait_refused(f):
     hold.unlink()
     f.check("and it gets the own host when that is back", mine.result(10) == ("a", 200), mine.result(0))
     mine.reply.close()
+    hold.touch()
+    time.sleep(2.5)
+    asked = s.stats()["requests"]
+    again = Later(f, [user("the peer has a place at once")], model="mid", headers=RANK[5])
+    f.check("a refusal without a wait is no answer either", again.waits(2) and s.stats()["requests"] == asked + 1, again.result(0))
+    hold.unlink()
+    f.check("and the own host gets that one, too", again.result(10) == ("a", 200), again.result(0))
+    again.reply.close()
     time.sleep(2.1)  # sums are kept for two seconds
     counts = [(q["refused"], q["given_up"]) for q in (queue_stats(f), queue_stats(y))]
     recent = [r for r in get_json(f.port, "/internal/stats/requests")[1]["recent"] if r["model"] == "mid"]
-    f.check("it is counted once, where it came from", counts == [(0, 0)] * 2 and [r["host"] for r in recent] == ["a"], (counts, recent))
+    f.check("both are counted once, where they came from", counts == [(0, 0)] * 2 and [r["host"] for r in recent] == ["a", "a"], (counts, recent))
 
 
 def scenario_peers_wait_older(f):
@@ -2405,8 +2413,31 @@ def scenario_saguaro_no_switch(f):
     def host():
         return next(e for e in get_json(f.port, "/internal/status/endpoints")[1]["endpoints"] if e["name"] == "s")
 
-    got = asked("mid")
-    f.check("another host loads the model", got[:2] == (("b", 200), 1), got[:3])
+    known = lambda: {m: v["loaded"] for m, v in fleet_report(f)[1].items() if m in ("big", "mid")}
+
+    def nobody_has_it():
+        """Makes b drop the model, and waits until no host counts as having or loading it."""
+        f.send([user("x")], "other")
+        wait_for(lambda: known().get("mid") is False, 5, "nobody to have the model")
+
+    for form in ("switch_1.4.4", "switch"):
+        nobody_has_it()
+        s.set(settle=False, refuse=form)
+        got = asked("mid")
+        f.check(f"another host loads the model ({form})", got[:2] == (("b", 200), 1), got[:3])
+    failures = {"its cards are reserved": {"status": 503, "error": {"code": "cards_held", "message": "x", "started": False}},
+                "the same as 1.4.4 says it": {"status": 404, "error": {"code": "model_not_found", "message": "x"}}}
+    for name, fail in failures.items():
+        nobody_has_it()
+        s.set(settle=False, refuse="", fail=fail)
+        got = asked("mid")
+        f.check(f"{name}: another host answers", got[:2] == (("b", 200), 1), got[:3])
+        time.sleep(1.5)  # the list is read again after a 404
+        f.check(f"{name}: no load is expected there", not host().get("paused") and not host().get("coming_model"), host())
+        nobody_has_it()
+        s.set(settle=False, refuse="switch", fail=None)
+        got = asked("mid")
+        f.check(f"{name}: the host is asked again", got[:2] == (("b", 200), 1), got[:3])
     f.check("the first one is neither offline nor thought to load", "s" in f.healthy() and not host().get("paused") and not host().get("coming_model"), host())
     b.stop()
     wait_for(lambda: "b" not in f.healthy(), 20, "b offline")
@@ -2415,15 +2446,14 @@ def scenario_saguaro_no_switch(f):
     got = asked("big")
     f.check("the loaded model still answers", got[:2] == (("s", 200), 1) and s.stats()["swaps"] == 0, (got[:3], s.stats()))
 
-    known = lambda: {m: v["loaded"] for m, v in fleet_report(f)[1].items() if m in ("big", "mid")}
     wait_for(lambda: known().get("big"), 10, "the host's report")
     asked("mid")
     f.check("no load is expected after a refusal", known() == {"big": True, "mid": False}, known())
     time.sleep(2.1)  # sums are kept for two seconds
     recent = get_json(f.port, "/internal/stats/requests")[1]["recent"]
-    got = sorted((r["model"], r["host"], r["end"] == "error", r["attempts"]) for r in recent)
+    got = sorted((r["model"], r["host"], r["end"] == "error", r["attempts"]) for r in recent if r["model"] != "other")
     f.check("each request is counted once, as an error only if the client got the refusal",
-            got == [("big", "s", False, 1), ("mid", "b", False, 2), ("mid", "s", True, 1), ("mid", "s", True, 1)], recent)
+            got == [("big", "s", False, 1), *[("mid", "b", False, 2)] * 6, ("mid", "s", True, 1), ("mid", "s", True, 1)], recent)
     queue = get_json(f.port, "/internal/stats/queue")[1]
     f.check("and none as turned away by the queue", (queue["refused"], queue["given_up"]) == (0, 0), queue)
 

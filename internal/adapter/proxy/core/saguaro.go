@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tidwall/gjson"
 
@@ -26,6 +29,9 @@ var (
 	// ErrWontSwitch means a host has the model, but does not load it for a request.
 	ErrWontSwitch = errors.New("host does not switch to the model")
 
+	// ErrCardsHeld means a host's cards are reserved for a while, so that it loads nothing.
+	ErrCardsHeld = fmt.Errorf("%w, its cards are reserved", ErrUnavailable)
+
 	// ErrTooLong means a request does not fit into a host's context.
 	ErrTooLong = errors.New("request is too long for the host")
 )
@@ -34,6 +40,8 @@ const (
 	saguaroLoading     = "model_loading"
 	saguaroNoSuchModel = "model_not_found"
 	saguaroTooLong     = "context_length_exceeded"
+	saguaroWontSwitch  = "model_switch_refused"
+	saguaroCardsHeld   = "cards_held"
 
 	// saguaroLoadingWait is the Retry-After that a Saguaro sends while it loads. Some of the
 	// refusals in saguaroNotBegun come without one.
@@ -41,10 +49,6 @@ const (
 
 	// The rest of the refusal "card 0 has 900 MiB free and the load needs 20000 MiB of it".
 	saguaroCard, saguaroCardNeeds = "card ", " MiB free and the load needs "
-
-	// saguaroPreviousResponse begins the only 409 to a model request that is about the request
-	// itself: it continues an answer that this host keeps, and that is not complete.
-	saguaroPreviousResponse = "previous response "
 
 	// maxSaguaroClient is the longest name that a Saguaro shows.
 	maxSaguaroClient = 32
@@ -82,16 +86,17 @@ func saguaroRefusal(resp *http.Response, endpoint *domain.Endpoint) (refusal err
 	}
 	fields := gjson.GetManyBytes(body, "error.code", "error.started", "error.message")
 	code, started := fields[0].String(), fields[1]
+	held := code == saguaroCardsHeld
 	if status == http.StatusServiceUnavailable {
-		if !started.IsBool() && begunUnlessSaid(fields[2].String()) {
+		if !started.IsBool() && !held && begunUnlessSaid(fields[2].String()) {
 			return nil, true
 		}
-		if resp.Header.Get(headerRetryAfter) == "" && !started.Bool() && (code == saguaroLoading || !started.IsBool()) && mayRunElsewhere(body) {
+		if resp.Header.Get(headerRetryAfter) == "" && !started.Bool() && (code == saguaroLoading || held || !started.IsBool()) && mayRunElsewhere(body) {
 			resp.Header.Set(headerRetryAfter, saguaroLoadingWait)
 		}
 	}
 	switch {
-	case status == http.StatusConflict && wontSwitch(resp, fields[2].String()):
+	case status == http.StatusConflict && wontSwitch(resp.Request, code):
 		return hostRefusal(ErrWontSwitch, resp, endpoint, body), true
 	case status == http.StatusBadRequest && code == saguaroTooLong:
 		return hostRefusal(ErrTooLong, resp, endpoint, body), true
@@ -102,17 +107,66 @@ func saguaroRefusal(resp *http.Response, endpoint *domain.Endpoint) (refusal err
 		return nil, false
 	case started.Bool() || !mayRunElsewhere(body):
 		return nil, true
+	case status == http.StatusServiceUnavailable && held:
+		return hostRefusal(ErrCardsHeld, resp, endpoint, body), true
 	case status == http.StatusServiceUnavailable && resp.Header.Get(headerRetryAfter) != "":
 		return hostRefusal(ErrUnavailable, resp, endpoint, body), true
 	}
 	return hostRefusal(ErrNotStarted, resp, endpoint, body), true
 }
 
-// wontSwitch reports whether a 409 says that the host stays with the model it has, which it
-// decides before anything else. There is no code for that. On other paths, such as for
-// loading or removing a model, a 409 is an answer to the caller.
-func wontSwitch(resp *http.Response, message string) bool {
-	return resp.Request != nil && Generates(resp.Request.Method, resp.Request.URL.Path) && !strings.HasPrefix(message, saguaroPreviousResponse)
+// wontSwitch reports whether a 409 to r says that the host stays with the model it has, which
+// it decides before anything else. On other paths, such as for loading or removing a model, a
+// 409 is an answer to the caller. Before 1.4.5 there is no code, and it is one as well if the
+// request is about this host only.
+func wontSwitch(r *http.Request, code string) bool {
+	if r == nil || !Generates(r.Method, r.URL.Path) {
+		return false
+	}
+	if code != "" {
+		return code == saguaroWontSwitch
+	}
+	return !tiedToHost(r)
+}
+
+// tiedToHost reports whether r only makes sense at the host that it was sent to: it goes on
+// with an answer that this host keeps, or unloads its model. A body that cannot be read may
+// be either.
+func tiedToHost(r *http.Request) bool {
+	if r.GetBody == nil {
+		return true
+	}
+	reader, err := r.GetBody()
+	if err != nil {
+		return true
+	}
+	defer func() { _ = reader.Close() }()
+	body, err := io.ReadAll(reader)
+	if err != nil || !gjson.ValidBytes(body) {
+		return true
+	}
+	fields := gjson.GetManyBytes(body, "previous_response_id", "keep_alive", "prompt", "messages.#")
+	if fields[0].String() != "" {
+		return true
+	}
+	// Ollama's API has no request of its own for unloading.
+	path := strings.TrimSuffix(r.URL.Path, "/")
+	switch {
+	case strings.HasSuffix(path, "/api/generate"):
+		return fields[2].String() == "" && isZeroTime(fields[1])
+	case strings.HasSuffix(path, "/api/chat"):
+		return fields[3].Int() == 0 && isZeroTime(fields[1])
+	}
+	return false
+}
+
+// isZeroTime reports whether an Ollama duration, in seconds or with a unit, is given and 0.
+func isZeroTime(value gjson.Result) bool {
+	if value.Type == gjson.String {
+		length, err := time.ParseDuration(value.String())
+		return err == nil && length == 0
+	}
+	return value.Type == gjson.Number && value.Float() == 0
 }
 
 // upNow leaves out hosts that are down or held. The queue would wait for them in case they
