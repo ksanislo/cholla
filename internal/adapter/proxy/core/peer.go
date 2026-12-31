@@ -74,6 +74,13 @@ func OnlyWaited(err error) bool {
 	return ok && keepsTurn(refusal)
 }
 
+// WaitsAtPeer reports whether the request first waits at endpoint for a place. At a peer that
+// lets one wait, the same context goes with the request to its hosts, where it does not.
+func WaitsAtPeer(ctx context.Context, endpoint *domain.Endpoint) bool {
+	_, waits := domain.PeerWaitFrom(ctx)
+	return waits && endpoint.Peer
+}
+
 // HeaderTimeoutWithWait is the limit for the wait for a peer's headers when the request may
 // first wait there for a place. 0 is no limit.
 func HeaderTimeoutWithWait(limit time.Duration) time.Duration {

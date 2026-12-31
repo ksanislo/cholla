@@ -30,14 +30,19 @@ func TestPeerWait_HasTimeForHeaders(t *testing.T) {
 	assert.Equal(t, usual.ResponseHeaderTimeout+domain.PeerWaitLongest, svc.poolForWaiting(peer.Name).transport.ResponseHeaderTimeout)
 	usual.ResponseHeaderTimeout = 50 * time.Millisecond
 
-	for _, waits := range []bool{false, true} {
+	for _, tt := range []struct{ asks, peer, ok bool }{
+		{false, true, false},
+		{true, true, true},
+		{true, false, false}, // at the peer itself, on the way to its host
+	} {
+		peer.Peer = tt.peer
 		ctx := t.Context()
-		if waits {
+		if tt.asks {
 			ctx = domain.WithPeerWait(ctx, domain.PeerWait{ID: "x", Longest: time.Second})
 		}
 		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader("{}")).WithContext(ctx)
 		w := httptest.NewRecorder()
 		err := svc.ProxyRequestToEndpoints(ctx, w, r, []*domain.Endpoint{peer}, &ports.RequestStats{StartTime: time.Now()}, svc.Logger)
-		assert.Equal(t, waits, err == nil, "%v", err)
+		assert.Equal(t, tt.ok, err == nil, "%+v: %v", tt, err)
 	}
 }

@@ -100,7 +100,7 @@ func (s *Service) proxyToSingleEndpoint(ctx context.Context, w http.ResponseWrit
 
 	// Get endpoint-specific connection pool and transport
 	pool := s.getOrCreateEndpointPool(endpoint.Name)
-	if _, waits := domain.PeerWaitFrom(ctx); waits {
+	if core.WaitsAtPeer(ctx, endpoint) {
 		pool = s.poolForWaiting(endpoint.Name)
 	}
 	transport := pool.transport
