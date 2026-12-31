@@ -114,3 +114,75 @@ func TestVersionScript(t *testing.T) {
 	r.commit("sixth")
 	assert.Equal(t, "1.0.0-rc.1+1.g"+head(), r.version())
 }
+
+func TestReleaseScript(t *testing.T) {
+	t.Parallel()
+	r := newScratchRepo(t, "release-cholla.sh")
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("needs bash")
+	}
+	if _, err := exec.LookPath("make"); err != nil {
+		t.Skip("needs make")
+	}
+	r.git("init", "-q")
+	// It stands in for the real one, whose checks and builds take minutes.
+	r.write("makefile", `ready ci-web:
+	@echo gate $@ >> dist/log; if [ -f spoil ]; then echo changed >> readme.md; fi
+build-platform:
+	@echo "$(VERSION) $(GOOS)/$(GOARCH) $(USER)" > "$(OUT)"
+`)
+	r.write(".gitignore", "dist/\nspoil\n*.local.yaml\n")
+	for _, name := range []string{"LICENSE", "readme.md", "config.yaml", "config/models.yaml", "config/config.local.yaml", "dist/log"} {
+		r.write(name, "")
+	}
+	r.write("CHANGELOG.md", "# Changelog\n\n## Unreleased\n\n- not yet\n\n## 0.9.1 - 2026-12-31\n\n- a fix\n\n## 0.9.2\n\n## 0.9.0\n\n- the first\n")
+	r.commit("first")
+	r.git("tag", "cholla-v0.9.0")
+
+	refused := func(version, why string) {
+		t.Helper()
+		out, err := r.run("bash", "scripts/release-cholla.sh", version)
+		require.Error(t, err, out)
+		assert.Contains(t, out, why)
+		assert.NotContains(t, out, "git push")
+	}
+	refused("", "MAJOR.MINOR.PATCH")
+	refused("v0.9.1", "MAJOR.MINOR.PATCH")
+	refused("0.9", "MAJOR.MINOR.PATCH")
+	refused("0.9.0", "exists already")
+	refused("0.9.2", "no entry")
+	refused("0.9.10", "no entry")
+	r.write("stray", "")
+	refused("0.9.1", "has changes")
+	require.NoError(t, os.Remove(filepath.Join(r.dir, "stray")))
+	log, err := os.ReadFile(filepath.Join(r.dir, "dist", "log"))
+	require.NoError(t, err)
+	assert.Empty(t, log, "refused before the gate")
+	r.write("spoil", "")
+	refused("0.9.1", "checks changed files")
+	require.NoError(t, os.Remove(filepath.Join(r.dir, "spoil")))
+	r.git("checkout", "-q", "readme.md")
+
+	out, err := r.run("bash", "scripts/release-cholla.sh", "0.9.1")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "git tag -a cholla-v0.9.1 -m \"Cholla 0.9.1\" "+r.git("rev-parse", "HEAD"))
+	assert.Equal(t, "cholla-v0.9.0", r.git("tag"), "it only says how to tag")
+	assert.Empty(t, r.git("status", "--porcelain"))
+	notes, err := os.ReadFile(filepath.Join(r.dir, "dist", "cholla-0.9.1-notes.md"))
+	require.NoError(t, err)
+	assert.Equal(t, "- a fix", strings.TrimSpace(string(notes)))
+	sums, err := os.ReadFile(filepath.Join(r.dir, "dist", "cholla-0.9.1-checksums.txt"))
+	require.NoError(t, err)
+	for _, platform := range []string{"linux-amd64", "linux-arm64", "darwin-arm64"} {
+		name := "cholla-0.9.1-" + platform
+		assert.Contains(t, string(sums), name+".tar.gz")
+		listed, err := r.run("tar", "-tzf", "dist/"+name+".tar.gz")
+		require.NoError(t, err, listed)
+		assert.Contains(t, listed, name+"/olla")
+		assert.Contains(t, listed, name+"/config/models.yaml")
+		assert.NotContains(t, listed, "local.yaml", "somebody's own settings")
+	}
+	binary, err := r.run("tar", "-xzOf", "dist/cholla-0.9.1-darwin-arm64.tar.gz", "cholla-0.9.1-darwin-arm64/olla")
+	require.NoError(t, err)
+	assert.Equal(t, "0.9.1 darwin/arm64 release", binary)
+}

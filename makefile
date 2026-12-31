@@ -56,7 +56,7 @@ LDFLAGS := -ldflags "\
 	-X '$(PKG).Tool=$(TOOL)' \
 	-X '$(PKG).User=$(USER)'"
 
-.PHONY: ensure-golangci-lint ensure-betteralign smoke-build-local run clean build test test-verbose test-short test-race test-cover bench version install-deps check-deps vet test-script-integration test-script-sticky test-auth-bearer test-auth-env-fatal test-auth-manual build-web install-web clean-web lint-web test-web ci-web check-fonts-web
+.PHONY: build-platform release-cholla ensure-golangci-lint ensure-betteralign smoke-build-local run clean build test test-verbose test-short test-race test-cover bench version install-deps check-deps vet test-script-integration test-script-sticky test-auth-bearer test-auth-env-fatal test-auth-manual build-web install-web clean-web lint-web test-web ci-web check-fonts-web
 
 # Build the application with version info. Depends on build-web so the binary
 # always embeds the current frontend; this is where the "build fresh every
@@ -70,6 +70,15 @@ build-release: build-web
 	@echo "Building Cholla $(VERSION) for release..."
 	@mkdir -p bin
 	@CGO_ENABLED=0 go build $(LDFLAGS) -a -installsuffix cgo -o bin/olla$(shell go env GOEXE) .
+
+# One platform's binary for a release, without the paths of this machine in it. OUT is
+# the file to write. The frontend must have been built.
+build-platform:
+	@CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) go build -trimpath $(LDFLAGS) -o "$(OUT)" .
+
+# Check and build a release of Cholla into ./dist (V=0.9.1). Tags and publishes nothing.
+release-cholla:
+	@MAKE="$(MAKE)" bash ./scripts/release-cholla.sh "$(V)"
 
 # Platform-specific validation (used by CI - builds both archs for current OS but runs only AMD64)
 validate-linux:
@@ -595,6 +604,7 @@ help:
 	@echo "Available targets:"
 	@echo "  build           - Build optimised binary with version info"
 	@echo "  build-release   - Build release binary (static, optimised)"
+	@echo "  release-cholla  - Check and build a release into ./dist/ (V=0.9.1), without publishing it"
 	@echo "  run             - Run with version info"
 	@echo "  run-debug       - Run with debug logging"
 	@echo "  test            - Run all tests"
