@@ -557,7 +557,7 @@ func (a *Application) rejectUnroutableTranslation(w http.ResponseWriter, r *http
 	}
 	if pr.paused {
 		setPausedRetryAfter(w)
-		clientErr = errors.New(pausedError)
+		clientErr = errors.New(pr.pausedText())
 	}
 	a.respondTranslatorError(w, trans, pr, clientErr, status, true)
 	a.recordTranslatorMetrics(trans, pr, constants.TranslatorModeTranslation, constants.FallbackReasonNoCompatibleEndpoints)

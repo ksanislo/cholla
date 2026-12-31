@@ -41,6 +41,7 @@ type host struct {
 	foreign atomic.Int64
 	served  atomic.Int64
 	gate    chan struct{} // answers end when it is closed
+	slow    atomic.Bool   // to tell its models and its health
 }
 
 func newHost(t *testing.T, token string) *host {
@@ -54,6 +55,9 @@ func newHost(t *testing.T, token string) *host {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodGet {
+			if h.slow.Load() {
+				time.Sleep(600 * time.Millisecond)
+			}
 			_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"m","object":"model"}]}`)
 			return
 		}
@@ -214,8 +218,10 @@ func (g *gateway) ask(key, text string) (status int, name string, body string) {
 	return resp.StatusCode, resp.Header.Get("X-Olla-Endpoint"), string(data)
 }
 
-func (g *gateway) open(key, text string) (*http.Response, error) {
-	body := fmt.Sprintf(`{"model":"m","stream":%t,"messages":[{"role":"user","content":%q}]}`, strings.Contains(text, "hold"), text)
+func (g *gateway) open(key, text string) (*http.Response, error) { return g.openModel(key, "m", text) }
+
+func (g *gateway) openModel(key, model, text string) (*http.Response, error) {
+	body := fmt.Sprintf(`{"model":%q,"stream":%t,"messages":[{"role":"user","content":%q}]}`, model, strings.Contains(text, "hold"), text)
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, g.url+"/olla/proxy/v1/chat/completions", strings.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -339,7 +345,7 @@ func TestLive_FaultyFiles(t *testing.T) {
 		"at least 16":            g.text(clients+bob+clientEntry("carl", "tiny", "", "one"), host, ""),
 		"nowhere":                g.text(clients+bob+clientEntry("carl", newKey, "", "nowhere"), host, ""),
 		"key":                    g.text(clients+bob+clientEntry("carl", aliceKey, "", "one"), host, ""),
-		"missing.key":            g.text(clients+bob+"\n  - {name: carl, key_file: /nonexistent/missing.key, keychain: {one: {shared: true}}}", host, ""),
+		"no existing directory":  g.text(clients+bob+"\n  - {name: carl, key_file: /nonexistent/missing.key, keychain: {one: {shared: true}}}", host, ""),
 		"two":                    g.text(clients+bob, host+strings.Replace(host, "name: one", "name: two, priority: -1", 1), ""),
 		"is empty":               "\n",
 		"cannot read the config": "",
@@ -350,6 +356,8 @@ func TestLive_FaultyFiles(t *testing.T) {
 			g.write(text)
 		}
 		g.eventually(want, func() bool { return strings.Contains(g.configError(), want) })
+		require.NotContains(t, g.configError(), filepath.Dir(g.file), "the status has no paths")
+		require.NotContains(t, g.configError(), "/nonexistent")
 		status, _, _ := g.ask(bobKey, "hello")
 		require.Equal(t, http.StatusUnauthorized, status, want)
 		status, _, _ = g.ask(aliceKey, "hello")
@@ -385,6 +393,9 @@ func TestLive_BrokenRanking(t *testing.T) {
 	})
 	require.Empty(t, g.configError())
 	require.NotEmpty(t, g.status().Ranking.Error)
+	require.NoError(t, os.Remove(filepath.Join(filepath.Dir(g.file), "ranking.yaml")))
+	g.eventually("the lost ranking file", func() bool { return strings.Contains(g.status().Ranking.Error, "open ranking.yaml: no such file") })
+	require.Contains(t, g.logs.String(), "open "+filepath.Dir(g.file), "the log has the path")
 	g.answers(aliceKey, "one")
 	_, err := config.Load(g.file)
 	require.Error(t, err, "at the start it is an error as before")
@@ -420,6 +431,117 @@ func TestLive_EmptyFleet(t *testing.T) {
 	g.answers(aliceKey, "gpu")
 	require.Equal(t, before, one.served.Load())
 	require.Zero(t, one.foreign.Load()+two.foreign.Load())
+}
+
+// A host under another name is asked anew. Until it has answered, a model that it had gets a
+// 503 that tells the client to come back, and one that it never had a 404 as always.
+func TestLive_RenamedHost(t *testing.T) {
+	one := newHost(t, "token-one")
+	g := startGateway(t, clientEntry("alice", aliceKey, "", "old"), one.endpoint("old"))
+	g.answers(aliceKey, "old")
+	code := func(key, model string) (int, string) {
+		resp, err := g.openModel(key, model, "hello")
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		return resp.StatusCode, resp.Header.Get("Retry-After")
+	}
+	one.slow.Store(true)
+	other := newHost(t, "token-two")
+	require.NoError(t, g.apply(g.text(clientEntry("alice", aliceKey, "", "new")+clientEntry("bob", bobKey, ""), one.endpoint("new"), "")))
+	status, again := code(aliceKey, "m")
+	require.Equal(t, http.StatusServiceUnavailable, status)
+	require.NotEmpty(t, again)
+	status, _ = code(aliceKey, "never-heard-of")
+	require.Equal(t, http.StatusNotFound, status)
+	status, _ = code(bobKey, "m")
+	require.NotEqual(t, http.StatusOK, status)
+	g.answers(aliceKey, "new")
+	status, _ = code(aliceKey, "never-heard-of")
+	require.Equal(t, http.StatusNotFound, status)
+
+	// One at a new address may have anything, but only until it has been asked.
+	other.slow.Store(true)
+	require.NoError(t, g.apply(g.text(clientEntry("alice", aliceKey, "", "new", "other"), one.endpoint("new")+other.endpoint("other"), "")))
+	status, again = code(aliceKey, "only-there")
+	require.Equal(t, http.StatusServiceUnavailable, status)
+	require.NotEmpty(t, again)
+	g.eventually("the new host has been asked", func() bool {
+		status, _ = code(aliceKey, "only-there")
+		return status == http.StatusNotFound
+	})
+}
+
+// Whatever is wrong with a key, and wherever somebody put it, no error repeats it.
+func TestLive_ErrorsRepeatNoValue(t *testing.T) {
+	const marker = "MARKER0123456789abcdef"
+	one := newHost(t, "token-one")
+	good, host := clientEntry("alice", aliceKey, "", "one"), one.endpoint("one")
+	g := startGateway(t, good, host)
+	client := func(rest string) string { return g.text(good+"\n  - {name: bob, "+rest+"}", host, "") }
+	at := func(rest string) string {
+		return g.text(good, host+fmt.Sprintf(`
+      - {name: two, url: "http://127.0.0.1:9", type: openai-compatible, %s}`, rest), "")
+	}
+	for name, text := range map[string]string{
+		"alias":              client("key: *" + marker),
+		"anchor":             client("key: &" + marker),
+		"tag":                client("key: !!int " + marker),
+		"own tag":            client("key: !" + marker + " {}"),
+		"twice":              client(marker + ": 1, " + marker + ": 2"),
+		"wrong kind":         client("max_concurrent: " + marker),
+		"with a backtick":    client("max_concurrent: \"`" + marker + "`" + marker + "\""),
+		"list":               client("key: [" + marker + "]"),
+		"no space":           client("key:" + marker),
+		"as a setting":       client(marker + ": x"),
+		"open quote":         client("key: \"" + marker),
+		"percent":            client("key: %" + marker),
+		"at":                 client("key: @" + marker),
+		"variable":           client("key: \"${" + marker + "}\""),
+		"space in it":        client("key: \"" + marker + " " + marker + "\""),
+		"key_hash":           client("key_hash: " + marker),
+		"key_hash, half":     client("key_hash: sha256:" + marker),
+		"key_file":           client("key_file: " + marker),
+		"key_file, absolute": client("key_file: /" + marker),
+		"key_file, deeper":   client("key_file: /" + marker + "/" + marker),
+		"network":            client("trusted_networks: [" + marker + "]"),
+		"key and key_file":   client("key: " + marker + ", key_file: " + marker),
+		"keychain, no space": client("key: " + newKey + ", keychain: {one:" + marker + "}"),
+		"keychain, no map":   client("key: " + newKey + ", keychain: {one: " + marker + "}"),
+		"keychain variable":  client("key: " + newKey + ", keychain: {one: {key: \"${" + marker + "}\"}}"),
+		"keychain file":      client("key: " + newKey + ", keychain: {one: {key_file: " + marker + "}}"),
+		"keychain setting":   client("key: " + newKey + ", keychain: {one: {" + marker + ": x}}"),
+		"same key":           client("key: " + marker + "}\n  - {name: carl, key: " + marker),
+		"token variable":     at("auth: {type: bearer, token: \"${" + marker + "}\"}"),
+		"token file":         at("auth: {type: bearer, token_file: " + marker + "}"),
+		"token as the type":  at("auth: {type: " + marker + "}"),
+		"token, no map":      at("auth: " + marker),
+		"token alias":        at("auth: {type: bearer, token: *" + marker + "}"),
+		"password file":      at("auth: {type: basic, username: u, password_file: /" + marker + "}"),
+		"header variable":    at("headers: {X-Key: \"${" + marker + "}\"}"),
+		"headers, no map":    at("headers: " + marker),
+		"in a URL":           at("model_url: \"http://u:" + marker + "@[::1\""),
+	} {
+		err := g.apply(text)
+		if name == "anchor" && (err == nil || !strings.Contains(err.Error(), "MARKER")) {
+			continue // an anchor without a value is no key at all, which is said without it
+		}
+		if err == nil {
+			t.Errorf("%s: no error", name)
+			continue
+		}
+		if strings.Contains(err.Error(), "MARKER") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// What is only ignored is logged too.
+	cfg, err := config.ParseLive([]byte(at("auth: {type: bearer, token: x, "+marker+": y}")+"\n"+`logging: {level:`+marker+`}`), g.file)
+	require.NoError(t, err)
+	require.Len(t, cfg.UnknownKeys, 2)
+	for _, key := range cfg.UnknownKeys {
+		require.NotContains(t, key.String(), "MARKER")
+		require.Contains(t, key.String(), "line ")
+	}
+	require.NotContains(t, g.logs.String(), "MARKER")
 }
 
 // Clients and hosts change all the time while requests run. One name moves between two

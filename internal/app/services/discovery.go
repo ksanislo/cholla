@@ -229,6 +229,7 @@ func (s *DiscoveryService) MembersChanged(change *discovery.EndpointChange) {
 	}
 	for _, endpoint := range change.Added {
 		go func() {
+			defer endpoint.Availability.FirstLookDone()
 			checked := s.firstCheck(endpoint)
 			if checked == nil || checked.Status != domain.StatusHealthy || s.modelDiscovery == nil {
 				return // it is asked when it comes up

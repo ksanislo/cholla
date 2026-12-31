@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thushan/olla/internal/adapter/filter"
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/domain"
 )
@@ -41,6 +42,7 @@ func (r *StaticEndpointRepository) Prepare(ctx context.Context, configs []config
 		before := r.endpoints[url]
 		if before == nil || !sameHost(before, endpoint) {
 			endpoint.Since = generation
+			endpoint.Availability.AwaitFirstLook()
 			change.Added = append(change.Added, endpoint)
 			continue
 		}
@@ -139,6 +141,9 @@ func sameSettings(before, after *domain.Endpoint) bool {
 // ends the questions to the hosts that this leads to, which are asked in the background.
 func (s *ModelDiscoveryService) MembersChanged(ctx context.Context, change *EndpointChange) {
 	for _, endpoint := range change.Removed {
+		if i := slices.IndexFunc(change.Added, func(e *domain.Endpoint) bool { return e.URLString == endpoint.URLString }); i >= 0 {
+			s.expect(ctx, change.Added[i])
+		}
 		s.forget(ctx, endpoint)
 	}
 	for _, endpoint := range change.NewFilter {
@@ -155,6 +160,22 @@ func (s *ModelDiscoveryService) MembersChanged(ctx context.Context, change *Endp
 			}
 		}()
 	}
+}
+
+// expect tells an endpoint, which only has another name or type now, what was there under its
+// URL. Its filter counts, so that nobody learns of a model that it is to keep away.
+func (s *ModelDiscoveryService) expect(ctx context.Context, endpoint *domain.Endpoint) {
+	models, err := s.modelRegistry.GetModelsForEndpoint(ctx, endpoint.URLString)
+	if err != nil || len(models) == 0 {
+		return // it may have anything
+	}
+	names := make([]string, 0, len(models))
+	for _, model := range models {
+		if filter.Passes(endpoint.ModelFilter, model.Name) {
+			names = append(names, model.Name)
+		}
+	}
+	endpoint.Availability.ExpectModels(names)
 }
 
 // forget takes the models of a removed endpoint out of the registry. The lock keeps a list

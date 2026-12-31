@@ -46,6 +46,8 @@ type proxyRequest struct {
 	stickySource  string
 	sessionID     string
 	client        string // the client's name; empty without client keys
+	// pausedWhy is what to say then, if not that every host is paused.
+	pausedWhy     string
 	contentLength int64
 	// upstreamStatus is the HTTP status the client received for a request that reached the
 	// proxy engine; 0 when unknown. Logged so a backend's own 4xx/5xx is visible per request.
@@ -200,7 +202,7 @@ func (a *Application) writeNoRoutableEndpoints(w http.ResponseWriter, r *http.Re
 	security.MarkUnserved(w, r)
 	if pr.paused {
 		setPausedRetryAfter(w)
-		writeAPIError(w, pr.targetPath, status, "", pausedError)
+		writeAPIError(w, pr.targetPath, status, "", pr.pausedText())
 		return
 	}
 
@@ -553,6 +555,11 @@ func (a *Application) acceptingEndpoints(ctx context.Context, pr *proxyRequest, 
 		return nil, err
 	}
 	endpoints = domain.AcceptingRequests(endpoints, pr.wantedModels)
+	if len(endpoints) == 0 && a.mayTurnUp(ctx, pr) {
+		pr.paused, pr.pausedWhy = true, newHostError
+		pr.profile.RoutingDecision = ports.NewRoutingDecision("availability", ports.RoutingActionRejected, "new host")
+		return nil, nil
+	}
 	if len(endpoints) > 0 || !a.anyRestricted(ctx) {
 		return endpoints, nil
 	}
@@ -573,6 +580,24 @@ func (a *Application) acceptingEndpoints(ctx context.Context, pr *proxyRequest, 
 		pr.profile.RoutingDecision = ports.NewRoutingDecision("availability", ports.RoutingActionRejected, "paused")
 	}
 	return nil, nil
+}
+
+// mayTurnUp reports whether the model that nothing here has may be on a host that was added a
+// moment ago and has not said yet what it has. A request that came in before the host counts
+// too, since the client will ask again.
+func (a *Application) mayTurnUp(ctx context.Context, pr *proxyRequest) bool {
+	if pr.model == "" || pr.profile == nil || a.repository == nil {
+		return false
+	}
+	if decision := pr.profile.RoutingDecision; decision != nil && decision.StatusCode != http.StatusNotFound {
+		return false
+	}
+	endpoints, err := a.repository.GetAll(a.present(ctx))
+	if err != nil {
+		return false
+	}
+	models := append(slices.Clone(a.modelsFor(ctx, pr.model)), pr.model)
+	return slices.ContainsFunc(endpoints, func(e *domain.Endpoint) bool { return e.Availability.MayStillHave(models, pr.stats.StartTime) })
 }
 
 // anyRestricted reports whether an endpoint is out of use for a reason other than health.

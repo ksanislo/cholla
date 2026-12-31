@@ -132,6 +132,7 @@ type Availability struct {
 	swap          atomic.Pointer[modelSwap]
 	chats         atomic.Pointer[ChatList]
 	version       atomic.Pointer[string]
+	look          atomic.Pointer[firstLook]
 	peerHosts     atomic.Pointer[PeerHosts]
 	facts         sync.Map     // modelFacts by model name in lower case
 	failedLoads   sync.Map     // time.Time by model name in lower case
