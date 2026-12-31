@@ -612,7 +612,7 @@ func (a *Application) translationHandler(trans translator.RequestTranslator) htt
 			return
 		}
 
-		if util.JSONTooDeep(bodyBytes) {
+		if util.BodyEncoding(r.Header) == "" && util.JSONTooDeep(bodyBytes) {
 			a.logRequestRejected(pr, http.StatusBadRequest, util.ErrJSONTooDeep.Error())
 			a.respondTranslatorError(w, trans, pr, util.ErrJSONTooDeep, http.StatusBadRequest, true)
 			a.recordTranslatorMetrics(trans, pr, constants.TranslatorModeTranslation, constants.FallbackReasonNone)
@@ -1303,7 +1303,7 @@ func (a *Application) respondTranslatorError(
 func (a *Application) tokenCountHandler(trans translator.RequestTranslator) http.HandlerFunc {
 	estimate := a.tokenEstimateHandler(trans)
 	return func(w http.ResponseWriter, r *http.Request) {
-		if util.JSONTooDeep(a.bufferBody(r)) {
+		if a.nestedTooDeeply(r) {
 			if reject := translatorRejectWriter(trans); reject != nil {
 				reject(w, http.StatusBadRequest, util.ErrJSONTooDeep.Error())
 			} else {

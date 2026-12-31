@@ -96,3 +96,15 @@ func StripPrefix(path, prefix string) string {
 	}
 	return path
 }
+
+// BodyEncoding returns how the body is encoded, or nothing if it is not. "identity" is the
+// registered name for that, and some clients send it. A list such as "gzip, identity" still
+// has a real encoding, and there may be more than one header line.
+func BodyEncoding(header http.Header) string {
+	for _, encoding := range header.Values(constants.HeaderContentEncoding) {
+		if encoding = strings.TrimSpace(encoding); encoding != "" && !strings.EqualFold(encoding, "identity") {
+			return encoding
+		}
+	}
+	return ""
+}
