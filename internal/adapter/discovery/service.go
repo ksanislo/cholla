@@ -6,6 +6,8 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -191,6 +193,9 @@ func (s *ModelDiscoveryService) DiscoverEndpoint(ctx context.Context, endpoint *
 				"original_count", len(models),
 				"filtered_count", len(filteredModels))
 		}
+		endpoint.Availability.KeepInstalled(func(name string) bool {
+			return slices.ContainsFunc(filteredModels, func(m *domain.ModelInfo) bool { return strings.EqualFold(m.Name, name) })
+		})
 	}
 
 	// Registries that take the endpoint object also learn its type, which scopes
@@ -342,6 +347,11 @@ func (s *ModelDiscoveryService) discoverConcurrently(ctx context.Context, endpoi
 
 // handleDiscoveryError processes discovery errors and manages endpoint disabling
 func (s *ModelDiscoveryService) handleDiscoveryError(endpoint *domain.Endpoint, err error) {
+	if endpoint.Availability.Swapping() {
+		// It is busy with a load that Olla asked for. What it has installed stays the same.
+		s.logger.Debug("No model list while the endpoint loads a model", "endpoint", endpoint.Name, "error", err)
+		return
+	}
 	// Create user-friendly message for console output and detailed error for logs
 	userMsg := GetUserFriendlyMessage(err)
 

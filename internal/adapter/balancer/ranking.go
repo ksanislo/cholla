@@ -13,8 +13,10 @@ import (
 
 // ranking is the tier of each ranked model, and when a model may make room for a worse one.
 type ranking struct {
-	tiers          map[string]int // by config.QualityModelKey, 0 for the best
-	rankedAt       time.Time      // needs from before then went by other tiers
+	rankedAt time.Time      // needs from before then went by other tiers
+	tiers    map[string]int // by config.QualityModelKey, 0 for the best
+	// tasks holds the models that may answer each task, by config.QualityModelKey.
+	tasks          []map[string]struct{}
 	downgradeAfter time.Duration
 }
 
@@ -24,9 +26,24 @@ type ranking struct {
 func (l *LoadedModels) SetRanking(tiers map[string]int, downgradeAfter time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.ranking = ranking{tiers: tiers, downgradeAfter: downgradeAfter, rankedAt: time.Now()}
+	l.ranking = ranking{tiers: tiers, tasks: l.tasks, downgradeAfter: downgradeAfter, rankedAt: time.Now()}
 	for _, host := range l.hosts {
 		clear(host.needs)
+	}
+}
+
+// SetTasks tells the tracker which models may answer each task, so that the last host with
+// one of them is the last to load something else.
+func (l *LoadedModels) SetTasks(tasks [][]string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.tasks = make([]map[string]struct{}, 0, len(tasks))
+	for _, models := range tasks {
+		keys := make(map[string]struct{}, len(models))
+		for _, model := range models {
+			keys[config.QualityModelKey(model)] = struct{}{}
+		}
+		l.tasks = append(l.tasks, keys)
 	}
 }
 
@@ -113,7 +130,7 @@ func (p *PrioritySelector) considerDowngrade(ctx context.Context, c *swapCandida
 		return // a conversation keeps its model
 	}
 	host := l.host(c.endpoint.URLString)
-	wanted, _, _ := choice.PickAmong(c.endpoint.URLString, func(string) bool { return false })
+	wanted, _, _ := choice.PickAmong(c.endpoint.URLString, func(string) bool { return false }, c.endpoint.Availability.MayLoad)
 	if wanted == "" || len(host.pending) > 0 || levels.Level[wanted] >= levels.Level[c.model] {
 		return
 	}
@@ -132,9 +149,10 @@ func (p *PrioritySelector) considerDowngrade(ctx context.Context, c *swapCandida
 
 // mayStay reports whether a conversation should go on where it is. There is no reason to once
 // the model is gone from there, and with it what it remembered of the conversation: another
-// endpoint may have the model, or a place that nobody else uses.
+// endpoint may have the model, or a place that nobody else uses. A request for one certain
+// model stays, except where that would interrupt everybody else for as long as a load takes.
 func (p *PrioritySelector) mayStay(ctx context.Context, endpoint *domain.Endpoint) bool {
-	if constants.GetModelChoice(ctx).Levels() == nil || p.loadedModels == nil {
+	if p.loadedModels == nil || (constants.GetModelChoice(ctx).Levels() == nil && !endpoint.Availability.ListsInstalled()) {
 		return true
 	}
 	l := p.loadedModels

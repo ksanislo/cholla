@@ -94,9 +94,9 @@ func (c *ModelChoice) IsKept(model string) bool {
 }
 
 // PickAmong returns the model to ask endpointURL for, given which ones it has loaded. The
-// name is empty when none is loaded and none may be loaded. cost compares the loaded models
-// of several endpoints, lower being better.
-func (c *ModelChoice) PickAmong(endpointURL string, loaded func(model string) bool) (model string, hot bool, cost int) {
+// name is empty when none is loaded and none may be loaded, which mayLoad has a say in. cost
+// compares the loaded models of several endpoints, lower being better.
+func (c *ModelChoice) PickAmong(endpointURL string, loaded, mayLoad func(model string) bool) (model string, hot bool, cost int) {
 	candidates := c.Candidates(endpointURL)
 	if len(candidates) == 0 {
 		return "", false, 0
@@ -115,10 +115,10 @@ func (c *ModelChoice) PickAmong(endpointURL string, loaded func(model string) bo
 		return model, true, cost
 	}
 	if c.levels == nil {
-		return candidates[0], false, 0
+		return candidates[max(0, slices.IndexFunc(candidates, mayLoad))], false, 0
 	}
 	for _, name := range candidates {
-		if c.levels.Level[name] <= c.levels.Loadable && (model == "" || name == c.kept) {
+		if c.levels.Level[name] <= c.levels.Loadable && mayLoad(name) && (model == "" || name == c.kept) {
 			model = name
 		}
 	}

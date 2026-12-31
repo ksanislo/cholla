@@ -36,7 +36,7 @@ describe('FleetCards', () => {
       {
         endpoints: [
           { ...base, paused: 'held', holds: [{ note: EVIL, path: '/run/a.hold', since: new Date(Date.now() - 3.5 * 3600e3).toISOString() }], loaded_models: [{ model: `Big-${EVIL}`, in_use: true, downgradable: false }] },
-          { ...base, id: 'b', name: 'host-b', paused: 'loading', loaded_models: [] },
+          { ...base, id: 'b', name: 'host-b', paused: 'switching', coming_model: 'Mid', loaded_models: [], installed_models: [{ model: EVIL, load_failed: true }, { model: 'Small', context: 262144, slots: 4, images: false, load_s: 60.4 }] },
         ],
         model_ranking: { loaded_at: new Date().toISOString(), file: 'r', error: `line 3: ${EVIL}`, ranking: [['Big'], [EVIL]], tasks: { coding: 'Big', [EVIL]: EVIL } },
       },
@@ -48,9 +48,10 @@ describe('FleetCards', () => {
       { title: EVIL, links: [{ name: EVIL, url: 'https://a.example', endpoint: 'host-a' }, { name: 'Docs', url: 'https://docs.example' }, { name: 'bad', url: 'javascript:alert(1)' }] }
     );
     const hosts = part('hosts')!.textContent!.replace(/\s+/g, ' ');
-    for (const want of ['on hold', '3h ago', 'unranked', 'in use', '3 / 4 places busy', '1 from elsewhere', '1 reserved', 'loading', 'no model loaded']) {
+    for (const want of ['on hold', '3h ago', 'unranked', 'in use', '3 / 4 places busy', '1 from elsewhere', '1 reserved', 'switching Mid', `can load ${EVIL} (failed), Small`, 'no model loaded']) {
       expect(hosts).toContain(want);
     }
+    expect(part('hosts')!.querySelector('[title*="256K"]')!.getAttribute('title')).toBe('256K context · 4 places · no images · loads in 60s');
     const clients = part('clients')!.textContent!.replace(/\s+/g, ' ');
     for (const want of ['2 waiting, longest 1m', 'up to 10m', '2 / 6 running', 'host-a: 2 / 3']) expect(clients).toContain(want);
     expect(part('ranking')!.textContent).toContain('last good one stays in force: line 3');

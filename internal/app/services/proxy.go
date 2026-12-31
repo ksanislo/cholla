@@ -51,6 +51,7 @@ type ProxyServiceWrapper struct {
 	securityService    *SecurityService
 	modelRanks         map[string]int
 	loadedModels       *balancer.LoadedModels // nil when loaded models play no part
+	taskModels         [][]string
 	downgradeAfter     time.Duration
 	// limitsClients and reservesSlots say what the configuration outside config asks for.
 	limitsClients bool
@@ -201,6 +202,7 @@ func (s *ProxyServiceWrapper) newLoadedModels(ctx context.Context) (*balancer.Lo
 	}
 	models := balancer.NewLoadedModels(s.config.ModelAffinity.HotOverflow, s.config.ModelAffinity.SwapProtect,
 		s.config.ModelAffinity.AlongsideModels...)
+	models.SetTasks(s.taskModels)
 	models.SetRanking(s.modelRanks, s.downgradeAfter)
 	s.loadedModels = models
 	return models, nil
@@ -208,12 +210,14 @@ func (s *ProxyServiceWrapper) newLoadedModels(ctx context.Context) (*balancer.Lo
 
 // SetModelRanking says which tier each model is in, and when a better one may make room
 // for a worse one. The first call has to come before Start.
-func (s *ProxyServiceWrapper) SetModelRanking(ranks map[string]int, downgradeAfter time.Duration) {
+func (s *ProxyServiceWrapper) SetModelRanking(ranking *config.ModelRanking, downgradeAfter time.Duration) {
+	ranks, tasks := ranking.Ranks(), ranking.TaskModels()
 	if s.loadedModels != nil {
+		s.loadedModels.SetTasks(tasks)
 		s.loadedModels.SetRanking(ranks, downgradeAfter)
 		return
 	}
-	s.modelRanks, s.downgradeAfter = ranks, downgradeAfter
+	s.modelRanks, s.taskModels, s.downgradeAfter = ranks, tasks, downgradeAfter
 }
 
 // PinnedModel returns the model that a request's conversation has had so far, if known.

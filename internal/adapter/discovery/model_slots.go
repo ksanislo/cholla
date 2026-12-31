@@ -29,12 +29,15 @@ type runningModel struct {
 // slotReport is what a backend's slots say: how many are busy, how many there are, and the
 // context each one has.
 type slotReport struct {
-	use     *domain.ContextUse // nil if not known
-	paused  string             // why it takes no requests, if it does not
-	coming  string             // the model being loaded while paused
-	context int64
-	busy    int64
-	total   int64
+	idleSince time.Time // zero if not known
+	traits    domain.ModelTraits
+	use       *domain.ContextUse // nil if not known
+	paused    string             // why it takes no requests, if it does not
+	coming    string             // the model being loaded while paused
+	context   int64
+	busy      int64
+	total     int64
+	queued    int64
 	// unproven is set when context is only the most that may be asked for.
 	unproven bool
 }

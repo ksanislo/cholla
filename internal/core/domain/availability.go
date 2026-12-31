@@ -49,6 +49,8 @@ type BackendState struct {
 	// UnloadsAt is when the backend will unload its model if nothing uses it, zero if it
 	// did not say.
 	UnloadsAt time.Time
+	// IdleSince is when the last request there ended, zero if it did not say.
+	IdleSince time.Time
 	// Contexts holds the context size of each loaded model that reports one, by its name in
 	// lower case.
 	Contexts map[string]int64
@@ -56,6 +58,9 @@ type BackendState struct {
 	// number for, by its name in lower case. It is nil if the backend was not asked, and
 	// empty if it was and has nothing loaded.
 	Slots map[string]int64
+	// Traits holds what else the backend says about its model, by each of its names in lower
+	// case.
+	Traits map[string]ModelTraits
 	// ContextUse is nil if the backend does not say how full its context memory is.
 	ContextUse *ContextUse
 	// Paused is why the backend refuses requests for now, such as "loading"; empty if it
@@ -67,6 +72,9 @@ type BackendState struct {
 	Loaded []string
 	// Others counts requests running there that did not come through this Olla.
 	Others int64
+	// Running counts all requests running there, and Queued those that wait inside it.
+	Running int64
+	Queued  int64
 	// StaysLoaded is set when the backend said that it never unloads by itself.
 	StaysLoaded bool
 	// ContextsUnproven is set when Contexts are only the most a request may ask for, and the
@@ -86,9 +94,21 @@ type ContextUse struct {
 // modelFacts is what a backend last said about running a model. It outlives the model's
 // stay in memory, because it decides whether to load it again.
 type modelFacts struct {
+	images   *bool
+	quant    string
+	loadTime time.Duration
 	context  int64
 	slots    int64
 	unproven bool
+}
+
+func (f *modelFacts) learnTraits(traits ModelTraits) {
+	if traits.Images != nil {
+		f.images = traits.Images
+	}
+	if traits.Quant != "" {
+		f.quant = traits.Quant
+	}
 }
 
 // Availability is whether an endpoint may be given new requests right now, apart from
@@ -98,11 +118,16 @@ type Availability struct {
 	findHolds      func() []Hold
 	holds          atomic.Pointer[holdCheck]
 	backend        atomic.Pointer[BackendState]
+	installed      atomic.Pointer[[]InstalledModel]
+	swap           atomic.Pointer[modelSwap]
 	facts          sync.Map     // modelFacts by model name in lower case
+	failedLoads    sync.Map     // time.Time by model name in lower case
 	lastSlots      atomic.Int64 // of whatever was loaded last; 0 is unknown
 	lastActive     atomic.Int64 // Unix nanoseconds; 0 is unknown
 	idleUnload     time.Duration
 	holdMu         sync.Mutex
+	factsMu        sync.Mutex // held to change facts
+	swapMu         sync.Mutex // held to change swap
 	onlyWhenLoaded bool
 }
 
@@ -149,8 +174,11 @@ func (a *Availability) Paused() string {
 	if len(a.Holds()) > 0 {
 		return "held"
 	}
-	if state := a.backendState(backendMaxAge); state != nil {
+	if state := a.backendState(backendMaxAge); state != nil && state.Paused != "" {
 		return state.Paused
+	}
+	if a.Swapping() {
+		return switchingModel
 	}
 	return ""
 }
@@ -174,6 +202,7 @@ func (a *Availability) SetBackend(state BackendState) {
 	}
 	a.learn(&state)
 	previous := a.backend.Swap(&state)
+	a.settleSwap(&state)
 	if previous == nil {
 		return
 	}
@@ -190,23 +219,31 @@ func (a *Availability) SetBackend(state BackendState) {
 func (a *Availability) learn(state *BackendState) {
 	for model, size := range state.Contexts {
 		if size > 0 {
-			facts := a.factsOf(model)
-			facts.context, facts.unproven = size, state.ContextsUnproven
-			a.facts.Store(model, facts)
+			a.updateFacts(model, func(facts *modelFacts) { facts.context, facts.unproven = size, state.ContextsUnproven })
 		}
 	}
 	var most int64
 	for model, slots := range state.Slots {
 		if slots > 0 {
-			facts := a.factsOf(model)
-			facts.slots = slots
-			a.facts.Store(model, facts)
+			a.updateFacts(model, func(facts *modelFacts) { facts.slots = slots })
 			most = max(most, slots)
 		}
 	}
 	if most > 0 {
 		a.lastSlots.Store(most)
 	}
+	for model, traits := range state.Traits {
+		a.updateFacts(model, func(facts *modelFacts) { facts.learnTraits(traits) })
+	}
+}
+
+// updateFacts changes what is known about model, given in lower case.
+func (a *Availability) updateFacts(model string, change func(*modelFacts)) {
+	a.factsMu.Lock()
+	defer a.factsMu.Unlock()
+	facts := a.factsOf(model)
+	change(&facts)
+	a.facts.Store(model, facts)
 }
 
 func (a *Availability) factsOf(model string) modelFacts {
@@ -301,8 +338,11 @@ func (a *Availability) ContextUse() *ContextUse {
 
 // Coming returns the model that the backend is loading, or "" if it does not say.
 func (a *Availability) Coming() string {
-	if state := a.backendState(backendMaxAge); state != nil && state.Paused != "" {
+	if state := a.backendState(backendMaxAge); state != nil && state.Paused != "" && state.Coming != "" {
 		return state.Coming
+	}
+	if swap := a.expectedSwap(); swap != nil {
+		return a.installedName(swap.model)
 	}
 	return ""
 }
@@ -312,11 +352,14 @@ func (a *Availability) OnlyWhenLoaded() bool {
 	return a != nil && a.onlyWhenLoaded
 }
 
-// Loaded returns those of models that the endpoint may be asked for. That is all of them
-// unless it only takes requests for what it has loaded. Whatever is not known for certain
-// counts as not loaded.
+// Loaded returns those of models that the endpoint may be asked for. That is all of them,
+// apart from any that it has just failed to load, unless it only takes requests for what it
+// has loaded. Whatever is not known for certain counts as not loaded.
 func (a *Availability) Loaded(models []string) []string {
 	if !a.OnlyWhenLoaded() {
+		if slices.ContainsFunc(models, func(m string) bool { return !a.MayLoad(m) }) {
+			return slices.DeleteFunc(slices.Clone(models), func(m string) bool { return !a.MayLoad(m) })
+		}
 		return models
 	}
 	state := a.backendState(loadedMaxAge)
@@ -360,7 +403,8 @@ func AcceptingRequests(endpoints []*Endpoint, wanted func(*Endpoint) []string) [
 		if endpoint.Availability.Paused() != "" {
 			continue
 		}
-		if endpoint.Availability.OnlyWhenLoaded() && len(endpoint.Availability.Loaded(wanted(endpoint))) == 0 {
+		models := wanted(endpoint)
+		if len(endpoint.Availability.Loaded(models)) == 0 && (len(models) > 0 || endpoint.Availability.OnlyWhenLoaded()) {
 			continue
 		}
 		accepting = append(accepting, endpoint)

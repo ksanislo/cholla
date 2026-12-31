@@ -13,11 +13,16 @@ import (
 type placeOptions struct {
 	// blocked endpoints are not chosen, but a model loaded on one still counts as loaded.
 	blocked func(*domain.Endpoint) bool
+	// live lists every endpoint that takes requests, for this one or not.
+	live []*domain.Endpoint
 	// evictBusy allows taking the place of a model that is running requests.
 	evictBusy bool
 	// last is the request's last chance. Before it, a choice among levels waits rather than
 	// replace a model that somebody has used recently, and it never stops running requests.
 	last bool
+	// arriving means that an endpoint is loading a model for this request, or for others like
+	// it. No other one is to load it too.
+	arriving bool
 }
 
 // selectPlace is Select for requests that can wait: it returns nil rather than an endpoint
@@ -51,8 +56,13 @@ func (p *PrioritySelector) selectPlace(ctx context.Context, endpoints []*domain.
 		p.considerDowngrade(ctx, &candidate, now)
 		candidates = append(candidates, candidate)
 	}
-	spare := opts.spares(constants.GetModelChoice(ctx).Levels() != nil)
-	picked := rankPlaces(candidates, spare)
+	l.markLastOfTask(candidates, opts.live, now)
+	var picked []*domain.Endpoint
+	if opts.arriving {
+		picked = cheapest(candidates, func(c *swapCandidate) bool { return c.hot && c.under(0) })
+	} else {
+		picked = rankPlaces(candidates, opts.spares(constants.GetModelChoice(ctx).Levels() != nil))
+	}
 	if len(picked) == 0 {
 		return nil
 	}
@@ -76,15 +86,14 @@ func (o *placeOptions) spares(levels bool) func(*swapCandidate) bool {
 // it returns nothing, which means wait: for the model where it is loaded, and otherwise
 // for models in use to fall idle.
 func rankPlaces(candidates []swapCandidate, spare func(*swapCandidate) bool) []*domain.Endpoint {
-	steps := []func(*swapCandidate) bool{
-		func(c *swapCandidate) bool { return c.hot },
-		func(c *swapCandidate) bool { return !c.occupied },
-		func(c *swapCandidate) bool { return !c.inUse },
+	if picked := cheapest(candidates, func(c *swapCandidate) bool { return c.hot && c.under(0) }); len(picked) > 0 {
+		return picked
 	}
-	for _, matches := range steps {
-		if picked := cheapest(candidates, func(c *swapCandidate) bool { return c.under(0) && matches(c) }); len(picked) > 0 {
-			return picked
-		}
+	if picked := emptyWithSlot(candidates); len(picked) > 0 {
+		return picked
+	}
+	if picked := idleWithSlot(candidates); len(picked) > 0 {
+		return picked
 	}
 	if slices.ContainsFunc(candidates, func(c swapCandidate) bool { return c.hot }) {
 		return nil

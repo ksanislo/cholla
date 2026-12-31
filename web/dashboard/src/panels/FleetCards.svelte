@@ -6,7 +6,7 @@
   import { endpoints } from '../lib/stores/endpoints.svelte';
   import { queue } from '../lib/stores/queue.svelte';
   import { settings } from '../lib/stores/settings.svelte';
-  import { clientLabel, hostCards, levelText, looseLinks, places, rankingLevels, shortWait } from '../lib/fleet';
+  import { clientLabel, hostCards, installedText, levelText, looseLinks, places, rankingLevels, shortWait } from '../lib/fleet';
   import { fmtAgo, fmtDuration, fmtInt } from '../lib/format';
   import { issueList } from '../lib/herd';
   import { jumpToEndpoint } from '../lib/jump-to-endpoint';
@@ -78,6 +78,12 @@
                 <li class="card-dim">no model loaded</li>
               {/each}
             </ul>
+          {/if}
+
+          {#if e.installed_models?.length}
+            <div class="card-dim">
+              can load {#each e.installed_models as m, j}{#if j > 0}{', '}{/if}<span title={installedText(m)}>{m.model}{#if m.load_failed}{' '}(failed){/if}</span>{/each}
+            </div>
           {/if}
 
           {#if load}

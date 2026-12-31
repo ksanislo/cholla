@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"hash"
+	"strconv"
 	"time"
 
 	"github.com/thushan/olla/internal/core/domain"
@@ -16,6 +17,21 @@ type PausedStatus struct {
 	// ComingModel is the model that the backend is loading meanwhile.
 	ComingModel string       `json:"coming_model,omitempty"`
 	Holds       []HoldStatus `json:"holds,omitempty"`
+	// InstalledModels are those that the backend could load. The loaded ones are not in here.
+	InstalledModels []InstalledModelStatus `json:"installed_models,omitempty"`
+}
+
+// InstalledModelStatus is a model that a request may make the endpoint load. What the
+// backend does not say is left out.
+type InstalledModelStatus struct {
+	Images  *bool   `json:"images,omitempty"`
+	Model   string  `json:"model"`
+	Quant   string  `json:"quant,omitempty"`
+	Context int64   `json:"context,omitempty"`
+	Slots   int64   `json:"slots,omitempty"`
+	LoadS   float64 `json:"load_s,omitempty"`
+	// LoadFailed is set for a while after a failed load, during which it is not tried again.
+	LoadFailed bool `json:"load_failed,omitempty"`
 }
 
 // HoldStatus describes one hold. It is there to find a forgotten one, so it shows the age.
@@ -34,6 +50,12 @@ func pausedStatus(ctx context.Context, endpoint *domain.Endpoint) PausedStatus {
 		return status
 	}
 	status.ComingModel = endpoint.Availability.Coming()
+	for _, model := range endpoint.Availability.NotLoaded() {
+		status.InstalledModels = append(status.InstalledModels, InstalledModelStatus{
+			Model: model.Name, Images: model.Images, Quant: model.Quant, Context: model.Context, Slots: model.Slots,
+			LoadS: model.LoadTime.Seconds(), LoadFailed: model.LoadFailed,
+		})
+	}
 	for _, hold := range endpoint.Availability.Holds() {
 		shown := HoldStatus{Path: hold.Path, Note: hold.Note}
 		if !hold.Since.IsZero() {
@@ -49,6 +71,14 @@ func pausedStatus(ctx context.Context, endpoint *domain.Endpoint) PausedStatus {
 func hashPausedStatus(h hash.Hash, status *PausedStatus) {
 	hashEtagString(h, status.Paused)
 	hashEtagString(h, status.ComingModel)
+	for i := range status.InstalledModels {
+		model := &status.InstalledModels[i]
+		hashEtagString(h, model.Model)
+		hashEtagString(h, model.Quant)
+		hashEtagInt64(h, model.Context)
+		hashEtagInt64(h, model.Slots)
+		hashEtagString(h, strconv.FormatBool(model.LoadFailed)+strconv.FormatBool(model.Images == nil || *model.Images))
+	}
 	for i := range status.Holds {
 		hold := &status.Holds[i]
 		hashEtagString(h, hold.Path)

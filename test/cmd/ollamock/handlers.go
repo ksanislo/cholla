@@ -16,8 +16,11 @@ import (
 	"time"
 )
 
-// objectList is the object type of a listing in the OpenAI API.
-const objectList = "list"
+// Object types in the OpenAI API.
+const (
+	objectList  = "list"
+	objectModel = "model"
+)
 
 // errUnknownMode is returned when a PATCH body sets an unrecognised mode.
 var errUnknownMode = errors.New("unknown mode")
@@ -86,7 +89,7 @@ func newServer(cfg serverConfig) *mockServer {
 		srv.swap = newLlamaSwap(cfg.loadDelay, preloaded)
 	}
 	if cfg.saguaroSlots > 0 {
-		srv.saguaro = newSaguaro(cfg.saguaroSlots)
+		srv.saguaro = newSaguaro(cfg.models[0], cfg.saguaroSlots)
 	}
 	return srv
 }
@@ -545,7 +548,7 @@ func (srv *mockServer) handleLMStudioModels(w http.ResponseWriter, _ *http.Reque
 		family, _, _, _ := modelMetadata(m)
 		models[i] = model{
 			ID:               m,
-			Object:           "model",
+			Object:           objectModel,
 			Type:             "llm",
 			Publisher:        "ollamock",
 			Arch:             family,
@@ -575,7 +578,7 @@ func (srv *mockServer) handleOpenAIModels(w http.ResponseWriter, _ *http.Request
 	for i, m := range srv.cfg.models {
 		models[i] = model{
 			ID:      m,
-			Object:  "model",
+			Object:  objectModel,
 			Created: now,
 			OwnedBy: "ollamock",
 		}
@@ -605,7 +608,7 @@ func (srv *mockServer) handleLemonadeModels(w http.ResponseWriter, _ *http.Reque
 	for i, m := range srv.cfg.models {
 		models[i] = model{
 			ID:         m,
-			Object:     "model",
+			Object:     objectModel,
 			OwnedBy:    "lemonade",
 			Checkpoint: fmt.Sprintf("amd/%s", m),
 			Recipe:     "oga-cpu",

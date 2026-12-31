@@ -222,6 +222,8 @@ func (p *LoadedModelsPoller) logPoll(endpoint *domain.Endpoint, err error) {
 	slow := ok && timeout.Timeout() && p.answered[url]
 	switch {
 	case p.warned[url]:
+	case endpoint.Availability.Swapping():
+		p.logger.Debug("No answer while the endpoint loads a model", "endpoint", endpoint.Name, "error", err)
 	case slow && p.failing[url] <= quietMisses:
 		p.logger.Debug("No answer about loaded models, using the last one", "endpoint", endpoint.Name, "error", err)
 	default:

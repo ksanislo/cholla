@@ -298,7 +298,7 @@ curl -X GET http://localhost:40114/internal/status/endpoints
 }
 ```
 
-An endpoint that reports its loaded models also has `loaded_models`, which is empty when none is loaded, and with a ranking file the response has `model_ranking`: the ranking and tasks in force, and what is wrong with the file, if anything. See [Model Ranking and Tasks](../concepts/model-ranking.md#seeing-what-happens). Clients with a key see neither.
+An endpoint that reports its loaded models also has `loaded_models`, which is empty when none is loaded, and with a ranking file the response has `model_ranking`: the ranking and tasks in force, and what is wrong with the file, if anything. See [Model Ranking and Tasks](../concepts/model-ranking.md#seeing-what-happens). A Saguaro that [lists its models](../integrations/backend/saguaro.md#installed-models) has `installed_models`: those it could load, with what is known of them. Clients with a key see none of these.
 
 ### Response Fields
 

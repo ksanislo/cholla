@@ -168,6 +168,8 @@ func (c *HTTPModelDiscoveryClient) discoverWithProfile(ctx context.Context, endp
 		discoveryURL = platformProfile.GetModelDiscoveryURL(endpoint.URLString)
 	}
 
+	discoveryURL = askInstalled(endpoint, discoveryURL)
+
 	req, err := http.NewRequestWithContext(ctx, "GET", discoveryURL, http.NoBody)
 	if err != nil {
 		return nil, NewDiscoveryError(endpoint.URLString, platformProfile.GetName(), "create_request", 0, time.Since(startTime), err)
@@ -219,6 +221,8 @@ func (c *HTTPModelDiscoveryClient) discoverWithProfile(ctx context.Context, endp
 		// Include the actual discovery URL in the error for debugging
 		return nil, NewDiscoveryError(discoveryURL, platformProfile.GetName(), "parse_response", resp.StatusCode, duration, &ParseError{Format: platformProfile.GetName(), Err: err})
 	}
+
+	learnInstalled(endpoint, body)
 
 	c.updateMetrics(func(m *DiscoveryMetrics) {
 		atomic.AddInt64(&m.SuccessfulRequests, 1)

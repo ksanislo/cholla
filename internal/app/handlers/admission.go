@@ -31,8 +31,13 @@ func (a *Application) endpointsToWaitFor(ctx context.Context, pr *proxyRequest, 
 		return nil
 	}
 	if floor := qualityFloorOf(pr.profile); floor != nil && (floor.rule == nil || len(floor.rule.Below) > 0) {
-		// Which models may answer depends on which endpoints are up.
-		return nil
+		// Which models may answer depends on which endpoints are up. One that is loading a
+		// model is, in a moment, and no other should load the same one meanwhile.
+		endpoints, err := choose(domain.WithArrivingEndpoints(ctx))
+		if err != nil || !slices.ContainsFunc(endpoints, func(e *domain.Endpoint) bool { return e.Availability.Arriving() != "" }) {
+			return nil
+		}
+		return endpoints
 	}
 	endpoints, err := choose(domain.WithUnavailableEndpoints(ctx))
 	if err != nil {

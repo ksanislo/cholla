@@ -205,6 +205,10 @@ type swapCandidate struct {
 	endpoint *domain.Endpoint
 	model    string // the one to ask for
 	replaces []string
+	// loadTime is how long the endpoint takes to load model, 0 if unknown.
+	loadTime time.Duration
+	// idle is for how long nobody has used it, in whole minutes: less makes no difference.
+	idle     time.Duration
 	cost     int // compares the loaded models that could answer, lower is better
 	active   int64
 	limit    int64 // 0 = no limit
@@ -218,6 +222,8 @@ type swapCandidate struct {
 	unfit bool
 	// downgrade replaces a better model than the request needs.
 	downgrade bool
+	// lastOfTask holds the only loaded model that a task of the ranking could use.
+	lastOfTask bool
 }
 
 func (c *swapCandidate) under(extra int64) bool {
@@ -234,15 +240,21 @@ func (c *swapCandidate) under(extra int64) bool {
 // models in use, they go over the limit on the lowest-priority endpoint they can share
 // without evicting anything, which keeps the preferred endpoints clear.
 func rankSwapCandidates(candidates []swapCandidate, hotOverflow int64, lowRank bool) []*domain.Endpoint {
-	steps := []func(*swapCandidate) bool{
-		func(c *swapCandidate) bool { return c.hot && c.under(0) },
-		func(c *swapCandidate) bool { return !c.hot && !c.occupied && c.under(0) },
-		func(c *swapCandidate) bool { return !lowRank && c.hot && c.under(hotOverflow) },
-		func(c *swapCandidate) bool { return c.occupied && !c.inUse && c.under(0) },
-		func(c *swapCandidate) bool { return !lowRank && c.hot },
+	steps := []func() []*domain.Endpoint{
+		func() []*domain.Endpoint {
+			return cheapest(candidates, func(c *swapCandidate) bool { return c.hot && c.under(0) })
+		},
+		func() []*domain.Endpoint { return emptyWithSlot(candidates) },
+		func() []*domain.Endpoint {
+			return cheapest(candidates, func(c *swapCandidate) bool { return !lowRank && c.hot && c.under(hotOverflow) })
+		},
+		func() []*domain.Endpoint { return idleWithSlot(candidates) },
+		func() []*domain.Endpoint {
+			return cheapest(candidates, func(c *swapCandidate) bool { return !lowRank && c.hot })
+		},
 	}
-	for _, matches := range steps {
-		if picked := cheapest(candidates, matches); len(picked) > 0 {
+	for _, step := range steps {
+		if picked := step(); len(picked) > 0 {
 			return picked
 		}
 	}
@@ -306,6 +318,7 @@ func sharedWithoutEviction(candidates []swapCandidate) []*domain.Endpoint {
 // leastRecentWithSlot returns the endpoints below their limit that were used longest
 // ago, because their models are the least likely to be missed.
 func leastRecentWithSlot(candidates []swapCandidate) []*domain.Endpoint {
+	candidates = sparingTasks(candidates)
 	var picked []*domain.Endpoint
 	var oldest time.Time
 	for i := range candidates {
@@ -346,6 +359,7 @@ func (p *PrioritySelector) selectAvoidingSwaps(ctx context.Context, routable []*
 		p.considerDowngrade(ctx, &candidate, now)
 		candidates = append(candidates, candidate)
 	}
+	l.markLastOfTask(candidates, nil, now)
 	if len(candidates) == 0 {
 		return nil, errNothingSuitable()
 	}
@@ -415,9 +429,10 @@ func (p *PrioritySelector) swapCandidate(ctx context.Context, l *LoadedModels, e
 		active:   p.activeRequests(endpoint),
 	}
 	p.setLimit(ctx, &candidate, requestedModel(ctx, endpoint))
-	candidate.busy = candidate.active > 0
+	candidate.busy = candidate.active > 0 || endpoint.Availability.Queued() > 0
 	host := l.host(endpoint.URLString)
-	candidate.touched = host.touched
+	candidate.touched = later(host.touched, endpoint.Availability.IdleSince())
+	candidate.idle = now.Sub(candidate.touched).Truncate(time.Minute)
 	host.expire(now, candidate.active)
 	if !host.known(now) {
 		candidate.model, _, _ = pickModel(ctx, endpoint, nil)
@@ -431,11 +446,12 @@ func (p *PrioritySelector) swapCandidate(ctx context.Context, l *LoadedModels, e
 
 	models := host.models()
 	candidate.model, candidate.hot, candidate.cost = pickModel(ctx, endpoint, host.answerable())
+	candidate.loadTime = endpoint.Availability.LoadTime(candidate.model)
 	candidate.unfit = unfit(ctx, candidate.model)
 	p.setLimit(ctx, &candidate, candidate.model)
 	candidate.occupied = !candidate.hot && len(models) > 0 && !l.loadsAlongside(candidate.model)
 	candidate.replaces = slices.Sorted(maps.Keys(models))
-	candidate.inUse = candidate.active > 0
+	candidate.inUse = candidate.busy
 	for model := range models {
 		if _, ok := host.turns[model]; ok {
 			candidate.inUse = true
@@ -572,7 +588,7 @@ func pickModel(ctx context.Context, endpoint *domain.Endpoint, held map[string]s
 		return ok
 	}
 	if choice := constants.GetModelChoice(ctx); choice != nil && len(choice.Candidates(endpoint.URLString)) > 0 {
-		return choice.PickAmong(endpoint.URLString, loaded)
+		return choice.PickAmong(endpoint.URLString, loaded, endpoint.Availability.MayLoad)
 	}
 	model = requestedModel(ctx, endpoint)
 	return model, loaded(model), 0

@@ -1484,6 +1484,58 @@ def scenario_capacity_report(f):
     f.check("until it is ready", got == ("c", 200), got)
 
 
+def scenario_installed_models(f):
+    """Hosts that list what they have installed and switch when a request names it."""
+    def models(load_ms=1500, **own):
+        return {m: {"slots": 2, "context": 131072, "load_ms": load_ms, **own.get(m, {})} for m in ("big", "mid", "small")}
+
+    a, b, old = (Saguaro(f, n, [m]) for n, m in (("a", "big"), ("b", "small"), ("old", "small")))
+    a.set(settle=False, capacity=True, installed=models())
+    b.set(settle=False, capacity=True, installed=models(mid={"no_images": True}))
+    ranking = "ranking: [big, mid, small]\ntasks: {chat: big, coding: mid, tiny: {at_least: small, exclude: [big, mid]}}\n"
+    f.start_olla([saguaro_endpoint(a, 100, 0, ["big", "mid", "small"]), saguaro_endpoint(b, 90, 0, ["big", "mid", "small"]),
+                  saguaro_endpoint(old, 80, 0, ["small"])],
+                 proxy={"queue": QUEUE, "model_affinity": {"swap_protect": "4s"}}, model_ranking_file=ranking_file(f, ranking))
+
+    def shown(name):
+        return next(e for e in get_json(f.port, "/internal/status/endpoints")[1]["endpoints"] if e["name"] == name)
+
+    def swaps():
+        return a.stats()["swaps"], b.stats()["swaps"]
+
+    listed = shown("b")
+    f.check("models that are not loaded are shown", [m["model"] for m in listed.get("installed_models", [])] == ["big", "mid"], listed)
+    f.check("an older server is used as before", "installed_models" not in shown("old") and "small" in listed_models(f), shown("old"))
+
+    image = {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]}
+    f.check("a loaded better model answers without a load", f.send([user("x")], "coding").endpoint == "a" and swaps() == (0, 0), swaps())
+    burst = [Later(f, [user(f"load {i}")], model="mid", stream=False) for i in range(2)]
+    wait_for(lambda: shown("b").get("coming_model") == "mid" or shown("a").get("coming_model") == "mid", 5, "the switch to show")
+    time.sleep(1)  # its port is closed by now
+    f.check("a host that switches is not offline", {"a", "b"} <= f.healthy(), f.healthy())
+    got = [x.result(20) for x in burst]
+    f.check("requests wait for the load and get their answer", got == [("b", 200)] * 2, got)
+    f.check("one host loaded it once, and not the last one of a task", swaps() == (0, 1), swaps())
+    r = f.send([image], "coding")
+    f.check("a picture goes where the model can see it", (r.endpoint, r.model) == ("a", "big"), (r.endpoint, r.model))
+
+    b.set(settle=False, installed=models(load_ms=600, small={"fails": True}))
+    old.stop()
+    wait_for(lambda: "old" not in f.healthy(), 15, "the old one to be gone")
+    chats = Chat(f, "one chat", "chat"), Chat(f, "another chat", "coding")
+    got = [c.say().endpoint for c in chats]
+    f.close_streams()
+    late = Later(f, [user("x")], model="tiny", stream=False)
+    f.check("models that chats have just used are not swapped", got == ["a", "b"] and late.waits(2.5) and swaps() == (0, 1), (got, swaps()))
+    got = late.result(25)
+    f.check("after a failed load another host takes over", got == ("a", 200), got)
+    f.check("with one try each", swaps() == (1, 2), swaps())
+
+
+def listed_models(f):
+    return {m["id"] for m in get_json(f.port, "/olla/proxy/v1/models")[1]["data"]}
+
+
 def ranking_file(f, content):
     """Replaces the file in one step, as an editor would."""
     path = f.dir / "ranking.yaml"

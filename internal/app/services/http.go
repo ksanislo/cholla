@@ -230,7 +230,7 @@ func (s *HTTPService) watchRanking(ctx context.Context) {
 	}
 	go s.application.WatchRanking(ctx, func(ranking *config.ModelRanking) {
 		if s.proxySvc != nil {
-			s.proxySvc.SetModelRanking(ranking.Ranks(), s.fullConfig.Quality.DowngradeAfter)
+			s.proxySvc.SetModelRanking(ranking, s.fullConfig.Quality.DowngradeAfter)
 		}
 	})
 }

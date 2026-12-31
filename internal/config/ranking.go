@@ -233,6 +233,18 @@ func (r *ModelRanking) Ranks() map[string]int {
 	return ranks
 }
 
+// TaskModels lists the models that are good enough for each task.
+func (r *ModelRanking) TaskModels() [][]string {
+	if r == nil {
+		return nil
+	}
+	models := make([][]string, 0, len(r.Tasks))
+	for _, task := range r.Tasks {
+		models = append(models, r.Rule(task).Models)
+	}
+	return models
+}
+
 // Lacking reports whether model is listed as unable to do any of needs.
 func (r *ModelRanking) Lacking(model string, needs []string) bool {
 	return slices.ContainsFunc(needs, func(need string) bool { return containsModel(r.Lacks[need], model) })

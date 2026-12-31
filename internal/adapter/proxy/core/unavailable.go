@@ -86,6 +86,22 @@ func mayRunElsewhere(body []byte) bool {
 		!strings.Contains(fields[2].String(), saguaroEngineCrashed)
 }
 
+// noteLoad tells apart a host that is busy from one that turned the request away because it
+// is now loading the model asked for. It has to come before the request's place is free.
+func noteLoad(ctx context.Context, endpoint *domain.Endpoint, model string, err error) {
+	if !errors.Is(err, ErrUnavailable) {
+		return
+	}
+	if choice := constants.GetModelChoice(ctx); choice != nil {
+		if picked, ok := choice.Model(endpoint.URLString); ok {
+			model = picked
+		}
+	} else if target, ok := constants.GetEndpointModel(ctx, endpoint.URLString); ok {
+		model = target
+	}
+	endpoint.Availability.ExpectLoad(model)
+}
+
 // acceptingRequests keeps the endpoints that may be given the request now. This is asked
 // again before every attempt, because a hold can appear while an earlier one is running.
 func acceptingRequests(ctx context.Context, endpoints []*domain.Endpoint, model string) []*domain.Endpoint {

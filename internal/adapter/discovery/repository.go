@@ -88,10 +88,10 @@ func (r *StaticEndpointRepository) GetHealthy(ctx context.Context) ([]*domain.En
 
 	// Pre-allocate with capacity of all endpoints (worst case)
 	client := domain.ClientFrom(ctx)
-	paused, unavailable := domain.IncludesPaused(ctx), domain.IncludesUnavailable(ctx)
+	unavailable := domain.IncludesUnavailable(ctx)
 	healthy := make([]*domain.Endpoint, 0, len(r.endpoints))
 	for _, endpoint := range r.endpoints {
-		if (unavailable || endpoint.Status == domain.StatusHealthy) && client.Allows(endpoint) && (paused || endpoint.Availability.Paused() == "") {
+		if (unavailable || endpoint.Status == domain.StatusHealthy) && client.Allows(endpoint) && endpoint.Availability.UsableFor(ctx) {
 			healthyCopy := *endpoint
 			healthy = append(healthy, &healthyCopy)
 		}
@@ -106,10 +106,9 @@ func (r *StaticEndpointRepository) GetRoutable(ctx context.Context) ([]*domain.E
 
 	// Pre-allocate with capacity of all endpoints (worst case)
 	client := domain.ClientFrom(ctx)
-	paused := domain.IncludesPaused(ctx)
 	routable := make([]*domain.Endpoint, 0, len(r.endpoints))
 	for _, endpoint := range r.endpoints {
-		if endpoint.Status.IsRoutable() && client.Allows(endpoint) && (paused || endpoint.Availability.Paused() == "") {
+		if endpoint.Status.IsRoutable() && client.Allows(endpoint) && endpoint.Availability.UsableFor(ctx) {
 			routableCopy := *endpoint
 			routable = append(routable, &routableCopy)
 		}

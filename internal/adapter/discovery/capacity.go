@@ -34,8 +34,12 @@ type saguaroCapacity struct {
 		// 0, when the backend cannot tell.
 		Active *int64 `json:"active"`
 	} `json:"context"`
-	State string `json:"state"`
-	Model string `json:"model"`
+	Images *bool `json:"images"`
+	// IdleS is how long ago the last request ended, in seconds.
+	IdleS *float64 `json:"idle_s"`
+	State string   `json:"state"`
+	Model string   `json:"model"`
+	Quant string   `json:"quant"`
 	// Target is the model that is coming, while loading or switching.
 	Target string `json:"target"`
 	Slots  struct {
@@ -43,7 +47,8 @@ type saguaroCapacity struct {
 		Busy    int64 `json:"busy"`
 		Advised int64 `json:"advised"`
 	} `json:"slots"`
-	Format int `json:"format"`
+	Queued int64 `json:"queued"`
+	Format int   `json:"format"`
 }
 
 func parseCapacity(status int, body []byte) (*saguaroCapacity, error) {
@@ -71,6 +76,10 @@ func (c *saguaroCapacity) report(asOf time.Time) slotReport {
 	}
 	if report.context == 0 && c.Context.PerChat > 0 {
 		report.context, report.unproven = c.Context.PerChat, true
+	}
+	report.queued, report.traits = max(0, c.Queued), domain.ModelTraits{Images: c.Images, Quant: c.Quant}
+	if c.IdleS != nil && *c.IdleS >= 0 {
+		report.idleSince = asOf.Add(-time.Duration(*c.IdleS * float64(time.Second)))
 	}
 	if c.Context.Total > 0 && c.Context.Active != nil {
 		report.use = &domain.ContextUse{AsOf: asOf, Total: c.Context.Total, Active: max(0, *c.Context.Active)}

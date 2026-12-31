@@ -27,6 +27,12 @@ func TestToleratesMiss(t *testing.T) {
 	} {
 		endpoint := &domain.Endpoint{Status: tt.status, ConsecutiveFailures: tt.failed, OfflineAfter: tt.after}
 		assert.Equal(t, tt.want, toleratesMiss(endpoint, tt.result), "%+v", tt)
+
+		endpoint.Availability = domain.NewAvailability(nil, false, 0)
+		endpoint.Availability.SetInstalled([]domain.InstalledModel{{Name: "m"}})
+		endpoint.Availability.ExpectLoad("m")
+		failed := tt.result == domain.StatusOffline || tt.result == domain.StatusUnhealthy
+		assert.Equal(t, failed && tt.status.IsRoutable(), toleratesMiss(endpoint, tt.result), "while it loads a model: %+v", tt)
 	}
 }
 

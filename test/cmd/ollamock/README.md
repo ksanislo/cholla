@@ -117,7 +117,11 @@ go run ./test/cmd/ollamock --addr 127.0.0.1:19440 --name mock-tei-class  --model
 
 With `capacity: true` it also serves `GET /capacity` (format 1), a 404 otherwise. `advised_slots`, `advised_context`, `context_total` and `context_active` add those numbers, `target` the model that is coming.
 
-`GET /_mock/stats` adds a `saguaro` object with `active`, `loads` and `requests`.
+`idle_s` and `no_images` fill in those fields.
+
+`installed` turns it into a version that switches models: `{"name": {"slots": 2, "context": 131072, "load_ms": 1500, "no_images": false, "fails": false}}`, with the first of `--models` loaded at first. `GET /v1/models?installed=1` then lists them all. A request that names another one gets a 503 with `Retry-After: 30`; the mock lets running answers finish, closes its port for half of `load_ms`, reports `loading` for the other half, and then has the model, or with `fails` the state `failed`.
+
+`GET /_mock/stats` adds a `saguaro` object with `active`, `loads`, `swaps`, `model` and `requests`.
 
 ## llama-swap mode
 

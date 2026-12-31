@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSaguaroMode(t *testing.T) {
@@ -47,4 +48,22 @@ func TestSaguaroMode(t *testing.T) {
 		t.Errorf("wait_expired: %d %v", w.Code, w.Header())
 	}
 	want(do("POST", "/_mock/saguaro", `{"refuse":"x"}`), http.StatusBadRequest)
+
+	do("POST", "/_mock/saguaro", `{"refuse":"","capacity":true,"idle_s":5,"installed":{"m":{"slots":1},"n":{"slots":3,"no_images":true},"bad":{"fails":true}}}`)
+	want(do("GET", "/v1/models?installed=1", ""), http.StatusOK, `"id":"n"`, `"loaded":false`)
+	settled := func(state string) {
+		t.Helper()
+		for range 200 {
+			if w := do("GET", "/capacity", ""); strings.Contains(w.Body.String(), state) {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("never %s: %s", state, do("GET", "/capacity", "").Body)
+	}
+	want(do("POST", "/v1/messages", `{"model":"n"}`), http.StatusServiceUnavailable, "loading model n")
+	settled(`"state":"ready"`)
+	want(do("GET", "/capacity", ""), http.StatusOK, `"model":"n"`, `"total":3`, `"images":false`, `"idle_s":5`)
+	want(do("POST", "/v1/messages", `{"model":"bad"}`), http.StatusServiceUnavailable)
+	settled(`"state":"failed"`)
 }

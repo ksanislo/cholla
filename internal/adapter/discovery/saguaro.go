@@ -84,12 +84,15 @@ func (p *LoadedModelsPoller) pollSaguaro(ctx context.Context, endpoint *domain.E
 		names = p.saguaroNames(ctx, endpoint, model)
 	}
 	state.ContextUse, state.ContextsUnproven = report.use, report.unproven
+	state.Running, state.Queued, state.IdleSince = report.busy, report.queued, report.idleSince
 	state.Slots, state.Contexts = make(map[string]int64, len(names)), make(map[string]int64, len(names))
+	state.Traits = make(map[string]domain.ModelTraits, len(names))
 	for _, name := range names {
 		name = strings.ToLower(name)
 		if loaded {
 			state.Loaded = append(state.Loaded, name)
 		}
+		state.Traits[name] = report.traits
 		// These hold for a model that is not loaded too, once it is.
 		if report.total > 0 {
 			state.Slots[name] = report.total

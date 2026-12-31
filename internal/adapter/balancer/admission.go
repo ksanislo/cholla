@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -88,8 +89,8 @@ type waiter struct {
 	ticket    *domain.Ticket
 	client    *domain.Client
 	load      *clientLoad
-	endpoints map[string]struct{} // that may serve it, by URL
-	done      chan struct{}       // closed once place or err is set
+	endpoints map[string]*domain.Endpoint // that may serve it, by URL, as of its arrival
+	done      chan struct{}               // closed once place or err is set
 	place     *domain.Place
 	err       error
 	pinned    string
@@ -215,10 +216,10 @@ func (a *Admission) Admit(ctx context.Context, ticket *domain.Ticket, endpoints 
 
 	w := &waiter{
 		ctx: ctx, ticket: ticket, client: domain.ClientFrom(ctx), since: time.Now(),
-		endpoints: make(map[string]struct{}, len(endpoints)), done: make(chan struct{}), rank: defaultQueueRank,
+		endpoints: make(map[string]*domain.Endpoint, len(endpoints)), done: make(chan struct{}), rank: defaultQueueRank,
 	}
 	for _, endpoint := range endpoints {
-		w.endpoints[endpoint.URLString] = struct{}{}
+		w.endpoints[endpoint.URLString] = endpoint
 	}
 	if rank, ok := constants.GetRequestRank(ctx); ok {
 		w.rank = rank.Rank
@@ -411,6 +412,14 @@ func (a *Admission) dispatch(live []*domain.Endpoint) {
 		}
 		endpoint := a.findPlace(w, live, now)
 		if endpoint == nil {
+			if w.hopeless(live) {
+				w.err = &domain.AdmissionError{
+					Status: http.StatusServiceUnavailable, RetryAfter: a.cfg.RetryAfter, Waited: w.ticket.Waited + now.Sub(w.since),
+					Reason: "the model could not be loaded, and no other host has it",
+				}
+				a.dequeue(w)
+				close(w.done)
+			}
 			continue
 		}
 		w.place = a.occupy(w.load, endpoint, w.ticket.Tokens)
@@ -458,6 +467,7 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 		return pinned
 	}
 	return a.priority.selectPlace(w.ctx, candidates, placeOptions{
+		live: live, arriving: w.modelArrives(),
 		blocked: func(e *domain.Endpoint) bool {
 			return w.load.fullOn(e) || w.ticket.Declined(e.URLString, now) || !a.contextFits(e, w.ticket.Tokens)
 		},
@@ -465,6 +475,33 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 		last:      w.anywhere,
 		evictBusy: w.anywhere || domain.IsViaOlla(w.ctx) || now.Sub(w.ticket.Arrived) >= busyModelPatience,
 	})
+}
+
+// modelArrives reports whether an endpoint is loading a model that can answer w.
+func (w *waiter) modelArrives() bool {
+	for _, endpoint := range w.endpoints {
+		coming := endpoint.Availability.Arriving()
+		if coming != "" && slices.ContainsFunc(modelCandidates(w.ctx, endpoint), func(m string) bool { return strings.EqualFold(m, coming) }) {
+			return true
+		}
+	}
+	return false
+}
+
+// hopeless reports whether w waits for nothing but hosts that failed to load its model, or
+// that were down when it came.
+func (w *waiter) hopeless(live []*domain.Endpoint) bool {
+	failed := false
+	for url, endpoint := range w.endpoints {
+		if endpoint.Availability.CannotServe(modelCandidates(w.ctx, endpoint)) {
+			failed = true
+			continue
+		}
+		if endpoint.Status.IsRoutable() || slices.ContainsFunc(live, func(e *domain.Endpoint) bool { return e.URLString == url }) {
+			return false
+		}
+	}
+	return failed
 }
 
 // admitNow applies the clients' limits to requests that do not wait.

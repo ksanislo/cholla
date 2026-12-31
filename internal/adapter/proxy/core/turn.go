@@ -79,6 +79,10 @@ func (t *turn) decline(endpoint *domain.Endpoint, err error) bool {
 	if !errors.Is(err, ErrUnavailable) && refusal.Status != http.StatusServiceUnavailable && refusal.Status != http.StatusTooManyRequests {
 		return false
 	}
+	if endpoint.Availability.Swapping() {
+		// It takes nothing until it has the model, and then this request at once.
+		return true
+	}
 	t.ticket.Decline(endpoint.URLString, time.Now().Add(max(retryAfter(refusal.Header), minUnavailableWait)))
 	return true
 }

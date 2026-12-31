@@ -376,10 +376,12 @@ func (c *HTTPHealthChecker) checkEndpoint(ctx context.Context, endpoint *domain.
 }
 
 // toleratesMiss reports whether a failed check still leaves the endpoint in use, because
-// fewer than offline_after have failed in a row. A refused credential is not a miss.
+// fewer than offline_after have failed in a row, or because it is loading a model that Olla
+// asked it for. A refused credential is not a miss.
 func toleratesMiss(endpoint *domain.Endpoint, result domain.EndpointStatus) bool {
 	return (result == domain.StatusOffline || result == domain.StatusUnhealthy) &&
-		endpoint.Status.IsRoutable() && endpoint.ConsecutiveFailures+1 < endpoint.OfflineAfter
+		endpoint.Status.IsRoutable() &&
+		(endpoint.ConsecutiveFailures+1 < endpoint.OfflineAfter || endpoint.Availability.Swapping())
 }
 
 func (c *HTTPHealthChecker) logHealthCheckResult(

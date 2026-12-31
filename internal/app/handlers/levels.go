@@ -80,9 +80,10 @@ func (n *modelNaming) levelRuleFor(ctx context.Context, name string) *config.Lev
 }
 
 // needsOf reads what a request needs of a model beyond text, of the things that some models
-// are listed as lacking.
+// are listed as lacking, or that a host says one lacks.
 func (a *Application) needsOf(r *http.Request, lacks map[string][]string) []string {
-	if len(lacks[config.NeedTools]) == 0 && len(lacks[config.NeedVision]) == 0 {
+	vision := len(lacks[config.NeedVision]) > 0 || a.anyModelIsBlind(r.Context())
+	if len(lacks[config.NeedTools]) == 0 && !vision {
 		return nil
 	}
 	body := a.bufferBody(r)
@@ -90,10 +91,18 @@ func (a *Application) needsOf(r *http.Request, lacks map[string][]string) []stri
 	if len(lacks[config.NeedTools]) > 0 && gjson.GetBytes(body, "tools.#").Int() > 0 {
 		needs = append(needs, config.NeedTools)
 	}
-	if len(lacks[config.NeedVision]) > 0 && hasImage(body) {
+	if vision && hasImage(body) {
 		needs = append(needs, config.NeedVision)
 	}
 	return needs
+}
+
+func (a *Application) anyModelIsBlind(ctx context.Context) bool {
+	if a.repository == nil {
+		return false
+	}
+	endpoints, err := a.repository.GetAll(ctx)
+	return err == nil && slices.ContainsFunc(endpoints, func(e *domain.Endpoint) bool { return e.Availability.HasBlindModel() })
 }
 
 // hasImage looks through the messages of any API, tool results included.
@@ -129,16 +138,16 @@ func hasImage(body []byte) bool {
 // of them answers, and where, is left to the balancer.
 func (a *Application) resolveLevelEndpoints(ctx context.Context, profile *domain.RequestProfile, floor *qualityFloor, candidates []*domain.Endpoint, log logger.StyledLogger) []*domain.Endpoint {
 	quality, rule, needs := floor.ranking, floor.rule, append(slices.Clone(floor.rule.Requires), floor.needs...)
-	var room contextRoom
+	room := contextRoom{tokens: rule.Context, vision: slices.Contains(needs, config.NeedVision) && a.anyModelIsBlind(ctx)}
 	fit := func(models []string) []string {
 		models = slices.DeleteFunc(slices.Clone(models), func(m string) bool { return quality.ranking.Lacking(m, needs) })
-		return a.modelsWithContext(ctx, models, rule.Context, &room)
+		return a.modelsWithRoom(ctx, models, &room)
 	}
 	route := func(models []string, levels *domain.ModelLevels, action, reason string) []*domain.Endpoint {
 		if len(models) == 0 {
 			return nil
 		}
-		endpointModels := a.candidatesWithContext(ctx, models, rule.Context)
+		endpointModels := a.candidatesWithRoom(ctx, models, &room)
 		endpoints := endpointsWithModels(candidates, endpointModels)
 		if len(endpoints) == 0 {
 			return nil
@@ -191,16 +200,32 @@ func (a *Application) resolveLevelEndpoints(ctx context.Context, profile *domain
 	return []*domain.Endpoint{}
 }
 
-// contextRoom is what looking for a host with enough context has found.
+// contextRoom is what a request needs of a host for its model, and what looking for one with
+// enough context has found.
 type contextRoom struct {
+	tokens   int64 // 0 is any
+	vision   bool
 	enough   bool // one has it, or may have it once it is back
 	tooSmall bool // one has the model, but not the context
 }
 
-// modelsWithContext leaves out the models that no host can give so much context, whether it
-// takes requests at the moment or not. One that may still say how much it has counts as able.
-func (a *Application) modelsWithContext(ctx context.Context, models []string, tokens int64, room *contextRoom) []string {
-	if tokens <= 0 || a.repository == nil {
+// anything reports whether every host with the model will do.
+func (r *contextRoom) anything() bool { return r.tokens <= 0 && !r.vision }
+
+// blind reports whether endpoint says that model cannot read the pictures that are needed.
+func (r *contextRoom) blind(endpoint *domain.Endpoint, model string) bool {
+	if !r.vision {
+		return false
+	}
+	can, known := endpoint.Availability.ReadsImages(model)
+	return known && !can
+}
+
+// modelsWithRoom leaves out the models that no host can give so much context or show
+// pictures to, whether it takes requests at the moment or not. One that may still say how
+// much it has counts as able.
+func (a *Application) modelsWithRoom(ctx context.Context, models []string, room *contextRoom) []string {
+	if room.anything() || a.repository == nil {
 		return models
 	}
 	endpoints, err := a.repository.GetHealthy(domain.WithUnavailableEndpoints(ctx))
@@ -209,19 +234,23 @@ func (a *Application) modelsWithContext(ctx context.Context, models []string, to
 	}
 	candidates := registry.ModelCandidates(ctx, models, a.modelRegistry, a.logger)
 	return slices.DeleteFunc(models, func(model string) bool {
-		has := false
+		has, blind := false, false
 		for _, endpoint := range usableEndpoints(ctx, endpoints) {
 			if !slices.Contains(candidates[endpoint.URLString], model) {
 				continue
 			}
+			if room.blind(endpoint, model) {
+				blind = true
+				continue
+			}
 			size := endpoint.ReliableContext(model)
-			if size >= tokens || (size == 0 && mayStillSay(endpoint)) {
+			if size >= room.tokens || (size == 0 && mayStillSay(endpoint)) {
 				has, room.enough = true, true
 			} else {
 				room.tooSmall = true
 			}
 		}
-		return !has
+		return !has && (blind || room.tokens > 0)
 	})
 }
 
@@ -231,11 +260,11 @@ func mayStillSay(endpoint *domain.Endpoint) bool {
 		(endpoint.LoadedModelsURLString != "" && !endpoint.Availability.Reported())
 }
 
-// candidatesWithContext is registry.ModelCandidates for hosts that have so much context for
-// the model, 0 for any.
-func (a *Application) candidatesWithContext(ctx context.Context, models []string, tokens int64) map[string][]string {
+// candidatesWithRoom is registry.ModelCandidates for hosts that have what the request needs
+// for the model.
+func (a *Application) candidatesWithRoom(ctx context.Context, models []string, room *contextRoom) map[string][]string {
 	candidates := registry.ModelCandidates(ctx, models, a.modelRegistry, a.logger)
-	if tokens <= 0 || a.repository == nil {
+	if room.anything() || a.repository == nil {
 		return candidates
 	}
 	endpoints, err := a.repository.GetHealthy(domain.WithUnavailableEndpoints(ctx))
@@ -245,7 +274,7 @@ func (a *Application) candidatesWithContext(ctx context.Context, models []string
 	able := make(map[string][]string, len(candidates))
 	for _, endpoint := range endpoints {
 		fitting := slices.DeleteFunc(slices.Clone(candidates[endpoint.URLString]), func(model string) bool {
-			return endpoint.ReliableContext(model) < tokens
+			return room.blind(endpoint, model) || (room.tokens > 0 && endpoint.ReliableContext(model) < room.tokens)
 		})
 		if len(fitting) > 0 {
 			able[endpoint.URLString] = fitting
@@ -292,6 +321,7 @@ type LoadedModelStatus struct {
 	LastNeeded   *time.Time `json:"last_needed,omitempty"`
 	Model        string     `json:"model"`
 	Tier         string     `json:"tier,omitempty"`
+	Quant        string     `json:"quant,omitempty"`
 	InUse        bool       `json:"in_use"`
 	Downgradable bool       `json:"downgradable"`
 }
@@ -310,7 +340,7 @@ func (a *Application) loadedModelStatus(ctx context.Context, endpoint *domain.En
 	for _, model := range models {
 		status := LoadedModelStatus{
 			Model: model.Model, LoadedSince: model.LoadedSince, LastNeeded: model.LastNeeded,
-			InUse: model.InUse, Downgradable: model.Downgradable,
+			InUse: model.InUse, Downgradable: model.Downgradable, Quant: endpoint.Availability.Quant(model.Model),
 		}
 		if model.Ranked && quality != nil {
 			status.Tier = quality.tierOf(model.Model)
@@ -327,6 +357,7 @@ func hashLoadedModels(h hash.Hash, loaded []LoadedModelStatus) {
 		model := &loaded[i]
 		hashEtagString(h, model.Model)
 		hashEtagString(h, model.Tier)
+		hashEtagString(h, model.Quant)
 		hashEtagString(h, strconv.FormatBool(model.InUse)+strconv.FormatBool(model.Downgradable))
 	}
 }

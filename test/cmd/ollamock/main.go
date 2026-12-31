@@ -25,6 +25,7 @@ import (
 	"os/signal"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -67,10 +68,9 @@ func main() {
 
 	srv := newServer(cfg)
 
-	httpSrv := &http.Server{
-		Addr:              *addr,
-		Handler:           srv.handler(),
-		ReadHeaderTimeout: 5 * time.Second,
+	port := &mockPort{addr: *addr, handler: srv.handler()}
+	if srv.saguaro != nil {
+		srv.saguaro.port = port
 	}
 
 	slog.Info("ollamock started",
@@ -82,12 +82,7 @@ func main() {
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 
-	go func() {
-		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("ollamock listen error", "err", err)
-			os.Exit(1)
-		}
-	}()
+	port.open()
 
 	<-quit
 	slog.Info("ollamock shutting down")
@@ -99,9 +94,44 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), drain)
 	defer cancel()
 
-	if err := httpSrv.Shutdown(ctx); err != nil {
+	if err := port.shutdown(ctx); err != nil {
 		slog.Error("ollamock shutdown error", "err", err)
 	}
+}
+
+// mockPort is the listening side, which a Saguaro closes for a moment when it restarts.
+type mockPort struct {
+	handler http.Handler
+	server  *http.Server
+	addr    string
+	mu      sync.Mutex
+}
+
+func (p *mockPort) open() {
+	server := &http.Server{Addr: p.addr, Handler: p.handler, ReadHeaderTimeout: 5 * time.Second}
+	p.mu.Lock()
+	p.server = server
+	p.mu.Unlock()
+	go func() {
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("ollamock listen error", "err", err)
+			os.Exit(1)
+		}
+	}()
+}
+
+// close drops every connection, as the end of a process does.
+func (p *mockPort) close() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_ = p.server.Close()
+}
+
+func (p *mockPort) shutdown(ctx context.Context) error {
+	p.mu.Lock()
+	server := p.server
+	p.mu.Unlock()
+	return server.Shutdown(ctx)
 }
 
 func parseModels(s string) []string {

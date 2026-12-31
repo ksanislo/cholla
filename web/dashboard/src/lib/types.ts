@@ -117,6 +117,19 @@ export interface EndpointSummary {
   holds?: HoldStatus[];
   // Absent when the endpoint does not report them, [] when none is loaded.
   loaded_models?: LoadedModel[];
+  // What a request could make the endpoint load, without the loaded ones.
+  installed_models?: InstalledModel[];
+}
+
+// What the backend does not say is left out.
+export interface InstalledModel {
+  model: string;
+  quant?: string;
+  images?: boolean;
+  context?: number;
+  slots?: number;
+  load_s?: number;
+  load_failed?: boolean;
 }
 
 // One hold on an endpoint. note and path come from the operator's own files.

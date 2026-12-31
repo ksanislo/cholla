@@ -1,7 +1,7 @@
 // Pure view logic for the fleet cards: hosts, clients and the model ranking.
 // Every name in here comes from a host or a file, so it is only ever rendered
 // as text, and links are checked again although the backend has done so.
-import type { ClientLoad, DashboardSettings, EndpointLoad, EndpointSummary, ModelRanking, QueueStats, SiteLink } from './types';
+import type { ClientLoad, DashboardSettings, EndpointLoad, EndpointSummary, InstalledModel, ModelRanking, QueueStats, SiteLink } from './types';
 import { guarded, isObj, num, str } from './runtime';
 
 const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter(isObj) : []);
@@ -153,6 +153,18 @@ export function contextText(tokens: number): string {
   if (tokens < 1024) return `${tokens}`;
   const [size, unit] = tokens < 1024 ** 2 ? [tokens / 1024, 'K'] : [tokens / 1024 ** 2, 'M'];
   return `${Number(size.toFixed(1))}${unit}`;
+}
+
+/** What is known about a model that is not loaded, for its tooltip. */
+export function installedText(m: InstalledModel): string {
+  const parts: string[] = [];
+  if (m.load_failed) parts.push('could not be loaded just now');
+  if (m.context) parts.push(`${contextText(m.context)} context`);
+  if (m.slots) parts.push(`${m.slots} places`);
+  if (m.images !== undefined) parts.push(m.images ? 'reads images' : 'no images');
+  if (m.quant) parts.push(m.quant);
+  if (m.load_s) parts.push(`loads in ${Math.round(m.load_s)}s`);
+  return parts.join(' · ');
 }
 
 /** "10m0s" as Go prints it, without the zeros nobody needs. */

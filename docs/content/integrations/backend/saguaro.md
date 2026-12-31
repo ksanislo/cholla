@@ -66,7 +66,27 @@ A Saguaro with `GET /capacity` declares what it can take. Olla then asks only th
 | `context.per_chat` | Without `advised`: skips the host for longer requests, but does not rely on it for tasks unless `context_size` is set |
 | `context.total`, `context.active` | Holds back a request that does not fit in the rest. Chats that are only kept (`context.kept`) make way, so they do not count |
 
+| `images`, `quant` | Keeps pictures away from a model that cannot read them (see [Installed models](#installed-models)), and shows the format of the weights in the status |
+| `idle_s`, `queued` | Knows for how long nobody has used the host, when one has to load another model |
+
 What is missing counts as unknown. A host that answers in another way, or with a later format, is read as before and asked again after a minute.
+
+## Installed models {#installed-models}
+
+A Saguaro can switch to another installed model when a request names it. Olla asks for the list with `GET /v1/models?installed=1` whenever it looks for models. No setting is needed. All models on the list can then be requested, and Olla knows the context, slots, picture support and load time of each before it is loaded. A Saguaro that is too old for this answers with the loaded model only, and works as before. Hide models that Olla should not load with `model_filter`, or set [`only_when_loaded`](#a-desktop-that-must-not-be-woken).
+
+Turn on the [queue](../../concepts/queueing.md) for this. A load takes a minute or more, during which Saguaro turns requests away and closes its port for a moment. With the queue:
+
+- **The client just waits.** The request that caused the load, and others that the model can answer, get their answers when it is ready.
+- **The host is not offline.** It shows as `switching` with its `coming_model`. If nothing is heard from it for 5 minutes, the health check decides again.
+- **Only one host loads a model** for requests that come together, and each host loads one at a time.
+- **A failed load ends the wait.** Another host is tried, or the client gets a `503`. The host is not asked for that model again for 5 minutes.
+
+Without the queue the client gets the `503` with `Retry-After`, or its request goes to another host, which may load the model too.
+
+[Which host loads a model](../../concepts/load-balancing.md#which-host-loads) is decided across all of them. A chat whose model is gone from its host does not bring it back at any price: it counts like a new one.
+
+The status API and the dashboard show per host what else it could load, as `installed_models`.
 
 ## Behind llama-swap
 
