@@ -29,7 +29,7 @@ func TestClients_WhichHosts(t *testing.T) {
 		"over a merged list":    {more: "<<: *list, keychain: ", fails: "keychain has no value"},
 		"hosts without value":   {more: "hosts: ", fails: "hosts has no value"},
 		"hosts empty":           {more: `hosts: ""`, fails: "hosts has no value"},
-		"misspelt":              {more: "keychian: {gpu: {shared: true}}", fails: "unknown key"},
+		"misspelt":              {more: "keychains: {gpu: {shared: true}}", fails: "unknown key"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			text := base + "clients:\n  - {name: alice, key: some-key-0123456789, " + tt.more + "}\n"
