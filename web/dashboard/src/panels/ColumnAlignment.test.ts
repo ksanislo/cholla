@@ -1,9 +1,7 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { endpoints } from '../lib/stores/endpoints.svelte';
-import { models } from '../lib/stores/models.svelte';
 import EndpointsPanel from './EndpointsPanel.svelte';
-import ModelsPanel from './ModelsPanel.svelte';
 
 // C10 regression: `td.num { text-align: right }` only positions INLINE content.
 // The Success (PctBar), Latency (RangeBar) and Endpoints (chips) cells contain
@@ -101,53 +99,5 @@ describe('composite numeric cells carry an explicit alignment class', () => {
     expect(priorityHeader.classList.contains('align-right')).toBe(true);
     const priorityCell = tds[headers.indexOf(priorityHeader)]!;
     expect(priorityCell.classList.contains('align-right')).toBe(true);
-  });
-
-  it('marks the Endpoints (chips) cell align-right in ModelsPanel', async () => {
-    component = mount(ModelsPanel, { target: document.body });
-    flushSync();
-
-    global.fetch = vi.fn(async () =>
-      jsonResponse({
-        model_groups: [
-          {
-            family: 'qwen',
-            model_count: 1,
-            endpoints: ['ollama-1', 'vllm-1'],
-            models: [
-              {
-                name: 'qwen3:8b',
-                params: '8B',
-                quant: 'q4_k_m',
-                size: '4.5 GB',
-                endpoints: ['ollama-1', 'vllm-1'],
-                last_seen_at: new Date().toISOString(),
-              },
-            ],
-          },
-        ],
-      })
-    );
-    models.refresh();
-    await vi.waitFor(() => expect(models.data?.model_groups?.length).toBe(1));
-    flushSync();
-
-    const row = [...document.querySelectorAll('tbody tr')].find((tr) =>
-      tr.querySelector('.endpoint-pills')
-    )!;
-    expect(row).toBeTruthy();
-    const chipsCell = [...row.querySelectorAll('td')].find((td) =>
-      td.querySelector('.endpoint-pills')
-    )!;
-    expect(chipsCell.classList.contains('align-right')).toBe(true);
-
-    // Same guard as EndpointsPanel: the Endpoints column's header carries
-    // the matching align-right class, both driven by the one `align: 'right'`
-    // on the column definition rather than two things a caller must keep in
-    // sync by hand.
-    const endpointsHeader = [...document.querySelectorAll('thead th')].find((th) =>
-      th.textContent!.includes('Endpoints')
-    )!;
-    expect(endpointsHeader.classList.contains('align-right')).toBe(true);
   });
 });

@@ -101,6 +101,25 @@ func TestLoadedModelsPoller_PeerVersion(t *testing.T) {
 	}
 }
 
+func TestLearnTaskNames(t *testing.T) {
+	peer := &domain.Endpoint{Peer: true, Availability: domain.NewAvailability(nil, false, 0)}
+	learnTaskNames(peer, []byte(`{"data":[{"id":"Coding","kind":"alias"},{"id":"quality:good","kind":"quality"},{"id":"m","kind":"model"},{"id":"old"}]}`))
+	for name, want := range map[string]bool{"coding": true, "Quality:Good": true, "m": false, "old": false, "gone": false} {
+		if got := peer.Availability.IsTaskName(name); got != want {
+			t.Errorf("%s: got %v", name, got)
+		}
+	}
+	learnTaskNames(peer, []byte(`{"data":[{"id":"coding","kind":"model"}]}`))
+	if peer.Availability.IsTaskName("coding") {
+		t.Error("it is a model now")
+	}
+	host := &domain.Endpoint{Availability: domain.NewAvailability(nil, false, 0)}
+	learnTaskNames(host, []byte(`{"data":[{"id":"m","kind":"alias"}]}`))
+	if host.Availability.IsTaskName("m") {
+		t.Error("only a peer says so")
+	}
+}
+
 func TestLoadedModelsPoller_Peer(t *testing.T) {
 	tests := []struct {
 		name, body string

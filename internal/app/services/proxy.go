@@ -413,6 +413,14 @@ func (s *ProxyServiceWrapper) PeerFree(endpoint *domain.Endpoint) (free int, ok 
 	return selector.PeerFree(endpoint)
 }
 
+// RoomFor returns what is known of the places for model on endpoint.
+func (s *ProxyServiceWrapper) RoomFor(endpoint *domain.Endpoint, model string) domain.ModelRoom {
+	if selector, ok := s.innerBalancer.(*balancer.PrioritySelector); ok {
+		return selector.RoomFor(endpoint, model)
+	}
+	return domain.ModelRoom{}
+}
+
 // PurgeDeadEndpoints removes sticky session entries that point to backends absent
 // from the routable set. It is a no-op when sticky sessions are disabled.
 func (s *ProxyServiceWrapper) PurgeDeadEndpoints(routable []*domain.Endpoint) {

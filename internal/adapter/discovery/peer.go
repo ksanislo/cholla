@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strings"
@@ -53,4 +54,23 @@ func applyPeerDefaults(cfg *config.EndpointConfig) error {
 		}
 	}
 	return nil
+}
+
+// learnTaskNames notes which names in a peer's list are no models. Requests may use all of
+// them, so that the list itself keeps them.
+func learnTaskNames(endpoint *domain.Endpoint, body []byte) {
+	if !endpoint.Peer {
+		return
+	}
+	var report domain.FleetReport
+	if json.Unmarshal(body, &report) != nil {
+		return // it was not a fleet report, but some other list of models
+	}
+	var names []string
+	for i := range report.Models {
+		if model := &report.Models[i]; model.Kind == domain.FleetKindAlias || model.Kind == domain.FleetKindQuality {
+			names = append(names, model.ID)
+		}
+	}
+	endpoint.Availability.SetTaskNames(names)
 }

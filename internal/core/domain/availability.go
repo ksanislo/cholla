@@ -124,6 +124,8 @@ type Availability struct {
 	backend        atomic.Pointer[BackendState]
 	installed      atomic.Pointer[[]InstalledModel]
 	aliases        atomic.Pointer[map[string]string] // of installed models, in lower case
+	keptAway       atomic.Pointer[[]*ModelInfo]
+	taskNames      atomic.Pointer[map[string]struct{}] // in lower case
 	swap           atomic.Pointer[modelSwap]
 	chats          atomic.Pointer[ChatList]
 	version        atomic.Pointer[string]

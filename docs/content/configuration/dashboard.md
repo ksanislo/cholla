@@ -41,14 +41,14 @@ listed in `allowed_hosts` is rejected, even if it resolves to an allowed IP.
 | Overview | Fleet status, success rate, average latency, traffic, connections, requests, failures, security violations, uptime, engine/balancer in use, and a live requests-per-second sparkline | `GET /internal/status` | 5s |
 | Overview (runtime cards) | Sticky sessions, translator and process stats; the sticky card hides when sticky sessions are off, and the translator card appears after the first translated or passthrough request | `GET /internal/stats/sticky`, `/internal/stats/translators`, `/internal/process` | 15s |
 | Endpoints | Per-endpoint name, type, status, priority, success rate, latency (avg/min/max), request count, connections, model count, health check timing, sanitised URL | `GET /internal/status/endpoints` | 5s |
-| Models | All available models grouped by family: name, aliases, parameters, quantisation, size on disk, context, whether they read images, slots, level in the [ranking](../concepts/model-ranking.md), the tasks they may answer, last seen, and per endpoint whether the model is loaded, installed, loading or offline | `GET /internal/status/models` | 15s |
+| Models | Every model that an endpoint has or the [ranking](../concepts/model-ranking.md) names, against every endpoint: name, aliases, level, the tasks it may answer, parameters, size on disk, quantisation, context, whether it reads images, and per endpoint whether it is loaded, with its free places, installed, loading, not there, or kept from requests by a setting. Below that, for each endpoint, its state, its settings and which clients may use it | `GET /internal/status/models?catalogue=true` | 15s |
 | Requests | What every request does now; time and tokens per turn, speeds and an [estimate](../concepts/request-statistics.md) per model and host, and per task; the last requests that ended | `GET /internal/stats/requests` | 5s |
 
 ![Endpoints panel - per-endpoint status, priority, success rate and latency, sortable by column](../assets/images/dashboard/endpoints-light.png#only-light)
 ![Endpoints panel - per-endpoint status, priority, success rate and latency, sortable by column](../assets/images/dashboard/endpoints-dark.png#only-dark)
 
-![Models panel - discovered model inventory grouped by family, with hosting endpoints](../assets/images/dashboard/models-light.png#only-light)
-![Models panel - discovered model inventory grouped by family, with hosting endpoints](../assets/images/dashboard/models-dark.png#only-dark)
+![Models panel - every model against every endpoint, with level, size, quantisation and where it is loaded](../assets/images/dashboard/models-light.png#only-light)
+![Models panel - every model against every endpoint, with level, size, quantisation and where it is loaded](../assets/images/dashboard/models-dark.png#only-dark)
 
 The Overview herd table always shows Endpoint, Status, Resp. rate and Latency. In flight, Requests, Type and Models are on by default, and the
 **Columns** menu adds Priority, Probe latency (the last health-check probe, not proxied requests), Traffic and Failures. Failures is an estimate from
@@ -58,7 +58,7 @@ and next check. The search box (name or type) and the All/Unhealthy toggle filte
 The version is in the header and at the foot of the page. The hosts section shows the version of each Saguaro and of each
 [linked gateway](../concepts/peers.md#different-versions) that reports one.
 
-Clicking a model's host jumps to that endpoint's row in the Endpoints panel. The active
+Clicking a host in the list below the models jumps to that endpoint's row in the Endpoints panel. The active
 panel and any selected endpoint live in the URL hash, so refreshes and shared links
 restore the same view. The theme follows the browser's light/dark preference, with a
 toggle to override it.
@@ -81,7 +81,7 @@ The Overview starts with these parts. Each one only appears while its feature is
 | Clients | Per client: running and waiting requests, its limits, and the longest wait. Above them the length of the [queue](../concepts/queueing.md) | `/internal/stats/queue` |
 | Model ranking | The [levels](../concepts/model-ranking.md), best first, where each model is loaded, and the task names that start at each level. A warning when the file could not be read again and an older version is in force | `/internal/status/endpoints` |
 
-On the Models page a value in italics is read from the model's name, because no host gave it. A size is never guessed. Ranked models that no host has are named below the table. On a phone the table keeps name, parameters, quantisation, size, context and endpoints.
+On the Models page a value in italics is read from the model's name, because no host gave it. A size is never guessed. A `?` means that the host does not say whether it has the model: a Saguaro before 1.4.5 lists only what it has loaded, and an endpoint that was never reached lists nothing. A linked Olla is one column, since its report does not tell its hosts apart. A model that is not usable on an endpoint says why: `model filter` ([`model_filter`](filters.md)), `not loaded for requests` (`only_when_loaded`), or `load failed`. A client's key shows that client's endpoints and models only, without the ranking and without who else may use them. On a phone the details move under the name.
 
 Places are only known with the `priority` balancer, and loaded models for endpoints that report them.
 

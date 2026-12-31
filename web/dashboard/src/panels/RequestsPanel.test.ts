@@ -1,6 +1,7 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { requests } from '../lib/stores/requests.svelte';
+import { queue } from '../lib/stores/queue.svelte';
 import RequestsPanel from './RequestsPanel.svelte';
 
 let component: ReturnType<typeof mount> | undefined;
@@ -77,5 +78,23 @@ describe('RequestsPanel', () => {
     expect(text('requests-tasks')).toContain('coding');
     expect(text('requests-recent')).toContain('token limit');
     expect(text('requests-recent')).toContain('— / — / —');
+  });
+
+  it('says how many requests never started, and whose', async () => {
+    const since = new Date(Date.now() - 9_000_000).toISOString();
+    const queueOf = (extra: object) => ({ enabled: true, clients: [], endpoints: [], ...extra });
+    let answer = queueOf({ since, refused: 1200, given_up: 1, clients: [{ name: '<b>agents</b>', refused: 1200, given_up: 1 }, { name: 'voice', refused: 0, given_up: 0 }] });
+    global.fetch = vi.fn(async (url: RequestInfo | URL) =>
+      new Response(JSON.stringify(String(url).includes('queue') ? answer : { since, kept: 0, limit: 9, live: [], models: [], tasks: [], recent: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    component = mount(RequestsPanel, { target: document.body });
+    requests.refresh();
+    queue.refresh();
+    await vi.waitFor(() => expect(text('requests-refusals')).toContain('1,200 refused, 1 given up while waiting · <b>agents</b>: 1,200 refused, 1 given up while waiting'));
+    expect(text('requests-refusals')).toMatch(/Since 2h.* ago/);
+    expect(text('requests-refusals')).not.toContain('voice');
+
+    answer = queueOf({}); // an older version does not count
+    queue.refresh();
+    await vi.waitFor(() => expect(text('requests-refusals')).toBe(''));
   });
 });

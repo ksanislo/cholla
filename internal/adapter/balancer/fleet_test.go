@@ -259,6 +259,41 @@ func TestSetFleet_Watched(t *testing.T) {
 	})
 }
 
+func TestRoomFor(t *testing.T) {
+	f, peer := peerFleet(0)
+	own := f.endpoints[0]
+	own.MaxActive = 3
+	f.selector.IncrementConnections(own)
+	if room := f.selector.RoomFor(own, "m"); room.Loaded != nil || room.Free == nil || *room.Free != 2 {
+		t.Errorf("own host: %+v", room)
+	}
+	own.MaxActive = 1
+	f.selector.IncrementConnections(own)
+	if room := f.selector.RoomFor(own, "m"); *room.Free != 0 {
+		t.Errorf("over its limit: %d", *room.Free)
+	}
+	own.MaxActive = 0
+	if room := f.selector.RoomFor(own, "m"); room.Free != nil {
+		t.Error("it has no limit")
+	}
+
+	if room := f.selector.RoomFor(peer, "Big"); room != (domain.ModelRoom{}) {
+		t.Errorf("before its first report: %+v", room)
+	}
+	f.models.SetFleet(peer.URLString, &domain.FleetReport{Models: []domain.FleetModel{
+		slotReport("big", true, domain.FleetSlots{Loaded: 4, Empty: 2}), slotReport("open", true, domain.FleetSlots{Loaded: domain.FleetNoLimit}), {ID: "silent"},
+	}}, time.Now())
+	if room := f.selector.RoomFor(peer, "Big"); room.Loaded == nil || !*room.Loaded || *room.Free != 4 {
+		t.Errorf("peer: %+v", room)
+	}
+	if room := f.selector.RoomFor(peer, "open"); room.Free != nil {
+		t.Error("no limit is not a number of places")
+	}
+	if room := f.selector.RoomFor(peer, "silent"); room.Loaded != nil {
+		t.Error("it does not say whether that is loaded")
+	}
+}
+
 const settleTime = 2 * peerReportLag
 
 func TestSignal(t *testing.T) {

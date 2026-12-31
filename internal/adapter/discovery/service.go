@@ -213,6 +213,7 @@ func (s *ModelDiscoveryService) DiscoverEndpoint(ctx context.Context, endpoint *
 
 	// Apply model filtering if configured for this endpoint
 	filteredModels := models
+	var keptAway []*domain.ModelInfo
 	if filterConfig := s.getEndpointFilterConfig(endpoint); filterConfig != nil {
 		filteredModels, err = s.applyModelFilter(ctx, models, filterConfig)
 		if err != nil {
@@ -224,10 +225,13 @@ func (s *ModelDiscoveryService) DiscoverEndpoint(ctx context.Context, endpoint *
 				"original_count", len(models),
 				"filtered_count", len(filteredModels))
 		}
-		endpoint.Availability.KeepInstalled(func(name string) bool {
+		passed := func(name string) bool {
 			return slices.ContainsFunc(filteredModels, func(m *domain.ModelInfo) bool { return strings.EqualFold(m.Name, name) })
-		})
+		}
+		endpoint.Availability.KeepInstalled(passed)
+		keptAway = slices.DeleteFunc(slices.Clone(models), func(m *domain.ModelInfo) bool { return passed(m.Name) })
 	}
+	endpoint.Availability.SetKeptAway(keptAway)
 
 	// Registries that take the endpoint object also learn its type, which scopes
 	// per-platform name rules such as Ollama's default tag

@@ -15,8 +15,8 @@ import OverviewPanel from './OverviewPanel.svelte';
 // error boundary anywhere in the app to contain it. "node.a" and "node-a"
 // both slug to "node-a"; that pair is the fixture used throughout.
 //
-// Parameterised across every SortableTable consumer (Endpoints, Models
-// grouped, Models flat, Overview glance) rather than one test per panel, so a
+// Parameterised across every SortableTable consumer (Endpoints, Models,
+// Overview glance) rather than one test per panel, so a
 // future table added without unique rowId coverage fails here automatically
 // instead of shipping the same bug a fourth time.
 
@@ -76,6 +76,7 @@ function modelNamed(name: string) {
     quant: 'q4_k_m',
     size: '4.5 GB',
     endpoints: ['ollama-1'],
+    marks: [{ state: 'available' }],
     last_seen_at: new Date().toISOString(),
   };
 }
@@ -114,40 +115,16 @@ const cases: Case[] = [
     },
   },
   {
-    label: 'ModelsPanel (grouped)',
+    label: 'ModelsPanel',
     Component: ModelsPanel as unknown as AnyPanel,
     async seed() {
       global.fetch = vi.fn(async () =>
         jsonResponse({
-          model_groups: [
-            {
-              family: 'qwen',
-              model_count: 2,
-              endpoints: ['ollama-1'],
-              models: COLLIDING_NAMES.map(modelNamed),
-            },
-          ],
+          catalogue: { hosts: [{ name: 'box', id: 'i1', status: 'healthy' }], models: COLLIDING_NAMES.map(modelNamed) },
         })
       );
       models.refresh();
-      await vi.waitFor(() => expect(models.data?.model_groups?.[0]?.models?.length).toBe(2));
-      flushSync();
-    },
-    renderedNames() {
-      return [...document.querySelectorAll<HTMLElement>('tbody td.col-sticky strong')].map((el) =>
-        el.textContent!.trim()
-      );
-    },
-  },
-  {
-    label: 'ModelsPanel (flat recent_models)',
-    Component: ModelsPanel as unknown as AnyPanel,
-    async seed() {
-      global.fetch = vi.fn(async () =>
-        jsonResponse({ recent_models: COLLIDING_NAMES.map(modelNamed) })
-      );
-      models.refresh();
-      await vi.waitFor(() => expect(models.data?.recent_models?.length).toBe(2));
+      await vi.waitFor(() => expect(models.data?.catalogue?.models.length).toBe(2));
       flushSync();
     },
     renderedNames() {

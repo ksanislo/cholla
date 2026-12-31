@@ -154,6 +154,7 @@ type Application struct {
 	occupancyFn      func() <-chan struct{}
 	fleetWaits       fleetWaits
 	peerFreeFn       PeerFreeFn
+	roomForFn        RoomForFn
 	admissionStatsFn AdmissionStatsFn
 	modelsOnFn       ModelsOnFn
 	aliasResolver    *registry.AliasResolver
@@ -355,6 +356,11 @@ func (a *Application) SetFleetFn(fn FleetFn) {
 // SetPeerFreeFn wires in how many places each peer has for this Olla.
 func (a *Application) SetPeerFreeFn(fn PeerFreeFn) {
 	a.peerFreeFn = fn
+}
+
+// SetRoomForFn wires in what is known of the places for a model on each endpoint.
+func (a *Application) SetRoomForFn(fn RoomForFn) {
+	a.roomForFn = fn
 }
 
 // SetSecurityAdapters wires the real security.Adapters into the handlers-layer

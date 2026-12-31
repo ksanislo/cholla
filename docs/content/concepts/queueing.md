@@ -127,11 +127,14 @@ A [peer](peers.md) does not make another Olla's requests wait. It refuses them w
 
 ```json
 {
-  "clients": [{"name": "agents", "running": 12, "waiting": 3, "max_concurrent": 12, "longest_wait_ms": 42000,
+  "clients": [{"name": "agents", "running": 12, "waiting": 3, "max_concurrent": 12, "longest_wait_ms": 42000, "refused": 8, "given_up": 2,
                "endpoints": {"workstation": {"running": 1, "max_concurrent": 1}}}],
   "endpoints": [{"name": "big-server", "running": 11, "others": 0, "max_active": 16, "reserved_slots": 1}],
-  "max_wait": "10m0s", "waiting": 3, "longest_wait_ms": 42000, "queued_bytes": 182044, "enabled": true
+  "max_wait": "10m0s", "waiting": 3, "longest_wait_ms": 42000, "queued_bytes": 182044, "enabled": true,
+  "since": "2026-01-15T08:00:00Z", "refused": 8, "given_up": 2
 }
 ```
+
+`refused` and `given_up` count the requests that never started, in total and by client, since the start (`since`, which is missing while neither the queue nor a client's `max_concurrent` is on, as nothing counts then). A refused one was told to come back later (`503`, or `429` for a client over its limits); one that was given up left while it waited. Refusals to another Olla are not counted, because it tries elsewhere and counts for its own clients. The Requests page shows the same.
 
 `others` are requests that did not come through this Olla, for endpoints where it can [see them](load-balancing.md#requests-from-elsewhere).

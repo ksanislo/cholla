@@ -117,7 +117,8 @@ func TestQueueStats(t *testing.T) {
 	t.Parallel()
 	f, h := newClientFleet(t, true, nil)
 	w := sendAs(h, http.MethodGet, "/internal/stats/queue", aliceKey, "")
-	assert.JSONEq(t, `{"enabled":false,"waiting":0,"queued_bytes":0,"clients":[],"endpoints":[]}`, w.Body.String())
+	assert.JSONEq(t, `{"enabled":false,"waiting":0,"queued_bytes":0,"clients":[],"endpoints":[],"refused":0,"given_up":0}`, w.Body.String(),
+		"no since, as nothing counts")
 
 	f.app.SetAdmissionStatsFn(func(_ context.Context, client *domain.Client) (domain.AdmissionStats, bool) {
 		return domain.AdmissionStats{Enabled: true, Clients: []domain.ClientLoad{{Name: client.Name}}}, true
