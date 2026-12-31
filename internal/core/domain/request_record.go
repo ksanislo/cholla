@@ -55,7 +55,7 @@ func (o RequestOutcome) End(answer RequestEnd) RequestEnd {
 	switch {
 	case o.ClientGone && answer == "":
 		return EndClientGone
-	case o.ClientGone:
+	case o.ClientGone && o.Status < 400:
 		// It may leave as soon as it has seen the end.
 		return answer
 	case o.Failed || o.Status == 0 || o.Status >= 400:
