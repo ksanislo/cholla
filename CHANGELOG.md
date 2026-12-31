@@ -2,7 +2,7 @@
 
 What is new in each version of Cholla. The numbers are explained in [Versions and releases](docs/content/about/versions.md). For Olla, which Cholla is based on, see its [release notes](docs/content/about/release-notes.md).
 
-## 0.10.3 - unreleased
+## 0.10.3 - 2026-12-31
 
 - **Hosts with nothing loaded can be loaded before they are needed.** Until now a host that was restarted, or had unloaded its model, got no work while a loaded one had a free place, even one with a lower priority. The same went for a linked gateway with an empty host. With `proxy.model_affinity.load_empty_at_percent: 50` Cholla has the model loaded there once the loaded hosts of the same or a higher priority are half full, or at the host's own `join_at_percent`. No chat waits for the load, no loaded model is replaced, and with little work the host stays empty. It is off unless you set it. See [Load an empty host before it is needed](docs/content/concepts/load-balancing.md#load-empty-hosts).
 - A chat whose host is busy no longer moves to a host that is only about to load the model. It moves once that host says that it has the model loaded. Until now such chats tried a host that could not load it every few seconds, and lost their turn meanwhile.
