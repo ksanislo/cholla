@@ -23,6 +23,7 @@ With `?after=<revision>&wait=20s` the answer comes as soon as the report differs
   "version": 1,
   "available": true,
   "free": 5,
+  "waits": true,
   "revision": "9f2c41d07ab3e655",
   "cholla_version": "0.10.0",
   "data": [
@@ -47,6 +48,7 @@ With `?after=<revision>&wait=20s` the answer comes as soon as the report differs
 | `cholla_version` | Version of the program that reports. Absent before 0.10.0. The other side only shows it |
 | `held_ms` | How long the request had been waiting when the report was written |
 | `free` (top level) | Free slots over all hosts; `-1` when a host has no limit |
+| `waits` | A request may [wait here for a place](../concepts/queueing.md#with-peers) if the caller asks for it. Absent when not |
 | `data[].id` | A name requests may use |
 | `data[].kind` | `model`, `alias` ([model alias](../concepts/model-aliases.md) or task; one that lists itself is a `model`) or `quality` (`min:<tier>`, see [quality tiers](../concepts/quality-tiers.md)) |
 | `data[].loaded` | Whether a host has it loaded. Absent when no host with the model reports what it has loaded |

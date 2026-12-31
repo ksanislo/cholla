@@ -12,6 +12,7 @@ import (
 
 	"github.com/thushan/olla/internal/adapter/balancer"
 	"github.com/thushan/olla/internal/adapter/proxy/core"
+	"github.com/thushan/olla/internal/adapter/security"
 	"github.com/thushan/olla/internal/app/middleware"
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
@@ -136,7 +137,7 @@ func (a *Application) dispatchToEndpoints(ctx context.Context, w http.ResponseWr
 			pr.abortStream = a.failMidStream(tracker, r, pr, err, isAnthropicMessagesPath(r.URL.Path), false)
 		} else {
 			if !pr.stats.Attempted {
-				markUnserved(w, r)
+				security.MarkUnserved(w, r)
 			}
 			a.answerProxyError(tracker, pr, err)
 		}
@@ -196,7 +197,7 @@ func (a *Application) writeNoRoutableEndpoints(w http.ResponseWriter, r *http.Re
 	// Headers must be set before http.Error, which calls WriteHeader.
 	a.setStickyResponseHeadersFromRequest(w, r)
 	a.setRoutingDecisionHeaders(w, decision)
-	markUnserved(w, r)
+	security.MarkUnserved(w, r)
 	if pr.paused {
 		setPausedRetryAfter(w)
 		writeAPIError(w, pr.targetPath, status, "", pausedError)
@@ -924,7 +925,7 @@ func (a *Application) buildLogFields(pr *proxyRequest, duration time.Duration) [
 
 func (a *Application) handleEndpointError(w http.ResponseWriter, pr *proxyRequest, err error) {
 	pr.requestLogger.Error("Failed to get endpoints", "error", err)
-	a.writeProxyFailure(w, pr, http.StatusBadGateway, fmt.Sprintf("Service unavailable: %v", err))
+	a.writeProxyFailure(w, pr, http.StatusBadGateway, fmt.Errorf("service unavailable: %w", err))
 }
 
 // answerProxyError is handleProxyError, but keeps the details from a configured client.
@@ -958,7 +959,7 @@ func (a *Application) answerProxyError(w *core.ResponseStartedWriter, pr *proxyR
 		copyRetryAfter(w, refusal)
 		status = refusal.Status
 	}
-	a.writeProxyFailure(w, pr, status, "")
+	a.writeProxyFailure(w, pr, status, err)
 }
 
 // only send error response if we haven't started streaming yet.

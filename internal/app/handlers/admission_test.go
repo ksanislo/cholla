@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -109,8 +110,23 @@ func TestEndpointsToWaitFor(t *testing.T) {
 	assert.Zero(t, ask(t.Context(), chat, picky, down), "it will not load the model")
 	assert.Zero(t, ask(t.Context(), "/v1/embeddings", open))
 	assert.Zero(t, ask(domain.WithViaOlla(t.Context()), chat, open), "the other Olla waits")
+	asked := domain.WithPeerWait(domain.WithViaOlla(t.Context()), domain.PeerWait{ID: "x", Longest: time.Minute})
+	assert.Equal(t, 1, ask(asked, chat, open), "unless it asks for the wait here")
 	f.app.Config.Proxy.Queue.Enabled = false
 	assert.Zero(t, ask(t.Context(), chat, open))
+	assert.Zero(t, ask(asked, chat, open))
+}
+
+func TestSetQueueHeaders_KeepsTurn(t *testing.T) {
+	t.Parallel()
+	for mark, want := range map[string]string{"true": constants.UnservedWaiting, "": ""} {
+		w := httptest.NewRecorder()
+		if mark != "" {
+			w.Header().Set(constants.HeaderXOllaUnserved, mark)
+		}
+		setQueueHeaders(w, &domain.AdmissionError{KeepsTurn: true})
+		assert.Equal(t, want, w.Header().Get(constants.HeaderXOllaUnserved), "without the mark a host may have run it")
+	}
 }
 
 func TestQueueStats(t *testing.T) {

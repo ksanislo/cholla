@@ -390,7 +390,7 @@ func (rl *RateLimitValidator) CreateMiddleware(reject RejectFunc) func(http.Hand
 						"reason", result.Reason)
 				}
 
-				writeReject(w, reject, http.StatusTooManyRequests, "Too Many Requests")
+				writeReject(w, r, reject, http.StatusTooManyRequests, "Too Many Requests")
 				return
 			}
 

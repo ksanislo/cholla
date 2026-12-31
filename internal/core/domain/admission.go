@@ -2,8 +2,10 @@ package domain
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -23,9 +25,16 @@ type Admitter interface {
 // Place is a request's occupation of one endpoint.
 type Place struct {
 	Endpoint *Endpoint
-	release  func()
-	refused  func()
-	once     sync.Once
+	// Line is set when the place is only one in the queue of Endpoint, which is a peer.
+	Line *PeerWait
+	// Closing, set together with Line, ends when the wait there has to be given up. Its cause
+	// is what to answer.
+	Closing context.Context
+	release func()
+	refused func()
+	began   func()
+	once    sync.Once
+	begun   atomic.Bool
 }
 
 // NewPlace takes what to do when the request ends.
@@ -36,6 +45,23 @@ func NewPlace(endpoint *Endpoint, release func()) *Place {
 // OnRefusal says what to do if the endpoint does not take the request after all. It is for
 // whoever gives the place, before it is used.
 func (p *Place) OnRefusal(undo func()) { p.refused = undo }
+
+// OnBegin says what to do once the answer begins, for a place with a Line. It is for whoever
+// gives the place, before it is used.
+func (p *Place) OnBegin(note func()) { p.began = note }
+
+// GiveUp ends the wait at a peer, unless the answer has begun: then it returns false.
+func (p *Place) GiveUp() bool { return p.begun.CompareAndSwap(false, true) }
+
+// Began notes that the answer has begun, so that the request no longer waits.
+func (p *Place) Began() {
+	if p.begun.CompareAndSwap(false, true) && p.began != nil {
+		p.began()
+	}
+}
+
+// InLine reports whether the request waits at a peer, as far as is known here.
+func (p *Place) InLine() bool { return p.Line != nil && !p.begun.Load() }
 
 // Refused notes that the request got no answer here, so that nothing remains of the choice.
 func (p *Place) Refused() {
@@ -57,6 +83,9 @@ type Ticket struct {
 	Arrived time.Time
 	// declined holds when each endpoint, by URL, turned the request away.
 	declined map[string]refusal
+	// lineID names the request to peers it waits at, and lineURL is the last of them.
+	lineID  string
+	lineURL string
 	// Number orders requests of the same rank. 0 until the first Admit.
 	Number uint64
 	// Waited is the time spent waiting so far.
@@ -85,8 +114,34 @@ func (t *Ticket) Decline(endpointURL string, until time.Time) {
 	t.declined[endpointURL] = refusal{at: time.Now(), until: until}
 }
 
+// DeclineLine is Decline for a peer that did not even let the request wait.
+func (t *Ticket) DeclineLine(endpointURL string, until time.Time) {
+	t.Decline(endpointURL, until)
+	refused := t.declined[endpointURL]
+	refused.line = true
+	t.declined[endpointURL] = refused
+}
+
+// DeclinedLine reports whether endpointURL's last "not now" was about waiting there.
+func (t *Ticket) DeclinedLine(endpointURL string) bool { return t.declined[endpointURL].line }
+
+// JoinLine notes that the request goes to wait at a peer, and returns what to ask it for.
+func (t *Ticket) JoinLine(endpointURL string, longest time.Duration) PeerWait {
+	if t.lineID == "" {
+		t.lineID = rand.Text()
+	}
+	t.lineURL = endpointURL
+	return PeerWait{ID: t.lineID, Longest: longest}
+}
+
+// LineURL is the peer where the request last waited, or empty.
+func (t *Ticket) LineURL() string { return t.lineURL }
+
 // refusal is an endpoint's "not now".
-type refusal struct{ at, until time.Time }
+type refusal struct {
+	at, until time.Time
+	line      bool
+}
 
 // DeclinedAt is when endpointURL last turned the request away, zero if it never did.
 func (t *Ticket) DeclinedAt(endpointURL string) time.Time { return t.declined[endpointURL].at }
@@ -118,6 +173,9 @@ type AdmissionError struct {
 	Status     int
 	RetryAfter time.Duration
 	Waited     time.Duration
+	// KeepsTurn is set for a request from another Olla that may be sent again at once and then
+	// stands where it stood.
+	KeepsTurn bool
 }
 
 func (e *AdmissionError) Error() string {

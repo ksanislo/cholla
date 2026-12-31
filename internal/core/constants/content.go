@@ -126,6 +126,15 @@ const (
 	HeaderXPriorityRank     = "X-Priority-Rank"
 	HeaderXOllaTask         = "X-Olla-Task"        // to a peer: the task that the request was for
 	HeaderXOllaMinQuality   = "X-Olla-Min-Quality" // request: lowest acceptable quality tier
+	// HeaderXOllaPeerWait asks a peer to let the request wait for a place there. Only Olla
+	// itself sets it, and only for a peer.
+	HeaderXOllaPeerWait = "X-Olla-Peer-Wait"
+
+	// UnservedWaiting is the HeaderXOllaUnserved of a request that waited as long as it was
+	// asked to, and has its turn again when it is sent once more. Any other value is a plain
+	// refusal.
+	UnservedWaiting = "waiting"
+
 	// HeaderXOllaUnserved tells a calling Olla that no host was given the request, so it is
 	// safe to send elsewhere.
 	HeaderXOllaUnserved = "X-Olla-Unserved"

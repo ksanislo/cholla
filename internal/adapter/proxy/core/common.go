@@ -63,8 +63,9 @@ func CopyHeaders(proxyReq, originalReq *http.Request, endpoint *domain.Endpoint)
 		}
 
 		// The floor is settled here. A second Olla behind this one would apply its own
-		// ranking to the model already chosen.
-		if normalisedHeader == constants.HeaderXOllaMinQuality || normalisedHeader == constants.HeaderXOllaTask {
+		// ranking to the model already chosen. Whether to wait at a peer is not for a client to say.
+		if normalisedHeader == constants.HeaderXOllaMinQuality || normalisedHeader == constants.HeaderXOllaTask ||
+			normalisedHeader == constants.HeaderXOllaPeerWait {
 			continue
 		}
 
@@ -107,6 +108,9 @@ func CopyHeaders(proxyReq, originalReq *http.Request, endpoint *domain.Endpoint)
 		if task := domain.RequestTaskFrom(originalReq.Context()).Name; endpoint.Peer && isHeaderText(task) {
 			// The model says nothing about the task, for which the peer may prefer some hosts.
 			proxyReq.Header.Set(constants.HeaderXOllaTask, task)
+		}
+		if wait, ok := domain.PeerWaitFrom(originalReq.Context()); ok && endpoint.Peer {
+			proxyReq.Header.Set(constants.HeaderXOllaPeerWait, wait.String())
 		}
 	}
 	setSaguaroHeaders(originalReq.Context(), proxyReq.Header, endpoint)

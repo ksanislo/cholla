@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -79,6 +80,8 @@ type ProxyFunc func(ctx context.Context, w http.ResponseWriter, r *http.Request,
 // before delegating, so the signal holds regardless of call order.
 type ResponseStartedWriter struct {
 	http.ResponseWriter
+	// onStart, unless nil, is called when the response starts.
+	onStart func()
 	started bool
 	status  int
 }
@@ -89,8 +92,16 @@ func NewResponseStartedWriter(w http.ResponseWriter) *ResponseStartedWriter {
 	return &ResponseStartedWriter{ResponseWriter: w}
 }
 
-func (rw *ResponseStartedWriter) WriteHeader(code int) {
+func (rw *ResponseStartedWriter) start() {
 	rw.started = true
+	if rw.onStart != nil {
+		rw.onStart()
+		rw.onStart = nil
+	}
+}
+
+func (rw *ResponseStartedWriter) WriteHeader(code int) {
+	rw.start()
 	// 1xx interim responses are not the final status the client sees.
 	if rw.status == 0 && code >= http.StatusOK {
 		rw.status = code
@@ -99,7 +110,7 @@ func (rw *ResponseStartedWriter) WriteHeader(code int) {
 }
 
 func (rw *ResponseStartedWriter) Write(b []byte) (int, error) {
-	rw.started = true
+	rw.start()
 	if rw.status == 0 {
 		rw.status = http.StatusOK
 	}
@@ -245,7 +256,7 @@ func (h *RetryHandler) ExecuteWithRetry(
 
 		place, placeErr := turn.take(ctx, availableEndpoints, stats)
 		if placeErr != nil {
-			return placeErr
+			return turn.ended(placeErr, refusal)
 		}
 		endpoint := place.Endpoint
 
@@ -253,7 +264,6 @@ func (h *RetryHandler) ExecuteWithRetry(
 		started := time.Now()
 		lastErr = h.executeProxyAttempt(ctx, tracker, r, place, stats, proxyFunc)
 
-		noteAttempt(stats, r, lastErr)
 		noteActivity(endpoint, r, tracker.Status(), started, lastErr)
 		if lastErr == nil {
 			return nil
@@ -314,10 +324,10 @@ func (h *RetryHandler) ExecuteWithRetry(
 		}
 		connErrCount++
 
-		var again bool
 		var refunded int
-		if availableEndpoints, refunded, again = h.afterConnectionFailure(ctx, r, &turn, endpoint, lastErr, attemptCount, availableEndpoints, maxRetries); !again {
-			return lastErr
+		availableEndpoints, refunded, err = h.afterConnectionFailure(ctx, r, &turn, endpoint, lastErr, attemptCount, availableEndpoints, maxRetries)
+		if err != nil {
+			return err
 		}
 		attemptCount -= refunded
 	}
@@ -336,11 +346,11 @@ func (h *RetryHandler) exhausted(err error, attempts int) error {
 }
 
 // afterConnectionFailure demotes the endpoint that could not be reached and returns those
-// left for the request and the attempts that did not count, or false when the request must
-// not be sent again.
+// left for the request and the attempts that did not count, or what to answer when the
+// request must not be sent again.
 func (h *RetryHandler) afterConnectionFailure(ctx context.Context, r *http.Request, turn *turn, endpoint *domain.Endpoint, cause error,
 	attempt int, available []*domain.Endpoint, maxRetries int,
-) (left []*domain.Endpoint, refunded int, again bool) {
+) (left []*domain.Endpoint, refunded int, final error) {
 	// The connection genuinely failed, so the endpoint is still demoted, but
 	// the request may already have been read and acted on by that backend.
 	// With non_idempotent off, a POST/PATCH/DELETE is not replayed elsewhere.
@@ -349,6 +359,16 @@ func (h *RetryHandler) afterConnectionFailure(ctx context.Context, r *http.Reque
 	// is a port that is closed while the backend loads a model for Olla.
 	stale := IsStaleConnError(cause) || endpoint.Availability.Swapping()
 
+	if turn.line != nil && !neverReachedBackend(cause) {
+		// Whether a host there had begun cannot be told, and the longer the wait the likelier
+		// it is that connections break for a reason of their own.
+		if !stale {
+			h.logger.Warn("Connection lost while the request waited at a peer, marking it as unhealthy", "endpoint", endpoint.Name, "error", cause)
+			h.markEndpointUnhealthy(ctx, endpoint)
+		}
+		return nil, 0, fmt.Errorf("%w: %w", ErrLostAtPeer, cause)
+	}
+
 	if h.policy.NoNonIdempotent && !isIdempotent(r.Method) {
 		if stale {
 			h.logger.Debug("Reused connection closed by endpoint, not demoting",
@@ -356,7 +376,7 @@ func (h *RetryHandler) afterConnectionFailure(ctx context.Context, r *http.Reque
 				"error", cause,
 				"retry", "skipped: non-idempotent method and proxy.retry.non_idempotent is off",
 				"method", r.Method)
-			return available, 0, false
+			return available, 0, cause
 		}
 		h.logger.Warn("Connection failed to endpoint, marking as unhealthy",
 			"endpoint", endpoint.Name,
@@ -365,22 +385,22 @@ func (h *RetryHandler) afterConnectionFailure(ctx context.Context, r *http.Reque
 			"retry", "skipped: non-idempotent method and proxy.retry.non_idempotent is off",
 			"method", r.Method)
 		h.markEndpointUnhealthy(ctx, endpoint)
-		return available, 0, false
+		return available, 0, cause
 	}
 
 	if turn.queues && endpoint.Availability.Swapping() {
 		// The queue keeps the request until the endpoint has loaded its model.
-		return available, 1, true
+		return available, 1, nil
 	}
 	if stale {
 		h.logger.Debug("Reused connection closed by endpoint, failing over without demotion",
 			"endpoint", endpoint.Name,
 			"error", cause,
 			"attempt", attempt)
-		return h.removeFailedEndpoint(available, endpoint), 0, true
+		return h.removeFailedEndpoint(available, endpoint), 0, nil
 	}
 
-	return h.handleConnectionFailure(ctx, endpoint, cause, attempt, available, maxRetries), 0, true
+	return h.handleConnectionFailure(ctx, endpoint, cause, attempt, available, maxRetries), 0, nil
 }
 
 func requestedModel(stats *ports.RequestStats) string {
@@ -514,14 +534,62 @@ func (h *RetryHandler) executeProxyAttempt(ctx context.Context, w *ResponseStart
 
 	defer place.Release()
 
+	if place.Line != nil {
+		ctx = domain.WithPeerWait(ctx, *place.Line)
+		r = r.WithContext(domain.WithPeerWait(r.Context(), *place.Line))
+	}
+	w.onStart = place.Began
+	defer func() { w.onStart = nil }()
+	ctx, tries := countTries(ctx, r.Header)
+
 	pickLoaded(ctx, place.Endpoint)
 	domain.RequestProgressFrom(ctx).Attempt(place.Endpoint, ResolvedModelName(ctx, place.Endpoint, requestedModel(stats)))
-	err := proxyFunc(ctx, w, r, place.Endpoint, stats)
+	if place.Line != nil {
+		progress := domain.RequestProgressFrom(ctx)
+		progress.JoinLine()
+		// A peer that has not given it back by then runs it, and an answer in one piece may
+		// take long to show.
+		begun := time.AfterFunc(place.Line.Longest+lineMargin, func() {
+			place.Began()
+			progress.LeaveLine()
+		})
+		defer begun.Stop()
+	}
+	gaveUp, err := sendOrGiveUp(ctx, w, r, place, stats, proxyFunc)
+	noteAttempt(stats, err, tries.Load() > 1)
 	if err != nil && !w.Started() {
 		place.Refused()
 	}
+	if gaveUp || OnlyWaited(err) || place.InLine() && !w.Started() && IsClientAbort(ctx, err) {
+		// Most likely no host had it, and one that had says so at the peer.
+		domain.RequestProgressFrom(ctx).TakeBack()
+	}
 	noteLoad(ctx, place.Endpoint, requestedModel(stats), err)
 	return err
+}
+
+// sendOrGiveUp sends the request. One that still waits at a peer when this Olla shuts down is
+// answered at once, like those that wait here.
+func sendOrGiveUp(ctx context.Context, w *ResponseStartedWriter, r *http.Request,
+	place *domain.Place, stats *ports.RequestStats, proxyFunc ProxyFunc) (gaveUp bool, err error) {
+
+	if place.Closing == nil {
+		return false, proxyFunc(ctx, w, r, place.Endpoint, stats)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var over atomic.Bool
+	stop := context.AfterFunc(place.Closing, func() {
+		if place.GiveUp() {
+			over.Store(true)
+			cancel()
+		}
+	})
+	defer stop()
+	if err = proxyFunc(ctx, w, r, place.Endpoint, stats); err != nil && over.Load() && !w.Started() {
+		return true, context.Cause(place.Closing)
+	}
+	return false, err
 }
 
 // handleConnectionFailure processes connection failures and manages endpoint removal.
@@ -634,6 +702,11 @@ func IsConnectionError(err error) bool {
 	// which would falsely mark the endpoint unhealthy for a client timeout.
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return false
+	}
+
+	// Only certain connection errors get this mark, and their text may hide what they were.
+	if _, ok := errors.AsType[*common.NotSentError](err); ok {
+		return true
 	}
 
 	// A stale-connection error must still fail over (without demotion, which

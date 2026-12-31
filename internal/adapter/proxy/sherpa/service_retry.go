@@ -109,8 +109,12 @@ func (s *Service) proxyToSingleEndpoint(ctx context.Context, w http.ResponseWrit
 
 	rlog.Debug("making round-trip request", "target", targetURL.String())
 	backendStart := time.Now()
-	proxyReq, reuse := core.TraceConnReuse(proxyReq)
-	resp, err := s.transport.RoundTrip(proxyReq)
+	proxyReq, reuse := core.TraceConnReuse(proxyReq, endpoint.Peer)
+	transport := s.transport
+	if core.WaitsAtPeer(ctx, endpoint) && s.waitTransport != nil {
+		transport = s.waitTransport
+	}
+	resp, err := transport.RoundTrip(proxyReq)
 	stats.BackendResponseMs = time.Since(backendStart).Milliseconds()
 
 	if err != nil {
@@ -136,9 +140,12 @@ func (s *Service) proxyToSingleEndpoint(ctx context.Context, w http.ResponseWrit
 	rlog.Debug("round-trip success", "status", resp.StatusCode)
 
 	if refusal := s.retryHandler.Declined(resp, endpoint); refusal != nil {
-		s.RecordUpstreamError(ctx, endpoint, resolvedModel, resp.StatusCode, time.Since(stats.StartTime), 0)
+		if !core.OnlyWaited(refusal) {
+			s.RecordUpstreamError(ctx, endpoint, resolvedModel, resp.StatusCode, time.Since(stats.StartTime), 0)
+		}
 		return refusal
 	}
+	core.NotePeerQueue(ctx, stats, resp, endpoint)
 
 	core.SetResponseHeaders(w, stats, endpoint)
 	core.SetStickySessionHeaders(w, r)

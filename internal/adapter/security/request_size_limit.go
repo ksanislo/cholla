@@ -151,9 +151,9 @@ func (sv *SizeValidator) CreateMiddleware(reject RejectFunc) func(http.Handler) 
 				sv.recordViolation(r, req, result)
 
 				if r.ContentLength > sv.maxBodySize {
-					writeReject(w, reject, http.StatusRequestEntityTooLarge, "Request body too large")
+					writeReject(w, r, reject, http.StatusRequestEntityTooLarge, "Request body too large")
 				} else {
-					writeReject(w, reject, http.StatusRequestHeaderFieldsTooLarge, "Request headers too large")
+					writeReject(w, r, reject, http.StatusRequestHeaderFieldsTooLarge, "Request headers too large")
 				}
 				return
 			}
@@ -219,9 +219,9 @@ func (sv *SizeValidator) nonProxyMiddleware(reject RejectFunc, drainCap int64) f
 				sv.recordViolation(r, req, result)
 
 				if r.ContentLength > sv.maxBodySize {
-					writeReject(w, reject, http.StatusRequestEntityTooLarge, "Request body too large")
+					writeReject(w, r, reject, http.StatusRequestEntityTooLarge, "Request body too large")
 				} else {
-					writeReject(w, reject, http.StatusRequestHeaderFieldsTooLarge, "Request headers too large")
+					writeReject(w, r, reject, http.StatusRequestHeaderFieldsTooLarge, "Request headers too large")
 				}
 				return
 			}
@@ -249,7 +249,7 @@ func (sv *SizeValidator) nonProxyMiddleware(reject RejectFunc, drainCap int64) f
 						Reason:  fmt.Sprintf("Request body too large: chunked body exceeds limit %d", chunkedLimit),
 					}
 					sv.recordViolation(r, overflowReq, overflowResult)
-					writeReject(w, reject, http.StatusRequestEntityTooLarge, "Request body too large")
+					writeReject(w, r, reject, http.StatusRequestEntityTooLarge, "Request body too large")
 					return
 				}
 				// Restore the buffered body so downstream handlers that do read it

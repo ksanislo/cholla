@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/thushan/olla/internal/adapter/registry"
+	"github.com/thushan/olla/internal/adapter/security"
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
@@ -106,7 +107,7 @@ func TestMarkUnserved(t *testing.T) {
 			r = r.WithContext(domain.WithViaOlla(r.Context()))
 		}
 		w := httptest.NewRecorder()
-		markUnserved(w, r)
+		security.MarkUnserved(w, r)
 		assert.Equal(t, via, w.Header().Get(constants.HeaderXOllaUnserved) != "")
 	}
 }

@@ -1222,7 +1222,7 @@ func (a *Application) writeTranslatorError(
 		"status", statusCode)
 
 	if pr.client != "" && statusCode >= http.StatusInternalServerError {
-		err = errors.New(failureMessage(pr.stats.RequestID))
+		err = errors.New(failureMessage(pr.stats.RequestID, err))
 	}
 	a.respondTranslatorError(w, trans, pr, err, statusCode, false)
 }

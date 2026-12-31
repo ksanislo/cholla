@@ -16,10 +16,13 @@ import (
 
 // turn gets one request its places, one for each attempt.
 type turn struct {
+	sent     time.Time
 	selector domain.EndpointSelector
 	// admitter is set when the request needs admission to a place.
 	admitter domain.Admitter
 	ticket   *domain.Ticket
+	// line is set while the last place was one in a peer's queue, which took it at sent.
+	line *domain.PeerWait
 	// queues is set when the admitter waits, and looks for itself which endpoints are up.
 	queues bool
 }
@@ -72,6 +75,10 @@ func (t *turn) take(ctx context.Context, endpoints []*domain.Endpoint, stats *po
 	}
 
 	place, err := t.admitter.Admit(ctx, t.ticket, endpoints)
+	t.line, t.sent = nil, time.Now()
+	if place != nil {
+		t.line = place.Line
+	}
 	if stats != nil {
 		stats.QueueMs = t.ticket.Waited.Milliseconds()
 	}
@@ -79,6 +86,17 @@ func (t *turn) take(ctx context.Context, endpoints []*domain.Endpoint, stats *po
 		return nil, &ExhaustedError{err: err} // the caller has another way to serve it
 	}
 	return place, err
+}
+
+// ended picks what to answer when the wait for a place ends. That the request was too large
+// for a peer says more than that the hosts left did not become free in time.
+func (t *turn) ended(err, refusal error) error {
+	busy, timedOut := errors.AsType[*domain.AdmissionError](err)
+	tooLarge, refused := errors.AsType[*RefusalError](refusal)
+	if timedOut && busy.Waited > 0 && !t.ticket.NoWait && refused && tooLarge.Status == http.StatusRequestEntityTooLarge {
+		return refusal
+	}
+	return err
 }
 
 // decline keeps the request in the queue after endpoint said "not now", but away from it
@@ -96,6 +114,16 @@ func (t *turn) decline(endpoint *domain.Endpoint, err error) bool {
 		// It takes nothing until it has the model, and then this request at once.
 		return true
 	}
-	t.ticket.Decline(endpoint.URLString, time.Now().Add(max(retryAfter(refusal.Header), minUnavailableWait)))
+	until := time.Now().Add(max(retryAfter(refusal.Header), minUnavailableWait))
+	if t.line == nil {
+		t.ticket.Decline(endpoint.URLString, until)
+		return true
+	}
+	waited := time.Since(t.sent)
+	t.ticket.Waited += waited
+	// One that says so without having waited would be asked again without a pause.
+	if !keepsTurn(refusal) || waited < minUnavailableWait {
+		t.ticket.DeclineLine(endpoint.URLString, until)
+	}
 	return true
 }

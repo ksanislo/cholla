@@ -1,12 +1,15 @@
 package core
 
 import (
+	"crypto/tls"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptrace"
 	"strings"
 	"sync/atomic"
+
+	"github.com/thushan/olla/internal/adapter/proxy/common"
 )
 
 // StaleConnError marks an io.EOF that arrived on a pooled (reused) connection.
@@ -25,25 +28,47 @@ type StaleConnError struct {
 func (e *StaleConnError) Error() string { return e.Err.Error() }
 func (e *StaleConnError) Unwrap() error { return e.Err }
 
-// IsStaleConnError reports whether err is an EOF on a reused connection.
+// IsStaleConnError reports whether err is an EOF on a reused connection, or another break
+// that says nothing about the endpoint's health.
 func IsStaleConnError(err error) bool {
+	if notSent, ok := errors.AsType[*common.NotSentError](err); ok && notSent.Midway {
+		return true
+	}
 	var sce *StaleConnError
 	return errors.As(err, &sce)
 }
 
 // ConnReuseTrace records whether the connection that carried the latest
-// attempt of an outbound request came from the idle pool.
+// attempt of an outbound request came from the idle pool, and how far the
+// request got in any of them.
 type ConnReuseTrace struct {
-	reused atomic.Bool
+	body      *watchedSend // nil when it cannot tell whether a host may have begun
+	reused    atomic.Bool
+	connected atomic.Bool
+	tlsFailed atomic.Bool
 }
 
 // TraceConnReuse attaches one ClientTrace to req. GotConnInfo fires once per
 // transport-internal attempt, so after a transparent Go retry the flag reflects
 // the connection that actually produced the final error.
-func TraceConnReuse(req *http.Request) (*http.Request, *ConnReuseTrace) {
+//
+// needsAll says that the receiver begins nothing before it has the whole body, as another
+// Olla does.
+func TraceConnReuse(req *http.Request, needsAll bool) (*http.Request, *ConnReuseTrace) {
 	t := &ConnReuseTrace{}
 	trace := &httptrace.ClientTrace{
-		GotConn: func(info httptrace.GotConnInfo) { t.reused.Store(info.Reused) },
+		GotConn: func(info httptrace.GotConnInfo) {
+			t.connected.Store(true)
+			t.reused.Store(info.Reused)
+		},
+		TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
+			if err != nil {
+				t.tlsFailed.Store(true)
+			}
+		},
+	}
+	if needsAll && req.Body != nil && req.ContentLength > 0 {
+		t.body = watchSend(req)
 	}
 	return req.WithContext(httptrace.WithClientTrace(req.Context(), trace)), t
 }
@@ -62,8 +87,22 @@ func isStaleReuseSignal(err error) bool {
 
 // Classify tags a round-trip error as a StaleConnError when it is an EOF (or
 // net/http's "server closed idle connection") on a reused connection. Any
-// other error is returned untouched.
+// other error is returned untouched, but for a NotSentError around it when
+// that is certain.
 func (t *ConnReuseTrace) Classify(err error) error {
+	err = t.classifyReuse(err)
+	switch broken := IsConnectionError(err); {
+	case err == nil:
+		return nil
+	case !t.connected.Load() && (broken || t.tlsFailed.Load()):
+		return &common.NotSentError{Err: err}
+	case broken && t.body != nil && t.body.stop():
+		return &common.NotSentError{Err: err, Midway: true}
+	}
+	return err
+}
+
+func (t *ConnReuseTrace) classifyReuse(err error) error {
 	if err == nil || !t.reused.Load() || IsStaleConnError(err) || !isStaleReuseSignal(err) {
 		return err
 	}

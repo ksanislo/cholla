@@ -18,9 +18,9 @@ import (
 type AdmissionStatsFn func(ctx context.Context, client *domain.Client) (stats domain.AdmissionStats, ok bool)
 
 // mayWait reports whether the request will wait for a free place. One from another Olla
-// does not: that one has the client, and waits.
+// does so only if that one asks for it, having no place itself.
 func (a *Application) mayWait(ctx context.Context, pr *proxyRequest) bool {
-	return a.Config.Proxy.Queue.Enabled && core.Generates(pr.method, pr.targetPath) && !domain.IsViaOlla(ctx)
+	return a.Config.Proxy.Queue.Enabled && core.Generates(pr.method, pr.targetPath) && !domain.PassesThrough(ctx)
 }
 
 // endpointsToWaitFor returns every endpoint that could serve the request, those included
@@ -60,6 +60,10 @@ func setQueueHeaders(w http.ResponseWriter, err *domain.AdmissionError) {
 	}
 	if waited := err.Waited.Milliseconds(); waited > 0 {
 		w.Header().Set(constants.HeaderXOllaQueueTime, strconv.FormatInt(waited, 10)+"ms")
+	}
+	// Not without the mark: a host may have run the request before it had to wait again.
+	if err.KeepsTurn && w.Header().Get(constants.HeaderXOllaUnserved) != "" {
+		w.Header().Set(constants.HeaderXOllaUnserved, constants.UnservedWaiting)
 	}
 }
 

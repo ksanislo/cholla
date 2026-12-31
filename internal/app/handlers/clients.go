@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -21,9 +20,6 @@ const (
 	clientLimitReached = "this API key has reached its request limit"
 	viewerKeyInvalid   = "the dashboard viewer key is not valid"
 	viewerPathRefused  = "the dashboard viewer key only allows reading the dashboard"
-
-	// maxDrainedBody bounds what is read of a refused request without a body limit.
-	maxDrainedBody = 32 << 20
 )
 
 // RequireClientKey puts every route in mux behind a client's key, and passes the client
@@ -169,15 +165,10 @@ func (a *Application) rejectClient(w http.ResponseWriter, r *http.Request, patte
 		a.logger.Warn("Client rejected", fields...)
 	}
 
-	// Refused before any host saw it, so a calling Olla may try elsewhere. It has to be
-	// able to read that: answering a large body that is still arriving can end in a reset.
-	markUnserved(w, r)
-	if client != "" && r.Body != nil && domain.IsViaOlla(r.Context()) {
-		limit := a.Config.Server.RequestLimits.MaxBodySize
-		if limit <= 0 {
-			limit = maxDrainedBody
-		}
-		_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, limit))
+	// Refused before any host saw it, so a calling Olla may try elsewhere.
+	security.MarkUnserved(w, r)
+	if client != "" {
+		security.DrainForOlla(w, r)
 	}
 
 	if reject := a.routeRegistry.GetRoutes()[pattern].Reject; reject != nil {

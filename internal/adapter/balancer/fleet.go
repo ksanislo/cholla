@@ -1,6 +1,7 @@
 package balancer
 
 import (
+	"cmp"
 	"context"
 	"math"
 	"slices"
@@ -185,6 +186,9 @@ type peerState struct {
 	sent []time.Time
 	// free is the places that it had for us over all its hosts, or noLimit.
 	free int
+	// waits is whether requests may wait there, and patience for how long at a time.
+	waits    bool
+	patience time.Duration
 }
 
 // SetFleet records a peer's report. asOf is a time at which the peer had not written it yet.
@@ -211,6 +215,7 @@ func (l *LoadedModels) SetFleet(endpointURL string, report *domain.FleetReport, 
 	}
 	host.peer.revision = report.Revision
 	host.peer.models, host.peer.free = models, slotsOf(report.Free)
+	host.peer.waits, host.peer.patience = report.Waits, cmp.Or(report.Patience, host.peer.patience, domain.PeerWaitLongest)
 	cutoff := asOf.Add(-peerReportLag)
 	host.peer.sent = slices.DeleteFunc(host.peer.sent, cutoff.After)
 	return len(host.peer.sent) > 0
@@ -237,6 +242,43 @@ func (p *PrioritySelector) peerNews(endpointURL string) time.Time {
 		return host.peer.changedAt
 	}
 	return time.Time{}
+}
+
+// lineAtPeer picks the one of peers in whose queue a request may wait that has no place
+// anywhere, and how long at a time, or returns nil. before is where it has waited already
+// and has its turn, and handed counts those that wait at one.
+func (p *PrioritySelector) lineAtPeer(ctx context.Context, peers []*domain.Endpoint, before string, handed func(*domain.Endpoint) int64) (*domain.Endpoint, time.Duration) {
+	l := p.loadedModels
+	if l == nil {
+		return nil, 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	choice := constants.GetModelChoice(ctx)
+	open := slices.DeleteFunc(slices.Clone(peers), func(e *domain.Endpoint) bool {
+		host := l.host(e.URLString)
+		if !host.known(now) || !host.peer.waits || p.spare(ctx, e) <= 0 {
+			return true
+		}
+		return host.peer.model(host.peer.pick(choice, modelCandidates(ctx, e), isLowRank(ctx)).model) == nil
+	})
+	if len(open) == 0 {
+		return nil, 0
+	}
+	other := func(e *domain.Endpoint) int {
+		if e.URLString == before {
+			return 0
+		}
+		return 1
+	}
+	chosen := slices.MinFunc(open, func(x, y *domain.Endpoint) int {
+		return cmp.Or(cmp.Compare(other(x), other(y)), cmp.Compare(y.Priority, x.Priority),
+			cmp.Compare(p.activeRequests(x)+handed(x), p.activeRequests(y)+handed(y)), cmp.Compare(x.Name, y.Name))
+	})
+	host := l.host(chosen.URLString)
+	l.recordPeer(ctx, chosen, host, now)
+	return chosen, host.peer.patience
 }
 
 // PeerFree returns the places that a peer last reported free for us, without those taken

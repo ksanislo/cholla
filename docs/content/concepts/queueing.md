@@ -118,7 +118,24 @@ A waiting request gets no bytes at all, so the client's time limit for the start
 
 ### With peers
 
-A [peer](peers.md) does not make another Olla's requests wait. It refuses them with `Retry-After: 2`, and the Olla that has the client does the waiting and tries its other hosts meanwhile. It hears [at once](peers.md#how-soon-a-change-is-known) when a place is free there. Turn the queue on at both. `/olla/fleet` reports free places without the reserved ones to an Olla whose key has a low `max_rank`, and how many requests could [go ahead of a running one](#overtake), which the peer then accepts although it is full.
+A request without a place waits at the Olla that its client uses, which hears [at once](peers.md#how-soon-a-change-is-known) when a place is free at a [peer](peers.md). Turn the queue on at both.
+
+At a full peer that is not enough: others wait there too, and a freed place is theirs before anybody else can ask for it. So when your Olla has no place at all for a request, because its own hosts are held, down or full, it hands the request to the peer to wait in the queue there:
+
+- **By its rank there**, as far as its key allows. It stands with the peer's own requests, rises with time like them, and may [go ahead of a running one](#overtake) like them.
+- **For at most 20 seconds at a time.** Then the peer gives it back, with nothing started. Your Olla looks at its own hosts first and otherwise hands it over again, and it has the same turn there as before. In all it waits no longer than your own `max_wait`.
+- **It does not come back early** when one of your hosts becomes free meanwhile, since the peer may have just begun with it, and an answer must never be produced twice. While your hosts run other requests, the three most important ones therefore stay away for 5 seconds at a time only, and the first of those that wait for your hosts stays at home for as long before it goes.
+- **In one queue at a time.** Of several peers the one with the highest `priority` that takes it is asked, and the same one again.
+- **It counts as waiting at both.** `max_queued`, `max_queued_per_client` and `max_queued_bytes` apply at each. If the peer's queue is full, the request waits here.
+- **It counts for its key's `max_concurrent`** all the time, so that this limit always holds. For the peer's `max_active` at your side it counts only from when it begins, so that less important requests in line there never keep another client's more important one from joining. When several begin, more can then run there than your `max_active` for the peer, but never more than the peer itself allows.
+- **Each time is a new request to the peer**, with its whole body: up to 12 a minute for each of the three, 3 for the others. A body of 1 MB is then sent as 12 MB a minute. They count for the peer's [request limits](../configuration/reference.md). One that these refuse waits at your side until the peer's `Retry-After` is over.
+- **When the client leaves**, both forget it at once. If that happens in the first 22 seconds and before the answer begins, your Olla counts the request as given up and names no host for it, even if one at the peer had just begun.
+- **When your Olla stops**, the client gets a `503` with `Retry-After` at once, as if it had waited here. When the peer stops, the request goes on waiting at your side.
+- **When the connection breaks** while it waits there, the client gets a `502` that says so. A host may have begun by then, so the request is not sent again. It is if the peer could not be reached in the first place, or did not get all of it.
+
+A free place anywhere comes first, and a chat still waits for its own host as long as that is worth it. A peer that is too old for this, or has no queue, refuses with `Retry-After: 2` when it is full, as does yours when an older one asks. The request then waits at your side only.
+
+`/olla/fleet` reports free places without the reserved ones to an Olla whose key has a low `max_rank`, how many requests could [go ahead of a running one](#overtake), which the peer then accepts although it is full, and with `waits` that requests may wait there.
 
 ## Watching it
 

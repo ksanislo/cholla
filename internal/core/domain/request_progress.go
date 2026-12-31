@@ -95,6 +95,7 @@ type RequestProgress struct {
 	hostStatus int
 	stream     bool
 	mayPause   bool
+	inLine     bool // in a peer's queue, as far as is known here
 	mu         sync.Mutex
 }
 
@@ -111,6 +112,8 @@ type RequestSnapshot struct {
 	// HostStatus is what the host answered with, 0 before that.
 	HostStatus int
 	Stream     bool
+	// InLine is set while the request waits at the peer it was sent to.
+	InLine bool
 	// MayPause is set when the host may let the answer wait for a more important request.
 	MayPause bool
 }
@@ -148,7 +151,7 @@ func (p *RequestProgress) Attempt(endpoint *Endpoint, model string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.attempts++
-	p.mayPause = mayPause
+	p.mayPause, p.inLine = mayPause, false
 	p.sent, p.firstToken = time.Now(), time.Time{}
 	p.host, p.model, p.hostID = endpoint.Name, model, hostID
 	p.answer, p.stream, p.hostStatus = AnswerFacts{}, false, 0
@@ -189,7 +192,49 @@ func (p *RequestProgress) Answering(status int, stream bool) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.stream, p.hostStatus = stream, status
+	p.stream, p.hostStatus, p.inLine = stream, status, false
+}
+
+// JoinLine notes that the current attempt first waits at a peer.
+func (p *RequestProgress) JoinLine() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.inLine = true
+}
+
+// LeaveLine notes that the wait at the peer must be over, although no answer has come.
+func (p *RequestProgress) LeaveLine() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.inLine = false
+}
+
+// NoteQueued notes how long the request waited for a place at the peer it was sent to. It
+// counts as sent after that.
+func (p *RequestProgress) NoteQueued(waited time.Duration) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sent = p.sent.Add(waited)
+}
+
+// TakeBack undoes Attempt after a wait at a peer that did not lead to a place.
+func (p *RequestProgress) TakeBack() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.attempts--
+	p.sent, p.host, p.inLine = time.Time{}, "", false
 }
 
 // NoteFirstToken records when the first token of a stream came. Only the first call counts.
@@ -225,6 +270,6 @@ func (p *RequestProgress) Snapshot() RequestSnapshot {
 	about.Model = p.model
 	return RequestSnapshot{
 		RequestAbout: about, Sent: p.sent, FirstToken: p.firstToken, Host: p.host, HostID: p.hostID,
-		Answer: p.answer, Attempts: p.attempts, Stream: p.stream, HostStatus: p.hostStatus, MayPause: p.mayPause,
+		Answer: p.answer, Attempts: p.attempts, Stream: p.stream, HostStatus: p.hostStatus, MayPause: p.mayPause, InLine: p.inLine,
 	}
 }

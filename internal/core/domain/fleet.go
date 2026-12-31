@@ -58,6 +58,11 @@ type FleetReport struct {
 	// Free is the free slots over all hosts, or FleetNoLimit.
 	Free      int  `json:"free"`
 	Available bool `json:"available"`
+	// Waits is whether requests may wait here when the caller asks for it with a PeerWait.
+	Waits bool `json:"waits,omitempty"`
+	// Patience is for the reader of the report: how long an answer from this peer may take
+	// before something in between gives up, 0 if that is not known.
+	Patience time.Duration `json:"-"`
 }
 
 // FleetModel is how soon a request for one name could be served.

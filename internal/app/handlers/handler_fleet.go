@@ -61,6 +61,7 @@ func (a *Application) fleetReport(ctx context.Context) *domain.FleetReport {
 	} else {
 		report = balancer.NewPrioritySelector(a.statsCollector).Fleet(ctx, own, offers)
 	}
+	report.Waits = a.Config.Proxy.Queue.Enabled
 	report.Cholla = version.Version // nothing new to anyone who may ask: /version says it to the same keys
 	report.Revision = revisionOf(&report)
 	return &report
@@ -110,11 +111,4 @@ func (a *Application) fleetOffers(ctx context.Context, endpoints []*domain.Endpo
 	}
 	// Sorted so that a reader comparing reports sees only real changes.
 	return slices.SortedFunc(maps.Values(offers), func(x, y balancer.FleetOffer) int { return strings.Compare(x.ID, y.ID) })
-}
-
-// markUnserved tells a calling Olla that no host here was given the request.
-func markUnserved(w http.ResponseWriter, r *http.Request) {
-	if domain.IsViaOlla(r.Context()) {
-		w.Header().Set(constants.HeaderXOllaUnserved, "true")
-	}
 }
