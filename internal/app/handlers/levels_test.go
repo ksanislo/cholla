@@ -242,6 +242,6 @@ func TestLoadedModelStatus(t *testing.T) {
 		return []balancer.ModelStatus{{Model: "small", Tier: 1, Ranked: true, Downgradable: true}, {Model: "embed"}}
 	})
 	got := app.loadedModelStatus(t.Context(), &domain.Endpoint{})
-	assert.Equal(t, []LoadedModelStatus{{Model: "small", Tier: "Small", Downgradable: true}, {Model: "embed"}}, got)
+	assert.Equal(t, []domain.LoadedModelStatus{{Model: "small", Tier: "Small", Downgradable: true}, {Model: "embed"}}, got)
 	assert.Empty(t, app.loadedModelStatus(domain.WithClient(t.Context(), &domain.Client{}), &domain.Endpoint{}))
 }

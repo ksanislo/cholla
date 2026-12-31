@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/tidwall/gjson"
 
@@ -360,22 +359,9 @@ func (q *qualityRanking) worstRank(models []string) int {
 	return worst
 }
 
-// LoadedModelStatus is a model that an endpoint has in memory.
-type LoadedModelStatus struct {
-	LoadedSince *time.Time `json:"loaded_since,omitempty"`
-	// LastNeeded is when a request last needed this tier. One that a lower tier would have
-	// served as well does not count.
-	LastNeeded   *time.Time `json:"last_needed,omitempty"`
-	Model        string     `json:"model"`
-	Tier         string     `json:"tier,omitempty"`
-	Quant        string     `json:"quant,omitempty"`
-	InUse        bool       `json:"in_use"`
-	Downgradable bool       `json:"downgradable"`
-}
-
 // loadedModelStatus returns nothing for a client: when others last used a model is not its
 // business.
-func (a *Application) loadedModelStatus(ctx context.Context, endpoint *domain.Endpoint) []LoadedModelStatus {
+func (a *Application) loadedModelStatus(ctx context.Context, endpoint *domain.Endpoint) []domain.LoadedModelStatus {
 	if a.modelsOnFn == nil || domain.ClientFrom(ctx) != nil {
 		return nil
 	}
@@ -383,9 +369,9 @@ func (a *Application) loadedModelStatus(ctx context.Context, endpoint *domain.En
 	if models == nil {
 		return nil
 	}
-	loaded := make([]LoadedModelStatus, 0, len(models))
+	loaded := make([]domain.LoadedModelStatus, 0, len(models))
 	for _, model := range models {
-		status := LoadedModelStatus{
+		status := domain.LoadedModelStatus{
 			Model: model.Model, LoadedSince: model.LoadedSince, LastNeeded: model.LastNeeded,
 			InUse: model.InUse, Downgradable: model.Downgradable, Quant: endpoint.Availability.Quant(model.Model),
 		}
@@ -398,7 +384,7 @@ func (a *Application) loadedModelStatus(ctx context.Context, endpoint *domain.En
 }
 
 // hashLoadedModels skips the time of the last need, which changes with every request.
-func hashLoadedModels(h hash.Hash, loaded []LoadedModelStatus) {
+func hashLoadedModels(h hash.Hash, loaded []domain.LoadedModelStatus) {
 	hashEtagString(h, strconv.FormatBool(loaded == nil))
 	for i := range loaded {
 		model := &loaded[i]

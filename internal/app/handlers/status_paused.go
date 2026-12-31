@@ -13,28 +13,14 @@ import (
 // PausedStatus is why an endpoint takes no new requests although it may be healthy.
 type PausedStatus struct {
 	// Host is what the backend says about itself and its machine.
-	Host *HostStatus `json:"host,omitempty"`
+	Host *domain.HostStatus `json:"host,omitempty"`
 	// Paused is "held", or what the backend says it is doing, such as "loading".
 	Paused string `json:"paused,omitempty"`
 	// ComingModel is the model that the backend is loading meanwhile.
 	ComingModel string       `json:"coming_model,omitempty"`
 	Holds       []HoldStatus `json:"holds,omitempty"`
 	// InstalledModels are those that the backend could load. The loaded ones are not in here.
-	InstalledModels []InstalledModelStatus `json:"installed_models,omitempty"`
-}
-
-// InstalledModelStatus is a model that a request may make the endpoint load. What the
-// backend does not say is left out.
-type InstalledModelStatus struct {
-	Images *bool  `json:"images,omitempty"`
-	Model  string `json:"model"`
-	Quant  string `json:"quant,omitempty"`
-	ModelAbilities
-	Context int64   `json:"context,omitempty"`
-	Slots   int64   `json:"slots,omitempty"`
-	LoadS   float64 `json:"load_s,omitempty"`
-	// LoadFailed is set for a while after a failed load, during which it is not tried again.
-	LoadFailed bool `json:"load_failed,omitempty"`
+	InstalledModels []domain.InstalledModelStatus `json:"installed_models,omitempty"`
 }
 
 // HoldStatus describes one hold. It is there to find a forgotten one, so it shows the age.
@@ -54,7 +40,7 @@ func pausedStatus(ctx context.Context, endpoint *domain.Endpoint) PausedStatus {
 	}
 	status.ComingModel, status.Host = endpoint.Availability.Coming(), hostStatus(endpoint)
 	for _, model := range endpoint.Availability.NotLoaded() {
-		status.InstalledModels = append(status.InstalledModels, InstalledModelStatus{
+		status.InstalledModels = append(status.InstalledModels, domain.InstalledModelStatus{
 			ModelAbilities: abilitiesOf(&model.ModelTraits),
 			Model:          model.Name, Images: model.Images, Quant: model.Quant, Context: model.Context, Slots: model.Slots,
 			LoadS: model.LoadTime.Seconds(), LoadFailed: model.LoadFailed,

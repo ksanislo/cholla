@@ -40,7 +40,7 @@ type EndpointSummary struct {
 	ID string `json:"id"`
 	// LoadedModels is absent for an endpoint that does not report them, and empty for one
 	// that has none loaded.
-	LoadedModels []LoadedModelStatus `json:"loaded_models,omitzero"`
+	LoadedModels []domain.LoadedModelStatus `json:"loaded_models,omitzero"`
 	PausedStatus
 	Priority     int   `json:"priority"`
 	ModelCount   int   `json:"model_count"`

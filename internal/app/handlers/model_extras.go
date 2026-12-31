@@ -49,7 +49,7 @@ type ModelHost struct {
 	// Paused is why the endpoint takes no new requests, if it does not.
 	Paused string `json:"paused,omitempty"`
 	Quant  string `json:"quant,omitempty"`
-	ModelAbilities
+	domain.ModelAbilities
 	Context int64   `json:"context,omitempty"`
 	Slots   int64   `json:"slots,omitempty"`
 	LoadS   float64 `json:"load_s,omitempty"`

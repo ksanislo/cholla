@@ -21,7 +21,7 @@ func TestHostStatus_Version(t *testing.T) {
 	peer := &domain.Endpoint{Name: "p", Peer: true, Availability: domain.NewAvailability(nil, false, 0)}
 	assert.Nil(t, hostStatus(peer), "an older one does not say its version")
 	peer.Availability.SetVersion("0.10.4+2.g1a2b3c4")
-	assert.Equal(t, &HostStatus{Program: "Cholla", Version: "0.10.4+2.g1a2b3c4"}, hostStatus(peer))
+	assert.Equal(t, &domain.HostStatus{Program: "Cholla", Version: "0.10.4+2.g1a2b3c4"}, hostStatus(peer))
 	etag := func() uint64 {
 		h := fnv.New64a()
 		hashHostStatus(h, hostStatus(peer))
@@ -29,13 +29,13 @@ func TestHostStatus_Version(t *testing.T) {
 	}
 	before := etag()
 	peer.Availability.SetVersion("0.9.0")
-	assert.Equal(t, &HostStatus{Program: "Cholla", Version: "0.9.0", VersionDiffers: true}, hostStatus(peer))
+	assert.Equal(t, &domain.HostStatus{Program: "Cholla", Version: "0.9.0", VersionDiffers: true}, hostStatus(peer))
 	assert.NotEqual(t, before, etag(), "the page has to notice")
 
 	host := &domain.Endpoint{Name: "s", Availability: domain.NewAvailability(nil, false, 0)}
 	host.Availability.SetVersion("1.4.5")
 	host.Availability.SetBackend(domain.BackendState{At: time.Now(), PriorityRange: []int{0, 9}})
-	assert.Equal(t, &HostStatus{Program: "Saguaro", Version: "1.4.5", PriorityRange: []int{0, 9}}, hostStatus(host))
+	assert.Equal(t, &domain.HostStatus{Program: "Saguaro", Version: "1.4.5", PriorityRange: []int{0, 9}}, hostStatus(host))
 
 	require.NotNil(t, pausedStatus(t.Context(), peer).Host)
 	asClient := domain.WithClient(t.Context(), &domain.Client{Name: "alice"})
