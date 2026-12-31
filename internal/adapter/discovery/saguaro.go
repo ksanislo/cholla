@@ -17,6 +17,9 @@ import (
 // saguaroAliasRefresh is how long the names of a loaded model are remembered.
 const saguaroAliasRefresh = time.Minute
 
+// saguaroLoading is the status of a Saguaro whose model is on its way into memory.
+const saguaroLoading = "loading"
+
 // saguaroHealth is the part of Saguaro's GET /health that matters for routing. While it
 // loads or after a failed load the same body comes with a 503.
 type saguaroHealth struct {
@@ -139,7 +142,7 @@ func (p *LoadedModelsPoller) pollSaguaro(ctx context.Context, endpoint *domain.E
 }
 
 // noteNewModel asks for a new list from a Saguaro that lists only what it has loaded, when that
-// has changed. Only then does the list have the model and its aliases.
+// has changed. While it starts, the list lacks the model or its aliases.
 func noteNewModel(endpoint *domain.Endpoint, model string, loaded bool) {
 	last := endpoint.Availability.Report()
 	if last == nil || last.Runs != model || (loaded && len(last.Loaded) == 0) {

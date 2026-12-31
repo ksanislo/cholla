@@ -46,13 +46,15 @@ func learnInstalled(endpoint *domain.Endpoint, models []*domain.ModelInfo, body 
 }
 
 // keepWhileAway returns models with those of last that they lack, if endpoint is a Saguaro that
-// does not list what it has installed. One before 1.4.5 lists nothing while its model is
-// unloaded or loading, and only a request loads it again, so its models must stay known. One is
-// gone only once the endpoint works as usual and lists others.
+// does not list what it has installed. One before 1.4.5 lists nothing while its engine starts,
+// but still has the models. Any other list is believed, also from one that is unloaded or held:
+// it answers a name that it does not have with whatever model it has.
 func keepWhileAway(endpoint *domain.Endpoint, last, models []*domain.ModelInfo) []*domain.ModelInfo {
-	said := endpoint.Availability
-	if endpoint.LoadedModelsFormat != domain.LoadedModelsSaguaro || said.ListsInstalled() ||
-		(len(models) > 0 && said.Paused() == "" && !said.Unloaded()) {
+	if endpoint.LoadedModelsFormat != domain.LoadedModelsSaguaro || endpoint.Availability.ListsInstalled() {
+		return models
+	}
+	report := endpoint.Availability.Report()
+	if len(models) > 0 && (report == nil || report.Paused != saguaroLoading) {
 		return models
 	}
 	kept := slices.Clone(models)
@@ -61,8 +63,8 @@ func keepWhileAway(endpoint *domain.Endpoint, last, models []*domain.ModelInfo) 
 			kept = append(kept, model)
 		}
 	}
-	if report := said.Report(); len(kept) == 0 && report != nil && report.Runs != "" {
-		// It was unloaded already when Olla first asked.
+	if len(kept) == 0 && report != nil && report.Runs != "" {
+		// It was loading already when Olla first asked.
 		kept = append(kept, &domain.ModelInfo{Name: report.Runs, LastSeen: time.Now()})
 	}
 	return kept

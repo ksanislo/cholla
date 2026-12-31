@@ -1560,33 +1560,61 @@ def scenario_saguaro_starting(f):
 
 
 def scenario_saguaro_idle(f):
-    """An older Saguaro lists nothing while its model is unloaded. A request loads it again."""
-    s, b = Saguaro(f, "s", ["m", "m-alias"]), Mock(f, "b", ["small"], "small")
-    ranking = "ranking: [m, small]\ntasks: {rest: {at_least: small, exclude: [m], aliases: ['m*']}}\n"
+    """An older Saguaro is woken by a request, keeps its models while it loads and lists nothing,
+    and is asked only for what it has."""
+    s, b, hold = Saguaro(f, "s", ["m", "m-alias"]), Mock(f, "b", ["small"], "small"), f.dir / "s.hold"
+    ranking = "ranking: [m, q, small]\ntasks: {rest: {at_least: small, exclude: [m, q], aliases: ['m*']}}\n"
+
+    def start(models, listing):
+        f.start_olla([saguaro_endpoint(s, 100, 2, models, hold_files=[str(hold)]), endpoint(b, 50, 2, ["small"])],
+                     listing=listing, model_ranking_file=ranking_file(f, ranking))
+
+    def restart(models, listing):
+        f.proc.terminate()
+        f.proc.wait(40)
+        start(models, listing)
+
     s.set(settle=False, unloaded=True)
-    f.start_olla([saguaro_endpoint(s, 100, 2, ["m"]), endpoint(b, 50, 2, ["small"])],
-                 listing="10m", model_ranking_file=ranking_file(f, ranking))
+    start(["m", "m-alias"], "10m")
     r = f.send([user("wake up")], "m")
     f.check("one that was unloaded at the start is loaded by a request", (host_and_status(r), s.stats()["loads"]) == (("s", 200), 1),
             (host_and_status(r), r.model, s.stats()["loads"]))
-    wait_for(lambda: "m-alias" in listed(f), 20, "its aliases")
 
-    f.proc.terminate()
-    f.proc.wait(40)
-    f.start_olla([saguaro_endpoint(s, 100, 2, ["m", "m-alias"]), endpoint(b, 50, 2, ["small"])],
-                 listing="1s", model_ranking_file=ranking_file(f, ranking))
+    s.set(settle=False, status="loading")
+    restart([], "10m")
+    s.set(settle=False, status="ok")
+    wait_for(lambda: "m-alias" in listed(f), 20, "the models of one that was loading at the start")
+
+    restart(["m", "m-alias"], "1s")
     for loads, name in enumerate(("m", "m-alias"), 2):
         s.set(settle=False, unloaded=True)
-        f.check("the host lists nothing", get_json(s.port, "/v1/models")[1]["data"] == [], name)
         time.sleep(4)  # several listings
         f.check(f"its models are still known, {name}", {"m", "m-alias"} <= listed(f), listed(f))
         r = f.send([user("wake up")], name)
         f.check(f"a request loads it again, {name}", (host_and_status(r), s.stats()["loads"]) == (("s", 200), loads),
                 (host_and_status(r), r.model, s.stats()["loads"]))
     s.set(settle=False, status="loading")
+    f.check("the host lists nothing while it loads", get_json(s.port, "/v1/models")[1]["data"] == [])
     time.sleep(4)
     r = f.send([user("too early")], "m")
     f.check("while it loads the name still means its model", r.status == 503, (host_and_status(r), r.model))
+    s.set(status="ok")
+
+    hold.touch()
+    time.sleep(2.5)
+    s.stop()
+    s.args[s.args.index("--models") + 1] = "q"
+    s.start()
+    s.set(settle=False, unloaded=True)
+    time.sleep(4)
+    hold.unlink()
+    wait_for(lambda: "q" in listed(f), 15, "the new model")
+    r = f.send([user("gone")], "m")
+    f.check("a model that was replaced during a hold is not asked for there",
+            (host_and_status(r), r.model, s.stats()["requests"]) == (("b", 200), "small", 0), (host_and_status(r), r.model, s.stats()))
+    f.check("nor listed", not {"m", "m-alias"} & listed(f), listed(f))
+    r = f.send([user("new")], "q")
+    f.check("the new one is loaded by a request", (host_and_status(r), s.stats()["loads"]) == (("s", 200), 1), (host_and_status(r), s.stats()))
 
 
 def scenario_saguaro_loaded_only(f):

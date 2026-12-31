@@ -35,8 +35,8 @@ func TestAskInstalled(t *testing.T) {
 	assert.Equal(t, "http://h/v1/models", askInstalled(&domain.Endpoint{}, "http://h/v1/models"))
 }
 
-// A Saguaro that has unloaded its model must still get the request that loads it again.
-func TestDiscoverEndpoint_KeepsModelsOfAnUnloadedSaguaro(t *testing.T) {
+// An empty list from a starting Saguaro takes nothing away, but what it does list is believed.
+func TestDiscoverEndpoint_KeepsModelsOfAStartingSaguaro(t *testing.T) {
 	factory, err := profile.NewFactory("../../../config/profiles")
 	require.NoError(t, err)
 	const m = `{"id":"m"},{"id":"alias","alias_of":"m"}`
@@ -45,9 +45,14 @@ func TestDiscoverEndpoint_KeepsModelsOfAnUnloadedSaguaro(t *testing.T) {
 		then    string // what it lists after m
 		state   domain.BackendState
 		backend string
+		held    bool
 		want    []string
 	}{
-		"unloaded":                         {state: unloaded, want: []string{"m", "alias"}},
+		"unloaded, lists none":             {state: unloaded, want: []string{"m", "alias"}},
+		"unloaded, has another":            {then: `{"id":"n","status":{"value":"unloaded"}}`, state: unloaded, want: []string{"n"}},
+		"held, has another":                {then: `{"id":"n"}`, state: domain.BackendState{Loaded: []string{"n"}}, held: true, want: []string{"n"}},
+		"held, lists none":                 {state: loaded, held: true, want: []string{"m", "alias"}},
+		"updating, has another":            {then: `{"id":"n"}`, state: domain.BackendState{Paused: "updating"}, want: []string{"n"}},
 		"loading":                          {state: domain.BackendState{Paused: "loading"}, want: []string{"m", "alias"}},
 		"not yet known to be unloaded":     {state: loaded, want: []string{"m", "alias"}},
 		"loading another":                  {then: `{"id":"n"}`, state: domain.BackendState{Paused: "loading"}, want: []string{"n", "m", "alias"}},
@@ -63,8 +68,8 @@ func TestDiscoverEndpoint_KeepsModelsOfAnUnloadedSaguaro(t *testing.T) {
 				_, _ = w.Write([]byte(`{"object":"list","data":[` + list + `]}`))
 			}))
 			defer srv.Close()
-			repo := newRealProfileRepo(t)
-			require.NoError(t, repo.LoadFromConfig(t.Context(), []config.EndpointConfig{{Name: "s", URL: srv.URL, Type: cmp.Or(tt.backend, "saguaro")}}))
+			repo, hold := newRealProfileRepo(t), t.TempDir()+"/hold"
+			require.NoError(t, repo.LoadFromConfig(t.Context(), []config.EndpointConfig{{Name: "s", URL: srv.URL, Type: cmp.Or(tt.backend, "saguaro"), HoldFiles: []string{hold}}}))
 			all, err := repo.GetAll(t.Context())
 			require.NoError(t, err)
 			registry := &listRegistry{mockModelRegistry: &mockModelRegistry{}, names: map[string][]string{}}
@@ -72,6 +77,10 @@ func TestDiscoverEndpoint_KeepsModelsOfAnUnloadedSaguaro(t *testing.T) {
 			require.NoError(t, service.DiscoverEndpoint(t.Context(), all[0]))
 			require.Equal(t, []string{"m", "alias"}, registry.names[all[0].URLString])
 
+			if tt.held {
+				write(t, hold, "")
+				require.Eventually(t, func() bool { return all[0].Availability.Paused() == "held" }, 10*time.Second, 10*time.Millisecond)
+			}
 			list, tt.state.At = tt.then, time.Now()
 			all[0].Availability.SetBackend(tt.state)
 			for range 2 {
@@ -82,7 +91,7 @@ func TestDiscoverEndpoint_KeepsModelsOfAnUnloadedSaguaro(t *testing.T) {
 	}
 }
 
-func TestKeepWhileAway_UnloadedFromTheStart(t *testing.T) {
+func TestKeepWhileAway_LoadingFromTheStart(t *testing.T) {
 	host := &domain.Endpoint{LoadedModelsFormat: domain.LoadedModelsSaguaro, Availability: domain.NewAvailability(nil, false, 0)}
 	assert.Empty(t, keepWhileAway(host, nil, nil), "nothing is known yet")
 	host.Availability.SetBackend(domain.BackendState{At: time.Now(), Runs: "M"})
