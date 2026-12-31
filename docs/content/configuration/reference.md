@@ -92,7 +92,7 @@ server:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `request_limits.max_body_size` | int64 | `104857600` | Max request body (100MB) |
+| `request_limits.max_body_size` | int64 | `104857600` | Max request body (100MB). Paths that need no body, such as `/internal/*`, `/version` and the model lists, take 8 KB at most |
 | `request_limits.max_header_size` | int64 | `1048576` | Max header size (1MB) |
 
 Example:

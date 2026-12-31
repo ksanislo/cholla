@@ -221,7 +221,7 @@ func (a *Application) registerTranslatorRoutes() {
 				name+" Models API",
 				"GET",
 				reject,
-				bodyLimit,
+				security.UnusedBodyLimit,
 			)
 
 			// Register token counting endpoint for translators that support it

@@ -32,6 +32,10 @@ const (
 	// value can't cripple every request's headers. Mirrors the floor
 	// services.minMaxHeaderBytes applies to the stdlib http.Server layer.
 	minHeaderSize = 4096
+
+	// UnusedBodyLimit is how much body a request may bring to a route that has no use for
+	// one, such as the health check, which answers without a key.
+	UnusedBodyLimit = 8 << 10
 )
 
 type SizeValidator struct {
@@ -167,37 +171,37 @@ func (sv *SizeValidator) CreateMiddleware(reject RejectFunc) func(http.Handler) 
 	}
 }
 
-// CreateNonProxyMiddleware is like CreateMiddleware but also rejects chunked
-// (Content-Length == -1) requests whose bodies exceed the configured limit.
-// It is intended for non-proxy routes (status, health, stats) that never read
-// the body themselves, so MaxBytesReader alone would never fire for them.
+// CreateNonProxyMiddleware is for routes that have no use for a body (status, health, stats,
+// listings). It refuses one over UnusedBodyLimit, or over max_body_size if that is less.
 //
-// The approach: drain up to maxBodySize+1 bytes through MaxBytesReader before
-// calling next. If the read hits the limit the reader returns an error and we
-// return 413. Otherwise we restore the buffered bytes as the request body so
-// a handler that does read the body still receives the full content.
+// Their handlers never read the body, so MaxBytesReader alone would not notice a chunked one
+// that is too long. It is therefore read here, and put back in case a handler does look at it.
 //
-// Proxy routes must NOT use this middleware — they stream large bodies
-// legitimately and must not be buffered. Use CreateMiddleware for those paths.
-// Translator routes do use it: their handler buffers the whole body anyway, and this
-// keeps an oversized chunked body a counted 413 instead of a failed read later on.
+// Proxy routes must NOT use this middleware: they stream large bodies legitimately.
+// Use CreateMiddleware for those paths.
 func (sv *SizeValidator) CreateNonProxyMiddleware(reject RejectFunc) func(http.Handler) http.Handler {
-	return sv.nonProxyMiddleware(reject, 0)
+	return sv.bufferingMiddleware(reject, UnusedBodyLimit, true)
 }
 
-// CreateCappedNonProxyMiddleware is CreateNonProxyMiddleware with a tighter drain cap for
-// chunked bodies: min(max_body_size, drainCap). A route whose handler enforces a smaller limit
-// of its own (translators) would otherwise buffer up to max_body_size per chunked request
-// before that limit rejects it. Content-Length requests are still checked against
-// max_body_size only, as before; drainCap <= 0 means no extra cap.
+// CreateCappedNonProxyMiddleware is for translator routes, whose handler buffers the whole
+// body anyway: an oversized chunked body becomes a counted 413 instead of a failed read later
+// on. Their handler enforces a smaller limit of its own, drainCap, so a chunked body is cut
+// off at min(max_body_size, drainCap). Content-Length requests are checked against
+// max_body_size only; drainCap <= 0 means no extra cap.
 func (sv *SizeValidator) CreateCappedNonProxyMiddleware(reject RejectFunc, drainCap int64) func(http.Handler) http.Handler {
-	return sv.nonProxyMiddleware(reject, drainCap)
+	return sv.bufferingMiddleware(reject, drainCap, false)
 }
 
-func (sv *SizeValidator) nonProxyMiddleware(reject RejectFunc, drainCap int64) func(http.Handler) http.Handler {
+// bufferingMiddleware reads chunked bodies up to drainCap. unused is set for routes that have no
+// use for a body, where the cap holds for one of a known length as well.
+func (sv *SizeValidator) bufferingMiddleware(reject RejectFunc, drainCap int64, unused bool) func(http.Handler) http.Handler {
 	chunkedLimit := sv.maxBodySize
 	if drainCap > 0 && (chunkedLimit <= 0 || drainCap < chunkedLimit) {
 		chunkedLimit = drainCap
+	}
+	knownLimit := sv.maxBodySize
+	if unused {
+		knownLimit = chunkedLimit
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -215,10 +219,14 @@ func (sv *SizeValidator) nonProxyMiddleware(reject RejectFunc, drainCap int64) f
 				return
 			}
 
+			tooLong := knownLimit > 0 && r.ContentLength > knownLimit
+			if tooLong && result.Allowed {
+				result = ports.SecurityResult{Reason: fmt.Sprintf("Request body too large: content-length %d exceeds limit %d", r.ContentLength, knownLimit)}
+			}
 			if !result.Allowed {
 				sv.recordViolation(r, req, result)
 
-				if r.ContentLength > sv.maxBodySize {
+				if tooLong {
 					writeReject(w, r, reject, http.StatusRequestEntityTooLarge, "Request body too large")
 				} else {
 					writeReject(w, r, reject, http.StatusRequestHeaderFieldsTooLarge, "Request headers too large")
@@ -226,10 +234,7 @@ func (sv *SizeValidator) nonProxyMiddleware(reject RejectFunc, drainCap int64) f
 				return
 			}
 
-			// For chunked requests (ContentLength == -1), drain the body up to the
-			// cap now. Handlers on non-proxy routes never read the body themselves, so
-			// MaxBytesReader installed on r.Body would silently never trigger; we must
-			// enforce the limit here before passing control to the handler.
+			// A chunked body has to be read to know whether it is too long.
 			if chunkedLimit > 0 && r.ContentLength < 0 && r.Body != nil {
 				limited := http.MaxBytesReader(w, r.Body, chunkedLimit)
 				buf, readErr := io.ReadAll(limited)
