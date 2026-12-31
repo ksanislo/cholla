@@ -2,7 +2,7 @@
 
 What is new in each version of Cholla. The numbers are explained in [Versions and releases](docs/content/about/versions.md). For Olla, which Cholla is based on, see its [release notes](docs/content/about/release-notes.md).
 
-## 0.11.1 - unreleased
+## 0.11.1 - 2026-12-31
 
 - **A request that waits at a linked gateway comes back as soon as a host here has a place for it.** Until now it stayed there for up to 20 seconds. When a big host was held and came back, most of the waiting requests stood in line at a small linked gateway while the big host had free places. Now your gateway asks for a request back when its turn has come here, and keeps the place for it meanwhile. The other side gives it back only if it has not started it, so nothing is answered twice. Both sides need this version. With an older one on the other side, up to three requests at a time come back every 5 seconds, now also while your own host is held.
 - Only as many requests stand in line at a linked gateway as it has places for them. The rest waits here, where any place that comes free can take them. A more important request still joins the line there. An older version does not say how many places it has, so what your requests take there counts, and at least one.
