@@ -2436,6 +2436,9 @@ def scenario_saguaro_no_switch(f):
         s.set(settle=False, refuse="", fail=fail)
         got = asked("mid")
         f.check(f"{name}: another host answers", got[:2] == (("b", 200), 1), got[:3])
+        nobody_has_it()
+        r = f.send([user("go on")], "mid", path="/olla/proxy/v1/responses", previous_response_id="r1")
+        f.check(f"{name}: a request that goes on from its answer gets its word", host_and_status(r) == ("s", fail["status"]) and fail["error"]["message"].encode() in r.body, (host_and_status(r), r.body[:200]))
         time.sleep(1.5)  # a report
         f.check(f"{name}: no load is expected there", not host().get("paused") and not host().get("coming_model"), host())
         nobody_has_it()
@@ -2457,7 +2460,7 @@ def scenario_saguaro_no_switch(f):
     recent = get_json(f.port, "/internal/stats/requests")[1]["recent"]
     got = sorted((r["model"], r["host"], r["end"] == "error", r["attempts"]) for r in recent if r["model"] != "other")
     f.check("each request is counted once, as an error only if the client got the refusal",
-            got == [("big", "s", False, 1), *[("mid", "b", False, 2)] * 6, ("mid", "s", True, 1), ("mid", "s", True, 1)], recent)
+            got == [("big", "s", False, 1), *[("mid", "b", False, 2)] * 6, *[("mid", "s", True, 1)] * 4], recent)
     queue = get_json(f.port, "/internal/stats/queue")[1]
     f.check("and none as turned away by the queue", (queue["refused"], queue["given_up"]) == (0, 0), queue)
 

@@ -63,6 +63,7 @@ func TestDeclined_Saguaro(t *testing.T) {
 			resp := answer(tt.status, tt.retryAfter, tt.body)
 			defer func() { _ = resp.Body.Close() }()
 			resp.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", http.NoBody)
+			SetReplayableBody(resp.Request, []byte("{}"))
 			err := retryHandlerWith(proxyconfig.RetryPolicy{}).Declined(resp, host)
 			if !errors.Is(err, tt.want) {
 				t.Fatalf("got %v, want %v", err, tt.want)
@@ -155,6 +156,43 @@ func TestSaguaroWontSwitch(t *testing.T) {
 	}
 	if !host.Availability.DeclinedLoadSince("Big", time.Now().Add(-time.Minute)) || host.Availability.DeclinedLoadSince("small", time.Time{}) {
 		t.Error("whoever expects the load has to learn that there is none")
+	}
+}
+
+// Another host cannot know an answer that this one keeps, reserved cards or not.
+func TestSaguaroCardsHeld_TiedToHost(t *testing.T) {
+	host := &domain.Endpoint{Name: "s", Type: domain.ProfileSaguaro, Availability: domain.NewAvailability(nil, false, 0)}
+	for _, held := range []struct {
+		status           int
+		retryAfter, body string
+	}{
+		{http.StatusNotFound, "", `{"error":{"message":"not now - cards held for testing; the model running stays as it is","type":"invalid_request_error"}}`},
+		{http.StatusServiceUnavailable, "60", `{"error":{"code":"cards_held","started":false}}`},
+	} {
+		began := time.Now()
+		for _, tt := range []struct {
+			path, sent string
+			want       error
+		}{
+			{"/v1/responses", `{"model":"Big","previous_response_id":"r1"}`, nil},
+			{"/v1/responses", `{"input":"x"}`, ErrCardsHeld},
+			{"/api/generate", `{"model":"m","keep_alive":0}`, nil},
+			{"/v1/chat/completions", `{"messages":[{}]}`, ErrCardsHeld},
+		} {
+			resp := answer(held.status, held.retryAfter, held.body)
+			resp.Request = httptest.NewRequest(http.MethodPost, tt.path, http.NoBody)
+			SetReplayableBody(resp.Request, []byte(tt.sent))
+			if err := retryHandlerWith(proxyconfig.RetryPolicy{}).Declined(resp, host); !errors.Is(err, tt.want) {
+				t.Errorf("%d to %s %s: %v, want %v", held.status, tt.path, tt.sent, err, tt.want)
+			}
+			if left, _ := io.ReadAll(resp.Body); tt.want == nil && string(left) != held.body {
+				t.Errorf("%d to %s: %q is left to pass on", held.status, tt.path, left)
+			}
+			_ = resp.Body.Close()
+		}
+		if !host.Availability.DeclinedLoadSince("big", began) {
+			t.Errorf("%d: whoever expects the load has to learn that there is none", held.status)
+		}
 	}
 }
 

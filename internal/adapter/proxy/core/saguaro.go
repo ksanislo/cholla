@@ -91,7 +91,13 @@ func saguaroRefusal(resp *http.Response, endpoint *domain.Endpoint) (refusal err
 	fields := gjson.GetManyBytes(body, "error.code", "error.started", "error.message")
 	code, started := fields[0].String(), fields[1]
 	held := code == saguaroCardsHeld
-	if status == http.StatusNotFound && code == "" && strings.HasPrefix(fields[2].String(), saguaroNotNow) && isModelRequest(resp.Request) {
+	oldHeld := status == http.StatusNotFound && code == "" && strings.HasPrefix(fields[2].String(), saguaroNotNow) && isModelRequest(resp.Request)
+	if (oldHeld || held && isModelRequest(resp.Request)) && tiedToHost(resp.Request) {
+		// Its answer goes to the client, so nothing else says that there will be no load.
+		endpoint.Availability.DeclineLoad(gjson.GetBytes(sentBody(resp.Request), "model").String())
+		return nil, true
+	}
+	if oldHeld {
 		if resp.Header.Get(headerRetryAfter) == "" {
 			resp.Header.Set(headerRetryAfter, saguaroLoadingWait)
 		}
@@ -139,16 +145,8 @@ func isModelRequest(r *http.Request) bool { return r != nil && Generates(r.Metho
 // with an answer that this host keeps, or unloads its model. A body that cannot be read may
 // be either.
 func tiedToHost(r *http.Request) bool {
-	if r.GetBody == nil {
-		return true
-	}
-	reader, err := r.GetBody()
-	if err != nil {
-		return true
-	}
-	defer func() { _ = reader.Close() }()
-	body, err := io.ReadAll(reader)
-	if err != nil || !gjson.ValidBytes(body) {
+	body := sentBody(r)
+	if body == nil {
 		return true
 	}
 	fields := gjson.GetManyBytes(body, "previous_response_id", "keep_alive", "prompt", "messages.#")
@@ -164,6 +162,23 @@ func tiedToHost(r *http.Request) bool {
 		return fields[3].Int() == 0 && isZeroTime(fields[1])
 	}
 	return false
+}
+
+// sentBody returns the JSON body of r, or nil if it cannot be read again.
+func sentBody(r *http.Request) []byte {
+	if r.GetBody == nil {
+		return nil
+	}
+	reader, err := r.GetBody()
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = reader.Close() }()
+	body, err := io.ReadAll(reader)
+	if err != nil || !gjson.ValidBytes(body) {
+		return nil
+	}
+	return body
 }
 
 // isZeroTime reports whether an Ollama duration, in seconds or with a unit, is given and 0.

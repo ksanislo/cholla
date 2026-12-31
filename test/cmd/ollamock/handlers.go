@@ -149,6 +149,8 @@ func (srv *mockServer) handler() http.Handler {
 	mux.HandleFunc("POST /api/generate", srv.wrap(srv.inference(srv.handleOllamaGenerate)))
 	mux.HandleFunc("POST /api/embed", srv.wrap(srv.handleOllamaEmbed))
 	mux.HandleFunc("POST /v1/chat/completions", srv.wrap(srv.inference(srv.handleOpenAIChat)))
+	// Answered like a chat, which is enough to see where it goes and who refuses it.
+	mux.HandleFunc("POST /v1/responses", srv.wrap(srv.inference(srv.handleOpenAIChat)))
 	mux.HandleFunc("POST /v1/completions", srv.wrap(srv.inference(srv.handleOpenAICompletion)))
 	mux.HandleFunc("POST /api/v1/chat/completions", srv.wrap(srv.inference(srv.handleOpenAIChat)))
 	mux.HandleFunc("POST /v1/messages", srv.wrap(srv.inference(srv.handleAnthropicMessages)))
