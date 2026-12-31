@@ -421,3 +421,83 @@ func TestPrioritySelector_AlongsideModels(t *testing.T) {
 		}
 	})
 }
+
+// Two loads between two reports: the report shows the second, and says nothing of the first.
+func TestLoadedModels_OvertakenLoad(t *testing.T) {
+	loaded := func(f *swapFleet) map[string]bool {
+		got := map[string]bool{}
+		offers := []FleetOffer{}
+		for _, model := range []string{"first", "second"} {
+			offers = append(offers, FleetOffer{ID: model, Candidates: map[string][]string{f.endpoints[0].URLString: {model}}})
+		}
+		for _, model := range f.selector.Fleet(t.Context(), f.endpoints, offers).Models {
+			got[model.ID] = *model.Loaded
+		}
+		return got
+	}
+	begin := func(f *swapFleet, model string) {
+		if got := f.pick(t, modelCtx(t, model)); got != "a" {
+			t.Fatalf("picked %s", got)
+		}
+		f.selector.IncrementConnections(f.endpoints[0])
+		time.Sleep(time.Millisecond)
+	}
+	fleet := func() *swapFleet {
+		f := newSwapFleet()
+		f.endpoints = f.endpoints[:1]
+		f.report("second")
+		begin(f, "first")
+		return f
+	}
+
+	t.Run("believed no longer once nothing runs there", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := fleet()
+			f.selector.DecrementConnections(f.endpoints[0])
+			begin(f, "second")
+			f.selector.DecrementConnections(f.endpoints[0])
+			f.report("second")
+			if got := loaded(f); got["first"] || !got["second"] {
+				t.Errorf("loaded: %v", got)
+			}
+		})
+	})
+	t.Run("still expected while a request may wait for it", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := fleet()
+			begin(f, "second")
+			f.report("second")
+			if got := loaded(f); !got["first"] {
+				t.Errorf("loaded: %v", got)
+			}
+		})
+	})
+	t.Run("asked for again", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := fleet()
+			begin(f, "second")
+			f.report("second")
+			begin(f, "first")
+			for range 3 {
+				f.selector.DecrementConnections(f.endpoints[0])
+			}
+			if got := loaded(f); !got["first"] || got["second"] {
+				t.Errorf("a load that was just selected counts, connected or not: %v", got)
+			}
+		})
+	})
+	t.Run("a report from before the later request settles nothing", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := fleet()
+			f.selector.DecrementConnections(f.endpoints[0])
+			asked := time.Now()
+			time.Sleep(time.Millisecond)
+			begin(f, "second")
+			f.selector.DecrementConnections(f.endpoints[0])
+			f.models.SetLoaded(f.endpoints[0].URLString, []string{"second"}, asked)
+			if got := loaded(f); !got["first"] || !got["second"] {
+				t.Errorf("loaded: %v", got)
+			}
+		})
+	})
+}
