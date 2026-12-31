@@ -321,6 +321,22 @@ func (s *peerState) pick(choice *domain.ModelChoice, candidates []string, lowRan
 	return picked
 }
 
+// peerFill is how much of a peer is in use for us: of the places where ours run and those it
+// has free. spare is what our own limit for it leaves.
+func peerFill(active, spare int64, step string, slots int) fill {
+	free := int64(0)
+	if step == domain.FleetStepLoaded {
+		free = max(0, min(spare, int64(slots)))
+	}
+	switch {
+	case free >= noLimit:
+		return fill{unlimited: true}
+	case active+free == 0:
+		return fill{used: 1, places: 1} // others have all of it
+	}
+	return fill{used: active, places: active + free}
+}
+
 // peerCandidate describes a peer to the ranking as the one host the request would get
 // there. Its own limit here still applies on top of what it reports.
 func (s *peerState) candidate(c swapCandidate, choice *domain.ModelChoice, candidates []string, hotOverflow int64, lowRank bool) swapCandidate {
@@ -331,6 +347,11 @@ func (s *peerState) candidate(c swapCandidate, choice *domain.ModelChoice, candi
 	if c.limit > 0 {
 		spare = c.limit - c.active - c.kept
 	}
+	c.holds = c.model != "" && slices.ContainsFunc(candidates, func(name string) bool {
+		offered := s.model(name)
+		return offered != nil && offered.Loaded != nil && *offered.Loaded
+	})
+	c.fill = peerFill(c.active, spare, step, slots)
 	switch step {
 	case domain.FleetStepLoaded:
 		c.hot = true

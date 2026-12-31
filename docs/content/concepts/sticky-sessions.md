@@ -124,7 +124,7 @@ A chat that began while the main host was away or full would otherwise stay on a
 - **Its old host is not given up before the new one answers.** If the better host refuses the request or cannot be reached, the chat goes on where it was.
 - A host that the [task](model-ranking.md) lists in `prefer_hosts` keeps its chats.
 
-`return_to_priority: false` turns this off.
+`return_to_priority: false` turns this off, and on an endpoint it does so for the chats there, for example when that host is as fast as the main one. A chat on a host that [joined early](load-balancing.md#join-at-percent) goes back only when the others are well below its mark.
 
 ## When hosts say which chats they keep {#kept-chats}
 

@@ -210,6 +210,7 @@ type swapCandidate struct {
 	endpoint *domain.Endpoint
 	model    string // the one to ask for
 	replaces []string
+	fill     fill // unlike active and limit, also right for a peer
 	// loadTime is how long the endpoint takes to load model, 0 if unknown.
 	loadTime time.Duration
 	// idle is for how long nobody has used it, in whole minutes: less makes no difference.
@@ -219,6 +220,7 @@ type swapCandidate struct {
 	limit    int64 // 0 = no limit
 	kept     int64 // places under the limit that are not for this request
 	hot      bool  // holds a model that can answer the request
+	holds    bool  // the same, but also said of a peer that has no place for it
 	occupied bool  // known to hold only other models
 	inUse    bool  // what it holds would be missed
 	busy     bool  // what it holds is running requests right now
@@ -396,6 +398,7 @@ func (p *PrioritySelector) selectAvoidingSwaps(ctx context.Context, routable []*
 		p.considerDowngrade(ctx, &candidate, now)
 		candidates = append(candidates, candidate)
 	}
+	holdBack(candidates)
 	l.markLastOfTask(candidates, nil, now)
 	if len(candidates) == 0 {
 		return nil, errNothingSuitable()
@@ -405,7 +408,7 @@ func (p *PrioritySelector) selectAvoidingSwaps(ctx context.Context, routable []*
 	if constants.GetModelChoice(ctx).Levels() != nil {
 		picked = sparingRunning(candidates, picked)
 	}
-	chosen := p.selectByPriority(preferred(ctx, candidates, picked), chosenModel(candidates))
+	chosen := p.selectByPriority(preferred(ctx, candidates, picked), chosenModel(candidates), candidateFill(candidates))
 	p.commit(ctx, candidates, chosen, now)
 	return chosen, nil
 }
@@ -483,6 +486,7 @@ func (p *PrioritySelector) swapCandidate(ctx context.Context, l *LoadedModels, e
 
 	models := host.models()
 	candidate.model, candidate.hot, candidate.cost = pickModel(ctx, endpoint, host.answerable())
+	candidate.holds = candidate.hot
 	candidate.loadTime = endpoint.Availability.LoadTime(candidate.model)
 	candidate.unfit = unfit(ctx, candidate.model)
 	p.setLimit(ctx, &candidate, candidate.model)
@@ -501,6 +505,7 @@ func (p *PrioritySelector) swapCandidate(ctx context.Context, l *LoadedModels, e
 func (p *PrioritySelector) setLimit(ctx context.Context, c *swapCandidate, model string) {
 	c.limit = p.activeLimit(c.endpoint, model)
 	c.kept = p.kept(ctx, c.endpoint, c.limit)
+	c.fill = newFill(c.active, c.limit, c.kept)
 }
 
 // chosenModel is what each of candidates would be asked for.

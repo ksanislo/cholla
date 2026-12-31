@@ -1,0 +1,173 @@
+package balancer
+
+import (
+	"context"
+	"slices"
+	"time"
+
+	"github.com/thushan/olla/internal/core/constants"
+	"github.com/thushan/olla/internal/core/domain"
+)
+
+// goBackMargin is how many points below an endpoint's mark the others must be before its
+// conversations go back to them. A single request that ends would otherwise move one.
+const goBackMargin = 10
+
+// fill is how much of an endpoint a request finds in use.
+type fill struct {
+	used, places int64
+	unlimited    bool
+}
+
+// emptierThan compares shares without rounding.
+func (f fill) emptierThan(other fill) bool {
+	switch {
+	case f.unlimited || other.unlimited:
+		return f.unlimited && !other.unlimited
+	default:
+		return f.used*other.places < other.used*f.places
+	}
+}
+
+// newFill leaves out the places that are kept from the request.
+func newFill(used, limit, kept int64) fill {
+	return fill{used: used, places: max(1, limit-kept), unlimited: limit <= 0}
+}
+
+// joinView is what counts of an endpoint when another one asks whether it may join.
+type joinView struct {
+	endpoint *domain.Endpoint
+	fill     fill
+	// usable is set when the request could be answered there, were there a place.
+	usable bool
+}
+
+func anyJoins(endpoints []*domain.Endpoint) bool {
+	return slices.ContainsFunc(endpoints, func(e *domain.Endpoint) bool { return e.JoinAtPercent > 0 })
+}
+
+// othersReach reports whether the usable endpoints with a higher priority than joiner are in
+// use to percent, all their places taken together. Without any it is true.
+func othersReach(joiner *domain.Endpoint, views []joinView, percent int) bool {
+	var used, places int64
+	for i := range views {
+		v := &views[i]
+		if !v.usable || v.endpoint.Priority <= joiner.Priority {
+			continue
+		}
+		if v.fill.unlimited {
+			return false
+		}
+		used, places = used+v.fill.used, places+v.fill.places
+	}
+	return used*100 >= int64(percent)*places
+}
+
+// heldBack returns the endpoints that get no new conversation yet, because those with a
+// higher priority are not filled as far as join_at_percent says.
+func heldBack(views []joinView) []*domain.Endpoint {
+	var held []*domain.Endpoint
+	for i := range views {
+		if e := views[i].endpoint; e.JoinAtPercent > 0 && !othersReach(e, views, e.JoinAtPercent) {
+			held = append(held, e)
+		}
+	}
+	return held
+}
+
+// holdBack blocks the candidates that may not join yet.
+func holdBack(candidates []swapCandidate) {
+	if !slices.ContainsFunc(candidates, func(c swapCandidate) bool { return c.endpoint.JoinAtPercent > 0 }) {
+		return
+	}
+	held := heldBack(joinViews(candidates))
+	for i := range candidates {
+		if slices.Contains(held, candidates[i].endpoint) {
+			candidates[i].blocked = true
+		}
+	}
+}
+
+func joinViews(candidates []swapCandidate) []joinView {
+	views := make([]joinView, 0, len(candidates))
+	for i := range candidates {
+		c := &candidates[i]
+		views = append(views, joinView{endpoint: c.endpoint, fill: c.fill, usable: c.holds && !c.blocked && !c.unfit})
+	}
+	return views
+}
+
+// withoutHeldBack is holdBack for when nothing is known about loaded models. usable are the
+// endpoints that could answer, full ones included.
+func (p *PrioritySelector) withoutHeldBack(ctx context.Context, free, usable []*domain.Endpoint) []*domain.Endpoint {
+	if !anyJoins(free) {
+		return free
+	}
+	fillOf := p.wantedFill(ctx)
+	views := make([]joinView, 0, len(usable))
+	for _, endpoint := range usable {
+		views = append(views, joinView{endpoint: endpoint, fill: fillOf(endpoint), usable: true})
+	}
+	held := heldBack(views)
+	return slices.DeleteFunc(free, func(e *domain.Endpoint) bool { return slices.Contains(held, e) })
+}
+
+// wantedFill is what each endpoint is filled to when nothing is known about loaded models.
+func (p *PrioritySelector) wantedFill(ctx context.Context) func(*domain.Endpoint) fill {
+	return func(endpoint *domain.Endpoint) fill {
+		limit := p.activeLimit(endpoint, requestedModel(ctx, endpoint))
+		return newFill(p.activeRequests(endpoint), limit, p.kept(ctx, endpoint, limit))
+	}
+}
+
+func candidateFill(candidates []swapCandidate) func(*domain.Endpoint) fill {
+	return func(endpoint *domain.Endpoint) fill {
+		for i := range candidates {
+			if candidates[i].endpoint == endpoint {
+				return candidates[i].fill
+			}
+		}
+		return fill{unlimited: true}
+	}
+}
+
+// selectJoined picks among endpoints of which some have joined those with a higher priority:
+// such a one is taken when it is emptier than the choice without it. Among several of them
+// the priority decides, as it does everywhere else. sorted has the highest priority first.
+func (p *PrioritySelector) selectJoined(sorted []*domain.Endpoint, model func(*domain.Endpoint) string, fillOf func(*domain.Endpoint) fill) *domain.Endpoint {
+	var chosen *domain.Endpoint
+	for len(sorted) > 0 {
+		n := slices.IndexFunc(sorted, func(e *domain.Endpoint) bool { return e.Priority != sorted[0].Priority })
+		if n < 0 {
+			n = len(sorted)
+		}
+		next := p.weightedSelect(p.leastBusy(sorted[:n], model))
+		sorted = sorted[n:]
+		if chosen == nil || (next.JoinAtPercent > 0 && chosen.JoinAtPercent == 0 && fillOf(next).emptierThan(fillOf(chosen))) {
+			chosen = next
+		}
+	}
+	return chosen
+}
+
+// maySendBack reports whether the endpoints with a higher priority than pinned have so much
+// room again that its conversations may go back to them.
+func (p *PrioritySelector) maySendBack(ctx context.Context, pinned *domain.Endpoint, endpoints []*domain.Endpoint, blocked func(*domain.Endpoint) bool) bool {
+	if pinned.JoinAtPercent <= 0 {
+		return true
+	}
+	l := p.loadedModels
+	if l == nil || constants.GetModelChoice(ctx) == nil && requestedModel(ctx, pinned) == "" {
+		return true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	candidates := make([]swapCandidate, 0, len(endpoints))
+	for _, endpoint := range endpoints {
+		c := p.swapCandidate(ctx, l, endpoint, now)
+		c.blocked = blocked(endpoint)
+		candidates = append(candidates, c)
+	}
+	return !othersReach(pinned, joinViews(candidates), pinned.JoinAtPercent-goBackMargin)
+}

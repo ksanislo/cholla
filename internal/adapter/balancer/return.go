@@ -31,7 +31,7 @@ const (
 func (a *Admission) returns(w *waiter, pinned *domain.Endpoint, candidates []*domain.Endpoint, opts placeOptions, now time.Time) *domain.Endpoint {
 	// With most of the conversation to be read again anyway, a move costs nothing extra.
 	fresh := w.readsAnew(pinned)
-	if !a.sticky.cfg.ReturnToPriority || w.ticket.SentHome || (!fresh && now.Sub(w.home.moved) < settledFor) {
+	if !a.goesBack(pinned) || w.ticket.SentHome || (!fresh && now.Sub(w.home.moved) < settledFor) {
 		return nil
 	}
 	if slices.ContainsFunc(domain.RequestTaskFrom(w.ctx).PreferHosts, func(name string) bool { return strings.EqualFold(name, pinned.Name) }) {
@@ -46,15 +46,26 @@ func (a *Admission) returns(w *waiter, pinned *domain.Endpoint, candidates []*do
 	if len(higher) == 0 || !a.priority.weighsModels(w.ctx, higher) {
 		return nil
 	}
-	opts.loadedOnly = true
+	if !a.priority.maySendBack(w.ctx, pinned, candidates, opts.blocked) {
+		return nil
+	}
+	opts.loadedOnly, opts.only = true, higher
 	if choice := constants.GetModelChoice(w.ctx); choice != nil && w.home.model != "" {
 		opts.suits = func(model string) bool { return choice.AsGood(model, w.home.model) }
 	}
-	endpoint := a.priority.selectPlace(w.ctx, higher, opts)
+	endpoint := a.priority.selectPlace(w.ctx, candidates, opts)
 	if endpoint != nil && a.logger != nil {
 		a.logger.Info("Conversation returns to a host with a higher priority", "from", pinned.Name, "to", endpoint.Name)
 	}
 	return endpoint
+}
+
+// goesBack reports whether conversations on endpoint look for a host with a higher priority.
+func (a *Admission) goesBack(endpoint *domain.Endpoint) bool {
+	if endpoint.ReturnToPriority != nil {
+		return *endpoint.ReturnToPriority
+	}
+	return a.sticky.cfg.ReturnToPriority
 }
 
 // readsAnew reports whether pinned has little left of the conversation that it could use,

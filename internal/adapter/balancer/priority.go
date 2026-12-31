@@ -92,7 +92,7 @@ func (p *PrioritySelector) Select(ctx context.Context, endpoints []*domain.Endpo
 	if endpoint, err := p.selectAvoidingSwaps(ctx, routable); endpoint != nil || err != nil {
 		return endpoint, err
 	}
-	return p.selectByPriority(p.belowCapacity(ctx, routable), wantedModel(ctx)), nil
+	return p.selectByPriority(p.belowCapacity(ctx, routable), wantedModel(ctx), p.wantedFill(ctx)), nil
 }
 
 // activeLimit returns the in-flight count at which endpoint counts as busy for requests
@@ -141,7 +141,7 @@ func (p *PrioritySelector) belowCapacity(ctx context.Context, routable []*domain
 			available = append(available, endpoint)
 		}
 	}
-	if len(available) > 0 {
+	if available = p.withoutHeldBack(ctx, available, routable); len(available) > 0 {
 		return available
 	}
 	if isLowRank(ctx) {
@@ -174,8 +174,9 @@ func lowestPriority(endpoints []*domain.Endpoint) []*domain.Endpoint {
 
 // selectByPriority picks from the highest-priority tier of a non-empty candidate
 // list, there the endpoint with the smallest share of its places in use. model names what
-// each would be asked for. It reorders the slice it is given.
-func (p *PrioritySelector) selectByPriority(routable []*domain.Endpoint, model func(*domain.Endpoint) string) *domain.Endpoint {
+// each would be asked for, and fillOf how full it is for this request. It reorders the slice
+// it is given.
+func (p *PrioritySelector) selectByPriority(routable []*domain.Endpoint, model func(*domain.Endpoint) string, fillOf func(*domain.Endpoint) fill) *domain.Endpoint {
 	// Sort by priority (highest first). Unstable on purpose: an endpoint's
 	// position inside a tied tier does not change its share, because the
 	// weighted selection below gives every endpoint weight/total whatever
@@ -189,6 +190,10 @@ func (p *PrioritySelector) selectByPriority(routable []*domain.Endpoint, model f
 		}
 		return 0
 	})
+
+	if anyJoins(routable) {
+		return p.selectJoined(routable, model, fillOf)
+	}
 
 	// Get the highest priority tier
 	highestPriority := routable[0].Priority

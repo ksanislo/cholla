@@ -442,12 +442,14 @@ type EndpointConfig struct {
 	// Priority uses a pointer so nil means "omitted in config" rather than explicitly zero.
 	// This lets applyEndpointDefaults distinguish "user set 0" from "user said nothing",
 	// since 0 is a valid, lower-than-default priority value.
-	Priority       *int   `yaml:"priority"`
-	URL            string `yaml:"url"`
-	Name           string `yaml:"name"`
-	Type           string `yaml:"type"`
-	HealthCheckURL string `yaml:"health_check_url"`
-	ModelURL       string `yaml:"model_url"`
+	Priority *int `yaml:"priority"`
+	// ReturnToPriority overrides proxy.sticky_sessions.return_to_priority for the chats here.
+	ReturnToPriority *bool  `yaml:"return_to_priority"`
+	URL              string `yaml:"url"`
+	Name             string `yaml:"name"`
+	Type             string `yaml:"type"`
+	HealthCheckURL   string `yaml:"health_check_url"`
+	ModelURL         string `yaml:"model_url"`
 	// LoadedModelsURL reports which models the backend holds in memory. Optional.
 	LoadedModelsURL string `yaml:"loaded_models_url"`
 	// LoadedModelsFormat is the format of that report: "llama-swap" (GET /running, the
@@ -471,6 +473,9 @@ type EndpointConfig struct {
 	// ReservedSlots of the places under that limit are only for requests with a rank above
 	// proxy.rank_routing.low_max. Without proxy.queue it is a preference, not a limit.
 	ReservedSlots int `yaml:"reserved_slots"`
+	// JoinAtPercent lets the endpoint take new requests once those with a higher priority are
+	// this full, and not only when they have no place left. 0 is off.
+	JoinAtPercent int `yaml:"join_at_percent"`
 	// ContextSize is the largest context to send here, in tokens, for proxy.context_fit. A
 	// smaller one that the backend reports wins. 0 relies on that report alone.
 	ContextSize int64 `yaml:"context_size"`

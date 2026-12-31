@@ -133,6 +133,32 @@ not a concurrency limit. Existing sticky-session pins keep their endpoint; the
 threshold applies when the priority selector chooses an endpoint for a new pin
 or an unpinned request.
 
+#### Let a host join before the others are full {#join-at-percent}
+
+An endpoint with a lower priority normally gets work only when the others have no place left. With `join_at_percent` it joins them earlier:
+
+```yaml
+      - url: "http://big-gpu:8080"
+        name: "big-gpu"
+        priority: 100
+        max_active: 16
+      - url: "http://second-gpu:8080"
+        name: "second-gpu"
+        priority: 60
+        max_active: 2
+        join_at_percent: 50        # from 8 requests on big-gpu
+        return_to_priority: false  # chats that began here stay
+```
+
+- **Below the mark it gets nothing new.** What counts are the running requests on all endpoints with a higher priority, divided by their places. Only endpoints that this request could use count: healthy, not paused, allowed for the key, with a suitable model loaded and room for the context. If there is none, the endpoint is used at once.
+- **From the mark on, the emptiest wins.** The endpoint is compared with the others by the share of places in use. The one with the higher priority wins if they are equal. Of several endpoints that have joined, the one with the higher priority goes first, and it counts as one of the others for the next.
+- **Better reasons come first**, as always: a loaded model over one that would have to be loaded, the [nearest level](model-ranking.md) of a ranking, and a task's `prefer_hosts` among those that may be used.
+- **Chats stay.** A pinned chat goes on there below the mark as well. With the [queue](queueing.md) it [goes back](sticky-sessions.md#return) once the others are more than 10 points below the mark. A lower priority does not have to mean slower: `return_to_priority: false` on the endpoint keeps its chats there, which saves reading them again.
+- An endpoint without any limit is never filled, so nobody joins it.
+- For a [peer](peers.md), the places are those that it has free for you and those your requests have there.
+
+`/olla/places` and `max_active` work as before.
+
 #### Avoid swapping models that are in use
 
 Backends that load models on demand, such as [llama-swap](https://github.com/mostlygeek/llama-swap), evict one model to serve another. Spreading requests without looking at what is loaded can make them swap constantly. Give the priority balancer each endpoint's list of loaded models and it steers around that:

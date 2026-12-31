@@ -149,7 +149,7 @@ func (p *PrioritySelector) overtake(ctx context.Context, endpoints []*domain.End
 			candidates, picked = append(candidates, o.c), append(picked, o.c.endpoint)
 		}
 	}
-	chosen := p.selectByPriority(picked, chosenModel(candidates))
+	chosen := p.selectByPriority(picked, chosenModel(candidates), candidateFill(candidates))
 	p.commit(ctx, candidates, chosen, now)
 	if choice := constants.GetModelChoice(ctx); choice != nil && chosen.Peer {
 		// commit goes by where a place is free.

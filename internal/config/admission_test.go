@@ -18,26 +18,31 @@ func TestAdmissionConfig(t *testing.T) {
 	assert.False(t, cfg.Proxy.ContextFit.Enabled || cfg.UsesRank() || cfg.LimitsClients())
 
 	cfg, err = loadRetryYAML(t, "proxy:\n  load_balancer: priority\n  context_fit:\n    enabled: true\n  queue:\n    enabled: true\n    max_wait: 1m\n"+
-		endpoint+"reserved_slots: 1\n        context_size: 32768\n        model_slots: true\n        loaded_models_url: /running\n"+
+		endpoint+"reserved_slots: 1\n        join_at_percent: 50\n        return_to_priority: false\n        context_size: 32768\n        model_slots: true\n        loaded_models_url: /running\n"+
 		"clients:\n  - name: agent\n    key: agent-key-0123456789\n    max_concurrent: 4\n    keychain:\n      one: {shared: true, max_concurrent: 1}\n")
 	require.NoError(t, err)
 	assert.Empty(t, cfg.UnknownKeys)
 	assert.Equal(t, time.Minute, cfg.Proxy.Queue.MaxWait)
 	assert.True(t, cfg.UsesRank() && cfg.ReservesSlots() && cfg.LimitsClients())
 	assert.Equal(t, 1, cfg.Clients[0].Keychain["one"].MaxConcurrent)
+	assert.Equal(t, 50, cfg.Discovery.Static.Endpoints[0].JoinAtPercent)
+	assert.False(t, *cfg.Discovery.Static.Endpoints[0].ReturnToPriority)
 	assert.EqualValues(t, 32768, cfg.Discovery.Static.Endpoints[0].ContextSize)
 
 	const priority = "proxy:\n  load_balancer: priority\n"
 	for yaml, want := range map[string]string{
-		"proxy:\n  load_balancer: round-robin\n  queue:\n    enabled: true\n":       "load_balancer",
-		"proxy:\n  load_balancer: round-robin\n" + endpoint + "reserved_slots: 1\n": "load_balancer",
-		priority + "  queue:\n    enabled: true\n    max_wait: 0s\n":                "max_wait",
-		priority + "  queue:\n    enabled: true\n    age_step: -1s\n":               "age_step",
-		priority + "  queue:\n    enabled: true\n    max_queued_bytes: 0\n":         "max_queued_bytes",
-		priority + "  context_fit:\n    enabled: true\n    bytes_per_token: 0.5\n":  "bytes_per_token",
-		priority + endpoint + "reserved_slots: 2\n":                                 "max_active",
-		priority + endpoint + "reserved_slots: -1\n":                                "reserved_slots",
-		priority + endpoint + "context_size: -1\n":                                  "context_size",
+		"proxy:\n  load_balancer: round-robin\n  queue:\n    enabled: true\n":        "load_balancer",
+		"proxy:\n  load_balancer: round-robin\n" + endpoint + "reserved_slots: 1\n":  "load_balancer",
+		priority + "  queue:\n    enabled: true\n    max_wait: 0s\n":                 "max_wait",
+		priority + "  queue:\n    enabled: true\n    age_step: -1s\n":                "age_step",
+		priority + "  queue:\n    enabled: true\n    max_queued_bytes: 0\n":          "max_queued_bytes",
+		priority + "  context_fit:\n    enabled: true\n    bytes_per_token: 0.5\n":   "bytes_per_token",
+		priority + endpoint + "reserved_slots: 2\n":                                  "max_active",
+		priority + endpoint + "reserved_slots: -1\n":                                 "reserved_slots",
+		priority + endpoint + "join_at_percent: 101\n":                               "join_at_percent",
+		priority + endpoint + "join_at_percent: -1\n":                                "join_at_percent",
+		"proxy:\n  load_balancer: round-robin\n" + endpoint + "join_at_percent: 5\n": "load_balancer",
+		priority + endpoint + "context_size: -1\n":                                   "context_size",
 	} {
 		_, err = loadRetryYAML(t, yaml)
 		require.ErrorContains(t, err, want, yaml)

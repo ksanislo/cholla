@@ -86,6 +86,12 @@ func (c *Config) validateAdmission() error {
 		if ep.ContextSize < 0 {
 			return fmt.Errorf("endpoint %q: context_size must be >= 0, got %d", ep.Name, ep.ContextSize)
 		}
+		if ep.JoinAtPercent < 0 || ep.JoinAtPercent > 100 {
+			return fmt.Errorf("endpoint %q: join_at_percent must be 1 to 100, or 0 for off, got %d", ep.Name, ep.JoinAtPercent)
+		}
+		if ep.JoinAtPercent > 0 && c.Proxy.LoadBalancer != queueLoadBalancer {
+			return fmt.Errorf("endpoint %q: join_at_percent needs proxy.load_balancer %q, got %q", ep.Name, queueLoadBalancer, c.Proxy.LoadBalancer)
+		}
 		if ep.ReservedSlots < 0 {
 			return fmt.Errorf("endpoint %q: reserved_slots must be >= 0, got %d", ep.Name, ep.ReservedSlots)
 		}

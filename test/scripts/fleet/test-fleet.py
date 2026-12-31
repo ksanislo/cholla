@@ -1844,6 +1844,37 @@ def scenario_return_to_priority(f):
     f.check("and the chat stays", set(hosts) == {"a"} and set(sticky) == {"hit"}, (hosts, sticky))
 
 
+def scenario_join(f):
+    """Hosts with a lower priority share the load once the main one is half full."""
+    a, b, c = Saguaro(f, "a", ["m"], 6), Saguaro(f, "b", ["m"], 2), Saguaro(f, "c", ["m"], 2)
+    for s in (a, b, c):
+        s.set(settle=False, capacity=True)
+    f.start_olla([saguaro_endpoint(a, 100, 0, ["m"]), saguaro_endpoint(b, 60, 0, ["m"], join_at_percent=50, return_to_priority=False),
+                  saguaro_endpoint(c, 50, 0, ["m"], join_at_percent=50)], proxy={"queue": QUEUE})
+
+    def hold(n):
+        return [f.send([user(f"join {time.monotonic()}")], stream=True).endpoint for _ in range(n)]
+
+    got = hold(3)
+    f.check("the main host is filled to the mark first", got == ["a"] * 3, got)
+    stays, returns = Chat(f, "stays"), Chat(f, "returns")
+    r = stays.say()
+    f.check("the next chat begins on the first one that joins", r.endpoint == "b", r.endpoint)
+    got = hold(6)
+    f.check("then the emptiest gets the next", got == ["b", "c", "a", "b", "c", "a"], got)
+    f.close_streams()
+    time.sleep(2.5)
+    got = hold(3)
+    f.check("back below the mark it is the main host again", got == ["a"] * 3, got)
+    b_full = hold(1)
+    r = returns.say()
+    f.check("both have joined", (b_full, r.endpoint) == (["b"], "c"), (b_full, r.endpoint))
+    f.close_streams()
+    time.sleep(2.5)
+    got = [(r.endpoint, r.sticky) for r in (stays.say(), returns.say())]
+    f.check("a chat stays where the host keeps its chats, and goes back from the other", got == [("b", "hit"), ("a", "repin")], got)
+
+
 def scenario_saguaro_reports(f):
     """What a newer Saguaro says about its models and refusals, beside an older one."""
     GIB = 1 << 30

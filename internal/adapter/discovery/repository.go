@@ -3,6 +3,7 @@ package discovery
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/url"
 	"sync"
 	"time"
@@ -236,6 +237,8 @@ func (r *StaticEndpointRepository) LoadFromConfig(ctx context.Context, configs [
 			PreservePath:          cfg.PreservePath,
 			MaxActive:             cfg.MaxActive,
 			ReservedSlots:         cfg.ReservedSlots,
+			JoinAtPercent:         cfg.JoinAtPercent,
+			ReturnToPriority:      cfg.ReturnToPriority,
 			MaxOtherVRAM:          int64(cfg.PauseWhenVRAMOtherGB * (1 << 30)),
 			ContextSize:           cfg.ContextSize,
 			ModelSlots:            cfg.ModelSlots,
@@ -265,12 +268,29 @@ func (r *StaticEndpointRepository) LoadFromConfig(ctx context.Context, configs [
 		r.warnHoldPaths(cfg)
 		newEndpoints[urlString] = newEndpoint
 	}
+	r.warnJoinsNobody(newEndpoints)
 
 	r.mu.Lock()
 	r.endpoints = newEndpoints
 	r.mu.Unlock()
 
 	return nil
+}
+
+// warnJoinsNobody warns about endpoints that wait for others to fill, when there are none.
+func (r *StaticEndpointRepository) warnJoinsNobody(endpoints map[string]*domain.Endpoint) {
+	if r.logger == nil {
+		return
+	}
+	highest := math.MinInt
+	for _, endpoint := range endpoints {
+		highest = max(highest, endpoint.Priority)
+	}
+	for _, endpoint := range endpoints {
+		if endpoint.JoinAtPercent > 0 && endpoint.Priority == highest {
+			r.logger.Warn("join_at_percent does nothing, because no endpoint has a higher priority", "endpoint", endpoint.Name)
+		}
+	}
 }
 
 // noteURL records which endpoint first claimed a URL and warns when a later one repeats it.
