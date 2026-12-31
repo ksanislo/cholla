@@ -265,8 +265,9 @@ func (s *StickySessionWrapper) PinnedModel(ctx context.Context) string {
 
 // settle records that a request whose conversation was at home went to chosen, for requests
 // that did not go through Select. length is that of the request.
-// The caller notes the end of the turn in what it returns, which may be nil.
-func (s *StickySessionWrapper) settle(ctx context.Context, home chatHome, chosen string, length promptLength) *turnEnd {
+// The caller notes the end of the turn in ended, which may be nil. If chosen does not take
+// the request, undo puts the conversation back where it was; it is nil unless it moved.
+func (s *StickySessionWrapper) settle(ctx context.Context, home chatHome, chosen string, length promptLength) (ended *turnEnd, undo func()) {
 	affinity := constants.GetStickyAffinity(ctx)
 	result, source := "disabled", home.source
 	switch {
@@ -279,15 +280,50 @@ func (s *StickySessionWrapper) settle(ctx context.Context, home chatHome, chosen
 	default:
 		result = "repin"
 	}
-	var ended *turnEnd
 	if affinity.Key != "" {
 		ended = &turnEnd{}
+		if result == "repin" {
+			undo = s.undoPin(affinity, ended)
+		}
 		s.pin(ctx, affinity, pin{url: chosen, ended: ended, moved: home.movedTo(chosen), length: length})
 	}
 	if outcome, _ := constants.GetStickyOutcome(ctx); outcome != nil {
 		outcome.Result, outcome.Source = result, source
 	}
-	return ended
+	return ended, undo
+}
+
+// undoPin returns what puts back the pins that affinity's keys have now, as far as they are
+// then still those of the turn with the given end.
+func (s *StickySessionWrapper) undoPin(affinity domain.StickyAffinity, ended *turnEnd) func() {
+	type entry struct {
+		key  string
+		was  pin
+		were bool
+	}
+	var before []entry
+	for _, key := range []string{affinity.Key, affinity.Also} {
+		if key == "" {
+			continue
+		}
+		e := entry{key: key}
+		if item := s.store.Get(key); item != nil {
+			e.was, e.were = item.Value(), true
+		}
+		before = append(before, e)
+	}
+	return func() {
+		for _, e := range before {
+			if item := s.store.Get(e.key); item == nil || item.Value().ended != ended {
+				continue // another request of the conversation has settled since
+			}
+			if e.were {
+				s.store.Set(e.key, e.was, ttlcache.DefaultTTL)
+			} else {
+				s.store.Delete(e.key)
+			}
+		}
+	}
 }
 
 // unpin lets the conversation's next request go anywhere.

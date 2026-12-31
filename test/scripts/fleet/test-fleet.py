@@ -1819,7 +1819,10 @@ def scenario_return_to_priority(f):
     chat = Chat(f, "displaced chat")
     got = chat.say().endpoint, chat.say().endpoint
     f.check("a chat stays while the main host would have to load", got == ("b", "b") and a.stats()["loads"] == 0, got)
-    a.set(unloaded=False)
+    a.set(unloaded=False, refuse="busy")
+    r = chat.say()
+    f.check("it stays when the main host declines", (r.endpoint, r.sticky) == ("b", "hit"), (r.endpoint, r.sticky))
+    a.set(refuse="")
     r = chat.say()
     f.check("it goes to the main host once that has the model", (r.endpoint, r.sticky) == ("a", "repin"), (r.endpoint, r.sticky))
     a.set(busy=4)

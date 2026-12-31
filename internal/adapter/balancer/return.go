@@ -31,7 +31,7 @@ const (
 func (a *Admission) returns(w *waiter, pinned *domain.Endpoint, candidates []*domain.Endpoint, opts placeOptions, now time.Time) *domain.Endpoint {
 	// With most of the conversation to be read again anyway, a move costs nothing extra.
 	fresh := w.readsAnew(pinned)
-	if !a.sticky.cfg.ReturnToPriority || (!fresh && now.Sub(w.home.moved) < settledFor) {
+	if !a.sticky.cfg.ReturnToPriority || w.ticket.SentHome || (!fresh && now.Sub(w.home.moved) < settledFor) {
 		return nil
 	}
 	if slices.ContainsFunc(domain.RequestTaskFrom(w.ctx).PreferHosts, func(name string) bool { return strings.EqualFold(name, pinned.Name) }) {

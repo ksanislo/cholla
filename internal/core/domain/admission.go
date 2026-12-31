@@ -24,12 +24,24 @@ type Admitter interface {
 type Place struct {
 	Endpoint *Endpoint
 	release  func()
+	refused  func()
 	once     sync.Once
 }
 
 // NewPlace takes what to do when the request ends.
 func NewPlace(endpoint *Endpoint, release func()) *Place {
 	return &Place{Endpoint: endpoint, release: release}
+}
+
+// OnRefusal says what to do if the endpoint does not take the request after all. It is for
+// whoever gives the place, before it is used.
+func (p *Place) OnRefusal(undo func()) { p.refused = undo }
+
+// Refused notes that the request got no answer here, so that nothing remains of the choice.
+func (p *Place) Refused() {
+	if p.refused != nil {
+		p.refused()
+	}
 }
 
 // Release gives the place back. Only the first call counts.
@@ -55,6 +67,9 @@ type Ticket struct {
 	Tokens int64
 	// PromptTokens is Tokens without the answer.
 	PromptTokens int64
+	// SentHome is set when the host that the request's conversation was to move to did not
+	// take it. The conversation then stays where it was, if it can.
+	SentHome bool
 	// NoWait refuses the request at once when no place is free.
 	NoWait bool
 }

@@ -258,3 +258,61 @@ func TestReturnToPriority_ShorterIsNotAlwaysCompacted(t *testing.T) {
 		})
 	}
 }
+
+func TestReturnToPriority_HomeUntilAccepted(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		refuse func(g *gate, ticket *domain.Ticket)
+	}{
+		{"declined", func(g *gate, ticket *domain.Ticket) {
+			ticket.Decline(g.endpoints[0].URLString, time.Now().Add(time.Minute))
+		}},
+		{"not reached", func(g *gate, _ *domain.Ticket) { g.set("a", true) }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				g := newGate(t, queueConfig(), true, 2, 2, 2)
+				g.sticky.cfg.ReturnToPriority = true
+				g.report("", "", "m")
+				first := domain.StickyAffinity{Key: "1", Source: StickySourceConversation, Lookup: []string{"id"}, Also: "id"}
+				next := domain.StickyAffinity{Key: "2", Source: StickySourceConversation, Lookup: []string{"1", "id"}, Also: "id"}
+				g.take(chat(modelCtx(t, "m"), first), "c").Release()
+				g.report("m", "m", "m")
+
+				// A better host is free, but does not take it. Neither does b get it then.
+				ctx, ticket := chat(modelCtx(t, "m"), next), &domain.Ticket{NoWait: true}
+				place, err := g.Admit(ctx, ticket, g.endpoints)
+				if err != nil || place.Endpoint.Name != "a" {
+					t.Fatal(place, err)
+				}
+				tt.refuse(g, ticket)
+				place.Refused()
+				place.Release()
+				if home := g.sticky.pinFor(ctx, g.endpoints); home.url != g.endpoints[2].URLString || !home.moved.IsZero() {
+					t.Errorf("pinned to %s", home.url)
+				}
+				place, err = g.Admit(ctx, ticket, g.endpoints)
+				if err != nil || place.Endpoint.Name != "c" || outcome(ctx) != "hit" {
+					t.Fatalf("%v %v %s, want its old host", place, err, outcome(ctx))
+				}
+				place.Release()
+			})
+		})
+	}
+}
+
+func TestSettle_UndoOnlyItsOwn(t *testing.T) {
+	s := NewStickySessionWrapper(newSwapFleet().selector, defaultStickyConfig())
+	affinity := domain.StickyAffinity{Key: "k", Source: StickySourceConversation, Also: "id"}
+	ctx, home := chat(t.Context(), affinity), chatHome{url: "old"}
+	s.pin(ctx, affinity, pin{url: "old"})
+	_, undo := s.settle(ctx, home, "new", promptLength{})
+	_, _ = s.settle(chat(t.Context(), domain.StickyAffinity{Key: "id", Source: "s"}), home, "newer", promptLength{})
+	undo()
+	if k, id := s.store.Get("k").Value().url, s.store.Get("id").Value().url; k != "old" || id != "newer" {
+		t.Error(k, id)
+	}
+	if _, undo = s.settle(ctx, chatHome{url: "old"}, "old", promptLength{}); undo != nil {
+		t.Error("it has not moved")
+	}
+}

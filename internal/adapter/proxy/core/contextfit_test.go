@@ -69,6 +69,7 @@ func TestFitting(t *testing.T) {
 type gateKeeper struct {
 	firstSelector
 	released int
+	refused  int
 	waits    bool
 }
 
@@ -77,7 +78,9 @@ func (g *gateKeeper) Queues() bool { return g.waits }
 func (g *gateKeeper) Admit(_ context.Context, ticket *domain.Ticket, endpoints []*domain.Endpoint) (*domain.Place, error) {
 	for _, endpoint := range endpoints {
 		if !ticket.Declined(endpoint.URLString, time.Now()) {
-			return domain.NewPlace(endpoint, func() { g.released++ }), nil
+			place := domain.NewPlace(endpoint, func() { g.released++ })
+			place.OnRefusal(func() { g.refused++ })
+			return place, nil
 		}
 	}
 	return nil, &domain.AdmissionError{Status: 503, Reason: "full"}
@@ -90,11 +93,12 @@ func TestExecuteWithRetry_Places(t *testing.T) {
 		first    func() error
 		released int
 		calls    int
+		refused  int
 	}{
-		{"success", func() error { return nil }, 1, 1},
-		{"error", func() error { return errors.New("broken") }, 1, 1},
-		{"declined, then elsewhere", func() error { return refusal }, 2, 2},
-		{"panic", func() error { panic(http.ErrAbortHandler) }, 1, 1},
+		{"success", func() error { return nil }, 1, 1, 0},
+		{"error", func() error { return errors.New("broken") }, 1, 1, 1},
+		{"declined, then elsewhere", func() error { return refusal }, 2, 2, 1},
+		{"panic", func() error { panic(http.ErrAbortHandler) }, 1, 1, 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			gate, calls := &gateKeeper{waits: true}, 0
@@ -111,8 +115,8 @@ func TestExecuteWithRetry_Places(t *testing.T) {
 						return tt.first()
 					})
 			}()
-			if gate.released != tt.released || calls != tt.calls {
-				t.Errorf("%d places released after %d calls", gate.released, calls)
+			if gate.released != tt.released || gate.refused != tt.refused || calls != tt.calls {
+				t.Errorf("%d places released, %d refused after %d calls", gate.released, gate.refused, calls)
 			}
 		})
 	}

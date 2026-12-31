@@ -450,10 +450,17 @@ func (a *Admission) dispatch(live []*domain.Endpoint) {
 			continue
 		}
 		var turn *turnEnd
+		var undo func()
 		if a.sticky != nil {
-			turn = a.sticky.settle(w.ctx, w.home, endpoint.URLString, w.length())
+			turn, undo = a.sticky.settle(w.ctx, w.home, endpoint.URLString, w.length())
 		}
 		w.place = a.occupy(w.load, endpoint, w.ticket.Tokens, sentRank(w.ctx), turn)
+		if undo != nil {
+			w.place.OnRefusal(func() {
+				undo()
+				w.ticket.SentHome = true
+			})
+		}
 		a.dequeue(w)
 		close(w.done)
 	}

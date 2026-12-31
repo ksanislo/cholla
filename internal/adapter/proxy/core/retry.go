@@ -492,13 +492,16 @@ func (h *RetryHandler) afterRefusal(ctx context.Context, turn *turn, declined *d
 }
 
 // executeProxyAttempt executes a single proxy attempt and then gives its place back
-func (h *RetryHandler) executeProxyAttempt(ctx context.Context, w http.ResponseWriter, r *http.Request,
+func (h *RetryHandler) executeProxyAttempt(ctx context.Context, w *ResponseStartedWriter, r *http.Request,
 	place *domain.Place, stats *ports.RequestStats, proxyFunc ProxyFunc) error {
 
 	defer place.Release()
 
 	pickLoaded(ctx, place.Endpoint)
 	err := proxyFunc(ctx, w, r, place.Endpoint, stats)
+	if err != nil && !w.Started() {
+		place.Refused()
+	}
 	noteLoad(ctx, place.Endpoint, requestedModel(stats), err)
 	return err
 }
