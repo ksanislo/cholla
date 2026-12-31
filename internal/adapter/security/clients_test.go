@@ -78,6 +78,8 @@ func TestNewClientRegistry_Errors(t *testing.T) {
 		"no list, forwards": {[]string{`"alice"`, `"forwards"`, "excluded"}, []config.ClientConfig{{Name: "alice", Key: testClientKey}}},
 		"excluded and more": {[]string{`"alice"`, `"open"`, "beside"}, []config.ClientConfig{all(map[string]config.KeychainEntry{"open": {Excluded: true, Shared: true}})}},
 		"excluded nothing":  {[]string{`"alice"`, `"nowhere"`}, []config.ClientConfig{all(map[string]config.KeychainEntry{"nowhere": {Excluded: true}})}},
+		"limit, forwards":   {[]string{`"alice"`, `"forwards"`, "it may use all hosts", "give the client a key"}, []config.ClientConfig{{Name: "alice", Key: testClientKey, Hosts: "all", Keychain: map[string]config.KeychainEntry{"forwards": {MaxConcurrent: 1}}}}},
+		"shared, forwards":  {[]string{`"alice"`, `"forwards"`, "shared cannot be used"}, []config.ClientConfig{{Name: "alice", Key: testClientKey, Hosts: "all", Keychain: map[string]config.KeychainEntry{"forwards": {Shared: true}}}}},
 		"all, empty entry":  {[]string{`"alice"`, `"open"`, "either"}, []config.ClientConfig{all(map[string]config.KeychainEntry{"open": {}})}},
 		"shared forwards":   {[]string{`"alice"`, `"forwards"`}, []config.ClientConfig{with(config.KeychainEntry{Shared: true}, "forwards")}},
 	} {
