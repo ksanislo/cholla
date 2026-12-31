@@ -31,10 +31,10 @@ const eps = [
   },
 ];
 
-async function load() {
+async function load(list: unknown[] = eps) {
   global.fetch = vi.fn(async (url: RequestInfo | URL) => {
     if (String(url).includes('/internal/status/endpoints')) {
-      return ok({ endpoints: eps, total_count: 2, healthy_count: 1, routable_count: 1 });
+      return ok({ endpoints: list, total_count: 2, healthy_count: 1, routable_count: 1 });
     }
     return ok({
       system: {
@@ -328,5 +328,20 @@ describe('herd filter', () => {
     expect(rows()).toBe(1);
     expect(document.querySelector('table.glance tbody')!.textContent).toContain('mac-mini');
     expect(unhealthy.getAttribute('aria-pressed')).toBe('true');
+  });
+});
+
+describe('a linked gateway with one host in the glance table', () => {
+  it('is called by the name of the host, and still opens the gateway', async () => {
+    component = mount(OverviewPanel, { target: document.body });
+    const behind = { id: 'x', name: 'gpu-1', type: 'saguaro', status: 'healthy' };
+    await load([{ ...eps[0], name: 'north', peer: true, hosts: [behind] }, eps[1]]);
+    // The store still has the answer of the test before.
+    await vi.waitFor(() => expect(endpoints.data?.endpoints[0].name).toBe('north'));
+    flushSync();
+    const cell = document.querySelector<HTMLElement>('[data-endpoint-id="id-a"]')!;
+    expect(cell.textContent).toContain('gpu-1');
+    expect(cell.title).toBe('Open north in the Endpoints panel');
+    expect(cell.parentElement!.textContent).toContain('via peer north');
   });
 });

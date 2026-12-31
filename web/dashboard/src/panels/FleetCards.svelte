@@ -7,12 +7,12 @@
   import { overview } from '../lib/stores/overview.svelte';
   import { queue } from '../lib/stores/queue.svelte';
   import { settings } from '../lib/stores/settings.svelte';
-  import { cardsText, clientLabel, hardwareText, hostCards, hostsTellModels, installedText, levelText, loadText, looseLinks, nameVia, places, rankingLevels, shortWait, versionWarning, viaText } from '../lib/fleet';
+  import { allowedText, cardsText, clientLabel, hardwareText, hostCards, installedText, levelText, loadText, looseLinks, nameVia, partyOf, partyText, places, rankingLevels, shortWait, versionWarning, viaText } from '../lib/fleet';
   import { fmtAgo, fmtDuration, fmtInt } from '../lib/format';
   import { issueList } from '../lib/herd';
   import { jumpToEndpoint } from '../lib/jump-to-endpoint';
   import { getNow } from '../lib/clock.svelte';
-  import type { SiteLink } from '../lib/types';
+  import type { HoldStatus, SiteLink } from '../lib/types';
 
   // The panel around this owns the endpoints store.
   $effect(() => {
@@ -44,6 +44,14 @@
 
 {#snippet pageLink(link: SiteLink)}
   <a class="site-link" href={link.url} target="_blank" rel="noopener noreferrer">{link.name}</a>
+{/snippet}
+
+{#snippet holdReasons(holds: HoldStatus[] | undefined)}
+  {#each holds ?? [] as hold}
+    <div class="card-hold" title={hold.path}>
+      {hold.note || 'no reason given'}{#if hold.since}{' · '}since {fmtAgo(hold.since, now)}{/if}
+    </div>
+  {/each}
 {/snippet}
 
 {#if loose.length > 0}
@@ -78,7 +86,9 @@
       </div>
     {/if}
     <div class="card-grid" data-state={degraded(endpoints.status)}>
-      {#each section.cards as { endpoint: e, load, links: pages, via }, i (`${e.id}-${i}`)}
+      {#each section.cards as { endpoint: e, load, links: pages, via, viaLoad }, i (`${e.id}-${i}`)}
+        <!-- A linked gateway whose hosts have cards is only the way to them. -->
+        {@const linkOnly = !!e.hosts?.length}
         <article class="fleet-card" aria-label={via ? nameVia(e, via) : e.name}>
           <header>
             <button type="button" class="card-name" title="Open {(via ?? e).name} in the Endpoints panel" onclick={() => jumpToEndpoint((via ?? e).id ?? (via ?? e).url ?? (via ?? e).name)}>{e.name}</button>
@@ -89,23 +99,28 @@
             <div class="card-dim"><span class="card-via" title="This host is behind the linked gateway {via.name}, which decides what runs on it">{viaText(via)}</span></div>
           {/if}
 
-          {#if e.paused}
+          {#if via?.paused && (via.holds?.length || !e.paused)}
             <div class="card-pause">
-              <strong>{e.paused === 'held' ? 'on hold' : e.paused}</strong>{#if e.coming_model}{' '}{e.coming_model}{/if}{#if loadText(e.host, now)}{' '}({loadText(e.host, now)}){/if}, takes no new requests
-              {#if e.host?.blocked?.reason}<div class="card-hold">{e.host.blocked.reason}{#if e.host.blocked.since}{' · '}since {fmtAgo(e.host.blocked.since, now)}{/if}</div>{/if}
-              {#each e.holds ?? [] as hold}
-                <div class="card-hold" title={hold.path}>
-                  {hold.note || 'no reason given'}{#if hold.since}{' · '}since {fmtAgo(hold.since, now)}{/if}
-                </div>
-              {/each}
+              <strong>{via.paused === 'held' ? 'on hold here' : via.paused}</strong>, gets no new requests
+              {@render holdReasons(via.holds)}
             </div>
           {/if}
 
-          {#if e.host?.error}
+          {#if e.paused && linkOnly}
+            <div class="card-pause"><strong>{e.paused === 'held' ? 'on hold' : e.paused}</strong></div>
+          {:else if e.paused}
+            <div class="card-pause">
+              <strong>{e.paused === 'held' ? 'on hold' : e.paused}</strong>{#if e.coming_model}{' '}{e.coming_model}{/if}{#if loadText(e.host, now)}{' '}({loadText(e.host, now)}){/if}, takes no new requests
+              {#if e.host?.blocked?.reason}<div class="card-hold">{e.host.blocked.reason}{#if e.host.blocked.since}{' · '}since {fmtAgo(e.host.blocked.since, now)}{/if}</div>{/if}
+              {@render holdReasons(e.holds)}
+            </div>
+          {/if}
+
+          {#if e.host?.error && !linkOnly}
             <div class="card-hold">last load failed{#if e.host.error.at}{' '}{fmtAgo(e.host.error.at, now)}{/if}: {e.host.error.message || e.host.error.code || 'no reason given'}</div>
           {/if}
 
-          {#if e.loaded_models && !hostsTellModels(e)}
+          {#if e.loaded_models && !linkOnly}
             <ul class="card-models">
               {#each e.loaded_models as m}
                 {@const level = levelText(m.model, m.tier, ranking)}
@@ -121,13 +136,13 @@
             </ul>
           {/if}
 
-          {#if e.installed_models?.length}
+          {#if e.installed_models?.length && !linkOnly}
             <div class="card-dim">
               can load {#each e.installed_models as m, j}{#if j > 0}{', '}{/if}<span title={installedText(m)}>{m.model}{#if m.load_failed}{' '}(failed){/if}</span>{/each}
             </div>
           {/if}
 
-          {#if load}
+          {#if load && !linkOnly}
             {@const p = places(load)}
             <div class="card-places">
               <span><strong>{p.text}</strong> {load.max_active > 0 ? 'places busy' : 'running, no limit'}</span>
@@ -140,17 +155,19 @@
             </div>
           {/if}
 
+          {#if via && allowedText(via, viaLoad)}
+            <div class="card-dim">{allowedText(via, viaLoad)}</div>
+          {/if}
+
           {#if e.hosts?.length}
-            <div class="card-dim">
-              its hosts: {e.hosts.map((h) => h.name).join(', ')}{#if load && load.max_active > 0}. The places above are what you may use there, over all of them together{/if}
-            </div>
+            <div class="card-dim">its host{e.hosts.length === 1 ? '' : 's'}: {e.hosts.map((h) => h.name).join(', ')}</div>
           {/if}
 
-          {#if e.join_at_percent}
-            <div class="card-dim">gets new chats once the hosts before it are {e.join_at_percent}% full</div>
+          {#if (via ?? e).join_at_percent && !linkOnly}
+            <div class="card-dim">gets new chats once the hosts before it are {(via ?? e).join_at_percent}% full</div>
           {/if}
 
-          {#if hardwareText(e.host)}
+          {#if hardwareText(e.host) && !linkOnly}
             <div class="card-dim" title={cardsText(e.host)}>{hardwareText(e.host)}</div>
           {/if}
 
@@ -189,7 +206,7 @@
           {#if c.endpoints.length > 0}
             <ul class="card-dim">
               {#each c.endpoints as e}
-                <li>{e.name}: {e.running}{#if e.max_concurrent > 0}{' / '}{e.max_concurrent}{/if}</li>
+                <li>{partyText(partyOf(e.name, list))}: {e.running}{#if e.max_concurrent > 0}{' / '}{e.max_concurrent}{/if}</li>
               {/each}
             </ul>
           {/if}

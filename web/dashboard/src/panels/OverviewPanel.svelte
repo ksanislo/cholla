@@ -26,7 +26,7 @@
     type HerdColumnKey,
   } from '../lib/herd';
   import { getNow as liveNow } from '../lib/clock.svelte';
-  import { typeText } from '../lib/fleet';
+  import { partyOf, partyText, typeText, type Party } from '../lib/fleet';
   import type { EndpointSummary } from '../lib/types';
 
   const sys = $derived(overview.data?.system);
@@ -121,6 +121,8 @@
     // landed yet or carries no matching row.
     traffic_bytes: number | null;
     failures: number | null;
+    // Who answers: the host behind a linked gateway that has only one. name says both.
+    party: Party;
   };
 
   // Core columns are always on. Their order matters: the mobile CSS in
@@ -209,8 +211,11 @@
   const allGlanceRows: GlanceRow[] = $derived(
     endpointList.map((e) => {
       const rate = parseFloat(e.success_rate) || 0;
+      const party = partyOf(e.name, endpointList);
       return {
         ...e,
+        party,
+        name: partyText(party),
         type: typeText(e),
         status_rank: statusRank(e.status),
         success_rate_num: rate,
@@ -413,11 +418,12 @@
               type="button"
               data-endpoint-id={endpointIdentity(e)}
               onclick={() => jumpToEndpoint(endpointIdentity(e))}
-              title="Open {e.name} in the Endpoints panel"
+              title="Open {e.party.via?.name ?? e.name} in the Endpoints panel"
             >
               <span class="glyph g-{statusCls(e.status)}" aria-hidden="true">{statusGlyph(e.status)}</span>
-              <span class="txt">{e.name}</span>
+              <span class="txt">{e.party.name}</span>
             </button>
+            {#if e.party.via}<div class="glance-via">via peer {e.party.via.name}</div>{/if}
           </td>
           <td><StatusTag status={e.status} issues={issueList(e.issues)} lines={tipLines(e)} /></td>
           <td class={cellClass('success_rate_num')}><PctBar pct={e.success_rate_num} hasData={e.request_count > 0} status={e.status} /></td>

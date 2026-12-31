@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { hostCards, isWebUrl, levelText, looseLinks, parseQueue, parseSettings, places, rankingLevels, shortWait, typeText } from './fleet';
+import { allowedText, hostCards, isWebUrl, levelText, looseLinks, parseQueue, parseSettings, partyOf, partyText, places, rankingLevels, shortWait, typeText } from './fleet';
 import type { EndpointSummary, ModelRanking } from './types';
 
 const host = (name: string, extra: Partial<EndpointSummary> = {}): EndpointSummary => ({
@@ -79,5 +79,21 @@ describe('ranking', () => {
   });
   it('shortens waits', () => {
     expect(['10m0s', '1h0m0s', '1h5m0s', '30s', '1m30s'].map(shortWait)).toEqual(['10m', '1h', '1h5m', '30s', '1m30s']);
+  });
+});
+
+describe('a linked gateway with one host', () => {
+  const behind = (name: string) => ({ id: name, name, type: 'saguaro', status: 'healthy' });
+
+  it('is called by the name of that host, but not when it has several, or a namesake', () => {
+    const one = host('north', { peer: true, hosts: [behind('gpu')] });
+    const two = host('south', { peer: true, hosts: [behind('gpu'), behind('other')] });
+    const name = (n: string, all = [one, two, host('own')]) => partyText(partyOf(n, all));
+    expect(['north', 'south', 'own', 'gone'].map((n) => name(n))).toEqual(['gpu (via peer north)', 'south', 'own', 'gone']);
+    expect(name('north', [one, host('north', { id: 'z' })])).toBe('north');
+    expect(allowedText(one, load('north', { max_active: 2, running: 0 }))).toBe('you may use 2');
+    expect(allowedText(two, load('south', { max_active: 2, running: 1, reserved_slots: 1 }))).toBe('you may use 2, 1 in use, 1 reserved for higher ranks, shared by 2 hosts');
+    expect(allowedText(one, load('north', { max_active: 0 }))).toBe('');
+    expect(allowedText(one, null)).toBe('');
   });
 });

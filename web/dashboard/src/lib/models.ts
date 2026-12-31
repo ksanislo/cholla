@@ -84,6 +84,46 @@ export function hostNote(h: CatalogueHost): string {
   return h.paused ? pausedText(h.paused) : '';
 }
 
+/**
+ * The columns of the table: every host, but no linked gateway whose hosts have columns of their
+ * own. Those get what is set here for the gateway, since that keeps requests from them.
+ */
+export function shownHosts(all: CatalogueHost[]): ShownHost[] {
+  return all.flatMap((h, index): ShownHost[] => {
+    if (h.peer && all.some((o) => o.via_id === h.id)) return [];
+    const link = h.via_id ? all.findIndex((o) => o.id === h.via_id) : -1;
+    if (link < 0) return [{ host: h, index }];
+    const { paused, clients, model_filter, only_when_loaded } = all[link];
+    const alone = all.filter((o) => o.via_id === h.via_id).length === 1;
+    return [{ host: { ...h, paused: h.paused || paused, clients, model_filter, only_when_loaded }, index, link, alone }];
+  });
+}
+
+export interface ShownHost {
+  host: CatalogueHost;
+  /** Of its mark in every model. */
+  index: number;
+  /** The same for its linked gateway, and whether it is the only host there. */
+  link?: number;
+  alone?: boolean;
+}
+
+const HAS_IT: (ModelMark['state'] | undefined)[] = ['loaded', 'installed', 'loading', 'available'];
+
+/** What a host has of a model, and why requests from here cannot use it there. */
+export function markOf(marks: ModelMark[], on: ShownHost): ModelMark | undefined {
+  const mark = marks[on.index];
+  const link = on.link === undefined ? undefined : marks[on.link];
+  if (!link) return mark;
+  if (HAS_IT.includes(mark?.state)) {
+    const kept = link.kept_away === 'own_name' || link.kept_away === 'model_filter';
+    return kept ? { ...mark, state: mark.state, kept_away: link.kept_away, rule: link.rule } : mark;
+  }
+  // The gateway offers it under a name that its hosts do not know, such as an alias there.
+  if (!HAS_IT.includes(link.state)) return mark;
+  return on.alone ? link : { state: 'unknown' };
+}
+
 /** What tells a linked gateway, and a host behind one, from an own host of the same name, or "". */
 export const placeNote = (h: CatalogueHost): string => (h.via ? `via peer ${h.via}` : h.peer ? 'peer' : '');
 

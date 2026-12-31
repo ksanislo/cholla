@@ -5,7 +5,7 @@
   import SortableTable from '../components/SortableTable.svelte';
   import type { Column } from '../components/SortableTable.svelte';
   import StatusBanner from '../components/StatusBanner.svelte';
-  import { columnNote, placeNote, contextRange, coversText, hostNote, largestContext, markText, paramCount, settingsText, sizeBytes } from '../lib/models';
+  import { columnNote, placeNote, contextRange, coversText, hostNote, largestContext, markOf, markText, paramCount, settingsText, shownHosts, sizeBytes } from '../lib/models';
   import { stableId } from '../lib/dom-id';
   import { jumpToEndpoint } from '../lib/jump-to-endpoint';
   import type { CatalogueModel } from '../lib/types';
@@ -23,11 +23,12 @@
   });
 
   const loading = $derived(models.status === 'loading');
-  const hosts = $derived(models.data?.catalogue?.hosts ?? []);
+  const shown = $derived(shownHosts(models.data?.catalogue?.hosts ?? []));
+  const hosts = $derived(shown.map((s) => s.host));
   const list = $derived(models.data?.catalogue?.models ?? []);
   const ranked = $derived(list.some((m) => m.level));
   const anyGuess = $derived(list.some((m) => m.guessed?.some((g) => g !== 'family')));
-  const marks = $derived(new Set(list.flatMap((m) => m.marks.map((mark) => mark.state))));
+  const marks = $derived(new Set(list.flatMap((m) => shown.map((s) => markOf(m.marks, s)?.state))));
   const keyed = $derived(hosts.some((h) => h.clients));
   const limited = $derived(hosts.some((h) => settingsText(h)));
 
@@ -54,7 +55,7 @@
       context: largestContext(m),
       images: m.images === undefined ? undefined : Number(m.images),
     };
-    hosts.forEach((h, i) => (row[`on:${h.id}`] = markText(m.marks[i], h).order));
+    shown.forEach((s) => (row[`on:${s.host.id}`] = markText(markOf(m.marks, s), s.host).order));
     return row;
   }
 
@@ -107,9 +108,11 @@
         <td class={cellClass('quant')}>{@render guessable(m, 'quant', m.quant)}</td>
         <td class={cellClass('context')}>{contextRange(m) || '—'}</td>
         <td class={cellClass('images')}>{m.images === undefined ? '—' : m.images ? 'yes' : 'no'}</td>
-        {#each hosts as h, i}
-          {@const cell = markText(m.marks[i], h, about(m, h.id))}
-          <td class={cellClass(`on:${h.id}`)} data-mark={m.marks[i]?.kept_away ?? m.marks[i]?.state} title={cell.title}>
+        {#each shown as s}
+          {@const h = s.host}
+          {@const mark = markOf(m.marks, s)}
+          {@const cell = markText(mark, h, about(m, h.id))}
+          <td class={cellClass(`on:${h.id}`)} data-mark={mark?.kept_away ?? mark?.state} title={cell.title}>
             {cell.text}{#if cell.more}{' '}<div class="model-dim">{cell.more}</div>{/if}
           </td>
         {/each}
@@ -140,7 +143,7 @@
                 <td>{hostNote(h) || 'ready'}</td>
                 <td class="host-text">{coversText(h)}</td>
                 {#if limited}<td class="host-text">{settingsText(h) || '—'}</td>{/if}
-                {#if keyed}<td class="host-text">{h.via ? `those of peer ${h.via}` : h.clients?.length ? h.clients.join(', ') : 'none'}</td>{/if}
+                {#if keyed}<td class="host-text">{h.clients?.length ? h.clients.join(', ') : 'none'}</td>{/if}
               </tr>
             {/each}
           </tbody>

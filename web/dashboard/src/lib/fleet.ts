@@ -65,6 +65,8 @@ export interface HostCard {
   links: SiteLink[];
   // The linked gateway that the host is behind.
   via?: EndpointSummary;
+  // That gateway's own load: what may be used there, over all of its hosts.
+  viaLoad?: EndpointLoad | null;
 }
 
 /** An endpoint's type. A linked gateway speaks like any other server, but is something else. */
@@ -74,21 +76,49 @@ export const typeText = (e: Pick<EndpointSummary, 'type' | 'peer'>): string => (
 export const hostsTellModels = (e: Pick<EndpointSummary, 'hosts'>): boolean => !!e.hosts?.some((h) => h.loaded_models);
 
 /** What to call a host behind a linked gateway where there is only room for a name. */
-export const nameVia = (host: PeerHost, via: EndpointSummary): string => `${host.name} (via peer ${via.name})`;
+export const nameVia = (host: Pick<PeerHost, 'name'>, via: EndpointSummary): string => `${host.name} (via peer ${via.name})`;
 
-/** The marker on such a host's card, with what keeps requests from its gateway. */
-export function viaText(via: EndpointSummary): string {
-  const why = via.paused === 'held' ? 'on hold here' : (via.paused ?? (via.status === 'healthy' ? '' : via.status));
-  return `via peer ${via.name}${why ? ` (${why})` : ''}`;
+/** The marker on such a host's card, which also says when its gateway cannot be reached. */
+export const viaText = (via: EndpointSummary): string => `via peer ${via.name}${via.status === 'healthy' ? '' : ` (${via.status})`}`;
+
+/** What of a host behind a linked gateway may be used from here, or "" without a limit. */
+export function allowedText(via: EndpointSummary, load: EndpointLoad | null | undefined): string {
+  if (!load || load.max_active <= 0) return '';
+  const hosts = via.hosts?.length ?? 0;
+  return [
+    `you may use ${load.max_active}`,
+    load.running > 0 && `${load.running} in use`,
+    load.reserved_slots > 0 && `${load.reserved_slots} reserved for higher ranks`,
+    hosts > 1 && `shared by ${hosts} hosts`,
+  ].filter(Boolean).join(', ');
 }
 
-function peerHostCard(host: PeerHost, via: EndpointSummary, links: SiteLink[]): HostCard {
+export interface Party {
+  name: string;
+  via?: EndpointSummary;
+}
+
+/**
+ * Who answers the requests that go to the endpoint of this name. Behind a linked gateway with
+ * exactly one host it is that host. With several, only the gateway knows which.
+ */
+export function partyOf(name: string, endpoints: EndpointSummary[]): Party {
+  const named = endpoints.filter((e) => e.name === name);
+  const only = named.length === 1 && named[0].hosts?.length === 1 ? named[0].hosts[0] : undefined;
+  return only ? { name: only.name, via: named[0] } : { name };
+}
+
+/** The same in one line. */
+export const partyText = (p: Party): string => (p.via ? nameVia(p, p.via) : p.name);
+
+function peerHostCard(host: PeerHost, via: EndpointSummary, viaLoad: EndpointLoad | null, links: SiteLink[]): HostCard {
   const p = host.places;
   return {
     endpoint: host,
     load: p ? { name: host.name, running: p.running ?? 0, others: p.others ?? 0, max_active: p.max_active ?? 0, reserved_slots: p.reserved_slots ?? 0 } : null,
     links: links.filter((l) => l.endpoint === `${via.name}/${host.name}`),
     via,
+    viaLoad,
   };
 }
 
@@ -103,7 +133,7 @@ export function hostCards(endpoints: EndpointSummary[], queue: QueueStats | null
       load: loads.length === 1 && namesakes === 1 ? loads[0] : null,
       links: links.filter((l) => l.endpoint !== '' && l.endpoint === endpoint.name),
     };
-    return [own, ...(endpoint.hosts ?? []).map((h) => peerHostCard(h, endpoint, links))];
+    return [own, ...(endpoint.hosts ?? []).map((h) => peerHostCard(h, endpoint, own.load, links))];
   });
   const known = cards.some(
     (c) => c.via || c.endpoint.loaded_models || c.endpoint.host?.version || c.endpoint.paused || c.links.length > 0 || (c.load && c.load.max_active > 0)

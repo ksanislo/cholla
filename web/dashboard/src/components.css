@@ -732,6 +732,11 @@ tr.family-row:first-child th {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.glance-via {
+  font-size: 0.65rem;
+  color: var(--text-faint);
+  overflow-wrap: anywhere;
+}
 .glance-link:hover .txt {
   color: var(--accent);
   text-decoration: underline;

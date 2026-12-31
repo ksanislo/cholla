@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contextRange, coversText, hostNote, largestContext, markText, paramCount, settingsText, sizeBytes } from './models';
+import { contextRange, coversText, hostNote, largestContext, markOf, markText, paramCount, settingsText, shownHosts, sizeBytes } from './models';
 import type { CatalogueHost, ModelSummary } from './types';
 
 const model = (hosts: ModelSummary['hosts']): ModelSummary => ({ name: 'm', last_seen: '', endpoints: [], hosts });
@@ -67,5 +67,30 @@ describe('what a host has', () => {
     expect(coversText({ ...on, lists: undefined })).toBe('nothing so far');
     expect(settingsText(on)).toBe('');
     expect(settingsText({ ...on, only_when_loaded: true, model_filter: { include: ['a*', 'b'], exclude: ['*x'] } })).toBe('only a*, b · not *x · never loads for a request');
+  });
+});
+
+describe('columns for linked gateways', () => {
+  const link = { name: 'north', id: 'p', status: 'healthy', peer: true, paused: 'held', clients: ['agents'] };
+  const behind = (id: string) => ({ name: id, id, status: 'healthy', via: 'north', via_id: 'p' });
+
+  it('leaves out the gateway only if its hosts have columns, which get its settings', () => {
+    expect(shownHosts([link]).map((s) => s.host)).toEqual([link]);
+    const shown = shownHosts([{ name: 'own', id: 'o', status: 'healthy' }, link, behind('a'), behind('b')]);
+    expect(shown.map((s) => [s.host.name, s.index, s.host.paused, s.host.clients, s.alone])).toEqual([
+      ['own', 0, undefined, undefined, undefined],
+      ['a', 2, 'held', ['agents'], false],
+      ['b', 3, 'held', ['agents'], false],
+    ]);
+  });
+
+  it('keeps what only the mark of the gateway says', () => {
+    const [one] = shownHosts([link, behind('a')]);
+    const [two] = shownHosts([link, behind('a'), behind('b')]);
+    expect(markOf([{ state: 'loaded', kept_away: 'own_name' }, { state: 'loaded' }], one)?.kept_away).toBe('own_name');
+    expect(markOf([{ state: 'loaded', kept_away: 'own_name' }, { state: 'absent' }, { state: 'loaded' }], two)?.state).toBe('unknown');
+    expect(markOf([{ state: 'loaded', free: 1 }, { state: 'absent' }], one)).toEqual({ state: 'loaded', free: 1 });
+    expect(markOf([{ state: 'absent' }, { state: 'installed' }], one)).toEqual({ state: 'installed' });
+    expect(markOf([{ state: 'absent' }, { state: 'absent' }], one)).toEqual({ state: 'absent' });
   });
 });

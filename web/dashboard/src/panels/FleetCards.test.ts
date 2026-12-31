@@ -106,7 +106,7 @@ describe('FleetCards', () => {
       loaded_models: [{ model: `Big-${EVIL}`, in_use: true }], installed_models: [{ model: 'Small' }],
       host: { program: 'Saguaro', version: '1.4.5', error: { message: EVIL }, hardware: { ram_total: 68719476736, ram_available: 34359738368 } },
     };
-    const site = { ...base, id: 'p', name: `site-${EVIL}`, peer: true, type: 'openai-compatible', paused: 'held', join_at_percent: 50, host: { program: 'Cholla', version: '0.11.0' } };
+    const site = { ...base, id: 'p', name: `site-${EVIL}`, peer: true, type: 'openai-compatible', paused: 'held', join_at_percent: 50, holds: [{ path: '/run/x.hold', note: `tests ${EVIL}` }], host: { program: 'Cholla', version: '0.11.0' } };
     await show(
       {
         endpoints: [
@@ -123,8 +123,11 @@ describe('FleetCards', () => {
     const gateways = [...part('peers')!.querySelectorAll('article')];
     expect(gateways.map((c) => c.getAttribute('aria-label'))).toEqual([site.name]);
     expect(cards.map((c) => c.getAttribute('aria-label'))).toEqual(['gpu', `gpu (via peer ${site.name})`, `other (via peer ${site.name})`]);
-    for (const want of ['1 / 3 places busy', `its hosts: gpu, other. The places above are what you may use there`, 'on hold', '50% full', 'Cholla 0.11.0']) expect(gateways[0].textContent!.replace(/\s+/g, ' ')).toContain(want);
-    for (const want of [`via peer ${site.name} (on hold here)`, '2 / 4 places busy', `Big-${EVIL}`, 'level 1 of 1 · in use', 'can load Small', `last load failed: ${EVIL}`, 'memory 32.00 GB of 64.00 GB', 'Saguaro 1.4.5']) expect(texts[1]).toContain(want);
+    expect(gateways[0].textContent!.replace(/\s+/g, ' ').trim()).toBe(`${site.name} ●healthy on hold its hosts: gpu, other Cholla 0.11.0`);
+    for (const text of texts.slice(1)) {
+      for (const want of ['on hold here, gets no new requests', `tests ${EVIL}`, 'you may use 3, 1 in use, shared by 2 hosts', 'gets new chats once the hosts before it are 50% full']) expect(text).toContain(want);
+    }
+    for (const want of [`via peer ${site.name}`, '2 / 4 places busy', `Big-${EVIL}`, 'level 1 of 1 · in use', 'can load Small', `last load failed: ${EVIL}`, 'memory 32.00 GB of 64.00 GB', 'Saguaro 1.4.5']) expect(texts[1]).toContain(want);
     expect(texts[0]).not.toContain('via');
     expect(texts[2]).toContain('loading Mid');
     expect(cards[1].querySelector('a')!.getAttribute('href')).toBe('https://x.example');
@@ -138,12 +141,15 @@ describe('FleetCards', () => {
     const behind = { id: 'x', name: 'north', type: 'saguaro', status: 'healthy', places: { running: 1, max_active: 4 }, loaded_models: [{ model: 'Big', in_use: true }] };
     await show(
       { endpoints: [{ ...north, hosts: [behind] }], model_ranking: { loaded_at: '', file: 'r', ranking: [['Big']] } },
-      { enabled: true, waiting: 0, clients: [], endpoints: [{ name: 'north', running: 2, others: 0, max_active: 3 }] },
+      { enabled: true, waiting: 0, clients: [{ name: 'me', running: 2, endpoints: { north: { running: 2 } } }], endpoints: [{ name: 'north', running: 2, others: 0, max_active: 3 }] },
       { links }
     );
-    const card = (id: string) => [...part(id)!.querySelectorAll('article')].map((c) => [c.getAttribute('aria-label'), c.textContent!.includes('Big'), c.querySelector('.card-places strong')!.textContent, c.querySelector('a')!.textContent]);
+    const card = (id: string) => [...part(id)!.querySelectorAll('article')].map((c) => [c.getAttribute('aria-label'), c.textContent!.includes('Big'), c.querySelector('.card-places strong')?.textContent, c.querySelector('a')!.textContent]);
     expect(card('hosts')).toEqual([['north (via peer north)', true, '1 / 4', 'Host page']]);
-    expect(card('peers')).toEqual([['north', false, '2 / 3', 'Gateway page']]);
+    expect(card('peers')).toEqual([['north', false, undefined, 'Gateway page']]);
+    expect(part('hosts')!.textContent).toMatch(/you may use 3, 2 in use(?!, shared)/);
+    expect(part('peers')!.textContent).toContain('its host: north');
+    expect(part('clients')!.textContent!.replace(/\s+/g, ' ')).toContain('north (via peer north): 2');
     expect(part('ranking')!.textContent).toContain('loaded on north (via peer north)');
   });
 
