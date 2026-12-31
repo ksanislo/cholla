@@ -15,9 +15,11 @@ import (
 // PrioritySelector implements priority-based endpoint selection with connection tracking
 type PrioritySelector struct {
 	statsCollector ports.StatsCollector
-	loadedModels   *LoadedModels
 	logger         logger.StyledLogger // nil logs nothing
-	busyThreshold  int64
+	loadedModels   *LoadedModels
+	// ranks is what the running requests may be displaced by.
+	ranks         runningRanks
+	busyThreshold int64
 	// reservedAbove is the rank above which a request may use reserved slots.
 	reservedAbove int
 	// queued is set when requests wait instead of going over an endpoint's limit.

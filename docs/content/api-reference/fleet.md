@@ -46,6 +46,7 @@ What this Olla's own hosts can do for the caller right now. It exists for [peers
 | `data[].step` | The cheapest step the next request could take, see below |
 | `data[].free` | Slots at that step; `-1` for no limit |
 | `data[].slots` | Slots at each step |
+| `data[].overtake` | How many requests of each rank, 0 to 9, a full host would take by letting [less important ones wait](../concepts/queueing.md#overtake), up to the caller's `max_rank`. Absent when none |
 
 The steps, cheapest first:
 

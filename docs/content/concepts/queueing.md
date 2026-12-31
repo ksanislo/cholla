@@ -85,6 +85,16 @@ A request that finds no free place waits until there is one. This makes `max_act
 - **Loaded models:** a waiting request may [replace a model](load-balancing.md) nobody uses. One that is running requests is only replaced after a wait of 30 seconds, and only if the wanted model is loaded nowhere. `hot_overflow` has no effect.
 - **A host that answers `503` with `Retry-After`** did not take the request, which keeps its turn and stays away from that host for as long as it asked. `retry.unavailable_wait` has no effect.
 
+### Ahead of a running request {#overtake}
+
+When every host is full, a request does not have to wait if a [Saguaro](../integrations/backend/saguaro.md#priority) can let a less important answer pause for it. Olla then sends it although the host is at its limit.
+
+- **Who can go ahead:** a request whose [rank](load-balancing.md#route-by-request-rank) is higher than that of one that this Olla has running there. With 16 requests of rank 2 on 16 places, one of rank 8 makes 17: 16 answer and one waits on the host, until another ends.
+- **Never more than can wait:** each request over the limit needs a less important one that makes way. Requests that did not come through this Olla have an unknown rank, so none is expected to.
+- **Only when nothing is free.** A free place on another allowed host comes first, except for a chat, which goes ahead on its own host. Otherwise the host with the least important running request is taken.
+- **`max_active` counts requests that are being answered**, so the ones that wait on the host come on top of it. `max_concurrent` of a client stays a hard limit, and the one that waits still counts.
+- An older Saguaro, without `priority_range`, does this only for ranks 8 and 9 over ranks up to 7. Other backends never pause an answer, so nothing changes for them.
+
 ### When it does not wait
 
 | Case | Answer |
@@ -105,7 +115,7 @@ A waiting request gets no bytes at all, so the client's time limit for the start
 
 ### With peers
 
-A [peer](peers.md) does not make another Olla's requests wait. It refuses them with `Retry-After: 2`, and the Olla that has the client does the waiting and tries its other hosts meanwhile. Turn the queue on at both. `/olla/fleet` reports free places without the reserved ones to an Olla whose key has a low `max_rank`.
+A [peer](peers.md) does not make another Olla's requests wait. It refuses them with `Retry-After: 2`, and the Olla that has the client does the waiting and tries its other hosts meanwhile. Turn the queue on at both. `/olla/fleet` reports free places without the reserved ones to an Olla whose key has a low `max_rank`, and how many requests could [go ahead of a running one](#overtake), which the peer then accepts although it is full.
 
 ## Watching it
 

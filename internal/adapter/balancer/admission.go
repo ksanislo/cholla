@@ -192,8 +192,11 @@ func (a *Admission) contextFits(endpoint *domain.Endpoint, tokens int64) bool {
 
 // occupy counts a request on endpoint until its place is released, and notes then that its
 // conversation's turn has ended. The caller holds the lock.
-func (a *Admission) occupy(load *clientLoad, endpoint *domain.Endpoint, tokens int64, turn *turnEnd) *domain.Place {
+func (a *Admission) occupy(load *clientLoad, endpoint *domain.Endpoint, tokens int64, rank int, turn *turnEnd) *domain.Place {
 	a.IncrementConnections(endpoint)
+	if a.priority != nil {
+		a.priority.ranks.add(endpoint.URLString, rank, 1)
+	}
 	part := &contextPlace{since: time.Now(), tokens: tokens}
 	if tokens > 0 {
 		if a.contexts[endpoint.URLString] == nil {
@@ -212,6 +215,9 @@ func (a *Admission) occupy(load *clientLoad, endpoint *domain.Endpoint, tokens i
 		}
 		delete(a.contexts[endpoint.URLString], part)
 		a.mu.Unlock()
+		if a.priority != nil {
+			a.priority.ranks.add(endpoint.URLString, rank, -1)
+		}
 		a.DecrementConnections(endpoint)
 	})
 }
@@ -434,7 +440,7 @@ func (a *Admission) dispatch(live []*domain.Endpoint) {
 		if a.sticky != nil {
 			turn = a.sticky.settle(w.ctx, w.home, endpoint.URLString)
 		}
-		w.place = a.occupy(w.load, endpoint, w.ticket.Tokens, turn)
+		w.place = a.occupy(w.load, endpoint, w.ticket.Tokens, sentRank(w.ctx), turn)
 		a.dequeue(w)
 		close(w.done)
 	}
@@ -471,31 +477,48 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 		return w.load.fullOn(e) || w.ticket.Declined(e.URLString, now) || !a.contextFits(e, w.ticket.Tokens)
 	}
 	if pinned != nil && !w.anywhere {
-		if endpoint := a.returns(w, pinned, candidates, placeOptions{live: live, blocked: blocked}, now); endpoint != nil {
-			return endpoint
-		}
-		// Its host holds the conversation's cache, which is worth waiting for. One that is
-		// held, down or declining is not in this place, and the conversation moves on.
-		if w.load.fullOn(pinned) || !a.contextFits(pinned, w.ticket.Tokens) || !a.priority.takePinned(w.ctx, pinned) {
-			if !a.pinTooSlow(w, pinned, now) {
-				return nil
-			}
-			// Another host with the model has to be free now. A move is not worth a load,
-			// and none that suits means to go on waiting.
-			endpoint := a.priority.selectPlace(w.ctx, candidates, placeOptions{live: live, loadedOnly: true, blocked: blocked, filed: w.home.filed})
-			if endpoint != nil {
-				a.logMove(w, pinned, endpoint, now)
-			}
-			return endpoint
-		}
-		return pinned
+		return a.placePinned(w, pinned, candidates, placeOptions{live: live, blocked: blocked}, now)
 	}
-	return a.priority.selectPlace(w.ctx, candidates, placeOptions{
+	endpoint := a.priority.selectPlace(w.ctx, candidates, placeOptions{
 		live: live, arriving: w.modelArrives(), blocked: blocked, filed: w.home.filed,
 		// Another Olla has done its own waiting before it sent this.
 		last:      w.anywhere,
 		evictBusy: w.anywhere || domain.IsViaOlla(w.ctx) || now.Sub(w.ticket.Arrived) >= busyModelPatience,
 	})
+	if endpoint == nil {
+		endpoint = a.priority.overtake(w.ctx, candidates, blocked)
+	}
+	return endpoint
+}
+
+// placePinned is findPlace for a conversation that pinned has the cache of, which is worth
+// waiting for. The caller holds the lock.
+func (a *Admission) placePinned(w *waiter, pinned *domain.Endpoint, candidates []*domain.Endpoint, opts placeOptions, now time.Time) *domain.Endpoint {
+	if endpoint := a.returns(w, pinned, candidates, opts, now); endpoint != nil {
+		return endpoint
+	}
+	// Its host holds the conversation's cache, which is worth waiting for. One that is
+	// held, down or declining is not in this place, and the conversation moves on.
+	if opts.blocked(pinned) || !a.priority.takePinned(w.ctx, pinned) {
+		if a.priority.overtake(w.ctx, []*domain.Endpoint{pinned}, opts.blocked) != nil {
+			return pinned
+		}
+		if !a.pinTooSlow(w, pinned, now) {
+			return nil
+		}
+		// Another host with the model has to be free now. A move is not worth a load,
+		// and none that suits means to go on waiting.
+		opts.loadedOnly, opts.filed = true, w.home.filed
+		endpoint := a.priority.selectPlace(w.ctx, candidates, opts)
+		if endpoint == nil {
+			endpoint = a.priority.overtake(w.ctx, candidates, opts.blocked)
+		}
+		if endpoint != nil {
+			a.logMove(w, pinned, endpoint, now)
+		}
+		return endpoint
+	}
+	return pinned
 }
 
 // pinTooSlow reports whether w has waited for its conversation's host for longer than
@@ -579,7 +602,7 @@ func (a *Admission) admitNow(ctx context.Context, endpoints []*domain.Endpoint) 
 	if err != nil {
 		return nil, fmt.Errorf("endpoint selection failed: %w", err)
 	}
-	return a.occupy(load, endpoint, 0, nil), nil
+	return a.occupy(load, endpoint, 0, sentRank(ctx), nil), nil
 }
 
 func (a *Admission) logWaiting(w *waiter, waiting int) {

@@ -66,7 +66,9 @@ func (p *PrioritySelector) Fleet(ctx context.Context, endpoints []*domain.Endpoi
 				continue
 			}
 			served = true
-			l.addEndpoint(&model, p.swapCandidate(offerCtx, l, endpoint, now), l.host(endpoint.URLString).known(now), overflow)
+			c := p.swapCandidate(offerCtx, l, endpoint, now)
+			l.addEndpoint(&model, c, l.host(endpoint.URLString).known(now), overflow)
+			p.addOvertaking(ctx, &model, &c)
 		}
 		if !served {
 			continue

@@ -44,13 +44,16 @@ type FleetReport struct {
 // FleetModel is how soon a request for one name could be served.
 type FleetModel struct {
 	// Loaded is absent when no host with the model says what it has loaded.
-	Loaded  *bool      `json:"loaded,omitempty"`
-	ID      string     `json:"id"`
-	Object  string     `json:"object"`
-	OwnedBy string     `json:"owned_by"`
-	Kind    string     `json:"kind"`
-	Step    string     `json:"step"`
-	Slots   FleetSlots `json:"slots"`
+	Loaded  *bool  `json:"loaded,omitempty"`
+	ID      string `json:"id"`
+	Object  string `json:"object"`
+	OwnedBy string `json:"owned_by"`
+	Kind    string `json:"kind"`
+	Step    string `json:"step"`
+	// Overtake is how many requests of each rank, 0 to 9, a full host would take by letting
+	// less important ones wait. It is absent when none would.
+	Overtake []int      `json:"overtake,omitempty"`
+	Slots    FleetSlots `json:"slots"`
 	// Free is the slots at Step, or FleetNoLimit.
 	Free int `json:"free"`
 }

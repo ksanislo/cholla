@@ -1,0 +1,216 @@
+package balancer
+
+import (
+	"context"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/thushan/olla/internal/core/constants"
+	"github.com/thushan/olla/internal/core/domain"
+)
+
+// rankCounts is how many requests run with each rank, as backends are told it.
+type rankCounts [domain.MaxRank + 1]int
+
+// below returns how many have a lower rank than rank.
+func (c *rankCounts) below(rank int) int64 {
+	var n int
+	for _, count := range c[:min(max(rank, 0), len(c))] {
+		n += count
+	}
+	return int64(n)
+}
+
+// lowest returns the lowest rank that is running.
+func (c *rankCounts) lowest() int {
+	if i := slices.IndexFunc(c[:], func(count int) bool { return count > 0 }); i >= 0 {
+		return i
+	}
+	return len(c)
+}
+
+// runningRanks counts this Olla's own running requests by endpoint URL and rank.
+type runningRanks struct {
+	byURL map[string]*rankCounts
+	mu    sync.Mutex
+}
+
+func (r *runningRanks) add(url string, rank, change int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	counts, ok := r.byURL[url]
+	if !ok {
+		if r.byURL == nil {
+			r.byURL = make(map[string]*rankCounts)
+		}
+		counts = &rankCounts{}
+		r.byURL[url] = counts
+	}
+	counts[min(max(rank, 0), domain.MaxRank)] += change
+}
+
+func (r *runningRanks) on(url string) rankCounts {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if counts, ok := r.byURL[url]; ok {
+		return *counts
+	}
+	return rankCounts{}
+}
+
+// sentRank is the rank that a backend goes by for the request.
+func sentRank(ctx context.Context) int {
+	if rank, _ := constants.GetRequestRank(ctx); rank.Claimed {
+		return rank.Sent()
+	}
+	return defaultQueueRank // it is not told one, and this is what it assumes
+}
+
+// displaceable returns how many of the running requests on endpoint would make way for one
+// of rank. A backend that applies ranks to running answers pauses the lowest ones when all
+// its places are taken. An older Saguaro only knows that an urgent request goes before the
+// others.
+func displaceable(endpoint *domain.Endpoint, running *rankCounts, rank int) int64 {
+	switch {
+	case endpoint.Availability.RanksRunning():
+		return running.below(rank)
+	case endpoint.Type == domain.ProfileSaguaro && rank >= domain.UrgentRank:
+		return running.below(domain.UrgentRank)
+	}
+	return 0
+}
+
+// beyond returns how many more requests of rank an endpoint takes although active of limit
+// places are in use. Each one over the limit needs a running request that makes way, and the
+// lowest have done so already for those that are over it now. Requests that did not come
+// through here have an unknown rank, so they are never expected to.
+func beyond(endpoint *domain.Endpoint, running *rankCounts, rank int, active, limit int64) int64 {
+	if limit <= 0 || active < limit {
+		return 0 // there is a place, or one that is kept from this request
+	}
+	return max(0, displaceable(endpoint, running, rank)-(active-limit))
+}
+
+// overtaking is an endpoint that a request can go to although it is full.
+type overtaking struct {
+	c swapCandidate
+	// lowest is the rank of the least important request there.
+	lowest int
+}
+
+// overtake picks the endpoint where a request makes the least important one pause, among
+// those that have a suitable model loaded, or nil if there is none. The request that has to
+// wait keeps its connection and goes on later.
+func (p *PrioritySelector) overtake(ctx context.Context, endpoints []*domain.Endpoint, blocked func(*domain.Endpoint) bool) *domain.Endpoint {
+	if len(endpoints) == 0 || !p.weighsModels(ctx, endpoints) {
+		return nil
+	}
+	rank := sentRank(ctx)
+	l := p.loadedModels
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	var found []overtaking
+	for _, endpoint := range endpoints {
+		if blocked(endpoint) {
+			continue
+		}
+		if o, ok := p.overtakingOn(ctx, l, endpoint, rank, now); ok {
+			found = append(found, o)
+		}
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	lowest := slices.MinFunc(found, func(x, y overtaking) int { return x.lowest - y.lowest }).lowest
+	var candidates []swapCandidate
+	var picked []*domain.Endpoint
+	for _, o := range found {
+		if o.lowest == lowest {
+			candidates, picked = append(candidates, o.c), append(picked, o.c.endpoint)
+		}
+	}
+	chosen := p.selectByPriority(picked, chosenModel(candidates))
+	p.commit(ctx, candidates, chosen, now)
+	if choice := constants.GetModelChoice(ctx); choice != nil && chosen.Peer {
+		// commit goes by where a place is free.
+		choice.Pick(chosen.URLString, chosenModel(candidates)(chosen))
+	}
+	if p.logger != nil {
+		p.logger.Info("Request goes ahead of a running one on a full host", "endpoint", chosen.Name, "rank", rank, "lowest_running", lowest)
+	}
+	return chosen
+}
+
+func (p *PrioritySelector) overtakingOn(ctx context.Context, l *LoadedModels, endpoint *domain.Endpoint, rank int, now time.Time) (o overtaking, ok bool) {
+	if endpoint.Peer {
+		return p.overtakingAtPeer(ctx, l, endpoint, rank, now)
+	}
+	c := p.swapCandidate(ctx, l, endpoint, now)
+	if !c.hot || c.unfit {
+		return o, false
+	}
+	running := p.ranks.on(endpoint.URLString)
+	if beyond(endpoint, &running, rank, c.active, c.limit) == 0 {
+		return o, false
+	}
+	return overtaking{c: c, lowest: running.lowest()}, true
+}
+
+// overtakingAtPeer goes by what the peer says about its hosts. This Olla's own limit for the
+// peer applies like that of a host.
+func (p *PrioritySelector) overtakingAtPeer(ctx context.Context, l *LoadedModels, endpoint *domain.Endpoint, rank int, now time.Time) (o overtaking, ok bool) {
+	host := l.host(endpoint.URLString)
+	if !host.known(now) {
+		return o, false
+	}
+	if limit := p.activeLimit(endpoint, ""); limit > 0 {
+		running := p.ranks.on(endpoint.URLString)
+		if over := p.activeRequests(endpoint) + 1 - limit; over > 0 && over > running.below(rank) {
+			return o, false
+		}
+	}
+	choice := constants.GetModelChoice(ctx)
+	for _, name := range modelCandidates(ctx, endpoint) {
+		offered := host.peer.model(name)
+		if offered == nil || rank >= len(offered.Overtake) || offered.Overtake[rank] <= len(host.peer.sent) {
+			continue
+		}
+		var cost int
+		if choice.Levels() != nil {
+			cost = choice.Cost(name)
+		}
+		if ok && cost >= o.c.cost {
+			continue
+		}
+		o.c = swapCandidate{endpoint: endpoint, model: name, cost: cost, hot: true}
+		// The lowest rank with a place there is one above what is running.
+		o.lowest = slices.IndexFunc(offered.Overtake, func(n int) bool { return n > 0 }) - 1
+		ok = true
+	}
+	return o, ok
+}
+
+// addOvertaking adds the places that a request of each rank could get on a full endpoint,
+// if the caller may claim that rank.
+func (p *PrioritySelector) addOvertaking(ctx context.Context, model *domain.FleetModel, c *swapCandidate) {
+	if !p.queued || !c.hot {
+		return
+	}
+	highest := domain.MaxRank
+	if client := domain.ClientFrom(ctx); client != nil && client.MaxRank != nil {
+		highest = *client.MaxRank
+	}
+	running := p.ranks.on(c.endpoint.URLString)
+	for rank := range domain.MaxRank + 1 {
+		more := beyond(c.endpoint, &running, max(domain.MinSentRank, min(rank, highest)), c.active, c.limit)
+		if more == 0 {
+			continue
+		}
+		if model.Overtake == nil {
+			model.Overtake = make([]int, domain.MaxRank+1)
+		}
+		model.Overtake[rank] += int(more)
+	}
+}

@@ -817,6 +817,55 @@ def scenario_peers_rank(f):
     f.check("0 becomes 1 on the way out only", got == (200, "1", None, set(), 0), got)
 
 
+def scenario_overtake(f):
+    """More important requests go to a full host, which lets less important ones wait."""
+    a, old = Saguaro(f, "a", ["m"], 2), Saguaro(f, "old", ["o"], 1)
+    a.set(settle=False, capacity=True, extra={"priority_range": [0, 9]})
+    f.start_olla([saguaro_endpoint(a, 100, 0, ["m"]), saguaro_endpoint(old, 90, 0, ["o"])], proxy={"queue": {**QUEUE, "max_wait": "1s"}})
+
+    def ask(rank, model="m", stream=True):
+        return f.send([user(f"overtake {time.monotonic()}")], model, stream=stream, headers={"X-Saguaro-Rank": str(rank)})
+
+    got = [ask(r).status for r in (2, 2, 2, 8, 8, 8)]
+    f.check("as many go ahead as there are lower ones", got == [200, 200, 503, 200, 200, 503], got)
+    cap = get_json(a.port, "/capacity")[1]
+    f.check("the host has two waiting", (cap["slots"]["busy"], cap.get("paused")) == (2, 2), cap)
+    time.sleep(2.5)
+    got = ask(8).status, ask(9).status
+    f.check("its report changes nothing about that", got == (503, 200), got)
+    got = ask(5, "o").status, ask(7, "o").status, ask(8, "o").status, ask(9, "o").status
+    f.check("an older host only knows urgent requests", got == (200, 503, 200, 503), got)
+
+
+def scenario_peers_overtake(f):
+    a, s = Mock(f, "a", ["m"], "m"), Saguaro(f, "s", ["far"], 1)
+    s.set(settle=False, capacity=True, extra={"priority_range": [0, 9]})
+    key, away, back = "alice-at-x-0123456789", "alice-at-y-0123456789", "y-at-x-0123456789"
+    queue = {"queue": {**QUEUE, "max_wait": "1s"}}
+    y = pair(f, [endpoint(a, 100, 2, ["m"])], [saguaro_endpoint(s, 100, 0, ["far"])],
+             x_side={"proxy": queue, "peer_key": away, "clients": [{"name": "alice", "key": key, "keychain": {"peer": {"key": away}}},
+                                                                   {"name": "y", "key": back, "keychain": {"a": {"shared": True}}}]},
+             y_side={"proxy": queue, "peer_key": back, "clients": [{"name": "x", "key": away, "keychain": {"s": {"shared": True}}, "max_rank": 5},
+                                                                   {"name": "local", "key": key, "keychain": {"s": {"shared": True}}}]})
+    wait_for(lambda: "far" in listed(f, key), 20, "models listed across peers")
+
+    def ask(side, rank):
+        return side.send([user(f"peer {time.monotonic()}")], "far", stream=True, headers={**bearer(key), "X-Saguaro-Rank": str(rank)})
+
+    low = ask(y, 2)
+    time.sleep(2.5)
+    places = fleet_report(y, away)[1]["far"].get("overtake")
+    f.check("the report says who would get a place", places == [0, 0, 0] + [1] * 7, places)
+    r = ask(f, 8)
+    f.check("a higher rank from a peer goes ahead at once", (r.endpoint, r.status) == ("peer", 200) and r.headers.get("X-Olla-Queue-Time") is None, host_and_status(r))
+    f.close_streams()
+    time.sleep(2.5)
+    ask(y, 5)
+    time.sleep(2.5)
+    places, r = fleet_report(y, away)[1]["far"].get("overtake"), ask(f, 8)
+    f.check("not ahead of what equals its limit there", places is None and r.status == 503, (places, r.status))
+
+
 def scenario_client_keys(f):
     # a gets each client's own key. b gets Olla's, as without the option.
     a, b = Mock(f, "a", ["m"], "m"), Mock(f, "b", ["n"], "n")
