@@ -243,25 +243,6 @@ func (a *Availability) canonical(name string) string {
 	return name
 }
 
-// AliasesOf returns the other names, in lower case, that the backend takes for model.
-func (a *Availability) AliasesOf(model string) []string {
-	if a == nil {
-		return nil
-	}
-	aliases := a.aliases.Load()
-	if aliases == nil {
-		return nil
-	}
-	var names []string
-	for alias, name := range *aliases {
-		if strings.EqualFold(name, model) {
-			names = append(names, alias)
-		}
-	}
-	slices.Sort(names)
-	return names
-}
-
 // aliasesOf maps the aliases of models to their names, both in lower case. A model's own
 // name comes first.
 func aliasesOf(models []InstalledModel) map[string]string {

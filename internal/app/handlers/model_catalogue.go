@@ -87,7 +87,37 @@ type catalogueEntry struct {
 	// filtered those of them that model_filter keeps away.
 	names    map[string]string
 	filtered map[string]struct{}
-	lists    string
+	// hidden holds, in lower case, all names that model_filter keeps away, if the viewer is
+	// not to learn of them.
+	hidden map[string]struct{}
+	known  domain.ModelNames
+	lists  string
+}
+
+func (e *catalogueEntry) hides(name string) bool {
+	_, hidden := e.hidden[strings.ToLower(name)]
+	return hidden
+}
+
+// nameOf returns the endpoint's own name for the model that it also takes name for, unless
+// that would tell the viewer a hidden one.
+func (e *catalogueEntry) nameOf(name string) string {
+	if own := e.known.Of(name); !e.hides(name) && !e.hides(own) {
+		return own
+	}
+	return name
+}
+
+// aliasesOf returns the other names that the viewer may use for model there.
+func (e *catalogueEntry) aliasesOf(model string) []string {
+	if e.hides(model) {
+		return nil // even this would tell that the endpoint has it
+	}
+	aliases := e.known.AliasesOf(model)
+	if len(e.hidden) == 0 {
+		return aliases
+	}
+	return slices.DeleteFunc(slices.Clone(aliases), e.hides)
 }
 
 // modelCatalogue describes the given endpoints, which are those that the viewer may see.
@@ -125,8 +155,8 @@ func (a *Application) modelCatalogue(ctx context.Context, modelMap map[string]*d
 	for i := range summaries {
 		model := CatalogueModel{ModelSummary: summaries[i], Marks: make([]ModelMark, 0, len(entries))}
 		for j := range entries {
-			model.Marks = append(model.Marks, a.markOf(&entries[j], model.Name, unrestricted))
-			names := entries[j].endpoint.Availability.AliasesOf(model.Name)
+			model.Marks = append(model.Marks, a.markOf(&entries[j], model.Name))
+			names := entries[j].aliasesOf(model.Name)
 			model.addAliases(names)
 			for _, alias := range names {
 				// The ranking may know it by another name.
@@ -152,25 +182,31 @@ func (a *Application) catalogueEntries(modelMap map[string]*domain.EndpointModel
 	spelling := make(map[string]string)
 	for _, endpoint := range endpoints {
 		said, listed := endpoint.Availability, modelMap[endpoint.URLString]
-		entry := catalogueEntry{endpoint: endpoint, loaded: a.loadedOn(endpoint), names: make(map[string]string), filtered: make(map[string]struct{})}
+		entry := catalogueEntry{endpoint: endpoint, loaded: a.loadedOn(endpoint), names: make(map[string]string), filtered: make(map[string]struct{}), known: said.ModelNames()}
+		if !unrestricted {
+			entry.hidden = make(map[string]struct{})
+			for _, model := range said.KeptAway() {
+				entry.hidden[strings.ToLower(model.Name)] = struct{}{}
+			}
+		}
 		models := &domain.EndpointModels{EndpointURL: endpoint.URLString}
 		if listed != nil {
 			for _, model := range listed.Models {
 				entry.add(models, model, entries, spelling)
 			}
 		}
-		for _, model := range said.KeptAway() {
-			key := config.QualityModelKey(said.NameOf(model.Name))
-			if _, usable := entry.names[key]; usable {
-				continue // under another name
-			}
-			entry.filtered[key] = struct{}{}
-			if unrestricted {
+		if unrestricted {
+			for _, model := range said.KeptAway() {
+				key := config.QualityModelKey(entry.nameOf(model.Name))
+				if _, usable := entry.names[key]; usable {
+					continue // under another name
+				}
+				entry.filtered[key] = struct{}{}
 				entry.add(models, model, entries, spelling)
 			}
-		}
-		if coming := said.Coming(); coming != "" && unrestricted {
-			entry.add(models, &domain.ModelInfo{Name: coming}, entries, spelling)
+			if coming := said.Coming(); coming != "" {
+				entry.add(models, &domain.ModelInfo{Name: coming}, entries, spelling)
+			}
 		}
 		entry.lists = coverage(endpoint, listed == nil && len(entry.filtered) == 0)
 		merged[endpoint.URLString] = models
@@ -185,16 +221,15 @@ func (e *catalogueEntry) add(models *domain.EndpointModels, model *domain.ModelI
 	if model.Name == "" || e.endpoint.Availability.IsTaskName(model.Name) {
 		return
 	}
-	own := e.endpoint.Availability.NameOf(model.Name)
-	shown := own
+	shown := e.nameOf(model.Name)
 	if e.endpoint.Peer {
-		shown = nameOnOwnHosts(entries, own)
+		shown = nameOnOwnHosts(entries, shown)
 	}
 	key := config.QualityModelKey(shown)
 	if _, done := e.names[key]; done {
 		return
 	}
-	e.names[key] = own
+	e.names[key] = e.known.Of(model.Name)
 	if _, known := spelling[key]; !known {
 		spelling[key] = shown
 	}
@@ -227,7 +262,7 @@ func nameOnOwnHosts(entries []catalogueEntry, name string) string {
 		if entries[i].endpoint.Peer {
 			continue
 		}
-		if own := entries[i].endpoint.Availability.NameOf(name); own != name {
+		if own := entries[i].nameOf(name); own != name {
 			return own
 		}
 	}
@@ -249,7 +284,7 @@ func (a *Application) rankedOnly(models []ModelSummary, entries []catalogueEntry
 		for _, model := range tier.Models {
 			key := config.QualityModelKey(model)
 			_, done := seen[key]
-			if done || slices.ContainsFunc(entries, func(e catalogueEntry) bool { return e.endpoint.Availability.NameOf(model) != model }) {
+			if done || slices.ContainsFunc(entries, func(e catalogueEntry) bool { return e.nameOf(model) != model }) {
 				continue
 			}
 			seen[key] = struct{}{}
@@ -283,18 +318,16 @@ func (a *Application) catalogueHost(entry *catalogueEntry, endpointIDs map[strin
 	return host
 }
 
-func (a *Application) markOf(entry *catalogueEntry, model string, unrestricted bool) ModelMark {
+func (a *Application) markOf(entry *catalogueEntry, model string) ModelMark {
 	endpoint, said := entry.endpoint, entry.endpoint.Availability
 	key := config.QualityModelKey(model)
 	own, has := entry.names[key]
 	if !has {
-		key = config.QualityModelKey(said.NameOf(model))
+		key = config.QualityModelKey(entry.nameOf(model))
 		own, has = entry.names[key]
 	}
 	_, filtered := entry.filtered[key]
 	switch {
-	case filtered && !unrestricted:
-		return ModelMark{State: modelUnknown, KeptAway: keptByFilter}
 	case !has && (entry.lists == "" || entry.lists == listsLoaded || said.IsTaskName(model)):
 		return ModelMark{State: modelUnknown}
 	case !has:

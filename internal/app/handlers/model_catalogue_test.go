@@ -2,8 +2,10 @@ package handlers
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -187,4 +189,107 @@ func TestModelCatalogue_LoadsAndHolds(t *testing.T) {
 	before := hashModelStatusResponse(&response)
 	catalogue.Models[0].Marks[1].Free = new(int64(1))
 	assert.NotEqual(t, before, hashModelStatusResponse(&response), "the page must see it")
+}
+
+// What model_filter keeps away is a secret from clients, whatever name leads to it.
+func TestModelCatalogue_FilteredNames(t *testing.T) {
+	list := func(names ...string) *domain.EndpointModels {
+		models := &domain.EndpointModels{}
+		for _, name := range names {
+			models.Models = append(models.Models, &domain.ModelInfo{Name: name})
+		}
+		return models
+	}
+	host := func(name string, installed ...domain.InstalledModel) *domain.Endpoint {
+		e := &domain.Endpoint{Name: name, URLString: "http://" + name, Status: domain.StatusHealthy, Availability: domain.NewAvailability(nil, false, 0)}
+		e.Availability.SetInstalled(installed)
+		return e
+	}
+	for _, tt := range []struct {
+		name string
+		// filtering has these models, and its filter lets only the listed names through.
+		installed []domain.InstalledModel
+		listed    []string
+		away      []string
+		// other lists these, on a host without a filter.
+		other []string
+		want  map[string]string // the client's rows: state at "filtering", then the aliases
+	}{
+		{
+			"an alias", []domain.InstalledModel{{Name: "plain", Aliases: []string{"internal-project", "nick"}}}, []string{"plain", "nick"},
+			[]string{"Internal-Project"}, []string{"plain"}, map[string]string{"plain": "installed nick"},
+		},
+		{
+			"the model, and not its alias", []domain.InstalledModel{{Name: "internal-x", Aliases: []string{"open"}}}, []string{"open"},
+			[]string{"internal-x"}, []string{"other"}, map[string]string{"open": "installed ", "other": "absent "},
+		},
+		{
+			"a model that another host has", []domain.InstalledModel{{Name: "shared", Aliases: []string{"telltale"}}, {Name: "plain"}}, []string{"plain"},
+			[]string{"shared", "telltale"}, []string{"shared"}, map[string]string{"plain": "installed ", "shared": "absent "},
+		},
+		{
+			"an alias that is another host's model", []domain.InstalledModel{{Name: "plain", Aliases: []string{"shared"}}}, []string{"plain"},
+			[]string{"shared"}, []string{"shared"}, map[string]string{"plain": "installed ", "shared": "absent "},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			filtering, other := host("filtering", tt.installed...), host("other")
+			filtering.ModelFilter = &domain.FilterConfig{Exclude: []string{"-"}}
+			filtering.Availability.SetKeptAway(list(tt.away...).Models)
+			app := &Application{Config: config.DefaultConfig(), logger: &mockStyledLogger{}}
+			app.liveNaming.Store(&modelNaming{})
+			client := &domain.Client{Name: "c", Keychain: map[string]domain.ClientCredential{"filtering": {}, "other": {}}}
+			catalogue := app.modelCatalogue(domain.WithClient(t.Context(), client), map[string]*domain.EndpointModels{
+				filtering.URLString: list(tt.listed...), other.URLString: list(tt.other...),
+			}, []*domain.Endpoint{filtering, other}, nil, nil)
+			got := map[string]string{}
+			for _, model := range catalogue.Models {
+				got[model.Name] = model.Marks[0].State + " " + strings.Join(model.Aliases, " ")
+				assert.Empty(t, model.Marks[0].KeptAway)
+			}
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, listsInstalled, catalogue.Hosts[0].Lists)
+		})
+	}
+	t.Run("everything", func(t *testing.T) {
+		filtering := &domain.Endpoint{Name: "filtering", URLString: "http://filtering", Status: domain.StatusHealthy, Availability: domain.NewAvailability(nil, false, 0)}
+		filtering.Availability.SetKeptAway(list("internal-x").Models)
+		app := &Application{Config: config.DefaultConfig(), logger: &mockStyledLogger{}}
+		app.liveNaming.Store(&modelNaming{})
+		client := &domain.Client{Name: "c", Keychain: map[string]domain.ClientCredential{"filtering": {}}}
+		hosts := app.modelCatalogue(domain.WithClient(t.Context(), client), nil, []*domain.Endpoint{filtering}, nil, nil).Hosts
+		assert.Empty(t, hosts[0].Lists, "as of a host that lists nothing")
+		assert.Equal(t, listsInstalled, app.modelCatalogue(t.Context(), nil, []*domain.Endpoint{filtering}, nil, nil).Hosts[0].Lists)
+	})
+}
+
+// The page asks every few seconds, so that eight times the models may not take 64 times as long.
+func TestModelCatalogue_CostGrowsWithTheModels(t *testing.T) {
+	cost := func(models int) time.Duration {
+		installed, listed := make([]domain.InstalledModel, models), &domain.EndpointModels{}
+		for i := range installed {
+			name := fmt.Sprintf("model-%d", i)
+			installed[i] = domain.InstalledModel{Name: name, Aliases: []string{"alias-" + name}}
+			listed.Models = append(listed.Models, &domain.ModelInfo{Name: name}, &domain.ModelInfo{Name: "alias-" + name})
+		}
+		modelMap := map[string]*domain.EndpointModels{}
+		var endpoints []*domain.Endpoint
+		for _, name := range []string{"a", "b", "c", "d"} {
+			e := &domain.Endpoint{Name: name, URLString: "http://" + name, Status: domain.StatusHealthy, Availability: domain.NewAvailability(nil, false, 0)}
+			e.Availability.SetInstalled(installed)
+			endpoints, modelMap[e.URLString] = append(endpoints, e), listed
+		}
+		app := &Application{Config: config.DefaultConfig(), logger: &mockStyledLogger{}}
+		app.liveNaming.Store(&modelNaming{})
+		best := time.Hour
+		for range 5 { // the quickest is the one that nothing else on the machine held up
+			start := time.Now()
+			require.Len(t, app.modelCatalogue(t.Context(), modelMap, endpoints, nil, nil).Models, models)
+			best = min(best, time.Since(start))
+		}
+		return best
+	}
+	small, large := cost(250), cost(2000)
+	t.Logf("%v for 250 models, %v for 2000", small, large)
+	assert.Less(t, large, 24*small)
 }

@@ -120,7 +120,7 @@ func TestInstalled_AliasesInsideTheirModel(t *testing.T) {
 	assert.Equal(t, []bool{false, true}, []bool{can, known})
 	assert.False(t, endpoint.Availability.MayLoad("other"))
 	assert.Len(t, endpoint.Availability.NotLoaded(), 1, "an alias is no model of its own")
-	assert.Equal(t, []string{"nick"}, endpoint.Availability.AliasesOf("BIG"))
+	assert.Equal(t, []string{"nick"}, endpoint.Availability.ModelNames().AliasesOf("BIG"))
 }
 
 func TestHostClock(t *testing.T) {

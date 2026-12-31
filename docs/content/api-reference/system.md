@@ -461,7 +461,7 @@ Query parameters:
 | `marks[].free` | How many requests a loaded model could take now. Omitted without a limit, and while the endpoint is paused |
 | `marks[].kept_away` | Why requests do not get the model there: `model_filter`, with the part of the filter in `rule`; `only_when_loaded`; or `load_failed`, for a while after a failed load |
 
-A [client](../configuration/clients.md) sees only its own endpoints, without `images`, `level`, `tasks` and `hosts`, and `params`, `quant` and `size` only from discovery or the name. Its `catalogue` has no `clients`, `model_filter` and `rule`, and none of the models that it cannot use on any endpoint.
+A [client](../configuration/clients.md) sees only its own endpoints, without `images`, `level`, `tasks` and `hosts`, and `params`, `quant` and `size` only from discovery or the name. Its `catalogue` has no `clients`, `model_filter` and `rule`, and none of the models that it cannot use on any endpoint. What a filter keeps away counts for it as not there, also a filtered name of a model that it may use.
 
 A model hosted on several endpoints has its scalar metadata (`family`, `params`, `quant`, `capabilities`, `size`) merged prefer-non-empty: the endpoint with the lowest sorted URL populates each empty field, and conflicting non-empty values keep the one already on the summary. This keeps the ETag stable across polls despite randomised map iteration.
 

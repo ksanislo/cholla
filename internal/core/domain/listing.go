@@ -1,6 +1,10 @@
 package domain
 
-import "strings"
+import (
+	"cmp"
+	"slices"
+	"strings"
+)
 
 // SetKeptAway records the listed models that the endpoint's model_filter keeps from requests.
 func (a *Availability) SetKeptAway(models []*ModelInfo) {
@@ -46,13 +50,47 @@ func (a *Availability) IsTaskName(name string) bool {
 	return ok
 }
 
-// NameOf returns the backend's own name for the model that it also takes name for, which is
-// mostly name itself.
-func (a *Availability) NameOf(name string) string {
-	if own := a.canonicalOf(name); !strings.EqualFold(own, name) {
-		return a.installedName(own)
+// ModelNames knows a backend's models by all of their names. It is made once for many
+// questions, since each answer would otherwise take a look at every alias.
+type ModelNames struct {
+	own     map[string]string   // by alias, in lower case
+	aliases map[string][]string // by model, all in lower case
+}
+
+// ModelNames returns the names that the backend has for its models now.
+func (a *Availability) ModelNames() ModelNames {
+	var names ModelNames
+	if a == nil {
+		return names
 	}
-	return name
+	known := a.aliases.Load()
+	if known == nil || len(*known) == 0 {
+		return names
+	}
+	spelling := make(map[string]string)
+	for _, model := range a.installedModels() {
+		spelling[strings.ToLower(model.Name)] = model.Name
+	}
+	names.own, names.aliases = make(map[string]string, len(*known)), make(map[string][]string)
+	for alias, model := range *known {
+		names.own[alias] = cmp.Or(spelling[model], model)
+		names.aliases[model] = append(names.aliases[model], alias)
+	}
+	for _, aliases := range names.aliases {
+		slices.Sort(aliases)
+	}
+	return names
+}
+
+// Of returns the backend's own name for the model that it also takes name for, which is
+// mostly name itself.
+func (n ModelNames) Of(name string) string {
+	return cmp.Or(n.own[strings.ToLower(name)], name)
+}
+
+// AliasesOf returns the other names, in lower case, that the backend takes for model.
+func (n ModelNames) AliasesOf(model string) []string {
+	return n.aliases[strings.ToLower(model)]
 }
 
 // ModelRoom is what is known of the places for one model on one endpoint.

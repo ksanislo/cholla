@@ -89,7 +89,7 @@ func (p *LoadedModelsPoller) pollSaguaro(ctx context.Context, endpoint *domain.E
 	if model != "" && (loaded || capacity != nil) {
 		// The list of installed models may know other names than the plain one.
 		names = slices.Clone(p.saguaroNames(ctx, endpoint, model))
-		for _, alias := range endpoint.Availability.AliasesOf(model) {
+		for _, alias := range endpoint.Availability.ModelNames().AliasesOf(model) {
 			if !slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, alias) }) {
 				names = append(names, alias)
 			}
