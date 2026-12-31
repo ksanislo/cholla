@@ -67,7 +67,7 @@ key:      cholla_...
 key_hash: sha256:...
 ```
 
-Give the key to the client and put `key_hash` in its entry instead of `key` or `key_file`. Olla shows the key this once and keeps it nowhere. For a key of your own, `printf %s "$KEY" | sha256sum` gives the digits after `sha256:`. Use only long random keys: a short one can be guessed from its hash, and Olla cannot see its length. Keys in a `keychain` cannot be hashes, because Olla has to send them.
+In the folder of a release archive the command is `./olla --new-key`. Give the key to the client and put `key_hash` in its entry instead of `key` or `key_file`. Olla shows the key this once and keeps it nowhere. For a key of your own, `printf %s "$KEY" | sha256sum` gives the digits after `sha256:`. Use only long random keys: a short one can be guessed from its hash, and Olla cannot see its length. Keys in a `keychain` cannot be hashes, because Olla has to send them.
 
 ## Changes Without a Restart {#changes}
 

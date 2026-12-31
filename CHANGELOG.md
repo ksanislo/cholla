@@ -5,7 +5,9 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 ## 0.12.0 - unreleased
 
 - **Clients, keys and hosts change without a restart.** Cholla follows its config file and the files with keys and tokens. A few seconds after a change, or at once after a `SIGHUP`, new keys work, removed ones are refused, new hosts are used and removed ones get nothing new. It can start with `endpoints: []` and get its hosts later. Answers that are running go on, and what has not changed keeps its loaded models, chats and counts. If something is wrong in the file, nothing changes, and the log and the dashboard say what it is. Other settings still need a restart, and are named when they have changed. See [Changes without a restart](docs/content/configuration/clients.md#changes).
-- **Keys as hashes:** a client can have `key_hash` instead of `key`, so that the config holds no key that opens Cholla. `olla --new-key` makes a key and its hash. See [Keys as hashes](docs/content/configuration/clients.md#key-hash).
+- **Keys as hashes:** a client can have `key_hash` instead of `key`, so that the config holds no key that opens Cholla. `olla --new-key`, or `./olla --new-key` in the folder of a release archive, makes a key and its hash. See [Keys as hashes](docs/content/configuration/clients.md#key-hash).
+- A long queue costs less time when linked gateways are full, too: a look at 600 waiting requests with 16 hosts and 2 gateways takes about a quarter as long.
+- When a linked gateway cuts the connection of a request that was asked back, the place kept for it here is free at once. Until now it stayed empty for up to 3 seconds.
 - Errors in the config no longer repeat text of the file where it may be a key in the wrong place: a YAML error has only its line, and a missing environment variable is not named. The status and the dashboard show file names without their directories, and the log has the paths.
 
 **After the upgrade:** saving the config file now changes a running Cholla. Edit a copy if you want to prepare something.
