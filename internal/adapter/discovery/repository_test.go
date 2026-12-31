@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -889,3 +890,32 @@ func TestUpdateEndpoint_PersistsRateLimitedUntil(t *testing.T) {
 // URL rule coverage lives in endpoint_url_test.go and
 // repository_userinfo_test.go (TestLoadFromConfig_RejectsCredentialBeforeScheme,
 // TestEndpointConfigValidation_AcceptsPlainURL).
+
+func TestJoinsUnseen(t *testing.T) {
+	t.Parallel()
+	priority := func(p int) *int { return &p }
+	plain := func(name string, at, join int) config.EndpointConfig {
+		return config.EndpointConfig{Name: name, URL: "http://" + name, Priority: priority(at), JoinAtPercent: join}
+	}
+	swaps, slots, peer, sag := plain("swaps", 100, 0), plain("slots", 90, 0), plain("peer", 85, 0), plain("sag", 80, 50)
+	swaps.LoadedModelsURL, slots.SlotsURL, peer.Peer, sag.LoadedModelsURL = "/running", "/slots", true, "/health"
+	for _, tt := range []struct {
+		name      string
+		endpoints []config.EndpointConfig
+		want      []string
+	}{
+		{"all say it", []config.EndpointConfig{swaps, slots, peer, sag}, nil},
+		{"the one that joins does not", []config.EndpointConfig{swaps, plain("b", 60, 50)}, []string{"b"}},
+		{"one that is joined does not", []config.EndpointConfig{plain("a", 100, 0), swaps, sag}, []string{"a"}},
+		{"one that nobody asks about", []config.EndpointConfig{swaps, sag, plain("low", 10, 0)}, nil},
+		{"nobody joins", []config.EndpointConfig{plain("a", 100, 0), plain("b", 60, 0)}, nil},
+	} {
+		repo := NewStaticEndpointRepository()
+		if err := repo.LoadFromConfig(t.Context(), tt.endpoints); err != nil {
+			t.Fatalf("%s: %v", tt.name, err)
+		}
+		if got := joinsUnseen(repo.endpoints); !slices.Equal(got, tt.want) {
+			t.Errorf("%s: got %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}

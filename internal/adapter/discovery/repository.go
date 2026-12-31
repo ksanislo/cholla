@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"slices"
 	"sync"
 	"time"
 
@@ -269,6 +270,7 @@ func (r *StaticEndpointRepository) LoadFromConfig(ctx context.Context, configs [
 		newEndpoints[urlString] = newEndpoint
 	}
 	r.warnJoinsNobody(newEndpoints)
+	r.warnJoinsUnseen(newEndpoints)
 
 	r.mu.Lock()
 	r.endpoints = newEndpoints
@@ -291,6 +293,36 @@ func (r *StaticEndpointRepository) warnJoinsNobody(endpoints map[string]*domain.
 			r.logger.Warn("join_at_percent does nothing, because no endpoint has a higher priority", "endpoint", endpoint.Name)
 		}
 	}
+}
+
+// warnJoinsUnseen warns about endpoints that do not say what they have loaded, where a
+// join_at_percent goes by that.
+func (r *StaticEndpointRepository) warnJoinsUnseen(endpoints map[string]*domain.Endpoint) {
+	if r.logger == nil {
+		return
+	}
+	for _, name := range joinsUnseen(endpoints) {
+		r.logger.Warn("join_at_percent neither adds nor counts this endpoint while others report their loaded models, because it does not: set loaded_models_url or slots_url",
+			"endpoint", name)
+	}
+}
+
+// joinsUnseen names the endpoints that join others or are joined by one, and report nothing.
+func joinsUnseen(endpoints map[string]*domain.Endpoint) []string {
+	lowest := math.MaxInt // of the endpoints that join
+	for _, endpoint := range endpoints {
+		if endpoint.JoinAtPercent > 0 {
+			lowest = min(lowest, endpoint.Priority)
+		}
+	}
+	var names []string
+	for _, endpoint := range endpoints {
+		if (endpoint.JoinAtPercent > 0 || endpoint.Priority > lowest) && !endpoint.ReportsLoaded() {
+			names = append(names, endpoint.Name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // noteURL records which endpoint first claimed a URL and warns when a later one repeats it.
