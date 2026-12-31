@@ -298,6 +298,21 @@ func cheapest(candidates []swapCandidate, matches func(*swapCandidate) bool) []*
 	return picked
 }
 
+// preferred narrows picked to the first host on the task's list that has a suitable model
+// loaded and a free place. Without one it changes nothing: a preference is no reason to
+// wait, to load a model or to go over a limit.
+func preferred(ctx context.Context, candidates []swapCandidate, picked []*domain.Endpoint) []*domain.Endpoint {
+	for _, host := range domain.RequestTaskFrom(ctx).PreferHosts {
+		for i := range candidates {
+			c := &candidates[i]
+			if strings.EqualFold(c.endpoint.Name, host) && c.hot && c.under(0) && slices.Contains(picked, c.endpoint) {
+				return []*domain.Endpoint{c.endpoint}
+			}
+		}
+	}
+	return picked
+}
+
 // sharedWithoutEviction returns the endpoints that hold the model, plus those not known
 // to hold another one, provided the model is held somewhere at all.
 func sharedWithoutEviction(candidates []swapCandidate) []*domain.Endpoint {
@@ -368,7 +383,7 @@ func (p *PrioritySelector) selectAvoidingSwaps(ctx context.Context, routable []*
 	if constants.GetModelChoice(ctx).Levels() != nil {
 		picked = sparingRunning(candidates, picked)
 	}
-	chosen := p.selectByPriority(picked, chosenModel(candidates))
+	chosen := p.selectByPriority(preferred(ctx, candidates, picked), chosenModel(candidates))
 	p.commit(ctx, candidates, chosen, now)
 	return chosen, nil
 }
@@ -419,7 +434,7 @@ func (p *PrioritySelector) weighsModels(ctx context.Context, endpoints []*domain
 		return true
 	}
 	return p.loadedModels != nil && requestedModel(ctx, endpoints[0]) != "" &&
-		slices.ContainsFunc(endpoints, func(e *domain.Endpoint) bool { return e.LoadedModelsURLString != "" })
+		slices.ContainsFunc(endpoints, (*domain.Endpoint).ReportsLoaded)
 }
 
 // swapCandidate describes endpoint to the ranking. The caller holds l's lock.

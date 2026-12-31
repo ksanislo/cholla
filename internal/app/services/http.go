@@ -153,6 +153,7 @@ func (s *HTTPService) Start(ctx context.Context) error {
 	if s.proxySvc != nil {
 		s.application.SetStickyStatsFn(s.proxySvc.StickyStats)
 		s.application.SetFleetFn(s.proxySvc.Fleet)
+		s.application.SetPeerFreeFn(s.proxySvc.PeerFree)
 		s.application.SetAdmissionStatsFn(s.proxySvc.AdmissionStats)
 		s.application.SetModelsOnFn(s.proxySvc.ModelsOn)
 		s.application.SetPinnedModelFn(s.proxySvc.PinnedModel)

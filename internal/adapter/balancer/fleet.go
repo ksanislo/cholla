@@ -178,6 +178,8 @@ type peerState struct {
 	models map[string]*domain.FleetModel
 	// sent holds when each request it may not have counted yet was sent, oldest first.
 	sent []time.Time
+	// free is the places that it had for us over all its hosts, or noLimit.
+	free int
 }
 
 // SetFleet records a peer's report. asOf is when it was requested.
@@ -191,9 +193,25 @@ func (l *LoadedModels) SetFleet(endpointURL string, report *domain.FleetReport, 
 	defer l.mu.Unlock()
 	host := l.host(endpointURL)
 	host.reportedAt = time.Now()
-	host.peer.models = models
+	host.peer.models, host.peer.free = models, slotsOf(report.Free)
 	cutoff := asOf.Add(-peerReportLag)
 	host.peer.sent = slices.DeleteFunc(host.peer.sent, cutoff.After)
+}
+
+// PeerFree returns the places that a peer last reported free for us, without those taken
+// since. ok is false if it has not said lately, or has no limit.
+func (p *PrioritySelector) PeerFree(endpoint *domain.Endpoint) (free int, ok bool) {
+	l := p.loadedModels
+	if l == nil {
+		return 0, false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	host, found := l.hosts[endpoint.URLString]
+	if !found || !host.known(time.Now()) || host.peer.free >= noLimit {
+		return 0, false
+	}
+	return max(0, host.peer.free-len(host.peer.sent)), true
 }
 
 // finished notes that a request to a peer ended, which frees a slot there whether or not

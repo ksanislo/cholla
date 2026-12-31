@@ -219,7 +219,7 @@ The proxy sends the key as `X-Olla-Viewer-Key`, only for visitors who have logge
 | No key, but forwarding headers (`X-Forwarded-For`, `X-Real-IP`, `Via` and similar) | `403` for the page, `401` for the data |
 | No key and no forwarding headers | The access policy decides, as [without a proxy](#the-two-checks) |
 
-The key is not a client's key and does not work as one, nor the other way round. A visitor who sends the header without knowing the key gains nothing. The paths it opens are `/internal/ui/` and below, `/internal/status`, `/internal/status/endpoints`, `/internal/status/models`, `/internal/stats/queue`, `/internal/stats/sticky`, `/internal/stats/translators` and `/internal/process`. A viewer sees everything there: all hosts with their addresses, all clients' names, and the text and path of holds.
+The key is not a client's key and does not work as one, nor the other way round. A visitor who sends the header without knowing the key gains nothing. The paths it opens are `/internal/ui/` and below, `/internal/status`, `/internal/status/endpoints`, `/internal/status/models`, `/internal/stats/queue`, `/internal/stats/sticky`, `/internal/stats/translators`, `/internal/process` and `/olla/places`. A viewer sees everything there: all hosts with their addresses, all clients' names, and the text and path of holds.
 
 Olla refuses to start when the file is missing, empty or too short, when its key is also a client's, or without `clients`. Without them, everybody who reaches Olla may read `/internal/*` anyway.
 

@@ -87,6 +87,9 @@ type ServerConfig struct {
 	RequestLogging    bool                `yaml:"request_logging"`
 	// RequireClients refuses to start without clients, which would leave Olla open.
 	RequireClients bool `yaml:"require_clients"`
+	// RootRoutes also serves /health and the common /v1 routes without a prefix, for programs
+	// that used a single backend or llama-swap at this address before.
+	RootRoutes bool `yaml:"root_routes"`
 }
 
 // Validate checks CORS configuration for spec-violating combinations that would
@@ -444,7 +447,8 @@ type EndpointConfig struct {
 	// default) or "saguaro" (GET /health).
 	LoadedModelsFormat string `yaml:"loaded_models_format"`
 	// SlotsURL lists the backend's slots in llama.cpp's format, which counts requests that
-	// reached it without Olla. Optional.
+	// reached it without Olla. Without LoadedModelsURL it is for a server that runs one model,
+	// such as llama.cpp's own, which then counts as loaded. Optional.
 	SlotsURL string `yaml:"slots_url"`
 	// HoldFiles pause the endpoint while any of them exists. A directory counts while it
 	// has a *.json file whose "until" time has not passed.

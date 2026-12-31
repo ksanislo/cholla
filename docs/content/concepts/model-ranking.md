@@ -51,6 +51,9 @@ tasks:
     degrade: true             # rather a worse model than none, marked X-Olla-Degraded
     swap_protect: 45m         # keep a model this long after a chat used it
     context: 262144           # only where a request may be this long, in tokens
+    aliases: ["old-model:7b"] # more names for this task
+    prefer_hosts: [gpu-2]     # use these first
+    set: {temperature: 0.2}   # request fields, see below
 
 lacks:                        # models that cannot do something
   vision: [medium-coder]
@@ -79,6 +82,50 @@ A host qualifies with a model if the context it [reports](load-balancing.md#limi
 - a host that cannot say, such as another Olla, or a llama-swap whose models have not all been loaded since Olla started. Until a model has been loaded once, `context_size` stands for it. For models that are never reported, make it the smallest that applies
 
 If every host that qualifies is full, held or down, the request waits or gets a `503` as usual. If none qualifies at all it gets a `404` with the code `context_unavailable` at once, and the task is not listed.
+
+### Several Names for One Task {#aliases}
+
+Programs often have a model name built in. `aliases` makes old names mean the task, without repeating it. They may contain `:`, `/` and `.`, and are listed like tasks. A name that a host's model has is refused.
+
+### Request Fields {#request-fields}
+
+A task can add JSON fields to its requests, for clients that cannot set them:
+
+```yaml
+tasks:
+  house:
+    at_least: small-chat
+    aliases: ["some-model:7b-instruct-q4_0"]
+    set:                          # unless the client sent it
+      temperature: 0.3
+    set_for:                      # the same for one model, before "set"
+      medium-chat: {temperature: 0.7, top_k: 20}
+    force:                        # whatever the client sent
+      chat_template_kwargs: {enable_thinking: false}
+```
+
+- A task may be answered by several models. Put sampling values that suit only one of them under `set_for`.
+- Objects are merged, so other `chat_template_kwargs` of the client stay. A field sent as `null` counts as not sent. `max_tokens` and `max_completion_tokens` count as one.
+- `model`, `messages`, `system`, `prompt`, `input`, `stream` and the field that carries the [rank](load-balancing.md#route-by-request-rank) cannot be set. The limit is 16 KiB per task.
+- They apply to `/v1/chat/completions` and `/v1/messages`. On the latter only `temperature`, `top_p`, `top_k`, `max_tokens`, `stop_sequences`, `metadata`, `thinking`, `output_config` and `chat_template_kwargs` are added, and the last one not when the client sent `thinking`, unless forced. Whether a backend reads `chat_template_kwargs` there is up to it.
+- **Not covered:** `/v1/completions`, `/v1/responses`, embeddings, Ollama's own `/api/` routes, and requests that name a real model or `min:`.
+
+### Preferred Hosts {#preferred-hosts}
+
+For short requests a small fast host can beat a large busy one:
+
+```yaml
+tasks:
+  voice:
+    at_least: small-chat
+    prefer_hosts: [gpu-2, gpu-1]
+```
+
+Of the hosts that would do equally well by the steps below, the first of these with the model loaded and a free place is used, before priority counts. Olla never waits, loads a model or uses a further level for the sake of it. A chat stays where it is unless that host is full. Then it moves rather than waits. A name that is no endpoint is only a warning, listed under `unknown_hosts` in the status, so that two Ollas can share a file.
+
+### Through a Peer {#through-a-peer}
+
+The first Olla settles the model and the fields, and sends both to a [peer](peers.md). It sends the task's name along in `X-Olla-Task`, and if the peer has a task of that name, its own `prefer_hosts` apply. The peer's `set`, `force` and levels do not.
 
 ## Which Model Answers
 
@@ -130,7 +177,7 @@ A file that is missing or has an error is **not used**: the last good version st
 
 - a task whose model is not in the ranking
 - a model listed twice, or two tasks whose names differ only in case
-- a task with the name of a model or of a [model alias](model-aliases.md)
+- a task or alias with the name of a model or of a [model alias](model-aliases.md)
 - a negative `context`
 - an unknown setting
 

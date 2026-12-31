@@ -15,6 +15,7 @@ import (
 	"github.com/thushan/olla/internal/adapter/balancer"
 	"github.com/thushan/olla/internal/adapter/registry"
 	"github.com/thushan/olla/internal/config"
+	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
 	"github.com/thushan/olla/internal/core/ports"
 	"github.com/thushan/olla/internal/logger"
@@ -77,6 +78,27 @@ func (n *modelNaming) levelRuleFor(ctx context.Context, name string) *config.Lev
 		return nil
 	}
 	return n.quality.ranking.Rule(config.ModelTask{AtLeast: named[0]})
+}
+
+// taskOf returns the task that a request is for, or nil. Another Olla has settled the model
+// and the fields already, so what is left of its task is where this one prefers to run it.
+func (a *Application) taskOf(r *http.Request, pr *proxyRequest) *domain.RequestTask {
+	if floor := qualityFloorOf(pr.profile); floor != nil && floor.rule != nil {
+		return floor.rule.Task
+	}
+	name := r.Header.Get(constants.HeaderXOllaTask)
+	if name == "" || !domain.IsViaOlla(r.Context()) {
+		return nil
+	}
+	named := a.naming()
+	if named.quality == nil || named.resolver == nil {
+		return nil
+	}
+	name, _ = named.resolver.CanonicalAliasName(name)
+	if rule := named.quality.rules[name]; rule != nil && len(rule.Task.PreferHosts) > 0 {
+		return &domain.RequestTask{Name: rule.Task.Name, PreferHosts: rule.Task.PreferHosts}
+	}
+	return nil
 }
 
 // needsOf reads what a request needs of a model beyond text, of the things that some models
@@ -257,7 +279,7 @@ func (a *Application) modelsWithRoom(ctx context.Context, models []string, room 
 // mayStillSay reports whether endpoint is silent about its models only for now.
 func mayStillSay(endpoint *domain.Endpoint) bool {
 	return endpoint.Status != domain.StatusHealthy || endpoint.Availability.Paused() != "" ||
-		(endpoint.LoadedModelsURLString != "" && !endpoint.Availability.Reported())
+		(endpoint.ReportsLoaded() && !endpoint.Availability.Reported())
 }
 
 // candidatesWithRoom is registry.ModelCandidates for hosts that have what the request needs

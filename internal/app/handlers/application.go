@@ -149,6 +149,7 @@ type Application struct {
 	// closure so the handler layer does not need to import the balancer package.
 	stickyStatsFn    func() *balancer.StickyStats
 	fleetFn          FleetFn
+	peerFreeFn       PeerFreeFn
 	admissionStatsFn AdmissionStatsFn
 	modelsOnFn       ModelsOnFn
 	aliasResolver    *registry.AliasResolver
@@ -342,6 +343,11 @@ func (a *Application) SetPinnedModelFn(fn func(ctx context.Context) string) {
 // SetFleetFn wires in the balancer's view of the endpoints after construction.
 func (a *Application) SetFleetFn(fn FleetFn) {
 	a.fleetFn = fn
+}
+
+// SetPeerFreeFn wires in how many places each peer has for this Olla.
+func (a *Application) SetPeerFreeFn(fn PeerFreeFn) {
+	a.peerFreeFn = fn
 }
 
 // SetSecurityAdapters wires the real security.Adapters into the handlers-layer

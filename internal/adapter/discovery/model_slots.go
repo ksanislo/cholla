@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +39,8 @@ type slotReport struct {
 	busy      int64
 	total     int64
 	queued    int64
+	// counted is set when busy is an answer rather than a default.
+	counted bool
 	// unproven is set when context is only the most that may be asked for.
 	unproven bool
 }
@@ -53,7 +56,7 @@ func parseSlots(body []byte) (slotReport, error) {
 	if slots == nil {
 		return slotReport{}, errors.New("no slots listed")
 	}
-	report := slotReport{total: int64(len(slots))}
+	report := slotReport{total: int64(len(slots)), counted: true}
 	for _, slot := range slots {
 		if slot.Processing {
 			report.busy++
@@ -179,6 +182,9 @@ func (p *LoadedModelsPoller) pollModelSlots(ctx context.Context, endpoint *domai
 	p.logModelSlots(endpoint, errors.Join(errs...))
 	own = max(own, p.ownRequests(endpoint.URLString))
 	state.Others = max(0, busy-own)
+	// One that is starting has requests waiting for it that no slot shows.
+	state.OthersKnown = errors.Join(errs...) == nil &&
+		!slices.ContainsFunc(running, func(m runningModel) bool { return m.State != stateReady })
 	if busy > 0 {
 		endpoint.Availability.NoteActive(asOf)
 	}

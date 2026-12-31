@@ -21,11 +21,20 @@ type ClientConfig struct {
 	// Key is what the client sends to Olla. ${VAR} is expanded, as in endpoint auth.
 	Key     string `yaml:"key,omitempty"`
 	KeyFile string `yaml:"key_file,omitempty"`
+	// TrustedNetworks lets in requests without a key that connect from these networks. It
+	// takes the place of a key.
+	TrustedNetworks []string `yaml:"trusted_networks,omitempty"`
 	// RequestsPerMinute limits the client's inference requests. 0 means no limit.
 	RequestsPerMinute int `yaml:"requests_per_minute,omitempty"`
 	// MaxConcurrent limits how many completions the client may have running at once, over all
 	// endpoints. 0 means no limit.
 	MaxConcurrent int `yaml:"max_concurrent,omitempty"`
+	// LeaveFree is how many places /olla/places tells the client to leave to others. It is
+	// advice, and limits nothing.
+	LeaveFree int `yaml:"leave_free,omitempty"`
+	// AcceptWrongKey lets requests from TrustedNetworks in with an unknown key too, for
+	// programs that must be given one and send a made-up one.
+	AcceptWrongKey bool `yaml:"accept_wrong_key,omitempty"`
 	// OrBetter lets a better ranked model answer when the client names a ranked one.
 	OrBetter bool `yaml:"or_better,omitempty"`
 	// AllowAllPaths lets the client use every path of the endpoints in its keychain, such

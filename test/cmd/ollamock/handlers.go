@@ -136,6 +136,8 @@ func (srv *mockServer) handler() http.Handler {
 
 	if srv.swap != nil {
 		mux.HandleFunc("GET /running", srv.wrap(srv.handleRunning))
+		// Without its /running this is a plain llama.cpp server.
+		mux.HandleFunc("GET /slots", srv.handleModelSlots)
 		mux.HandleFunc("GET "+modelServerPath+"/slots", srv.handleModelSlots)
 		mux.HandleFunc("GET "+modelServerPath+"/capacity", srv.handleModelSlots)
 		mux.HandleFunc("POST /_mock/swap", srv.handleSetSwap)

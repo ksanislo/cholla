@@ -37,7 +37,7 @@ const (
 type qualityRanking struct {
 	tierRank  map[string]int               // by lowercased tier name
 	modelRank map[string]int               // by config.QualityModelKey
-	rules     map[string]*config.LevelRule // by task name
+	rules     map[string]*config.LevelRule // by task name and alias
 	ranking   *config.ModelRanking
 	policy    config.QualityConfig
 	tiers     []config.QualityTier
@@ -82,7 +82,12 @@ func newQualityRanking(ranking *config.ModelRanking, policy config.QualityConfig
 		}
 	}
 	for name, task := range ranking.Tasks {
-		q.rules[name] = ranking.Rule(task)
+		rule := ranking.Rule(task)
+		rule.Task.Name = name
+		q.rules[name] = rule
+		for _, alias := range task.Aliases {
+			q.rules[alias] = rule
+		}
 	}
 	return q
 }

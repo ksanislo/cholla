@@ -132,6 +132,16 @@ func TestWatchRanking(t *testing.T) {
 		assert.Len(t, changes, 1)
 		assert.Equal(t, []string{"Big"}, started.quality.rules["coding"].Models, "a request keeps what it started with")
 
+		write("ranking: [Big, Small, Gone]\ntasks: {coding: {at_least: Small, aliases: ['old/name:7b'], prefer_hosts: [far]}, talk: Big}\n")
+		status = settle()
+		assert.Equal(t, "Small", task("old/name:7b"))
+		assert.Equal(t, []string{"far"}, status.UnknownHosts, "a warning, since another Olla may have it")
+		assert.Empty(t, status.Error)
+		write("ranking: [Big, Small, Gone]\ntasks: {coding: Small, talk: Big}\n")
+		settle()
+		assert.Empty(t, task("old/name:7b"))
+		changes = changes[:1]
+
 		for name, broken := range map[string]string{
 			"unranked":     "ranking: [Big]\ntasks: {coding: Small}\n",
 			"unreadable":   "ranking: [Big",

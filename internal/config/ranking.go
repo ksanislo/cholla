@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,7 +15,15 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/thushan/olla/internal/core/domain"
 )
+
+// maxTaskFieldBytes bounds what a task adds to each of its requests.
+const maxTaskFieldBytes = 16 << 10
+
+// ownFields are what a request is about, which a task may not change.
+var ownFields = []string{"model", "messages", "stream", "system", "prompt", "input"}
 
 // Which loaded model a task prefers when several are good enough.
 const (
@@ -45,16 +54,26 @@ type ModelRanking struct {
 type ModelTask struct {
 	// SwapProtect is how long a model is kept after a chat of this task used it.
 	SwapProtect *time.Duration `yaml:"swap_protect"`
+	// Set holds JSON fields for the task's requests that did not send them, and SetFor the
+	// same for one model that may answer, which comes first. Force replaces what was sent.
+	Set    map[string]any            `yaml:"set"`
+	SetFor map[string]map[string]any `yaml:"set_for"`
+	Force  map[string]any            `yaml:"force"`
 	// AtLeast is the model to load, and the worst that may answer unless Degrade is set.
 	AtLeast string `yaml:"at_least"`
 	// Prefer is nearest (the default) or best.
 	Prefer string `yaml:"prefer"`
+	// PreferHosts lists endpoints to use before others that have a suitable model loaded and
+	// a free place as well.
+	PreferHosts []string `yaml:"prefer_hosts"`
 	// Order replaces the ranking for this task. It lists models, best first.
 	Order []string `yaml:"order"`
 	// Exclude lists models that never answer.
 	Exclude []string `yaml:"exclude"`
 	// Requires lists what every model that answers must be able to do.
 	Requires []string `yaml:"requires"`
+	// Aliases are other names for the task.
+	Aliases []string `yaml:"aliases"`
 	// Context is how many tokens a host must have room for in one request; 0 is any.
 	Context int64 `yaml:"context"`
 	// LoadBetter allows loading a better model where the host lacks this one. Otherwise a
@@ -64,7 +83,7 @@ type ModelTask struct {
 	Degrade bool `yaml:"degrade"`
 }
 
-var modelTaskKeys = []string{"swap_protect", "at_least", "prefer", "order", "exclude", "requires", "load_better", "degrade", "context"}
+var modelTaskKeys = []string{"swap_protect", "at_least", "prefer", "order", "exclude", "requires", "load_better", "degrade", "context", "aliases", "prefer_hosts", "set", "set_for", "force"}
 
 // UnmarshalYAML also takes the model alone.
 func (t *ModelTask) UnmarshalYAML(node *yaml.Node) error {
@@ -144,35 +163,49 @@ func (r *ModelRanking) validate() error {
 		}
 	}
 	names := make(map[string]string, len(r.Tasks))
-	for _, name := range slices.Sorted(maps.Keys(r.Tasks)) {
-		if other, dup := names[strings.ToLower(name)]; dup {
-			return fmt.Errorf("tasks: %q and %q differ only in case", other, name)
+	for _, task := range slices.Sorted(maps.Keys(r.Tasks)) {
+		for _, name := range append([]string{task}, r.Tasks[task].Aliases...) {
+			other, dup := names[strings.ToLower(name)]
+			switch {
+			case dup && other == name:
+				return fmt.Errorf("tasks: %q is used twice", name)
+			case dup:
+				return fmt.Errorf("tasks: %q and %q differ only in case", other, name)
+			}
+			names[strings.ToLower(name)] = name
+			if err := r.validateTaskName(name); err != nil {
+				return err
+			}
 		}
-		names[strings.ToLower(name)] = name
-		if err := r.validateTask(name); err != nil {
+		if err := r.validateTask(task); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (r *ModelRanking) validateTask(name string) error {
+func (r *ModelRanking) validateTaskName(name string) error {
 	if strings.TrimSpace(name) != name || name == "" {
 		return fmt.Errorf("tasks: name %q must not be empty or have surrounding whitespace", name)
 	}
 	if _, isClass := CutQualityClass(name); isClass {
 		return fmt.Errorf("tasks: %q must not start with %q, which asks for a level of the ranking", name, QualityClassPrefix)
 	}
-	task, setting := r.Tasks[name], "tasks."+name
 	if r.isRanked(name) {
 		return fmt.Errorf("tasks: %q is the name of a model", name)
 	}
+	return nil
+}
+
+func (r *ModelRanking) validateTask(name string) error {
+	task, setting := r.Tasks[name], "tasks."+name
 	if task.AtLeast == "" {
 		return fmt.Errorf("%s: name a model (at_least)", setting)
 	}
 	if err := errors.Join(
 		r.allRanked(setting, []string{task.AtLeast}), r.allRanked(setting+".order", task.Order),
-		r.allRanked(setting+".exclude", task.Exclude), knownNeeds(setting+".requires", task.Requires),
+		r.allRanked(setting+".exclude", task.Exclude), r.allRanked(setting+".set_for", slices.Sorted(maps.Keys(task.SetFor))),
+		knownNeeds(setting+".requires", task.Requires),
 	); err != nil {
 		return err
 	}
@@ -190,6 +223,72 @@ func (r *ModelRanking) validateTask(name string) error {
 	}
 	if !slices.ContainsFunc(r.Rule(task).Models, func(m string) bool { return !r.Lacking(m, task.Requires) }) {
 		return fmt.Errorf("%s: no model is good enough and has what it requires", setting)
+	}
+	for i, host := range task.PreferHosts {
+		if strings.TrimSpace(host) != host || host == "" || containsFold(task.PreferHosts[:i], host) {
+			return fmt.Errorf("%s: prefer_hosts has an empty or repeated name (%q)", setting, host)
+		}
+	}
+	if _, err := task.fields(); err != nil {
+		return fmt.Errorf("%s: %w", setting, err)
+	}
+	return nil
+}
+
+// fields turns what the task sets into JSON, or returns nil if it sets nothing.
+func (t *ModelTask) fields() (*domain.RequestFields, error) {
+	size := 0
+	encode := func(setting string, values map[string]any) (map[string]json.RawMessage, error) {
+		encoded := make(map[string]json.RawMessage, len(values))
+		for name, value := range values {
+			if err := checkFieldName(name, ownFields); err != nil {
+				return nil, fmt.Errorf("%s: %w", setting, err)
+			}
+			raw, err := json.Marshal(value)
+			if err != nil {
+				return nil, fmt.Errorf("%s.%s has no form in JSON: %w", setting, name, err)
+			}
+			if value == nil {
+				return nil, fmt.Errorf("%s.%s has no value", setting, name)
+			}
+			encoded[name] = raw
+			size += len(name) + len(raw)
+		}
+		return encoded, nil
+	}
+
+	fields := &domain.RequestFields{SetFor: make(map[string]map[string]json.RawMessage, len(t.SetFor))}
+	var err error
+	if fields.Set, err = encode("set", t.Set); err != nil {
+		return nil, err
+	}
+	if fields.Force, err = encode("force", t.Force); err != nil {
+		return nil, err
+	}
+	for model, values := range t.SetFor {
+		if fields.SetFor[model], err = encode("set_for."+model, values); err != nil {
+			return nil, err
+		}
+	}
+	switch {
+	case size == 0:
+		return nil, nil //nolint:nilnil // nil means that requests stay as they are
+	case size > maxTaskFieldBytes:
+		return nil, fmt.Errorf("set, set_for and force take %d bytes together, the limit is %d", size, maxTaskFieldBytes)
+	}
+	return fields, nil
+}
+
+// checkFieldName refuses reserved names in any capitalisation, since some servers read them
+// all.
+func checkFieldName(name string, reserved []string) error {
+	if name == "" {
+		return errors.New("a field needs a name")
+	}
+	for _, own := range reserved {
+		if own != "" && strings.EqualFold(name, own) {
+			return fmt.Errorf("%q cannot be set by a task", name)
+		}
 	}
 	return nil
 }
@@ -245,6 +344,16 @@ func (r *ModelRanking) TaskModels() [][]string {
 	return models
 }
 
+// TaskNames lists the names of all tasks, aliases included, in a fixed order.
+func (r *ModelRanking) TaskNames() []string {
+	names := slices.Collect(maps.Keys(r.Tasks))
+	for _, task := range r.Tasks {
+		names = append(names, task.Aliases...)
+	}
+	slices.Sort(names)
+	return names
+}
+
 // Lacking reports whether model is listed as unable to do any of needs.
 func (r *ModelRanking) Lacking(model string, needs []string) bool {
 	return slices.ContainsFunc(needs, func(need string) bool { return containsModel(r.Lacks[need], model) })
@@ -253,6 +362,8 @@ func (r *ModelRanking) Lacking(model string, needs []string) bool {
 // LevelRule is a ModelTask worked out against the ranking.
 type LevelRule struct {
 	SwapProtect *time.Duration
+	// Task is what the requests take along. Its name is empty for a rule that is not a task.
+	Task *domain.RequestTask
 	// Level says how many levels a model is above the named one.
 	Level map[string]int
 	// Models are good enough: the named one, its equals, then better ones, nearest first.
@@ -281,7 +392,9 @@ func (r *ModelRanking) Rule(task ModelTask) *LevelRule {
 		return slices.DeleteFunc(slices.Clone(models), func(m string) bool { return containsModel(task.Exclude, m) })
 	}
 
+	fields, _ := task.fields() // checked when the file was read
 	rule := &LevelRule{
+		Task:  &domain.RequestTask{Fields: fields, PreferHosts: task.PreferHosts},
 		Level: make(map[string]int), Requires: task.Requires, SwapProtect: task.SwapProtect, Context: task.Context,
 		LoadBetter: task.LoadBetter, PreferBest: task.Prefer == TaskPreferBest,
 	}
@@ -299,6 +412,10 @@ func (r *ModelRanking) Rule(task ModelTask) *LevelRule {
 		}
 	}
 	return rule
+}
+
+func containsFold(names []string, name string) bool {
+	return slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, name) })
 }
 
 func containsModel(models []string, name string) bool {
@@ -337,10 +454,21 @@ func (c *Config) CheckRanking(data []byte) (*ModelRanking, error) {
 	if err != nil {
 		return nil, err
 	}
-	for name := range ranking.Tasks {
+	for _, name := range ranking.TaskNames() {
 		for alias := range c.ModelAliases {
 			if strings.EqualFold(alias, name) {
 				return nil, fmt.Errorf("tasks: %q is also in model_aliases", name)
+			}
+		}
+	}
+	// A client's cap on its rank must hold whatever a task says.
+	reserved := []string{c.Proxy.RankRouting.RankField, c.Proxy.RankRouting.BodyField}
+	for name, task := range ranking.Tasks {
+		for _, values := range append(slices.Collect(maps.Values(task.SetFor)), task.Set, task.Force) {
+			for field := range values {
+				if err := checkFieldName(field, reserved); err != nil {
+					return nil, fmt.Errorf("tasks.%s: %w", name, err)
+				}
 			}
 		}
 	}

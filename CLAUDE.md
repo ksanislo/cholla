@@ -64,6 +64,10 @@ Hexagonal architecture - domain (`internal/core`) → infrastructure (`internal/
 
 **Peers**: `/olla/fleet` (GET) reports this Olla's own hosts (loaded models, free slots) to another Olla; 503 when nothing is usable.
 
+**Capacity**: `/olla/places` (GET) tells a client how many requests it can run at once, and whether a held host is drained.
+
+**Without a prefix** (`server.root_routes`, off by default): `/v1/{chat/completions,completions,embeddings,models,messages}` and `/health`.
+
 **Unified models**: `/olla/models` (listing with filtering), `/olla/models/{id}` (by ID or alias).
 
 **Proxy**: `/olla/proxy/` (POST), `/olla/proxy/v1/models` (GET, OpenAI-compatible).

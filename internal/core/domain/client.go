@@ -18,6 +18,8 @@ type Client struct {
 	Name        string
 	// MaxConcurrent limits the completions the client has running at once; 0 is no limit.
 	MaxConcurrent int
+	// LeaveFree is how many places the client is advised to leave to others.
+	LeaveFree int
 	// OrBetter lets better ranked models answer for the one that a request names.
 	OrBetter bool
 	// AllowAllPaths lifts the restriction to inference and model information.

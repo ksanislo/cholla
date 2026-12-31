@@ -106,7 +106,7 @@ func (p *LoadedModelsPoller) pollSaguaro(ctx context.Context, endpoint *domain.E
 	} else {
 		p.sink.SetLoaded(endpoint.URLString, nil, asOf)
 	}
-	state.Others = p.othersOf(endpoint, report.busy, own, asOf)
+	state.Others, state.OthersKnown = p.othersOf(endpoint, report.busy, own, asOf), report.counted
 	if len(state.Loaded) > 0 && endpoint.Availability.OnlyWhenLoaded() {
 		p.readSaguaroExpiry(ctx, endpoint, &state)
 	}
@@ -213,13 +213,74 @@ func (p *LoadedModelsPoller) addSlots(ctx context.Context, endpoint *domain.Endp
 	if !answered {
 		return
 	}
-	state.Others = p.othersOf(endpoint, report.busy, own, asOf)
+	state.Others, state.OthersKnown = p.othersOf(endpoint, report.busy, own, asOf), true
 	state.Slots = make(map[string]int64, len(state.Loaded))
 	if report.total > 0 {
 		for _, model := range state.Loaded {
 			state.Slots[model] = report.total
 		}
 	}
+}
+
+// pollServer reads a server that has slots_url alone, such as llama.cpp's own. One that
+// lists its slots has its model loaded, and never another.
+func (p *LoadedModelsPoller) pollServer(ctx context.Context, endpoint *domain.Endpoint, asOf time.Time) error {
+	ctx, cancel := context.WithTimeout(ctx, loadedModelsTimeout)
+	defer cancel()
+	own := p.ownRequests(endpoint.URLString)
+	report, answered := p.readSlots(ctx, endpoint)
+	if !answered {
+		return errors.New("no usable answer from slots_url")
+	}
+	names := p.serverModels(ctx, endpoint)
+	if len(names) == 0 {
+		return errors.New("the server does not say which model it has")
+	}
+	p.sink.SetLoaded(endpoint.URLString, names, asOf)
+	state := domain.BackendState{
+		At: time.Now(), Others: p.othersOf(endpoint, report.busy, own, asOf), OthersKnown: true,
+		Slots: make(map[string]int64, len(names)), Contexts: make(map[string]int64, len(names)),
+	}
+	for _, name := range names {
+		name = strings.ToLower(name)
+		state.Loaded = append(state.Loaded, name)
+		state.Slots[name], state.Contexts[name] = report.total, report.context
+	}
+	endpoint.Availability.SetBackend(state)
+	return nil
+}
+
+// serverModels returns the names of the one model that a server has.
+func (p *LoadedModelsPoller) serverModels(ctx context.Context, endpoint *domain.Endpoint) []string {
+	type names struct {
+		at  time.Time
+		all []string
+	}
+	cached, _ := p.served.Load(endpoint.URLString)
+	known, _ := cached.(names)
+	if time.Since(known.at) < saguaroAliasRefresh {
+		return known.all
+	}
+	got, err := p.getURL(ctx, endpoint, util.ResolveURLPath(endpoint.URLString, "/v1/models"))
+	if err != nil || got.status != http.StatusOK {
+		return known.all
+	}
+	var listing struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(got.body, &listing) != nil {
+		return known.all
+	}
+	var all []string
+	for _, entry := range listing.Data {
+		if entry.ID != "" {
+			all = append(all, entry.ID)
+		}
+	}
+	p.served.Store(endpoint.URLString, names{at: time.Now(), all: all})
+	return all
 }
 
 // othersOf returns how many of the busy slots are not for this Olla's own requests.

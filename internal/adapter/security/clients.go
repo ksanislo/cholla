@@ -29,6 +29,8 @@ type ClientRegistry struct {
 	clients map[[sha256.Size]byte]*AuthenticatedClient
 	// viewer is the hash of the dashboard's viewer key, nil without one.
 	viewer *[sha256.Size]byte
+	// networks are the clients without a key. No two overlap.
+	networks []networkClient
 }
 
 // AuthenticatedClient is a recognised client and its request allowance.
@@ -103,6 +105,16 @@ func (r *ClientRegistry) IsViewer(keys []string) bool {
 }
 
 func (r *ClientRegistry) add(c *config.ClientConfig, endpoints map[string]*config.EndpointConfig, cfg *config.Config) error {
+	client, err := newAuthenticatedClient(c, endpoints, cfg)
+	if err != nil {
+		return err
+	}
+	if len(c.TrustedNetworks) > 0 {
+		return r.addNetworks(c, client)
+	}
+	if c.AcceptWrongKey {
+		return errors.New("accept_wrong_key only matters together with trusted_networks")
+	}
 	key, err := resolveClientSecret(c.Key, c.KeyFile)
 	if err != nil {
 		return err
@@ -114,22 +126,32 @@ func (r *ClientRegistry) add(c *config.ClientConfig, endpoints map[string]*confi
 	if other, dup := r.clients[hash]; dup {
 		return fmt.Errorf("key is the same as client %q's", other.Client.Name)
 	}
+	r.clients[hash] = client
+	return nil
+}
+
+// newAuthenticatedClient checks everything about a client but how it is recognised.
+func newAuthenticatedClient(c *config.ClientConfig, endpoints map[string]*config.EndpointConfig, cfg *config.Config) (*AuthenticatedClient, error) {
 	if c.MaxRank != nil && (*c.MaxRank < 0 || *c.MaxRank > domain.MaxRank) {
-		return fmt.Errorf("max_rank must be between 0 and %d, got %d", domain.MaxRank, *c.MaxRank)
+		return nil, fmt.Errorf("max_rank must be between 0 and %d, got %d", domain.MaxRank, *c.MaxRank)
 	}
 	if rank := &cfg.Proxy.RankRouting; c.MaxRank != nil && rank.RankHeader == "" && rank.BodyField == "" && !slices.ContainsFunc(rank.Headers, func(h string) bool { return h != "" }) {
-		return errors.New("max_rank has no effect: proxy.rank_routing sets neither headers nor body_field")
+		return nil, errors.New("max_rank has no effect: proxy.rank_routing sets neither headers nor body_field")
 	}
 	if c.RequestsPerMinute < 0 {
-		return fmt.Errorf("requests_per_minute must be >= 0, got %d", c.RequestsPerMinute)
+		return nil, fmt.Errorf("requests_per_minute must be >= 0, got %d", c.RequestsPerMinute)
 	}
 
 	if c.MaxConcurrent < 0 {
-		return fmt.Errorf("max_concurrent must be >= 0, got %d", c.MaxConcurrent)
+		return nil, fmt.Errorf("max_concurrent must be >= 0, got %d", c.MaxConcurrent)
+	}
+
+	if c.LeaveFree < 0 {
+		return nil, fmt.Errorf("leave_free must be >= 0, got %d", c.LeaveFree)
 	}
 
 	if c.SwapProtect != nil && *c.SwapProtect < 0 {
-		return fmt.Errorf("swap_protect must be >= 0, got %v", *c.SwapProtect)
+		return nil, fmt.Errorf("swap_protect must be >= 0, got %v", *c.SwapProtect)
 	}
 
 	client := &domain.Client{
@@ -138,6 +160,7 @@ func (r *ClientRegistry) add(c *config.ClientConfig, endpoints map[string]*confi
 		Keychain: make(map[string]domain.ClientCredential, len(c.Keychain)),
 
 		MaxConcurrent: c.MaxConcurrent,
+		LeaveFree:     c.LeaveFree,
 		SwapProtect:   c.SwapProtect,
 		OrBetter:      c.OrBetter,
 		AllowAllPaths: c.AllowAllPaths,
@@ -145,10 +168,10 @@ func (r *ClientRegistry) add(c *config.ClientConfig, endpoints map[string]*confi
 	for name, entry := range c.Keychain {
 		credential, err := resolveKeychainEntry(entry, endpoints[name])
 		if err != nil {
-			return fmt.Errorf("keychain endpoint %q: %w", name, err)
+			return nil, fmt.Errorf("keychain endpoint %q: %w", name, err)
 		}
 		if entry.MaxConcurrent < 0 {
-			return fmt.Errorf("keychain endpoint %q: max_concurrent must be >= 0, got %d", name, entry.MaxConcurrent)
+			return nil, fmt.Errorf("keychain endpoint %q: max_concurrent must be >= 0, got %d", name, entry.MaxConcurrent)
 		}
 		credential.MaxConcurrent = entry.MaxConcurrent
 		client.Keychain[name] = credential
@@ -159,8 +182,7 @@ func (r *ClientRegistry) add(c *config.ClientConfig, endpoints map[string]*confi
 		// A burst above the allowance would let a client exceed it in its first minute.
 		authenticated.limiter = rate.NewLimiter(rate.Limit(float64(c.RequestsPerMinute)/60), max(1, min(cfg.Server.RateLimits.BurstSize, c.RequestsPerMinute)))
 	}
-	r.clients[hash] = authenticated
-	return nil
+	return authenticated, nil
 }
 
 func resolveKeychainEntry(entry config.KeychainEntry, endpoint *config.EndpointConfig) (domain.ClientCredential, error) {
@@ -243,7 +265,7 @@ func isPrintable(s string) bool {
 
 // Len returns the number of clients.
 func (r *ClientRegistry) Len() int {
-	return len(r.clients)
+	return len(r.clients) + len(r.networks)
 }
 
 // Authenticate returns the client whose key the headers carry, or nil.

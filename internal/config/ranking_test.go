@@ -88,6 +88,18 @@ func TestParseModelRanking_Errors(t *testing.T) {
 		"negative protection":  {ranked + "tasks: {x: {at_least: a, swap_protect: -1s}}", "swap_protect must be"},
 		"impossible need":      {ranked + "tasks: {x: {at_least: a, requires: [vision]}}\nlacks: {vision: [a]}", "has what it requires"},
 		"unranked lack":        {ranked + "lacks: {vision: [d]}", "not in the ranking"},
+		"alias is a model":     {ranked + "tasks: {x: {at_least: a, aliases: [B]}}", `"B" is the name of a model`},
+		"alias of two tasks":   {ranked + "tasks: {x: {at_least: a, aliases: [old]}, y: {at_least: a, aliases: [Old]}}", "differ only in case"},
+		"alias is a task":      {ranked + "tasks: {x: {at_least: a, aliases: [y]}, y: a}", `"y" is used twice`},
+		"empty alias":          {ranked + "tasks: {x: {at_least: a, aliases: ['']}}", "must not be empty"},
+		"sets the model":       {ranked + "tasks: {x: {at_least: a, set: {Model: b}}}", `"Model" cannot be set`},
+		"forces the messages":  {ranked + "tasks: {x: {at_least: a, force: {messages: []}}}", `"messages" cannot be set`},
+		"streams for a model":  {ranked + "tasks: {x: {at_least: a, set_for: {b: {stream: true}}}}", `"stream" cannot be set`},
+		"sets for no model":    {ranked + "tasks: {x: {at_least: a, set_for: {d: {top_p: 1}}}}", "not in the ranking"},
+		"sets nothing":         {ranked + "tasks: {x: {at_least: a, set: {top_p: }}}", "set.top_p has no value"},
+		"not JSON":             {ranked + "tasks: {x: {at_least: a, set: {top_p: .nan}}}", "no form in JSON"},
+		"sets too much":        {ranked + "tasks: {x: {at_least: a, set: {stop: " + strings.Repeat("x", 17<<10) + "}}}", "the limit is"},
+		"repeated host":        {ranked + "tasks: {x: {at_least: a, prefer_hosts: [h, H]}}", "prefer_hosts"},
 		"unknown lack":         {ranked + "lacks: {sound: [a]}", `"sound" must be`},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -129,5 +141,26 @@ func TestLoad_ModelRankingFile(t *testing.T) {
 		if _, err := Load(write("bad.yaml", tt.yaml)); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: error = %v, want %q", name, err, tt.want)
 		}
+	}
+}
+
+func TestCheckRanking_TaskFieldsAndAliases(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Proxy.RankRouting.RankField, cfg.Proxy.RankRouting.BodyField = "rank", "priority"
+	cfg.ModelAliases = map[string][]string{"taken": {"a"}}
+	for _, bad := range []string{"set: {Rank: 9}", "force: {priority: high}", "set_for: {a: {rank: 1}}", "aliases: [Taken]"} {
+		if _, err := cfg.CheckRanking([]byte("ranking: [a]\ntasks: {x: {at_least: a, " + bad + "}}")); err == nil {
+			t.Errorf("%s was accepted", bad)
+		}
+	}
+	r, err := cfg.CheckRanking([]byte("ranking: [a]\ntasks: {x: {at_least: a, aliases: ['some-model:7b-instruct-q4_0', org/name.v2], prefer_hosts: [h], set: {top_p: 1}}}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.TaskNames(); !reflect.DeepEqual(got, []string{"org/name.v2", "some-model:7b-instruct-q4_0", "x"}) {
+		t.Errorf("names = %v", got)
+	}
+	if task := r.Rule(r.Tasks["x"]).Task; string(task.Fields.Set["top_p"]) != "1" || task.PreferHosts[0] != "h" {
+		t.Errorf("task = %+v", task)
 	}
 }

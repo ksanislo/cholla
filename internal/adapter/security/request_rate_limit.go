@@ -343,7 +343,7 @@ func (rl *RateLimitValidator) CreateMiddleware(reject RejectFunc) func(http.Hand
 			clientIP := util.GetClientIP(r, rl.trustProxyHeaders, rl.trustedCIDRs)
 
 			//  This isn't so nice to do this but we want to ignore the healthcheck endpoint
-			isHealthEndpoint := r.URL.Path == constants.DefaultHealthCheckEndpoint
+			isHealthEndpoint := r.URL.Path == constants.DefaultHealthCheckEndpoint || r.URL.Path == "/health"
 
 			req := ports.SecurityRequest{
 				ClientID:      clientIP,

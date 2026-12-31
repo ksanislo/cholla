@@ -151,8 +151,12 @@ func (p *PrioritySelector) considerDowngrade(ctx context.Context, c *swapCandida
 // the model is gone from there, and with it what it remembered of the conversation: another
 // endpoint may have the model, or a place that nobody else uses. A request for one certain
 // model stays, except where that would interrupt everybody else for as long as a load takes.
+//
+// A task that prefers some hosts is one that must be quick, so it does not wait for its own.
 func (p *PrioritySelector) mayStay(ctx context.Context, endpoint *domain.Endpoint) bool {
-	if p.loadedModels == nil || (constants.GetModelChoice(ctx).Levels() == nil && !endpoint.Availability.ListsInstalled()) {
+	quick := len(domain.RequestTaskFrom(ctx).PreferHosts) > 0
+	oneModel := constants.GetModelChoice(ctx).Levels() == nil && !endpoint.Availability.ListsInstalled()
+	if p.loadedModels == nil || oneModel && !quick {
 		return true
 	}
 	l := p.loadedModels
@@ -160,6 +164,12 @@ func (p *PrioritySelector) mayStay(ctx context.Context, endpoint *domain.Endpoin
 	defer l.mu.Unlock()
 	now := time.Now()
 	c := p.swapCandidate(ctx, l, endpoint, now)
+	if quick && !c.under(0) {
+		return false
+	}
+	if oneModel {
+		return true
+	}
 	if c.unfit || endpoint.Peer || !l.host(endpoint.URLString).known(now) {
 		return !c.unfit
 	}

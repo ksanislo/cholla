@@ -34,12 +34,15 @@ Clients send their key as `Authorization: Bearer <key>` or `X-Api-Key: <key>`, s
 |-------|-------------|
 | `name` | Shown in logs. Unique, without spaces |
 | `key` or `key_file` | The client's Olla key, at least 16 characters. `openssl rand -hex 32` makes a good one |
+| `trusted_networks` | Instead of a key: [networks whose requests need none](#a-client-without-a-key) |
+| `accept_wrong_key` | `true` lets a request from there in although its key is unknown. Default: `false` |
 | `keychain` | Endpoint name to credential. **An endpoint that is not listed is never used for this client** |
 | `keychain.<endpoint>.key` or `key_file` | Key sent to that endpoint |
 | `keychain.<endpoint>.shared` | `true` sends the endpoint's own `auth` credential |
 | `max_rank` | Highest [request priority](../concepts/load-balancing.md#route-by-request-rank) the client can claim, 0 to 9. Default: no cap |
 | `max_concurrent` | How many requests the client may [run at once](../concepts/queueing.md#limits-per-client). Default: no limit |
 | `keychain.<endpoint>.max_concurrent` | The same on one endpoint |
+| `leave_free` | How many places [`/olla/places`](../api-reference/places.md) advises the client to leave to others. It limits nothing. Default: 0 |
 | `requests_per_minute` | Limit on inference requests. Default: no limit |
 | `or_better` | `true` lets a better model answer when the client names one from the [ranking](../concepts/model-ranking.md). Default: `false` |
 | `swap_protect` | Replaces [`proxy.model_affinity.swap_protect`](../concepts/load-balancing.md#avoid-swapping-models-that-are-in-use) for this client's chats, for example longer for agents that pause between turns |
@@ -51,6 +54,32 @@ Olla refuses to start, and `--validate-config` fails, when a key is missing, sho
 
 !!! warning "Make sure Olla never starts open"
     Without `clients` Olla needs no key. Set `server.require_clients: true` and it will not start without them. An unknown key anywhere under `clients`, or a top-level one that is nearly `clients`, is also an error rather than the usual warning.
+
+## A Client Without a Key
+
+Some programs cannot send a key, or insist on a made-up one. List the networks they are on:
+
+```yaml
+clients:
+  - name: house
+    trusted_networks: ["192.0.2.0/24"]
+    accept_wrong_key: true          # for programs that send a dummy key
+    keychain:
+      card-a: {shared: true}
+    max_rank: 5
+    requests_per_minute: 120
+```
+
+Everybody on these networks is this one client, with its keychain and limits. A valid key always wins, so others there keep their own accounts.
+
+- **Only the address of the connection counts**, never a header. A request that says it came through a proxy (`X-Forwarded-*`, `X-Real-IP`, `Forwarded`, `Via` and similar) needs a key, and so does one from a web page (`Origin`).
+- **Only private ranges are accepted**, the smaller the better. `0.0.0.0/0`, `::/0`, public ranges and overlaps between clients are errors, as are a key or `allow_all_paths` in the same entry.
+- **Only inference and model lists are open.** `/internal/`, `/version` and `/olla/fleet` are not.
+- An unknown key gets a `401` unless `accept_wrong_key` is set. Then the first one is logged.
+- Olla warns at startup and names the networks.
+
+!!! danger "Whatever forwards to Olla makes strangers look local"
+    A reverse proxy, tunnel, port forward or container network on a trusted address hides where a request came from. Olla sees only the last hop, and plain nginx `proxy_pass` adds no header that gives it away. Docker can show the address of its own gateway for every visitor of a published port. List no address that such a thing connects from, `127.0.0.1` included, or make it set `X-Forwarded-For`.
 
 ## What Each Client Gets
 
@@ -94,10 +123,10 @@ An allowed request can still make a backend load a model or evict another, and w
 
 | Route | Without a key |
 |-------|---------------|
-| `/internal/health` | Open |
+| `/internal/health`, and `/health` with [`root_routes`](home-machine.md) | Open |
 | `/internal/ui/` | The [dashboard's access policy](dashboard.md#security-model), as before |
 | Other `/internal/` routes and `/version`, read only | Allowed from where the dashboard may be opened, so that it keeps working. Otherwise `401` |
-| Everything else, including model lists | `401` |
+| Everything else, including model lists | `401`, except from [trusted networks](#a-client-without-a-key) |
 
 Reading status without a key requires all of these: the dashboard is enabled, the connection's source address is in `allowed_cidrs`, the `Host` is accepted, and the request has no `X-Forwarded-*`, `X-Real-IP`, `Via`, `Forwarded` or `Origin` header. Such a reader sees every endpoint. A reverse proxy that logs visitors in can open the dashboard, and only that, with a [viewer key](dashboard.md#behind-a-reverse-proxy-that-does-the-login). To always require a key, set `dashboard.enabled: false`.
 

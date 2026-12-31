@@ -179,7 +179,7 @@ func (s *ProxyServiceWrapper) newLoadedModels(ctx context.Context) (*balancer.Lo
 	}
 	reporting := 0
 	for _, endpoint := range endpoints {
-		if endpoint.LoadedModelsURLString != "" {
+		if endpoint.ReportsLoaded() {
 			reporting++
 		}
 	}
@@ -384,6 +384,15 @@ func (s *ProxyServiceWrapper) Fleet(ctx context.Context, endpoints []*domain.End
 		selector = balancer.NewPrioritySelector(s.statsCollector)
 	}
 	return selector.Fleet(ctx, endpoints, offers)
+}
+
+// PeerFree returns how many places a peer has for this Olla, if that is known.
+func (s *ProxyServiceWrapper) PeerFree(endpoint *domain.Endpoint) (free int, ok bool) {
+	selector, isPriority := s.innerBalancer.(*balancer.PrioritySelector)
+	if !isPriority {
+		return 0, false
+	}
+	return selector.PeerFree(endpoint)
 }
 
 // PurgeDeadEndpoints removes sticky session entries that point to backends absent

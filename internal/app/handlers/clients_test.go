@@ -55,6 +55,9 @@ func newClientFleet(t *testing.T, passthrough bool, change func(*config.Config))
 	reg.RegisterWithMethod("/olla/models", f.app.unifiedModelsHandler, "unified", http.MethodGet)
 	reg.RegisterWithMethod("/olla/proxy/v1/models", f.app.openaiModelsHandler, "models", http.MethodGet)
 	reg.RegisterWithMethod("/olla/anthropic/v1/models", f.app.translatorModelsHandler(trans), "models", http.MethodGet)
+	if cfg.Server.RootRoutes {
+		f.app.registerRootRoutes()
+	}
 	mux := http.NewServeMux()
 	reg.WireUp(mux)
 	clients, err := security.NewClientRegistry(cfg)
@@ -614,4 +617,49 @@ func TestUsableEndpoints(t *testing.T) {
 	assert.Equal(t, []string{"a", "b"}, names(&domain.RequestProfile{ViaOlla: true}))
 	assert.Equal(t, []string{"a", "peer"}, names(&domain.RequestProfile{Client: user}))
 	assert.Equal(t, []string{"a"}, names(&domain.RequestProfile{Client: user, ViaOlla: true}))
+}
+
+func TestClients_TrustedNetworkAndRootRoutes(t *testing.T) {
+	t.Parallel()
+	const ownModel = "mistral-small3.2"
+	setUp := func(t *testing.T, root bool) (*ctxKeysFleet, http.Handler) {
+		f, h := newClientFleet(t, true, func(cfg *config.Config) {
+			cfg.Server.RootRoutes, cfg.Dashboard.Enabled = root, false
+			cfg.Clients = append(cfg.Clients, config.ClientConfig{Name: "home", TrustedNetworks: []string{"192.0.2.0/24"}, AcceptWrongKey: true,
+				RequestsPerMinute: 4, Keychain: map[string]config.KeychainEntry{"ollama-1": {Key: "home-on-ollama"}}})
+		})
+		return f, h
+	}
+	from := func(addr string) func(*http.Request) { return func(r *http.Request) { r.RemoteAddr = addr } }
+
+	_, h := setUp(t, false)
+	for _, path := range []string{"/v1/chat/completions", "/v1/models", "/health"} {
+		w := sendAs(h, http.MethodPost, path, aliceKey, chatBody(ownModel))
+		assert.NotEqual(t, http.StatusOK, w.Code, "%s is off by default", path)
+	}
+
+	f, h := setUp(t, true)
+	for _, path := range []string{"/internal/status/endpoints", "/internal/stats/queue", "/internal/process", "/version", "/olla/fleet", "/"} {
+		w := sendAs(h, http.MethodGet, path, "", "")
+		assert.NotEqual(t, http.StatusOK, w.Code, "%s is not opened by the network", path)
+	}
+	assert.Equal(t, http.StatusOK, sendAs(h, http.MethodGet, "/health", "", "", from("203.0.113.9:1")).Code)
+	for _, path := range []string{"/v1/chat/completions", "/v1/models", "/v1/messages", "/v1/embeddings"} {
+		method := map[bool]string{true: http.MethodGet, false: http.MethodPost}[path == "/v1/models"]
+		w := sendAs(h, method, path, "", chatBody(ownModel), from("203.0.113.9:1"))
+		assert.Equal(t, http.StatusUnauthorized, w.Code, "%s needs a key elsewhere", path)
+	}
+
+	for i, path := range []string{"/v1/chat/completions", "/olla/proxy/v1/chat/completions", "/v1/messages"} {
+		w := sendAs(h, http.MethodPost, path, map[bool]string{true: "dummy"}[i > 0], chatBody(ownModel))
+		require.Equal(t, http.StatusOK, w.Code, "%s: %s", path, w.Body)
+		got := f.ollama.recorded()
+		assert.Equal(t, "Bearer home-on-ollama", got[len(got)-1].header.Get("Authorization"), "never the dummy key")
+	}
+	w := sendAs(h, http.MethodPost, "/v1/chat/completions", "", chatBody(lmStudioTarget))
+	assert.Equal(t, http.StatusNotFound, w.Code, "not in its keychain")
+	w = sendAs(h, http.MethodPost, "/v1/chat/completions", "", chatBody(ownModel))
+	assert.Equal(t, http.StatusTooManyRequests, w.Code, "its limit counts here too")
+	w = sendAs(h, http.MethodPost, "/v1/chat/completions", bobKey, chatBody(lmStudioTarget))
+	assert.Equal(t, http.StatusOK, w.Code, "a valid key wins")
 }

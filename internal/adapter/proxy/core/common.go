@@ -64,7 +64,7 @@ func CopyHeaders(proxyReq, originalReq *http.Request, endpoint *domain.Endpoint)
 
 		// The floor is settled here. A second Olla behind this one would apply its own
 		// ranking to the model already chosen.
-		if normalisedHeader == constants.HeaderXOllaMinQuality {
+		if normalisedHeader == constants.HeaderXOllaMinQuality || normalisedHeader == constants.HeaderXOllaTask {
 			continue
 		}
 
@@ -104,6 +104,10 @@ func CopyHeaders(proxyReq, originalReq *http.Request, endpoint *domain.Endpoint)
 	// Auth is applied after these so the auth: section always wins on conflict. If the
 	// user accidentally puts Authorization in headers: and auth:, auth: takes precedence.
 	if endpoint != nil {
+		if task := domain.RequestTaskFrom(originalReq.Context()).Name; endpoint.Peer && isHeaderText(task) {
+			// The model says nothing about the task, for which the peer may prefer some hosts.
+			proxyReq.Header.Set(constants.HeaderXOllaTask, task)
+		}
 		for name, value := range endpoint.Headers {
 			proxyReq.Header.Set(name, value)
 		}
@@ -113,6 +117,11 @@ func CopyHeaders(proxyReq, originalReq *http.Request, endpoint *domain.Endpoint)
 		// defensive so future strip-list gaps can't leak client creds to the upstream.
 		SetEndpointAuth(originalReq.Context(), proxyReq.Header, originalReq.Header, endpoint)
 	}
+}
+
+// isHeaderText reports whether text can be sent as a header as it is.
+func isHeaderText(text string) bool {
+	return text != "" && strings.IndexFunc(text, func(c rune) bool { return c < ' ' || c > '~' }) < 0
 }
 
 // SetEndpointAuth sets the credential a request carries to endpoint: the client's

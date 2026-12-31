@@ -6,6 +6,7 @@ import (
 	"hash"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/thushan/olla/internal/config"
@@ -23,6 +24,8 @@ type RankingStatus struct {
 	LoadedAt time.Time `json:"loaded_at"`
 	// Tasks maps each task to the model it needs at least.
 	Tasks map[string]string `json:"tasks,omitempty"`
+	// TaskAliases lists the other names of each task that has some.
+	TaskAliases map[string][]string `json:"task_aliases,omitempty"`
 	// TaskContexts holds the context that a task asks for, in tokens, for those that do.
 	TaskContexts map[string]int64 `json:"task_contexts,omitempty"`
 	File         string           `json:"file"`
@@ -32,6 +35,9 @@ type RankingStatus struct {
 	Ranking [][]string `json:"ranking"`
 	// MissingModels are on no host at the moment.
 	MissingModels []string `json:"missing_models,omitempty"`
+	// UnknownHosts are preferred by a task and are no endpoint here. The file may be shared
+	// with an Olla that has them.
+	UnknownHosts []string `json:"unknown_hosts,omitempty"`
 	// ShadowedModels are on a host but cannot be asked for, because a task has their name.
 	ShadowedModels []string `json:"shadowed_models,omitempty"`
 }
@@ -68,9 +74,12 @@ func (w *rankingWatch) use(ranking *config.ModelRanking) {
 	w.ranking, w.warned = ranking, make(map[string]struct{})
 	w.status.LoadedAt, w.status.Error = time.Now(), ""
 	w.status.Tasks = make(map[string]string, len(ranking.Tasks))
-	w.status.TaskContexts = make(map[string]int64)
+	w.status.TaskContexts, w.status.TaskAliases = make(map[string]int64), make(map[string][]string)
 	for name, task := range ranking.Tasks {
 		w.status.Tasks[name] = task.AtLeast
+		if len(task.Aliases) > 0 {
+			w.status.TaskAliases[name] = task.Aliases
+		}
 		if task.Context > 0 {
 			w.status.TaskContexts[name] = task.Context
 		}
@@ -105,7 +114,7 @@ func (w *rankingWatch) change(ctx context.Context, data []byte) error {
 	if err != nil {
 		return err
 	}
-	for name := range ranking.Tasks {
+	for _, name := range ranking.TaskNames() {
 		if w.onHost(ctx, name) {
 			return fmt.Errorf("tasks: %q is the name of a model", name)
 		}
@@ -131,7 +140,7 @@ func (w *rankingWatch) report(err error) {
 // checkHosts compares the names in force with what the hosts have. That can only be a
 // warning: a host may be away for a while, or get a model later.
 func (w *rankingWatch) checkHosts(ctx context.Context) {
-	w.status.MissingModels, w.status.ShadowedModels = nil, nil
+	w.status.MissingModels, w.status.ShadowedModels, w.status.UnknownHosts = nil, nil, w.unknownHosts()
 	for _, tier := range w.ranking.Tiers {
 		for _, model := range tier.Models {
 			if !w.onHost(ctx, model) {
@@ -139,24 +148,37 @@ func (w *rankingWatch) checkHosts(ctx context.Context) {
 			}
 		}
 	}
-	for name := range w.ranking.Tasks {
+	for _, name := range w.ranking.TaskNames() {
 		if w.onHost(ctx, name) {
 			w.status.ShadowedModels = append(w.status.ShadowedModels, name)
 		}
 	}
-	slices.Sort(w.status.ShadowedModels)
 	if time.Since(w.app.StartTime) < rankingGrace {
 		return
 	}
-	w.warnOnce("Ranked model is on no host at the moment", w.status.MissingModels)
-	w.warnOnce("Task has the name of a model, which can no longer be asked for", w.status.ShadowedModels)
+	w.warnOnce("Task prefers a host that is not an endpoint here", "host", w.status.UnknownHosts)
+	w.warnOnce("Ranked model is on no host at the moment", "model", w.status.MissingModels)
+	w.warnOnce("Task has the name of a model, which can no longer be asked for", "model", w.status.ShadowedModels)
 }
 
-func (w *rankingWatch) warnOnce(message string, models []string) {
-	for _, model := range models {
-		if _, done := w.warned[model]; !done {
-			w.warned[model] = struct{}{}
-			w.app.logger.Warn(message, "model", model, "file", w.status.File)
+func (w *rankingWatch) unknownHosts() []string {
+	var unknown []string
+	for _, task := range w.ranking.Tasks {
+		for _, host := range task.PreferHosts {
+			if !slices.ContainsFunc(w.app.Config.Discovery.Static.Endpoints, func(e config.EndpointConfig) bool { return strings.EqualFold(e.Name, host) }) {
+				unknown = append(unknown, host)
+			}
+		}
+	}
+	slices.Sort(unknown)
+	return slices.Compact(unknown)
+}
+
+func (w *rankingWatch) warnOnce(message, kind string, names []string) {
+	for _, name := range names {
+		if _, done := w.warned[kind+name]; !done {
+			w.warned[kind+name] = struct{}{}
+			w.app.logger.Warn(message, kind, name, "file", w.status.File)
 		}
 	}
 }
@@ -172,7 +194,7 @@ func hashRankingStatus(h hash.Hash, status *RankingStatus) {
 	}
 	hashEtagInt64(h, status.LoadedAt.UnixNano())
 	hashEtagString(h, status.Error)
-	for _, model := range slices.Concat(status.MissingModels, status.ShadowedModels) {
+	for _, model := range slices.Concat(status.MissingModels, status.ShadowedModels, status.UnknownHosts) {
 		hashEtagString(h, model)
 	}
 }

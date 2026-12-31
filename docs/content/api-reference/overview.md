@@ -44,6 +44,10 @@ Cross-provider model discovery and information.
 
 - `/olla/models` - List all available models across providers
 
+### [Places](places.md)
+
+How many requests the caller can run at once, and whether a held host is free.
+
 ### [Fleet Report](fleet.md)
 What this Olla's own hosts can do right now, for another Olla that uses it as a peer.
 

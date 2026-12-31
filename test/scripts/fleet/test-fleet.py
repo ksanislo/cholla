@@ -175,13 +175,14 @@ class Fleet:
         self.procs.append(proc)
         return proc
 
-    def start_olla(self, endpoints, proxy=None, key=None, port=None, wait=True, **extra):
+    def start_olla(self, endpoints, proxy=None, key=None, port=None, wait=True, server=None, **extra):
         """key is that of a client who may use every endpoint, when clients are configured."""
         self.port = port or free_port()
         config = {
             "server": {
                 "host": "127.0.0.1", "port": self.port,
                 "rate_limits": {"global_requests_per_minute": 0, "per_ip_requests_per_minute": 0},
+                **(server or {}),
             },
             "proxy": {
                 "engine": "olla", "load_balancer": "priority", "priority_busy_threshold": 0,
@@ -1644,6 +1645,96 @@ def scenario_dashboard(f):
     leaked = [w for w in ("private reason", "a.hold", "model_ranking", "host-a.example", "ranking.yaml") if w in theirs]
     f.check("a client does not", '"paused":"held"' in theirs and not leaked, (leaked, theirs))
     f.check("the key is not logged", viewer not in (f.dir / "olla.log").read_text())
+
+
+def scenario_home(f):
+    """A machine whose two cards take the house's requests until a hold sends them to a peer."""
+    card_a, card_b = Saguaro(f, "card-a", ["Mid"]), Mock(f, "card-b", ["Tiny"], "Tiny")
+    far_1, far_2 = Mock(f, "far-1", ["Tiny"], "Tiny"), Mock(f, "far-2", ["Tiny"], "Tiny")
+    hold, there = f.dir / "cards.hold", f.dir / "there.yaml"
+    old, dotted = "some-model:7b-instruct-q4_0", "org/model.v1"
+    ranking = """
+        ranking: [Mid, Tiny]
+        tasks:
+          house:
+            at_least: Tiny
+            aliases: ["some-model:7b-instruct-q4_0", org/model.v1]
+            prefer_hosts: [%s]
+            set: {temperature: 0.2, top_p: 0.9}
+            set_for: {Tiny: {top_p: 0.8}}
+            force: {chat_template_kwargs: {enable_thinking: false}}
+    """
+    there.write_text(ranking % "far-2, unknown-here")
+    held = {"hold_files": [str(hold)]}
+    key = "tester-olla-key-0123456789"
+    everything = {n: {"shared": True} for n in ("card-a", "card-b", "peer")}
+    pair(f, [saguaro_endpoint(card_a, 100, 0, ["Mid"], **held),
+             endpoint(card_b, 90, 2, ["Tiny"], loaded_models_url="", slots_url="/slots", **held)],
+         [endpoint(far_1, 100, 4, ["Tiny"]), endpoint(far_2, 90, 4, ["Tiny"])],
+         x_side={"model_ranking_file": ranking_file(f, ranking % "card-b"), "server": {"root_routes": True},
+                 "proxy": {"queue": QUEUE},
+                 "clients": [{"name": "house", "trusted_networks": ["127.0.0.0/8"], "accept_wrong_key": True, "keychain": everything},
+                             {"name": "tester", "key": key, "leave_free": 1, "keychain": everything}]},
+         y_side={"model_ranking_file": str(there), "peer_key": key})
+    time.sleep(2.5)
+    root, dummy = "/v1/chat/completions", {"Authorization": "Bearer none"}
+
+    def places(headers=None):
+        return get_json(f.port, "/olla/places", headers=headers or bearer(key))[1]
+
+    def state(name):
+        return next(h for h in places()["hosts"] if h["name"] == name)
+
+    names = {m["id"] for m in get_json(f.port, "/v1/models")[1]["data"]}
+    f.check("old names are listed", {"house", old, dotted} <= names, names)
+    replies = [f.send([user(f"at home {i}")], m, path=p, headers=h, max_tokens=64)
+               for i, (m, p, h) in enumerate([("house", root, None), (old, root, dummy), (dotted, "/v1/messages", None)])]
+    got = [(r.endpoint, r.model, r.status) for r in replies]
+    f.check("they mean the task, without a key too", got == [("card-b", "Tiny", 200)] * 3, got)
+    f.send([user("fields")], old, path=root, temperature=0.7, chat_template_kwargs={"enable_thinking": True, "x": 1})
+    seen = card_b.last_request()
+    body = seen["body"]
+    f.check("the task's fields are added", (body["temperature"], body["top_p"], body["chat_template_kwargs"], body["model"])
+            == (0.7, 0.8, {"enable_thinking": False, "x": 1}, "Tiny"), body)
+    forged = [f.send([user("x")], "house", headers=h).status
+              for h in ({"X-Forwarded-For": "127.0.0.1"}, {"Via": "1.1 x"}, {"X-Real-IP": "127.0.0.1"}, {"Origin": "http://127.0.0.1"})]
+    f.check("a proxied request needs a key", forged == [401] * 4, forged)
+
+    room = places()
+    hosts = {h["name"]: (h["places"], h["state"]) for h in room["hosts"]}
+    f.check("places are what each host has", hosts == {"card-a": (2, "ready"), "card-b": (2, "ready"), "peer": (8, "ready")}
+            and (room["places_total"], room["places_for_you"], room["running"], room["waiting"]) == (12, 11, 0, 0), room)
+
+    chat = Chat(f, "a house chat", old)
+    chat.say()
+    running = f.send([user("long")], "house", stream=True)
+    card_b.set(slots=2, busy=1, settle=False)
+    hold.write_text("testing")
+    time.sleep(2.8)
+    start = time.monotonic()
+    r, t = f.send([user("diverted")], old, path=root), chat.say()
+    f.check("a hold for both sends all to the peer at once", (r.endpoint, r.status, t.endpoint, time.monotonic() - start < 2)
+            == ("peer", 200, "peer", True), (r.endpoint, r.status, t.endpoint, time.monotonic() - start))
+    body = f.send([user("fields again")], old, path=root) and far_2.last_request().get("body") or {}
+    f.check("with the fields, to the host that the peer prefers", (body.get("temperature"), body.get("top_p"), body.get("chat_template_kwargs"))
+            == (0.2, 0.8, {"enable_thinking": False}), body)
+    f.check("and not to the other", not far_1.last_request().get("body"), far_1.last_request())
+    own, house, now = state("card-b"), places({"X-None": "1"}), state("card-b")
+    f.check("not drained while requests run", (now["state"], now["places"], now["running"], now["drained"]) == ("held", 0, 0, False), now)
+    f.check("each client sees its own", (own["running"], house["running"], house["places_total"]) == (0, 1, 8), (own, house))
+    f.check("the idle one is drained", state("card-a")["drained"], state("card-a"))
+    running.close()
+    wait_for(lambda: places({"X-None": "1"})["running"] == 0, 10, "the answer to end")
+    time.sleep(2.5)
+    f.check("nor while others use it", not state("card-b")["drained"], state("card-b"))
+    card_b.set(slots=2, busy=0)
+    f.check("then it is", state("card-b")["drained"], state("card-b"))
+    hold.unlink()
+    time.sleep(2.8)
+    r = f.send([user("home again")], old, path=root)
+    f.check("without the hold it stays home", (r.endpoint, state("card-b")["drained"]) == ("card-b", False), r.endpoint)
+    log = (f.dir / "olla.log").read_text()
+    f.check("the open network is warned about", "need NO KEY" in log and log.count("let in for its network") == 1)
 
 
 def scenario_downgrade(f):

@@ -19,6 +19,12 @@ import (
 // openAIModelsPath is the OpenAI-format model listing, relative to a provider prefix.
 const openAIModelsPath = "v1/models"
 
+const (
+	// rootHealthPath and rootAPIPrefix are where server.root_routes adds routes.
+	rootHealthPath = "/health"
+	rootAPIPrefix  = "/v1/"
+)
+
 // staticRoute captures the minimal routing info needed when profile loading is unavailable
 type staticRoute struct {
 	path        string
@@ -62,6 +68,7 @@ func (a *Application) registerRoutes() {
 	a.routeRegistry.RegisterWithMethod(constants.PathOllaModelsPrefix, a.unifiedModelByAliasHandler, "Get unified model by ID or alias", "GET")
 
 	// What this Olla's own hosts can do, for another Olla that lists this one as a peer
+	a.routeRegistry.RegisterWithMethod(placesPath, a.placesHandler, "Places for the caller's requests", "GET")
 	a.routeRegistry.RegisterWithMethod(domain.FleetPath, a.fleetHandler, "Fleet report for peer Ollas", "GET")
 
 	// Legacy proxy paths for backward compatibility
@@ -73,12 +80,38 @@ func (a *Application) registerRoutes() {
 	// This scales to unlimited translators (Gemini, Bedrock, etc.) without code changes
 	a.registerTranslatorRoutes()
 
+	if a.Config.Server.RootRoutes {
+		a.registerRootRoutes()
+	}
+
 	// Provider routes are built from YAML configs when available
 	a.registerProviderRoutes()
 
 	// Dashboard mounts last so its /internal/ui/ subtree cannot shadow any
 	// provider or internal route registered above.
 	a.mountDashboard()
+}
+
+// registerRootRoutes serves the routes that programs expect of a single backend, with the
+// handlers and limits of the prefixed ones.
+func (a *Application) registerRootRoutes() {
+	proxy := func(w http.ResponseWriter, r *http.Request) {
+		// The path is the backend's own already, so there is nothing to strip.
+		a.proxyHandler(w, r.WithContext(constants.WithRoutePrefix(r.Context(), "")))
+	}
+	a.routeRegistry.RegisterWithMethod(rootHealthPath, a.healthHandler, "Health check without a prefix", "GET")
+	a.routeRegistry.RegisterWithMethod(rootAPIPrefix+"models", a.openaiModelsHandler, "Models without a prefix", "GET")
+	for _, name := range []string{"chat/completions", "completions", "embeddings"} {
+		a.routeRegistry.RegisterProxyRoute(rootAPIPrefix+name, proxy, "OpenAI API without a prefix", "POST")
+	}
+
+	const anthropic = "/olla/anthropic"
+	for _, path := range []string{rootAPIPrefix + "messages", rootAPIPrefix + "messages/count_tokens"} {
+		// Absent when the translator is off.
+		if route, ok := a.routeRegistry.GetRoutes()[anthropic+path]; ok {
+			a.routeRegistry.RegisterTranslatorRoute(path, route.Handler, "Anthropic API without a prefix", route.Method, route.Reject, route.BodyLimit)
+		}
+	}
 }
 
 // mountDashboard registers the dashboard subtree, gated by cfg.Enabled. The

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/thushan/olla/internal/adapter/security"
 	"github.com/thushan/olla/internal/app/handlers/dashboard"
@@ -37,6 +38,13 @@ func (a *Application) RequireClientKey(mux *http.ServeMux, clients *security.Cli
 	}
 	a.logger.Info("Client keys required", "clients", clients.Len(), "dashboard_reads_status_without_key", a.Config.Dashboard.Enabled)
 
+	networks := clients.Networks()
+	if len(networks) > 0 {
+		a.logger.Warn("Requests from these networks need NO KEY. Do not run a proxy, tunnel or port forward on them that lets others reach this port",
+			"networks", networks)
+	}
+	var wrongKeyNoted atomic.Bool
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The pattern rather than the path, so a path the mux would clean or redirect
 		// cannot pass for a different route.
@@ -48,12 +56,20 @@ func (a *Application) RequireClientKey(mux *http.ServeMux, clients *security.Cli
 			return
 		}
 		switch pattern {
-		case constants.DefaultHealthCheckEndpoint, dashboard.DashboardRoute, dashboard.SlashlessDashboardRoute:
+		case constants.DefaultHealthCheckEndpoint, rootHealthPath, dashboard.DashboardRoute, dashboard.SlashlessDashboardRoute:
 			mux.ServeHTTP(w, r)
 			return
 		}
 
 		client := clients.Authenticate(r.Header)
+		if client == nil && isClientRoute(pattern) && pattern != domain.FleetPath {
+			var wrongKey bool
+			client, wrongKey = clients.FromNetwork(r)
+			if client != nil && wrongKey && wrongKeyNoted.CompareAndSwap(false, true) {
+				a.logger.Info("A request with an unknown key is let in for its network, others will not be logged",
+					"client", client.Client.Name, "remote_addr", r.RemoteAddr)
+			}
+		}
 		if client == nil {
 			if a.isDashboardRead(r, pattern) {
 				mux.ServeHTTP(w, r)
@@ -70,7 +86,7 @@ func (a *Application) RequireClientKey(mux *http.ServeMux, clients *security.Cli
 
 		// Only inference counts: listing models and polling status are cheap, and another
 		// Olla polling this one would use up its users' allowance.
-		if strings.HasPrefix(pattern, constants.DefaultOllaProxyPathPrefix) && !isRead(r) {
+		if isClientRoute(pattern) && !isRead(r) {
 			if wait, ok := client.Allow(); !ok {
 				w.Header().Set("Retry-After", strconv.Itoa(wait))
 				a.rejectClient(w, r, pattern, client.Client.Name, http.StatusTooManyRequests, clientLimitReached)
@@ -81,7 +97,12 @@ func (a *Application) RequireClientKey(mux *http.ServeMux, clients *security.Cli
 	})
 }
 
-// viewerRoutes are the dashboard and the data it shows.
+// isClientRoute reports whether pattern is about models, rather than about this Olla.
+func isClientRoute(pattern string) bool {
+	return strings.HasPrefix(pattern, constants.DefaultOllaProxyPathPrefix) || strings.HasPrefix(pattern, rootAPIPrefix)
+}
+
+// viewerRoutes are the dashboard, the data it shows, and how much room there is.
 var viewerRoutes = map[string]struct{}{
 	dashboard.DashboardRoute:          {},
 	dashboard.SlashlessDashboardRoute: {},
@@ -92,6 +113,7 @@ var viewerRoutes = map[string]struct{}{
 	"/internal/stats/sticky":          {},
 	"/internal/stats/translators":     {},
 	"/internal/process":               {},
+	placesPath:                        {},
 }
 
 // serveViewer answers a request that carries a viewer key: reading the dashboard, and

@@ -772,6 +772,11 @@ func (a *Application) prepareProxyContext(ctx context.Context, r *http.Request, 
 		pr.stats.RoutingDecision = pr.profile.RoutingDecision
 	}
 
+	if task := a.taskOf(r, pr); task != nil {
+		ctx = domain.WithRequestTask(ctx, task)
+		r = r.WithContext(ctx)
+	}
+
 	// if a model alias was resolved, pass each endpoint's models through context so the
 	// balancer can pick one and the proxy can rewrite the model name in the request body
 	if pr.profile != nil {

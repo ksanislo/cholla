@@ -67,6 +67,8 @@ type LoadedModelsPoller struct {
 	answered map[string]bool
 	// aliases remembers the names of a Saguaro's model by endpoint URL.
 	aliases sync.Map
+	// served remembers the models of each server that is polled by its slots alone.
+	served sync.Map
 	// slotFailures remembers why a model's slots could not be read, by endpoint URL.
 	slotFailures sync.Map
 	// noCapacity holds until when each backend is not asked for its capacity.
@@ -146,6 +148,38 @@ func (p *LoadedModelsPoller) Stop() {
 	})
 }
 
+// poll asks one endpoint, in the way that suits its kind.
+func (p *LoadedModelsPoller) poll(ctx context.Context, endpoint *domain.Endpoint) error {
+	asOf := time.Now()
+	switch {
+	case endpoint.Peer:
+		report, err := p.fetchFleet(ctx, endpoint)
+		if err != nil {
+			return err
+		}
+		p.sink.SetFleet(endpoint.URLString, report, asOf)
+		return nil
+	case endpoint.LoadedModelsURLString == "":
+		return p.pollServer(ctx, endpoint, asOf)
+	case endpoint.LoadedModelsFormat == domain.LoadedModelsSaguaro:
+		return p.pollSaguaro(ctx, endpoint, asOf)
+	}
+	running, err := p.fetch(ctx, endpoint)
+	if err != nil {
+		return err
+	}
+	models, ready := loadedOf(running)
+	p.sink.SetLoaded(endpoint.URLString, models, asOf)
+	state := domain.BackendState{At: time.Now(), Loaded: ready}
+	if endpoint.ModelSlots {
+		p.pollModelSlots(ctx, endpoint, running, asOf, &state)
+	} else {
+		p.addSlots(ctx, endpoint, asOf, &state)
+	}
+	endpoint.Availability.SetBackend(state)
+	return nil
+}
+
 func (p *LoadedModelsPoller) pollAll(ctx context.Context) {
 	endpoints, err := p.repo.GetAll(ctx)
 	if err != nil {
@@ -157,7 +191,7 @@ func (p *LoadedModelsPoller) pollAll(ctx context.Context) {
 	polled := make([]bool, len(endpoints))
 	var wg sync.WaitGroup
 	for i, endpoint := range endpoints {
-		if endpoint.LoadedModelsURLString == "" {
+		if !endpoint.ReportsLoaded() {
 			continue
 		}
 		if !endpoint.Status.IsRoutable() {
@@ -166,34 +200,7 @@ func (p *LoadedModelsPoller) pollAll(ctx context.Context) {
 		}
 		polled[i] = true
 		wg.Go(func() {
-			asOf := time.Now()
-			if endpoint.Peer {
-				report, pollErr := p.fetchFleet(ctx, endpoint)
-				if pollErr != nil {
-					errs[i] = pollErr
-					return
-				}
-				p.sink.SetFleet(endpoint.URLString, report, asOf)
-				return
-			}
-			if endpoint.LoadedModelsFormat == domain.LoadedModelsSaguaro {
-				errs[i] = p.pollSaguaro(ctx, endpoint, asOf)
-				return
-			}
-			running, pollErr := p.fetch(ctx, endpoint)
-			if pollErr != nil {
-				errs[i] = pollErr
-				return
-			}
-			models, ready := loadedOf(running)
-			p.sink.SetLoaded(endpoint.URLString, models, asOf)
-			state := domain.BackendState{At: time.Now(), Loaded: ready}
-			if endpoint.ModelSlots {
-				p.pollModelSlots(ctx, endpoint, running, asOf, &state)
-			} else {
-				p.addSlots(ctx, endpoint, asOf, &state)
-			}
-			endpoint.Availability.SetBackend(state)
+			errs[i] = p.poll(ctx, endpoint)
 		})
 	}
 	wg.Wait()

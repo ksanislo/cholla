@@ -204,6 +204,7 @@ Another Olla can be ranked by the same steps, one model at a time: see [Peers](p
 - **A hold never ends by age.** A JSON file in a directory may have an `until` time (RFC 3339), after which it is over. If it names a process on this machine (`host` and `pid`, and best also `pid_start`, field 22 of `/proc/<pid>/stat`), it is over when that process has ended. In a container, where that cannot be seen, it stays. Files starting with a dot are ignored.
 - **When in doubt, it is held:** a path that exists but cannot be read counts as a hold. Only a missing one does not.
 - **To find a forgotten hold**, look at `/internal/status/endpoints`: `paused` and `holds` with the path, age and first line of the file (or `who`, `reason` and `until` from JSON). Clients with a [key](../configuration/clients.md) see `paused` but not the holds. The log has a line for each change.
+- **To wait until a held host is free**, poll [`/olla/places`](../api-reference/places.md) for `"drained": true` at that endpoint. It means that the host is held and runs nothing, neither for Olla nor for anybody else. It is only ever true where Olla can see [requests from elsewhere](#requests-from-elsewhere), and is up to a few seconds old, so wait a moment after placing the hold.
 
 Olla warns at startup about a directory that does not exist, and about paths in `/tmp` when systemd's `PrivateTmp` hides them.
 
@@ -230,7 +231,7 @@ The paths are on the machine Olla runs on. A backend can also pause itself: see 
 
 `max_active` normally counts Olla's own requests only. If others use a host directly, let Olla look at its slots:
 
-- **llama.cpp or Saguaro:** set `slots_url` (Saguaro has it by default).
+- **llama.cpp or Saguaro:** set `slots_url` (Saguaro has it by default). For `llama-server` that is all: Olla takes its one model as loaded, and places and context from the slots.
 - **llama-swap in front of one:** set `model_slots: true`. Olla asks the server of each loaded model, at the address llama-swap's `/running` gives, for its `/slots`. It works when llama-swap runs on the same machine as Olla or gives an address on its own host. Olla sends no credentials there, follows no redirect, and never asks through llama-swap, which could load a model.
 
 ```yaml

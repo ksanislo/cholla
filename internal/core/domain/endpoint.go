@@ -92,6 +92,12 @@ func (e *Endpoint) GetURLString() string {
 	return e.URLString
 }
 
+// ReportsLoaded reports whether the endpoint can be asked what it has loaded. A slot list
+// alone will do, since a server that has one runs a single model.
+func (e *Endpoint) ReportsLoaded() bool {
+	return e.LoadedModelsURLString != "" || e.SlotsURLString != ""
+}
+
 func (e *Endpoint) GetHealthCheckURLString() string {
 	return e.HealthCheckURLString
 }

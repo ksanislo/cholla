@@ -75,6 +75,8 @@ type BackendState struct {
 	// Running counts all requests running there, and Queued those that wait inside it.
 	Running int64
 	Queued  int64
+	// OthersKnown is set when the backend was asked and Others is not just a default.
+	OthersKnown bool
 	// StaysLoaded is set when the backend said that it never unloads by itself.
 	StaysLoaded bool
 	// ContextsUnproven is set when Contexts are only the most a request may ask for, and the
@@ -307,6 +309,21 @@ func (a *Availability) Others() int64 {
 		return state.Others
 	}
 	return 0
+}
+
+// OthersKnown is Others for when it matters whether 0 is an answer. known is false if the
+// backend does not say what it runs, or has not lately.
+func (a *Availability) OthersKnown() (others int64, known bool) {
+	if state := a.backendState(backendMaxAge); state != nil && state.OthersKnown {
+		return state.Others, true
+	}
+	return 0, false
+}
+
+// Unloaded reports whether the backend says that it has no model loaded.
+func (a *Availability) Unloaded() bool {
+	state := a.backendState(backendMaxAge)
+	return state != nil && state.Paused == "" && len(state.Loaded) == 0
 }
 
 // ContextOf returns the largest context that the backend last reported for model, or 0 if it

@@ -364,3 +364,49 @@ func TestLevels_Random(t *testing.T) {
 		}
 	})
 }
+
+func TestPreferHosts(t *testing.T) {
+	prefer := func(t *testing.T, hosts ...string) context.Context {
+		return domain.WithRequestTask(t.Context(), &domain.RequestTask{Name: "voice", PreferHosts: hosts})
+	}
+	for name, tt := range map[string]struct {
+		running map[string]int
+		loaded  []string
+		hosts   []string
+		want    string
+	}{
+		"before priority":          {loaded: []string{"small", "small", "small"}, hosts: []string{"C", "b"}, want: "c:small"},
+		"the next one when full":   {loaded: []string{"small", "small", "small"}, hosts: []string{"c", "b"}, running: map[string]int{"c": 2}, want: "b:small"},
+		"then the rest":            {loaded: []string{"small", "small", "small"}, hosts: []string{"c"}, running: map[string]int{"c": 2}, want: "a:small"},
+		"never loads for it":       {loaded: []string{"small", "", "mid"}, hosts: []string{"b", "nowhere"}, want: "a:small"},
+		"not over the level":       {loaded: []string{"small", "", "big"}, hosts: []string{"c"}, want: "a:small"},
+		"no reason to go over":     {loaded: []string{"small", "small", ""}, hosts: []string{"b"}, running: map[string]int{"a": 2, "b": 3}, want: "c:small"},
+		"not listed, not affected": {loaded: []string{"small", "small", "small"}, want: "a:small"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRankedFleet(0)
+			f.report(tt.loaded...)
+			for host, n := range tt.running {
+				f.running(host, n)
+			}
+			if got := f.ask(t, prefer(t, tt.hosts...), nil, wantSmall...); got != tt.want {
+				t.Errorf("got %s, want %s", got, tt.want)
+			}
+		})
+	}
+
+	// What a peer gets: the task's name with a model that is settled.
+	f := newRankedFleet(0)
+	f.report("small", "small", "small")
+	ctx := context.WithValue(prefer(t, "b"), constants.ContextModelKey, "small")
+	if got := f.pick(t, ctx); got != "b" {
+		t.Errorf("one certain model went to %s", got)
+	}
+	if !f.selector.mayStay(ctx, f.endpoints[0]) {
+		t.Error("a chat left its host for a preference")
+	}
+	f.running("a", 2)
+	if f.selector.mayStay(ctx, f.endpoints[0]) {
+		t.Error("a chat stayed on its full host")
+	}
+}

@@ -66,7 +66,7 @@ func (p *PrioritySelector) selectPlace(ctx context.Context, endpoints []*domain.
 	if len(picked) == 0 {
 		return nil
 	}
-	chosen := p.selectByPriority(picked, chosenModel(candidates))
+	chosen := p.selectByPriority(preferred(ctx, candidates, picked), chosenModel(candidates))
 	p.commit(ctx, candidates, chosen, now)
 	return chosen
 }

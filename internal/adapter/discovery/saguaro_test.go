@@ -168,3 +168,34 @@ func TestRepository_PausedEndpoints(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, got, 2)
 }
+
+// llama.cpp's own server says how busy it is, but has no list of loaded models.
+func TestPollServerBySlotsAlone(t *testing.T) {
+	fake := &fakeSaguaro{asked: map[string]int{}, health: http.StatusOK, bodies: map[string]string{
+		"/slots":     `[{"id":0,"n_ctx":8192,"is_processing":true},{"id":1,"n_ctx":8192,"is_processing":true}]`,
+		"/v1/models": `{"data":[{"id":"Tiny"}]}`,
+	}}
+	server := httptest.NewServer(fake)
+	t.Cleanup(server.Close)
+	repo := NewStaticEndpointRepository()
+	require.NoError(t, repo.LoadFromConfig(t.Context(), []config.EndpointConfig{{Name: "s", URL: server.URL, Type: "openai-compatible", SlotsURL: "/slots"}}))
+	endpoints, err := repo.GetAll(t.Context())
+	require.NoError(t, err)
+	endpoint := endpoints[0]
+	endpoint.Status = domain.StatusHealthy
+	require.NoError(t, repo.UpdateEndpoint(t.Context(), endpoint))
+	sink := &recordingSink{loaded: map[string][]string{}}
+	poller := NewLoadedModelsPoller(repo, sink, createTestLogger())
+	poller.CountOwnRequests(func(string) int64 { return 1 })
+
+	_, known := endpoint.Availability.OthersKnown()
+	assert.False(t, known, "not asked yet")
+	poller.pollAll(t.Context())
+	others, known := endpoint.Availability.OthersKnown()
+	assert.True(t, known)
+	assert.EqualValues(t, 1, others)
+	assert.Equal(t, []string{"Tiny"}, sink.loaded[endpoint.URLString])
+	assert.EqualValues(t, 8192, endpoint.Availability.ContextOf("tiny"))
+	poller.pollAll(t.Context())
+	assert.Equal(t, 1, fake.asked["GET /v1/models"], "the name does not change")
+}

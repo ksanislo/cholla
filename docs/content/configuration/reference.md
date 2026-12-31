@@ -55,6 +55,7 @@ HTTP server and security settings.
 | `host` | string | `"localhost"` | Network interface to bind. IPv6 literals may be written bare (`::`, `::1`) or bracketed (`[::]`) |
 | `port` | int | `40114` | TCP port to listen on |
 | `request_logging` | bool | `true` | Enable request logging |
+| `root_routes` | bool | `false` | Also serve `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/models`, `/v1/messages` and `/health` without the `/olla/...` prefix. See [Replacing llama-swap](home-machine.md) |
 | `require_clients` | bool | `false` | Refuse to start without [`clients`](clients.md), which would leave Olla open |
 
 Example:
@@ -386,7 +387,7 @@ discovery:
 | `static.endpoints[].model_url` | string | No | Model discovery path (optional, uses profile default if not specified); a path starting with exactly one leading `/` or an absolute `http(s)://` URL, no `@` or `%40` |
 | `static.endpoints[].loaded_models_url` | string | No | Where the backend lists the models it holds in memory, in the format below. Lets the priority balancer avoid evicting models in use; same URL rules as `model_url`. Default for type `saguaro`: `/health` |
 | `static.endpoints[].loaded_models_format` | string | No | `llama-swap` (its `/running`, the default) or `saguaro` (its `/health`, which also [pauses](../concepts/load-balancing.md#pausing-an-endpoint) the endpoint while it loads) |
-| `static.endpoints[].slots_url` | string | No | A slot list in llama.cpp's `/slots` format, to count requests that did not come through Olla. Needs `loaded_models_url`. Default with the `saguaro` format: `/slots` |
+| `static.endpoints[].slots_url` | string | No | A slot list in llama.cpp's `/slots` format, to count requests that did not come through Olla. Without `loaded_models_url` it is for a server with one model, such as `llama-server`, which then counts as loaded. Default with the `saguaro` format: `/slots` |
 | `static.endpoints[].model_slots` | bool | No | With a llama-swap `loaded_models_url`: read the slots of the loaded models, to [count requests from elsewhere](../concepts/load-balancing.md#requests-from-elsewhere) and take the limit from them (default: `false`) |
 | `static.endpoints[].hold_files` | []string | No | Absolute paths that [pause the endpoint](../concepts/load-balancing.md#pausing-an-endpoint) while they exist |
 | `static.endpoints[].only_when_loaded` | bool | No | Only send requests whose model is [loaded there](../concepts/load-balancing.md#only-when-loaded) (default: `false`). Needs `loaded_models_url` |
@@ -772,6 +773,11 @@ In that file:
 | `tasks.<name>.requires` | []string | | `vision`, `tools`: leave out models listed under `lacks` |
 | `tasks.<name>.degrade` | bool | `false` | Use the best worse model, with `X-Olla-Degraded`, when no host has a suitable one |
 | `tasks.<name>.swap_protect` | duration | client's | How long a chat of this task protects its model |
+| `tasks.<name>.aliases` | []string | | More names for the task |
+| `tasks.<name>.prefer_hosts` | []string | | Endpoints to use first, in this order, while they have the model loaded and a free place |
+| `tasks.<name>.set` | object | | Request fields to add unless the client sent them |
+| `tasks.<name>.set_for.<model>` | object | | The same for one model, before `set` |
+| `tasks.<name>.force` | object | | Request fields that replace the client's |
 | `lacks.vision`, `lacks.tools` | []string | | Models that cannot read images or use tools |
 
 ## Clients Configuration
@@ -784,8 +790,11 @@ Require a key to use Olla, and decide which endpoints each user may reach. Empty
 | `clients[].key` / `key_file` | string | | The client's Olla key, at least 16 characters. Set exactly one |
 | `clients[].keychain.<endpoint>.key` / `key_file` | string | | Key to present at that endpoint. Endpoints not listed are never used |
 | `clients[].keychain.<endpoint>.shared` | bool | `false` | Present the endpoint's own `auth` credential instead |
+| `clients[].trusted_networks` | []string | | Networks whose requests need no key, instead of `key`. Private ranges only |
+| `clients[].accept_wrong_key` | bool | `false` | Requests from there with an unknown key count as well |
 | `clients[].max_rank` | int | none | Highest priority (0 to 9) the client may claim |
 | `clients[].max_concurrent` | int | `0` | Requests the client may [run at once](../concepts/queueing.md#limits-per-client). `0`: no limit |
+| `clients[].leave_free` | int | `0` | Places that [`/olla/places`](../api-reference/places.md) advises the client to leave to others. Limits nothing |
 | `clients[].keychain.<endpoint>.max_concurrent` | int | `0` | The same on one endpoint |
 | `clients[].requests_per_minute` | int | `0` | Limit on the client's inference requests. `0` means no limit |
 | `clients[].or_better` | bool | `false` | Let a better model answer for a [ranked](../concepts/model-ranking.md) one that the client names |

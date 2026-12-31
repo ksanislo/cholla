@@ -57,6 +57,7 @@ func IsProxyRequest(path string) bool {
 	// checks for proxy prefixes
 	// /olla/ is the main proxy prefix
 	return strings.Contains(path, constants.DefaultOllaProxyPathPrefix) ||
+		strings.HasPrefix(path, "/v1/") || // server.root_routes
 		(strings.HasPrefix(path, "/api/") && !strings.HasPrefix(path, "/api/v0/")) // /api/v0/ is internal
 }
 
@@ -74,7 +75,7 @@ const internalPathPrefix = "/internal/"
 // isPolledPath reports whether path is read on a timer: the dashboard's status routes, and
 // the fleet report that a peer Olla fetches about once a second.
 func isPolledPath(path string) bool {
-	return strings.HasPrefix(path, internalPathPrefix) || path == domain.FleetPath
+	return strings.HasPrefix(path, internalPathPrefix) || path == domain.FleetPath || path == "/health"
 }
 
 // isInternalPollMethod reports whether method is one a polling GET/HEAD

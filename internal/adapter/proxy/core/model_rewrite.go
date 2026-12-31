@@ -78,9 +78,13 @@ func ResolvedModelName(ctx context.Context, endpoint *domain.Endpoint, requested
 //   - the context names no replacement model for the selected endpoint
 //   - the request has no body or is not JSON
 //   - the body does not contain a top-level "model" field
+//
+// It also adds the fields that a task gives its requests. That is done here, for each
+// attempt, because only now is it known which model will answer.
 func RewriteModelForAlias(ctx context.Context, r *http.Request, endpoint *domain.Endpoint) {
 	actualModel, ok := constants.GetEndpointModel(ctx, endpoint.GetURLString())
-	if !ok {
+	fields := domain.RequestTaskFrom(ctx).Fields
+	if !ok && fields == nil {
 		return
 	}
 
@@ -98,7 +102,13 @@ func RewriteModelForAlias(ctx context.Context, r *http.Request, endpoint *domain
 	}
 
 	// Perform targeted replacement of the model field value
-	rewritten := rewriteModelField(bodyBytes, actualModel)
+	rewritten := bodyBytes
+	if ok {
+		rewritten = rewriteModelField(bodyBytes, actualModel)
+	}
+	if fields != nil {
+		rewritten = addRequestFields(rewritten, r.URL.Path, actualModel, fields)
+	}
 
 	// Replace the request body with the rewritten content
 	r.Body = io.NopCloser(bytes.NewReader(rewritten))
