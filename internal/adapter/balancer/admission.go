@@ -94,7 +94,7 @@ type Admission struct {
 	// handed are the requests that wait at a peer. They count here as waiting, too.
 	handed      map[*handover]struct{}
 	shutDown    context.CancelCauseFunc // ends closing
-	waiting     []*waiter // by number
+	waiting     []*waiter               // by number
 	cfg         config.QueueConfig
 	queuedBytes int64
 	lastNumber  uint64
