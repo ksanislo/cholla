@@ -10,6 +10,9 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
   - A host that had died without a word, such as a machine without power, was put back into use for a moment after a request had found it dead. That is over.
   - Requests that were lost in an outage no longer count against the host once it is back.
 - A request that goes on from an answer kept by a Saguaro (`previous_response_id`) no longer goes to another host while that Saguaro's cards are reserved. The other host does not know the answer, so the client got the wrong error. Now it gets the Saguaro's own.
+- Two rare cases are gone in which a model was loaded a second time, on another host, or a request went to a host that was just loading something else:
+  - The client left while a host was loading the model that it had asked for.
+  - A host changed its model while new requests came in all the time.
 - Two warnings in the log no longer ask for a change that you have made already. One was the hint to add a line to `model_aliases` for [a linked gateway's model with another name](docs/content/concepts/peers.md#other-name), the other the complaint that the ranking lists a model alias, for an alias that lists itself.
 
 ## 0.10.0 - 2026-12-31

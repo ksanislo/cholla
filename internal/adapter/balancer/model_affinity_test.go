@@ -540,3 +540,70 @@ func TestLoadedModels_DeclinedLoad(t *testing.T) {
 		}
 	})
 }
+
+// A load goes on when the client that caused it leaves. What the host reported while it was still
+// answering others says nothing about that load.
+func TestLoadedModels_LoadAfterTheOthersHaveEnded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newSwapFleet()
+		a := f.endpoints[:1]
+		a[0].MaxActive = 9
+		send := func(model string) {
+			if _, err := f.selector.Select(modelCtx(t, model), a); err != nil {
+				t.Fatal(err)
+			}
+			f.selector.IncrementConnections(a[0])
+			time.Sleep(time.Second)
+		}
+		report := func(models ...string) {
+			f.models.SetLoaded(a[0].URLString, models, time.Now())
+			time.Sleep(time.Second)
+		}
+		report("second")
+		send("first")
+		send("second")
+		report("second")
+		report("second")
+		f.selector.DecrementConnections(a[0]) // the second one's, so the load begins
+		report()
+		f.selector.DecrementConnections(a[0]) // the first one's client leaves
+		if got := f.pick(t, modelCtx(t, "third")); got == "a" {
+			t.Error("a third model goes to a host that is loading, though others are empty")
+		}
+		if got := f.pick(t, modelCtx(t, "first")); got != "a" {
+			t.Errorf("loaded a second time, on %s", got)
+		}
+	})
+}
+
+// Reports take a moment, and on a busy host there is always a request that is newer.
+func TestLoadedModels_RequestsDuringEveryReport(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newSwapFleet()
+		a := f.endpoints[:1]
+		a[0].MaxActive = 9
+		send := func(model string) {
+			if _, err := f.selector.Select(modelCtx(t, model), a); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		f.selector.IncrementConnections(a[0]) // there is always one running
+		send("first")
+		send("second")
+		for i := range 20 {
+			asked := time.Now()
+			time.Sleep(150 * time.Millisecond)
+			if got := f.pick(t, modelCtx(t, "second")); i > 0 && got != "a" {
+				t.Fatalf("report %d: loaded a second time, on %s", i, got)
+			}
+			send("second")
+			time.Sleep(150 * time.Millisecond)
+			f.models.SetLoaded(a[0].URLString, []string{"second"}, asked)
+			if got := f.pick(t, modelCtx(t, "second")); got != "a" {
+				t.Fatalf("after report %d: loaded a second time, on %s", i, got)
+			}
+			time.Sleep(2 * time.Second)
+		}
+	})
+}

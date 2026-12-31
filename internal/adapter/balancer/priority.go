@@ -295,7 +295,11 @@ func (p *PrioritySelector) OccupancyChange() <-chan struct{} { return p.occupanc
 func (p *PrioritySelector) DecrementConnections(endpoint *domain.Endpoint) {
 	p.statsCollector.RecordConnection(endpoint, -1)
 	defer p.occupancy.notify()
-	if endpoint.Peer && p.loadedModels != nil {
+	switch {
+	case p.loadedModels == nil:
+	case endpoint.Peer:
 		p.loadedModels.finished(endpoint.URLString)
+	default:
+		p.loadedModels.noteEnd(endpoint.URLString)
 	}
 }

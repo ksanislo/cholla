@@ -59,8 +59,8 @@ type hostModels struct {
 	alongside map[string]struct{}
 	// pending holds models a selected request will load.
 	pending map[string]*pendingLoad
-	// asked is when each model that is loaded or pending was last selected.
-	asked map[string]time.Time
+	// ended is when a request here last ended.
+	ended time.Time
 	// turns holds until when each model counts as in use after a pinned conversation's turn.
 	turns map[string]time.Time
 	// since holds when each loaded model was first seen, and needs when a request last
@@ -77,10 +77,13 @@ type pendingLoad struct {
 	// since is when the model was first selected. Later selections do not move it, or a busy
 	// model would never be confirmed.
 	since time.Time
+	// after holds when each other model was first selected after the last selection of this one.
+	after map[string]time.Time
 	// overtaken is when the first report was asked for that showed a model selected after this
 	// one. It is zero until then.
 	overtaken time.Time
-	// missed is set once a later report did not have the model either.
+	// missed is set once a later report did not have the model either, though no request was
+	// running that could have kept the load waiting.
 	missed bool
 }
 
@@ -111,7 +114,6 @@ func (l *LoadedModels) SetLoaded(endpointURL string, models []string, asOf time.
 	host.reportedAt = time.Now()
 	host.loaded = make(map[string]struct{}, len(models))
 	host.alongside = nil
-	var confirmed time.Time // the latest selection that the report answers
 	for _, model := range models {
 		name := normaliseModelName(model)
 		if l.loadsAlongside(name) {
@@ -125,20 +127,42 @@ func (l *LoadedModels) SetLoaded(endpointURL string, models []string, asOf time.
 		if load, ok := host.pending[name]; ok && !asOf.Before(load.since) {
 			delete(host.pending, name)
 		}
-		if asked := host.asked[name]; !asOf.Before(asked) {
-			confirmed = later(confirmed, asked)
-		}
 	}
-	for model, load := range host.pending {
+	for _, load := range host.pending {
 		switch {
 		case !load.overtaken.IsZero():
 			// With nothing loaded at all, this may be the load that is under way.
-			load.missed = load.missed || len(host.loaded) > 0 && asOf.After(load.overtaken)
-		case host.asked[model].Before(confirmed):
+			load.missed = len(host.loaded) > 0 && (load.missed || asOf.After(load.overtaken) && !asOf.Before(host.ended))
+		case load.overtakenBy(host.loaded, asOf):
 			load.overtaken = asOf
 		}
 	}
 	host.noteLoaded(host.reportedAt)
+}
+
+// overtakenBy reports whether a report asked for at asOf shows a model that was selected after
+// this one.
+func (p *pendingLoad) overtakenBy(loaded map[string]struct{}, asOf time.Time) bool {
+	for model, asked := range p.after {
+		if _, ok := loaded[model]; ok && !asOf.Before(asked) {
+			return true
+		}
+	}
+	return false
+}
+
+// noteEnd records that a request ended at an endpoint, which may let an expected load begin.
+func (l *LoadedModels) noteEnd(endpointURL string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	host, ok := l.hosts[endpointURL]
+	if !ok {
+		return
+	}
+	host.ended = time.Now()
+	for _, load := range host.pending {
+		load.missed = false
+	}
 }
 
 // Forget drops everything known about an endpoint's memory, because a backend that
@@ -152,7 +176,6 @@ func (l *LoadedModels) Forget(endpointURL string) {
 		host.alongside = nil
 		host.peer.models = nil
 		clear(host.pending)
-		clear(host.asked)
 		clear(host.since)
 		clear(host.needs)
 	}
@@ -180,7 +203,7 @@ func (l *LoadedModels) host(endpointURL string) *hostModels {
 	host, ok := l.hosts[endpointURL]
 	if !ok {
 		host = &hostModels{
-			pending: make(map[string]*pendingLoad), asked: make(map[string]time.Time), turns: make(map[string]time.Time),
+			pending: make(map[string]*pendingLoad), turns: make(map[string]time.Time),
 			since: make(map[string]time.Time), needs: make(map[string]map[int]time.Time),
 		}
 		l.hosts[endpointURL] = host
@@ -590,7 +613,13 @@ func (l *LoadedModels) record(ctx context.Context, endpoint *domain.Endpoint, na
 	if floor, ok := l.floorOf(ctx, name); ok {
 		host.noteNeed(model, floor, now)
 	}
-	host.asked[model] = now
+	for other, load := range host.pending {
+		if other == model {
+			clear(load.after)
+		} else if _, ok := load.after[model]; !ok {
+			load.after[model] = now
+		}
+	}
 	load, expected := host.pending[model]
 	if _, held := host.models()[model]; !held || expected && !load.overtaken.IsZero() {
 		if constants.GetModelChoice(ctx).Levels() != nil {
@@ -598,7 +627,7 @@ func (l *LoadedModels) record(ctx context.Context, endpoint *domain.Endpoint, na
 			// loaded, the next request would pick the nearer one and swap it back in.
 			clear(host.pending)
 		}
-		host.pending[model] = &pendingLoad{since: now}
+		host.pending[model] = &pendingLoad{since: now, after: make(map[string]time.Time)}
 	}
 }
 
