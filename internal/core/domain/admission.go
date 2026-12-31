@@ -30,12 +30,30 @@ type Place struct {
 	// Closing, set together with Line, ends when the wait there has to be given up. Its cause
 	// is what to answer.
 	Closing context.Context
-	release func()
-	refused func()
-	began   func()
-	once    sync.Once
-	begun   atomic.Bool
+	// Recall, set together with Line if the peer can give a request back, says that there is a
+	// place here and that the peer is to be asked for it. The answer goes to Recalled.
+	Recall   <-chan struct{}
+	release  func()
+	refused  func()
+	began    func()
+	recalled func(RecallOutcome)
+	once     sync.Once
+	begun    atomic.Bool
+	asked    atomic.Bool // whether the request was to be given back
 }
+
+// RecallOutcome is what became of asking a peer to give back a request that waits there. What
+// the request itself is answered decides whether it was started.
+type RecallOutcome int
+
+const (
+	// RecallGivenBack means that the peer ends the wait, with nothing started.
+	RecallGivenBack RecallOutcome = iota
+	// RecallNotWaiting means that the request does not wait there: it has most likely begun.
+	RecallNotWaiting
+	// RecallFailed means that the peer could not be asked.
+	RecallFailed
+)
 
 // NewPlace takes what to do when the request ends.
 func NewPlace(endpoint *Endpoint, release func()) *Place {
@@ -49,6 +67,21 @@ func (p *Place) OnRefusal(undo func()) { p.refused = undo }
 // OnBegin says what to do once the answer begins, for a place with a Line. It is for whoever
 // gives the place, before it is used.
 func (p *Place) OnBegin(note func()) { p.began = note }
+
+// OnRecalled says what to do with the answer to a Recall. It is for whoever gives the place,
+// before it is used.
+func (p *Place) OnRecalled(note func(RecallOutcome)) { p.recalled = note }
+
+// Recalling notes that the peer is being asked for the request, and WasRecalled reports it.
+func (p *Place) Recalling()        { p.asked.Store(true) }
+func (p *Place) WasRecalled() bool { return p.asked.Load() }
+
+// Recalled notes what became of a Recall.
+func (p *Place) Recalled(outcome RecallOutcome) {
+	if p.recalled != nil {
+		p.recalled(outcome)
+	}
+}
 
 // GiveUp ends the wait at a peer, unless the answer has begun: then it returns false.
 func (p *Place) GiveUp() bool { return p.begun.CompareAndSwap(false, true) }
@@ -102,6 +135,9 @@ type Ticket struct {
 	// Whole is set when the answer is sent in one piece. The client then sees nothing while it
 	// is paused, and the wait for its headers may run out.
 	Whole bool
+	// Attempted is set when a host may have had the request already. Another Olla that takes it
+	// back could not send it elsewhere then.
+	Attempted bool
 	// NoWait refuses the request at once when no place is free.
 	NoWait bool
 }

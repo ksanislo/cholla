@@ -154,6 +154,7 @@ type Application struct {
 	occupancyFn      func() <-chan struct{}
 	fleetWaits       fleetWaits
 	peerFreeFn       PeerFreeFn
+	giveBackFn       GiveBackFn
 	roomForFn        RoomForFn
 	admissionStatsFn AdmissionStatsFn
 	modelsOnFn       ModelsOnFn
@@ -360,6 +361,13 @@ func (a *Application) WatchOwnNames(fn func(useOf func(name string) domain.NameU
 func (a *Application) SetFleetFn(fn FleetFn) {
 	a.fleetFn = fn
 }
+
+// GiveBackFn ends the wait of client's request with that PeerWait.ID, or returns false if none
+// waits.
+type GiveBackFn func(client *domain.Client, id string) bool
+
+// SetGiveBackFn wires in the queue in which requests from other Ollas wait.
+func (a *Application) SetGiveBackFn(fn GiveBackFn) { a.giveBackFn = fn }
 
 // SetPeerFreeFn wires in how many places each peer has for this Olla.
 func (a *Application) SetPeerFreeFn(fn PeerFreeFn) {

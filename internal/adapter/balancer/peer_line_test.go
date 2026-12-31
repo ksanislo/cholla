@@ -29,11 +29,24 @@ func lineGate(t *testing.T, cfg config.QueueConfig, sticky bool, up ...string) *
 	return g
 }
 
+// peerSays is a report of a peer with four places. One that lets requests wait can also be
+// asked for them back.
 func (g *gate) peerSays(peer *domain.Endpoint, free int, waits bool) {
+	g.reports(peer, free, 4, waits, waits)
+}
+
+// olderPeers cannot be asked for a request back, and do not say how many places they have.
+func (g *gate) olderPeers() {
+	for _, peer := range g.endpoints[1:] {
+		g.reports(peer, 0, 0, true, false)
+	}
+}
+
+func (g *gate) reports(peer *domain.Endpoint, free, places int, waits, recalls bool) {
 	loaded := true
 	g.models.SetFleet(peer.URLString, &domain.FleetReport{
-		Free: free, Waits: waits, Revision: time.Now().String(),
-		Models: []domain.FleetModel{{ID: "m", Loaded: &loaded, Slots: domain.FleetSlots{Loaded: free}}},
+		Free: free, Waits: waits, Recalls: recalls, Revision: time.Now().String(),
+		Models: []domain.FleetModel{{ID: "m", Loaded: &loaded, Places: places, Slots: domain.FleetSlots{Loaded: free}}},
 	}, time.Now())
 }
 
@@ -75,6 +88,8 @@ func TestPeerLine_WhenItIsJoined(t *testing.T) {
 		{name: "not longer than it may wait here", cfg: limited, up: []string{"b"}, want: "b", wait: 8 * time.Second},
 		{name: "nor than is left of that", cfg: limited, up: []string{"b"}, want: "b", wait: 3 * time.Second,
 			change: func(_ *gate, ticket *domain.Ticket) { ticket.Waited = 5 * time.Second }},
+		{name: "peer that does not give it back", cfg: queueConfig(), up: []string{"b"}, want: "b", wait: hostsPeerWait,
+			change: func(g *gate, _ *domain.Ticket) { g.olderPeers() }},
 		{name: "older peer", cfg: queueConfig(), up: []string{"b"},
 			change: func(g *gate, _ *domain.Ticket) { g.peerSays(g.endpoints[1], 0, false) }},
 		{name: "request came through an Olla", cfg: queueConfig(), up: []string{"b"}, via: true},
@@ -103,6 +118,7 @@ func TestPeerLine_WhenItIsJoined(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			inBubble(t, func(t *testing.T) {
 				g, ticket, ctx := lineGate(t, tt.cfg, false, tt.up...), &domain.Ticket{}, modelCtx(t, "m")
+				defer g.Close()
 				if tt.change != nil {
 					tt.change(g, ticket)
 				}
@@ -126,6 +142,8 @@ func TestPeerLine_WhenItIsJoined(t *testing.T) {
 func TestPeerLine_FirstStaysForOwnHost(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		g := lineGate(t, queueConfig(), false, "a", "b")
+		defer g.Close()
+		g.olderPeers()
 		running := g.take(modelCtx(t, "m"), "a")
 		type got struct {
 			place *domain.Place
@@ -163,6 +181,7 @@ func TestPeerLine_CountsAsWaiting(t *testing.T) {
 		cfg := queueConfig()
 		cfg.MaxQueuedPerClient = 2
 		g := lineGate(t, cfg, false, "b")
+		defer g.Close()
 		client := &domain.Client{Name: "k", MaxConcurrent: 5}
 		ctx := as(modelCtx(t, "m"), client)
 		first, second := g.line(ctx, &domain.Ticket{BodyBytes: 100}), g.line(ctx, &domain.Ticket{BodyBytes: 10})
@@ -205,6 +224,9 @@ func TestPeerLine_CountsAsWaiting(t *testing.T) {
 func TestPeerLine_OnlyTheFirstComeBackSoon(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		g := lineGate(t, queueConfig(), false, "a", "b")
+		defer g.Close()
+		g.endpoints[1].MaxActive = 8
+		g.reports(g.endpoints[1], 0, 8, true, false)
 		g.take(modelCtx(t, "m"), "a")
 		time.Sleep(time.Millisecond)
 		// The own host is waited for, so that none of these stays for it.
@@ -233,11 +255,12 @@ func TestPeerLine_OnlyTheFirstComeBackSoon(t *testing.T) {
 func TestPeerLine_TakesNoPlaceWhileItWaits(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		cfg := queueConfig()
-		cfg.MaxQueued = 6
+		cfg.MaxQueued = 5
 		g := lineGate(t, cfg, false, "b") // which takes 4 at once
+		defer g.Close()
 		low := as(ranked(modelCtx(t, "m"), 1), &domain.Client{Name: "k"})
 		var places []*domain.Place
-		for range 5 {
+		for range 4 {
 			places = append(places, g.line(low, &domain.Ticket{}))
 			wantLine(t, places[len(places)-1], "b", 20*time.Second)
 		}
@@ -268,6 +291,7 @@ func TestPeerLine_KeepsTheClientsLimits(t *testing.T) {
 	} {
 		inBubble(t, func(t *testing.T) {
 			g := lineGate(t, queueConfig(), false, "b")
+			defer g.Close()
 			ctx := as(modelCtx(t, "m"), client)
 			first, second := g.line(ctx, &domain.Ticket{}), g.line(ctx, &domain.Ticket{})
 			wantLine(t, first, "b", 20*time.Second)
@@ -289,6 +313,7 @@ func TestPeerLine_KeepsTheClientsLimits(t *testing.T) {
 // A request that has begun by the clock may end at that very moment.
 func TestPeerLine_BeginsAsItEnds(t *testing.T) {
 	g := lineGate(t, queueConfig(), false, "b")
+	defer g.Close()
 	for range 200 {
 		place := g.line(modelCtx(t, "m"), &domain.Ticket{BodyBytes: 7})
 		if place == nil {
@@ -311,6 +336,7 @@ func TestPeerLine_BeginsAsItEnds(t *testing.T) {
 func TestPeerLine_ChatStaysWhereItWas(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		g := lineGate(t, queueConfig(), true, "a", "b")
+		defer g.Close()
 		chat := func() context.Context { return session(modelCtx(t, "m"), "chat") }
 		g.take(chat(), "a")
 		if place := g.line(chat(), &domain.Ticket{BodyBytes: 1000}); place != nil {
@@ -408,6 +434,7 @@ func TestPeerLine_LeavesWithTheClient(t *testing.T) {
 func TestPeerLine_CountsWhoGivesUp(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		g := lineGate(t, queueConfig(), false, "b")
+		defer g.Close()
 		client := &domain.Client{Name: "k"}
 		for _, tt := range []struct {
 			name          string
@@ -441,6 +468,7 @@ func TestPeerLine_CountsWhoGivesUp(t *testing.T) {
 func TestPeerLine_EndsWithTheShutdown(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		g := lineGate(t, queueConfig(), false, "b")
+		defer g.Close()
 		place := g.line(modelCtx(t, "m"), &domain.Ticket{})
 		wantLine(t, place, "b", 20*time.Second)
 		if place.Closing.Err() != nil {

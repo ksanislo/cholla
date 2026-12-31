@@ -155,6 +155,7 @@ func (s *HTTPService) Start(ctx context.Context) error {
 		s.application.SetFleetFn(s.proxySvc.Fleet)
 		s.application.SetOccupancyFn(s.proxySvc.OccupancyChange)
 		s.application.SetPeerFreeFn(s.proxySvc.PeerFree)
+		s.application.SetGiveBackFn(s.proxySvc.GiveBack)
 		s.application.SetRoomForFn(s.proxySvc.RoomFor)
 		s.application.SetAdmissionStatsFn(s.proxySvc.AdmissionStats)
 		s.application.SetModelsOnFn(s.proxySvc.ModelsOn)

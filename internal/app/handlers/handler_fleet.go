@@ -19,8 +19,18 @@ import (
 type FleetFn func(ctx context.Context, endpoints []*domain.Endpoint, offers []balancer.FleetOffer) domain.FleetReport
 
 // fleetHandler tells another Olla what this one's own hosts can do for the caller. With
-// "after" it answers once that differs from the report of that revision, or after "wait".
+// "after" it answers once that differs from the report of that revision, or after "wait". A
+// POST with "recall" ends the wait of one of the caller's requests.
 func (a *Application) fleetHandler(w http.ResponseWriter, r *http.Request) {
+	if id := r.URL.Query().Get(domain.FleetRecall); r.Method == http.MethodPost && id != "" {
+		givenBack := a.giveBackFn != nil && a.giveBackFn(domain.ClientFrom(r.Context()), id)
+		w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
+		w.Header().Set("Cache-Control", "no-store")
+		if err := json.NewEncoder(w).Encode(domain.FleetRecalled{GivenBack: &givenBack}); err != nil {
+			a.logger.Debug("Failed to write whether a request was given back", "error", err)
+		}
+		return
+	}
 	report := a.awaitFleetReport(r)
 	if report == nil {
 		return // the caller has left
@@ -62,6 +72,7 @@ func (a *Application) fleetReport(ctx context.Context) *domain.FleetReport {
 		report = balancer.NewPrioritySelector(a.statsCollector).Fleet(ctx, own, offers)
 	}
 	report.Waits = a.Config.Proxy.Queue.Enabled
+	report.Recalls = report.Waits && a.giveBackFn != nil
 	report.Cholla = version.Version // nothing new to anyone who may ask: /version says it to the same keys
 	report.Revision = revisionOf(&report)
 	return &report

@@ -1,0 +1,299 @@
+package balancer
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/thushan/olla/internal/core/domain"
+)
+
+// inLine is a request that waits at a peer, with what it needs to come back.
+type inLine struct {
+	*domain.Place
+	ticket *domain.Ticket
+	ctx    context.Context
+}
+
+func (g *gate) inLine(ctx context.Context, ticket *domain.Ticket) *inLine {
+	g.t.Helper()
+	place, err := g.Admit(ctx, ticket, g.endpoints)
+	if err != nil || place.Line == nil || place.Recall == nil {
+		g.t.Fatalf("got %+v, %v, want to wait at a peer that gives it back", place, err)
+	}
+	return &inLine{Place: place, ticket: ticket, ctx: ctx}
+}
+
+// asked reports whether the peer is to be asked for the request now.
+func (l *inLine) asked() bool {
+	select {
+	case <-l.Recall:
+		return true
+	default:
+		return false
+	}
+}
+
+// comesBack is what the request does once the peer has refused it.
+func (l *inLine) comesBack(g *gate) *domain.Place {
+	l.Refused()
+	l.Release()
+	return g.line(l.ctx, l.ticket)
+}
+
+func (g *gate) runningOn(name string) int64 {
+	for _, load := range g.Stats(nil, g.endpoints).Endpoints {
+		if load.Name == name {
+			return load.Running
+		}
+	}
+	return -1
+}
+
+const aMoment = admissionTick + 10*time.Millisecond
+
+// A place here goes to whoever is first by rank and arrival, wherever that one waits.
+func TestRecall_InTheOrderOfAll(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := lineGate(t, queueConfig(), false, "b")
+		defer g.Close()
+		g.endpoints[1].MaxActive = 2
+		low := ranked(modelCtx(t, "m"), 2)
+		first, second := g.inLine(low, &domain.Ticket{}), g.inLine(low, &domain.Ticket{})
+		here := g.waitAll(time.Second, low)
+		time.Sleep(time.Millisecond)
+		high := g.inLine(ranked(modelCtx(t, "m"), 5), &domain.Ticket{})
+		time.Sleep(aMoment)
+		if first.asked() || second.asked() || high.asked() {
+			t.Fatal("asked for without a place here")
+		}
+
+		g.set("a", false) // which has one place
+		for i, next := range []*inLine{high, first, second} {
+			time.Sleep(aMoment)
+			for j, other := range []*inLine{high, first, second} {
+				if j >= i && other.asked() != (j == i) {
+					t.Fatalf("%d: wrong about request %d", i, j)
+				}
+			}
+			if got := g.runningOn("a"); got != 1 {
+				t.Errorf("%d: %d run here, want the place to be kept", i, got)
+			}
+			place := next.comesBack(g)
+			if place == nil || place.Endpoint.Name != "a" {
+				t.Fatalf("%d: got %+v, want the place here", i, place)
+			}
+			place.Release()
+		}
+		if got := <-here; got != 0 {
+			t.Errorf("the last one got %d", got)
+		}
+		time.Sleep(reservedFor + 2*time.Second)
+		g.assertIdle()
+	})
+}
+
+// The peer says that the request does not wait there, so its place here is for others.
+func TestRecall_TooLate(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		then  func(l *inLine)
+		after time.Duration // which the place is kept for
+		again bool          // whether it is asked for once more
+	}{
+		{"it has begun there", func(l *inLine) { l.Recalled(domain.RecallNotWaiting) }, 0, true},
+		{"the peer cannot be asked", func(l *inLine) { l.Recalled(domain.RecallFailed) }, 0, true},
+		{"its answer begins", func(l *inLine) { l.Began() }, 0, false},
+		{"it never comes", func(l *inLine) { l.Recalled(domain.RecallGivenBack) }, reservedFor, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				g := lineGate(t, queueConfig(), false, "b")
+				defer g.Close()
+				g.endpoints[1].MaxActive = 1
+				ctx := modelCtx(t, "m")
+				away := g.inLine(ctx, &domain.Ticket{})
+				here := g.waitAll(500*time.Millisecond, ctx)
+				time.Sleep(time.Millisecond)
+				g.set("a", false)
+				time.Sleep(aMoment)
+				if !away.asked() || len(here) > 0 {
+					t.Fatal("not asked for, or the place was given away")
+				}
+				tt.then(away)
+				if tt.after > 0 {
+					time.Sleep(tt.after - 2*aMoment)
+					if len(here) > 0 {
+						t.Fatal("the place was given away too soon")
+					}
+					time.Sleep(2 * aMoment)
+				}
+				time.Sleep(time.Millisecond)
+				if len(here) != 1 {
+					t.Fatal("the place is still kept")
+				}
+				if away.asked() {
+					t.Error("asked for again at once")
+				}
+				if tt.after == 0 {
+					time.Sleep(recallPause + aMoment)
+					if got := away.asked(); got != tt.again {
+						t.Errorf("asked for again: %t", got)
+					}
+				}
+				if got := g.priority.recallsAt(g.endpoints[1].URLString); got == (tt.name == "the peer cannot be asked") {
+					t.Errorf("the peer can be asked: %t", got)
+				}
+				away.Release()
+				time.Sleep(reservedFor + time.Second)
+				g.assertIdle()
+			})
+		})
+	}
+}
+
+func TestRecall_OnlyForWhatSuits(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		ctx    func(ctx context.Context) context.Context
+		before func(g *gate)
+		after  time.Duration
+		want   bool
+	}{
+		{name: "a client at its limit, of which it is part", want: true,
+			ctx: func(ctx context.Context) context.Context {
+				return as(ctx, &domain.Client{Name: "k", MaxConcurrent: 1})
+			}},
+		{name: "a client whose key for the host is in use",
+			ctx: func(ctx context.Context) context.Context {
+				return as(ctx, &domain.Client{Name: "k", Keychain: map[string]domain.ClientCredential{"a": {MaxConcurrent: 1}}})
+			},
+			before: func(g *gate) {
+				g.load(&domain.Client{Name: "k"}).running["a"] = 1
+			}},
+		{name: "a chat that the peer has in memory",
+			ctx: func(ctx context.Context) context.Context { return session(ctx, "chat") },
+			before: func(g *gate) {
+				g.peerSays(g.endpoints[1], 1, true)
+				g.take(session(modelCtx(g.t, "m"), "chat"), "b").Release()
+				g.peerSays(g.endpoints[1], 0, true)
+			}},
+		{name: "such a chat, after a while", want: true, after: 10 * time.Second,
+			ctx: func(ctx context.Context) context.Context { return session(ctx, "chat") },
+			before: func(g *gate) {
+				g.peerSays(g.endpoints[1], 1, true)
+				g.take(session(modelCtx(g.t, "m"), "chat"), "b").Release()
+				g.peerSays(g.endpoints[1], 0, true)
+			}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				g := lineGate(t, queueConfig(), true, "b")
+				defer g.Close()
+				g.sticky.cfg.MaxWaitSeconds = 60
+				if tt.before != nil {
+					tt.before(g)
+				}
+				away := g.inLine(tt.ctx(modelCtx(t, "m")), &domain.Ticket{})
+				time.Sleep(tt.after)
+				g.peerSays(g.endpoints[1], 0, true)
+				g.report("m", "m", "m")
+				g.peerSays(g.endpoints[1], 0, true)
+				g.set("a", false)
+				time.Sleep(aMoment)
+				if got := away.asked(); got != tt.want {
+					t.Errorf("asked for: %t", got)
+				}
+				if tt.want && len(g.models.hosts[g.endpoints[0].URLString].pending) > 0 {
+					t.Error("a look at the host counts as a request")
+				}
+				away.Release()
+			})
+		})
+	}
+}
+
+// With a request in line for each place of the peer, the others can only win by waiting here.
+func TestRecall_LineIsNoLongerThanOfUse(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		older bool
+		whole bool
+		own   int // the limit for the peer in the config
+		want  int
+	}{
+		{name: "one for each place", want: 4},
+		{name: "or for each that may be used", own: 3, want: 3},
+		{name: "answers in one piece may have begun", whole: true, want: 8},
+		{name: "older peer", older: true, want: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				g := lineGate(t, queueConfig(), false, "b")
+				defer g.Close()
+				g.endpoints[1].MaxActive = tt.own
+				if tt.older {
+					g.olderPeers()
+				}
+				ctx, count := modelCtx(t, "m"), 0
+				for g.line(ctx, &domain.Ticket{Whole: tt.whole}) != nil && count < 20 {
+					count++
+				}
+				if count != tt.want {
+					t.Errorf("%d in line, want %d", count, tt.want)
+				}
+			})
+		})
+	}
+}
+
+// The peer's side: a request is given back only while it waits, and only to its own client.
+func TestGiveBack(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := newGate(t, queueConfig(), false, 1)
+		g.report("m", "", "")
+		client := &domain.Client{Name: "k"}
+		running := g.take(modelCtx(t, "m"), "a")
+		type result struct {
+			place *domain.Place
+			err   error
+		}
+		wait := func() <-chan result {
+			ch := make(chan result, 1)
+			go func() {
+				place, err := g.Admit(as(handed(modelCtx(t, "m"), "x", 20*time.Second), client), &domain.Ticket{}, g.endpoints)
+				ch <- result{place, err}
+			}()
+			time.Sleep(100 * time.Millisecond)
+			return ch
+		}
+		got := wait()
+		if g.GiveBack(&domain.Client{Name: "other"}, "x") || g.GiveBack(nil, "x") || g.GiveBack(client, "y") {
+			t.Error("given back to somebody else")
+		}
+		if !g.GiveBack(client, "x") || g.GiveBack(client, "x") {
+			t.Error("not given back once")
+		}
+		refusal, _ := (<-got).err.(*domain.AdmissionError) //nolint:errorlint // what Admit returns
+		if refusal == nil || !refusal.KeepsTurn || refusal.Status != 503 || len(g.turns) != 1 {
+			t.Errorf("got %+v, and %d turns are kept", refusal, len(g.turns))
+		}
+
+		tried, leave := context.WithCancel(as(handed(modelCtx(t, "m"), "tried", 20*time.Second), client))
+		go func() { _, _ = g.Admit(tried, &domain.Ticket{Attempted: true}, g.endpoints) }()
+		time.Sleep(time.Millisecond)
+		if g.GiveBack(client, "tried") {
+			t.Error("given back although a host may have had it")
+		}
+		leave()
+
+		got = wait()
+		running.Release()
+		begun := <-got
+		if begun.place == nil || g.GiveBack(client, "x") {
+			t.Errorf("got %+v, and given back although it has begun", begun)
+		}
+		begun.place.Release()
+		g.assertIdle()
+	})
+}

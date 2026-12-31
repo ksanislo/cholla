@@ -17,6 +17,10 @@ const (
 	// counted twice at worst, which only makes a burst spread sooner.
 	peerReportLag = 250 * time.Millisecond
 
+	// recallRest is how long a peer that could not be asked for a request back, for example
+	// because of a proxy in between, counts as one that does not know of it.
+	recallRest = time.Minute
+
 	noLimit = math.MaxInt32
 )
 
@@ -61,6 +65,7 @@ func (p *PrioritySelector) Fleet(ctx context.Context, endpoints []*domain.Endpoi
 		offerCtx := constants.WithModelChoice(ctx, domain.NewModelChoice(offer.Candidates, nil))
 		model := domain.FleetModel{ID: offer.ID, Object: "model", OwnedBy: "olla", Kind: offer.Kind}
 		served := false
+		var hot, cold int // places where the model is loaded, and where it is not
 		for _, endpoint := range endpoints {
 			// The caller must not count on an endpoint that would refuse to load the model.
 			if len(endpoint.Availability.Loaded(offer.Candidates[endpoint.URLString])) == 0 {
@@ -70,12 +75,22 @@ func (p *PrioritySelector) Fleet(ctx context.Context, endpoints []*domain.Endpoi
 			c := p.swapCandidate(offerCtx, l, endpoint, now)
 			l.addEndpoint(&model, c, l.host(endpoint.URLString).known(now), overflow)
 			p.addOvertaking(ctx, &model, &c)
+			places := noLimit
+			if c.limit > 0 {
+				places = int(max(0, c.limit-c.kept))
+			}
+			if c.hot {
+				hot = addSlots(hot, places)
+			} else {
+				cold = addSlots(cold, places)
+			}
 		}
 		if !served {
 			continue
 		}
 		step, slots := walkFleet(&model, 0, false)
 		model.Step, model.Free = step, reportedSlots(slots)
+		model.Places = reportedSlots(cmp.Or(hot, cold))
 		for _, count := range []*int{&model.Slots.Loaded, &model.Slots.Empty, &model.Slots.Overflow, &model.Slots.IdleSwap, &model.Slots.BusySwap} {
 			*count = reportedSlots(*count)
 		}
@@ -189,6 +204,10 @@ type peerState struct {
 	// waits is whether requests may wait there, and patience for how long at a time.
 	waits    bool
 	patience time.Duration
+	// recalls is whether it can be asked for a waiting request back, and noRecallUntil when to
+	// try that again after it did not work.
+	recalls       bool
+	noRecallUntil time.Time
 }
 
 // SetFleet records a peer's report. asOf is a time at which the peer had not written it yet.
@@ -215,6 +234,7 @@ func (l *LoadedModels) SetFleet(endpointURL string, report *domain.FleetReport, 
 	}
 	host.peer.revision = report.Revision
 	host.peer.models, host.peer.free = models, slotsOf(report.Free)
+	host.peer.recalls = report.Recalls
 	host.peer.waits, host.peer.patience = report.Waits, cmp.Or(report.Patience, host.peer.patience, domain.PeerWaitLongest)
 	if offered := host.peer.model(host.ahead.model); offered != nil {
 		host.ahead.noteReport(offered.Loaded != nil && *offered.Loaded, host.reportedAt)
@@ -282,6 +302,52 @@ func (p *PrioritySelector) lineAtPeer(ctx context.Context, peers []*domain.Endpo
 	host := l.host(chosen.URLString)
 	l.recordPeer(ctx, chosen, host, now)
 	return chosen, host.peer.patience
+}
+
+// recallsAt reports whether the peer gives back a request that waits there when it is asked to.
+func (p *PrioritySelector) recallsAt(endpointURL string) bool {
+	l := p.loadedModels
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	host, ok := l.hosts[endpointURL]
+	return ok && host.peer.recalls && !time.Now().Before(host.peer.noRecallUntil)
+}
+
+// recallFailed treats the peer like one that is too old for recalls, for a while.
+func (p *PrioritySelector) recallFailed(endpointURL string) {
+	l := p.loadedModels
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.host(endpointURL).peer.noRecallUntil = time.Now().Add(recallRest)
+}
+
+// linePlaces is how many requests like this one could run at a peer at once. One that does
+// not say counts as having the places that requests from here occupy.
+func (p *PrioritySelector) linePlaces(ctx context.Context, endpoint *domain.Endpoint) int {
+	places := int(p.activeRequests(endpoint))
+	if l := p.loadedModels; l != nil {
+		l.mu.Lock()
+		host := l.host(endpoint.URLString)
+		offer := host.peer.model(host.peer.pick(constants.GetModelChoice(ctx), modelCandidates(ctx, endpoint), isLowRank(ctx)).model)
+		l.mu.Unlock()
+		switch {
+		case offer == nil || offer.Places == 0:
+		case offer.Places < 0:
+			places = noLimit
+		default:
+			places = offer.Places
+		}
+	}
+	if limit := p.activeLimit(endpoint, ""); limit > 0 {
+		places = min(places, int(limit))
+	}
+	return max(1, places)
 }
 
 // PeerFree returns the places that a peer last reported free for us, without those taken

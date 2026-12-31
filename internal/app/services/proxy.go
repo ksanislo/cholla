@@ -405,6 +405,12 @@ func (s *ProxyServiceWrapper) OccupancyChange() <-chan struct{} {
 	return nil
 }
 
+// GiveBack ends the wait of a request that another Olla handed over to wait here, and returns
+// false if none of client's with that id waits.
+func (s *ProxyServiceWrapper) GiveBack(client *domain.Client, id string) bool {
+	return s.admission != nil && s.admission.GiveBack(client, id)
+}
+
 // PeerFree returns how many places a peer has for this Olla, if that is known.
 func (s *ProxyServiceWrapper) PeerFree(endpoint *domain.Endpoint) (free int, ok bool) {
 	selector, isPriority := s.innerBalancer.(*balancer.PrioritySelector)

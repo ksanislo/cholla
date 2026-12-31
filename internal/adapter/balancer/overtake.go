@@ -119,8 +119,8 @@ type overtaking struct {
 
 // overtake picks the endpoint where a request makes the least important one pause, among
 // those that have a suitable model loaded, or nil if there is none. The request that has to
-// wait keeps its connection and goes on later.
-func (p *PrioritySelector) overtake(ctx context.Context, endpoints []*domain.Endpoint, blocked func(*domain.Endpoint) bool) *domain.Endpoint {
+// wait keeps its connection and goes on later. With look nothing is noted.
+func (p *PrioritySelector) overtake(ctx context.Context, endpoints []*domain.Endpoint, blocked func(*domain.Endpoint) bool, look bool) *domain.Endpoint {
 	if len(endpoints) == 0 || !p.weighsModels(ctx, endpoints) {
 		return nil
 	}
@@ -150,6 +150,9 @@ func (p *PrioritySelector) overtake(ctx context.Context, endpoints []*domain.End
 		}
 	}
 	chosen := p.selectByPriority(picked, chosenModel(candidates), candidateFill(candidates))
+	if look {
+		return chosen
+	}
 	p.commit(ctx, candidates, chosen, now)
 	if choice := constants.GetModelChoice(ctx); choice != nil && chosen.Peer {
 		// commit goes by where a place is free.

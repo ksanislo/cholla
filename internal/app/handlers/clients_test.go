@@ -237,6 +237,33 @@ func TestClients_RejectionFormats(t *testing.T) {
 	assert.Equal(t, 200, sendAs(h, "POST", "/olla/proxy/v1/chat/completions", bobKey, chatBody(lmStudioTarget)).Code, "limits are per client")
 }
 
+// Taking a waiting request back is no request of the user's, and only the key's owner can.
+func TestClients_GiveBack(t *testing.T) {
+	t.Parallel()
+	f, _ := newClientFleet(t, true, func(c *config.Config) { c.Clients[0].RequestsPerMinute = 1 })
+	var asked []string
+	f.app.SetGiveBackFn(func(client *domain.Client, id string) bool {
+		asked = append(asked, client.Name+" "+id)
+		return client.Name == "alice"
+	})
+	mux := http.NewServeMux()
+	mux.HandleFunc(domain.FleetPath, f.app.fleetHandler)
+	clients, err := security.NewClientRegistry(f.app.Config)
+	require.NoError(t, err)
+	h := f.app.RequireClientKey(mux, clients)
+	const path = domain.FleetPath + "?recall=x"
+	for range 3 {
+		w := sendAs(h, "POST", path, aliceKey, "")
+		assert.Equal(t, 200, w.Code)
+		assert.JSONEq(t, `{"given_back":true}`, w.Body.String())
+	}
+	assert.JSONEq(t, `{"given_back":false}`, sendAs(h, "POST", path, bobKey, "").Body.String())
+	assert.Equal(t, 401, sendAs(h, "POST", path, "", "").Code)
+	assert.Equal(t, 401, sendAs(h, "POST", path, "wrong", "").Code)
+	assert.NotContains(t, sendAs(h, "GET", path, aliceKey, "").Body.String(), "given_back")
+	assert.Equal(t, []string{"alice x", "alice x", "alice x", "bob x"}, asked)
+}
+
 func TestClients_VisibleModels(t *testing.T) {
 	t.Parallel()
 	f, _ := newClientFleet(t, true, nil)

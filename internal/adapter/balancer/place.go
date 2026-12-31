@@ -32,6 +32,8 @@ type placeOptions struct {
 	// loadedOnly considers only endpoints that can answer without a load, by their own reports:
 	// a load that is only expected may take minutes, or never come.
 	loadedOnly bool
+	// look only finds out what would be chosen. Nothing is noted, as nobody goes there yet.
+	look bool
 }
 
 func (o *placeOptions) mayChoose(endpoint *domain.Endpoint) bool {
@@ -87,6 +89,9 @@ func (p *PrioritySelector) selectPlace(ctx context.Context, endpoints []*domain.
 		return nil
 	}
 	chosen := p.selectByPriority(filedAmongEquals(preferred(ctx, candidates, picked), opts.filed), chosenModel(candidates), candidateFill(candidates))
+	if opts.look {
+		return chosen
+	}
 	if !opts.arriving && !opts.loadedOnly {
 		p.loadAhead(ctx, candidates, chosen, now)
 	}
@@ -135,12 +140,15 @@ func rankPlaces(candidates []swapCandidate, spare func(*swapCandidate) bool) []*
 
 // takePinned is selectPlace for a conversation's own endpoint. It returns false when there
 // is no free place.
-func (p *PrioritySelector) takePinned(ctx context.Context, endpoint *domain.Endpoint) bool {
+// With look nothing is noted.
+func (p *PrioritySelector) takePinned(ctx context.Context, endpoint *domain.Endpoint, look bool) bool {
 	if !p.weighsModels(ctx, []*domain.Endpoint{endpoint}) {
 		if !p.hasRoom(ctx, endpoint) {
 			return false
 		}
-		p.ObservePinned(ctx, endpoint)
+		if !look {
+			p.ObservePinned(ctx, endpoint)
+		}
 		return true
 	}
 	l := p.loadedModels
@@ -151,6 +159,8 @@ func (p *PrioritySelector) takePinned(ctx context.Context, endpoint *domain.Endp
 	if !candidate.under(0) {
 		return false
 	}
-	p.commit(ctx, []swapCandidate{candidate}, endpoint, now)
+	if !look {
+		p.commit(ctx, []swapCandidate{candidate}, endpoint, now)
+	}
 	return true
 }

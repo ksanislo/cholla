@@ -54,7 +54,7 @@ func (a *Admission) returns(w *waiter, pinned *domain.Endpoint, candidates []*do
 		opts.suits = func(model string) bool { return choice.AsGood(model, w.home.model) }
 	}
 	endpoint := a.priority.selectPlace(w.ctx, candidates, opts)
-	if endpoint != nil && a.logger != nil {
+	if endpoint != nil && a.logger != nil && !opts.look {
 		a.logger.Info("Conversation returns to a host with a higher priority", "from", pinned.Name, "to", endpoint.Name)
 	}
 	return endpoint

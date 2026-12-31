@@ -26,7 +26,8 @@ import (
 type RetryHandler struct {
 	logger           logger.StyledLogger
 	discoveryService ports.DiscoveryService
-	noLoadRight      sync.Map // when each key without the right to load was last warned about
+	recalls          *http.Client // asks peers for waiting requests back
+	noLoadRight      sync.Map     // when each key without the right to load was last warned about
 	policy           proxyconfig.RetryPolicy
 }
 
@@ -44,6 +45,7 @@ func NewRetryHandler(discoveryService ports.DiscoveryService, logger logger.Styl
 	h := &RetryHandler{
 		discoveryService: discoveryService,
 		logger:           logger,
+		recalls:          newRecallClient(),
 	}
 	for _, opt := range opts {
 		opt(h)
@@ -560,7 +562,7 @@ func (h *RetryHandler) executeProxyAttempt(ctx context.Context, w *ResponseStart
 		})
 		defer begun.Stop()
 	}
-	gaveUp, err := sendOrGiveUp(ctx, w, r, place, stats, proxyFunc)
+	gaveUp, err := h.sendOrGiveUp(ctx, w, r, place, stats, proxyFunc)
 	noteAttempt(stats, err, tries.Load() > 1)
 	if err != nil && !w.Started() {
 		place.Refused()
@@ -574,8 +576,8 @@ func (h *RetryHandler) executeProxyAttempt(ctx context.Context, w *ResponseStart
 }
 
 // sendOrGiveUp sends the request. One that still waits at a peer when this Olla shuts down is
-// answered at once, like those that wait here.
-func sendOrGiveUp(ctx context.Context, w *ResponseStartedWriter, r *http.Request,
+// answered at once, like those that wait here. One that gets a place here is asked back.
+func (h *RetryHandler) sendOrGiveUp(ctx context.Context, w *ResponseStartedWriter, r *http.Request,
 	place *domain.Place, stats *ports.RequestStats, proxyFunc ProxyFunc) (gaveUp bool, err error) {
 
 	if place.Closing == nil {
@@ -591,6 +593,9 @@ func sendOrGiveUp(ctx context.Context, w *ResponseStartedWriter, r *http.Request
 		}
 	})
 	defer stop()
+	if place.Recall != nil {
+		go h.answerRecalls(ctx, r, place)
+	}
 	if err = proxyFunc(ctx, w, r, place.Endpoint, stats); err != nil && over.Load() && !w.Started() {
 		return true, context.Cause(place.Closing)
 	}

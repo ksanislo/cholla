@@ -23,6 +23,8 @@ type turn struct {
 	ticket   *domain.Ticket
 	// line is set while the last place was one in a peer's queue, which took it at sent.
 	line *domain.PeerWait
+	// recalled, set together with line, says whether that peer was asked for the request back.
+	recalled func() bool
 	// queues is set when the admitter waits, and looks for itself which endpoints are up.
 	queues bool
 }
@@ -74,10 +76,11 @@ func (t *turn) take(ctx context.Context, endpoints []*domain.Endpoint, stats *po
 		return domain.NewPlace(endpoint, func() { t.selector.DecrementConnections(endpoint) }), nil
 	}
 
+	t.ticket.Attempted = stats != nil && stats.Attempted
 	place, err := t.admitter.Admit(ctx, t.ticket, endpoints)
 	t.line, t.sent = nil, time.Now()
 	if place != nil {
-		t.line = place.Line
+		t.line, t.recalled = place.Line, place.WasRecalled
 	}
 	if stats != nil {
 		stats.QueueMs = t.ticket.Waited.Milliseconds()
@@ -125,8 +128,9 @@ func (t *turn) decline(endpoint *domain.Endpoint, err error) bool {
 		t.ticket.Decline(endpoint.URLString, until)
 		return true
 	}
-	// One that says so without having waited would be asked again without a pause.
-	if !keepsTurn(refusal) || waited < minUnavailableWait {
+	// One that says so without having waited would be asked again without a pause, unless it was
+	// told to give the request back.
+	if !keepsTurn(refusal) || waited < minUnavailableWait && !t.recalled() {
 		t.ticket.DeclineLine(endpoint.URLString, until)
 	}
 	return true

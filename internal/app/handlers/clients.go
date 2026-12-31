@@ -81,8 +81,8 @@ func (a *Application) RequireClientKey(mux *http.ServeMux, clients *security.Cli
 		w.Header().Add("Vary", "Authorization, X-Api-Key")
 
 		// Only inference counts: listing models and polling status are cheap, and another
-		// Olla polling this one would use up its users' allowance.
-		if isClientRoute(pattern) && !isRead(r) {
+		// Olla polling this one or taking a request back would use up its users' allowance.
+		if isClientRoute(pattern) && !isRead(r) && pattern != domain.FleetPath {
 			if wait, ok := client.Allow(); !ok {
 				w.Header().Set("Retry-After", strconv.Itoa(wait))
 				a.rejectClient(w, r, pattern, client.Client.Name, http.StatusTooManyRequests, clientLimitReached)

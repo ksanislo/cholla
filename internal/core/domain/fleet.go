@@ -21,6 +21,10 @@ const (
 
 	// FleetPath is where an Olla reports what its own hosts can do.
 	FleetPath = "/olla/fleet"
+
+	// FleetRecall is the query parameter of a POST to FleetPath that asks for a waiting request
+	// back. It holds the PeerWait.ID.
+	FleetRecall = "recall"
 )
 
 // What a name in a FleetReport is.
@@ -68,6 +72,15 @@ type FleetReport struct {
 	Available bool          `json:"available"`
 	// Waits is whether requests may wait here when the caller asks for it with a PeerWait.
 	Waits bool `json:"waits,omitempty"`
+	// Recalls is whether a request that waits here can be asked back, with FleetRecall.
+	Recalls bool `json:"recalls,omitempty"`
+}
+
+// FleetRecalled answers a FleetRecall. If GivenBack is true, the request that waited gets a
+// refusal that says so, and nothing has been started for it.
+type FleetRecalled struct {
+	// GivenBack is absent when something else answered.
+	GivenBack *bool `json:"given_back"`
 }
 
 // FleetModel is how soon a request for one name could be served.
@@ -85,6 +98,10 @@ type FleetModel struct {
 	Slots    FleetSlots `json:"slots"`
 	// Free is the slots at Step, or FleetNoLimit.
 	Free int `json:"free"`
+	// Places is how many requests can run at once, free or not, on the hosts that have the
+	// model loaded, or on all that could load it if none has. It is FleetNoLimit without a
+	// limit, and absent in the reports of older versions.
+	Places int `json:"places,omitempty"`
 }
 
 // FleetSlots counts the requests each step can take. FleetStepShared has no bound and
