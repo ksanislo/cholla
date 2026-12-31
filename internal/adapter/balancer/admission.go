@@ -107,6 +107,10 @@ type clientLoad struct {
 	// limits is the client as last seen; nil without client keys.
 	limits  *domain.Client
 	running map[string]int // by endpoint name
+	// inLine are those that wait at a peer, by its name. They may begin at any time, so they
+	// count for the client's limits.
+	inLine  map[string]int
+	handed  int // all of inLine
 	total   int
 	waiting int
 	// notStarted counts since the start.
@@ -117,8 +121,10 @@ type clientLoad struct {
 type handover struct {
 	since time.Time // when it would have begun to wait if it had never done anything else
 	w     *waiter
-	// running is its place once the answer has begun. Until then it takes none, or requests
-	// that only wait there would keep a more important one from getting in line.
+	peer  string
+	// running is its place once the answer has begun. Until then it takes none of the peer's
+	// max_active, or requests that only wait there would keep a more important one of another
+	// client from getting in line.
 	running *domain.Place
 	over    bool // it no longer waits
 }
@@ -223,7 +229,7 @@ func (a *Admission) load(client *domain.Client) *clientLoad {
 	}
 	load, ok := a.clients[name]
 	if !ok {
-		load = &clientLoad{running: make(map[string]int)}
+		load = &clientLoad{running: make(map[string]int), inLine: make(map[string]int)}
 		a.clients[name] = load
 	}
 	load.limits = client
@@ -232,7 +238,7 @@ func (a *Admission) load(client *domain.Client) *clientLoad {
 
 // full reports whether the client has all the requests running that it may.
 func (c *clientLoad) full() bool {
-	return c.limits != nil && c.limits.MaxConcurrent > 0 && c.total >= c.limits.MaxConcurrent
+	return c.limits != nil && c.limits.MaxConcurrent > 0 && c.total+c.handed >= c.limits.MaxConcurrent
 }
 
 func (c *clientLoad) fullOn(endpoint *domain.Endpoint) bool {
@@ -240,7 +246,7 @@ func (c *clientLoad) fullOn(endpoint *domain.Endpoint) bool {
 		return false
 	}
 	limit := c.limits.Keychain[endpoint.Name].MaxConcurrent
-	return limit > 0 && c.running[endpoint.Name] >= limit
+	return limit > 0 && c.running[endpoint.Name]+c.inLine[endpoint.Name] >= limit
 }
 
 // contextFits reports whether endpoint has the memory left for a request of so many tokens.
@@ -742,10 +748,12 @@ func (a *Admission) handedTo(endpoint *domain.Endpoint) (waiting int64) {
 // counting as waiting here until the answer begins, and only then as running. The caller
 // holds the lock.
 func (a *Admission) handOver(w *waiter, endpoint *domain.Endpoint, turn *turnEnd) *domain.Place {
-	h := &handover{since: w.since.Add(-w.ticket.Waited), w: w}
+	h := &handover{since: w.since.Add(-w.ticket.Waited), w: w, peer: endpoint.Name}
 	a.handed[h] = struct{}{}
 	a.queuedBytes += w.ticket.BodyBytes
 	w.load.waiting++
+	w.load.handed++
+	w.load.inLine[endpoint.Name]++
 	place := domain.NewPlace(endpoint, func() {
 		a.mu.Lock()
 		waited := a.leaveLine(h)
@@ -780,6 +788,10 @@ func (a *Admission) leaveLine(h *handover) bool {
 	delete(a.handed, h)
 	a.queuedBytes -= h.w.ticket.BodyBytes
 	h.w.load.waiting--
+	h.w.load.handed--
+	if h.w.load.inLine[h.peer]--; h.w.load.inLine[h.peer] == 0 {
+		delete(h.w.load.inLine, h.peer)
+	}
 	return true
 }
 

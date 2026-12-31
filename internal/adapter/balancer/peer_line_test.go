@@ -235,7 +235,7 @@ func TestPeerLine_TakesNoPlaceWhileItWaits(t *testing.T) {
 		cfg := queueConfig()
 		cfg.MaxQueued = 6
 		g := lineGate(t, cfg, false, "b") // which takes 4 at once
-		low := as(ranked(modelCtx(t, "m"), 1), &domain.Client{Name: "k", MaxConcurrent: 2})
+		low := as(ranked(modelCtx(t, "m"), 1), &domain.Client{Name: "k"})
 		var places []*domain.Place
 		for range 5 {
 			places = append(places, g.line(low, &domain.Ticket{}))
@@ -245,13 +245,7 @@ func TestPeerLine_TakesNoPlaceWhileItWaits(t *testing.T) {
 		wantLine(t, high, "b", 20*time.Second)
 		g.refused(ranked(modelCtx(t, "m"), 9), 503)
 
-		for _, place := range places[:2] {
-			place.Began()
-		}
-		if place := g.line(low, &domain.Ticket{}); place != nil {
-			t.Errorf("a client with all its requests running got %+v", place)
-		}
-		for _, place := range append(places[2:], high) {
+		for _, place := range append(places, high) {
 			place.Began()
 		}
 		if place := g.line(ranked(modelCtx(t, "m"), 9), &domain.Ticket{}); place != nil {
@@ -264,6 +258,32 @@ func TestPeerLine_TakesNoPlaceWhileItWaits(t *testing.T) {
 			t.Errorf("%d still counted at the peer", got)
 		}
 	})
+}
+
+// Those that wait at a peer may all begin there, so a client's own limits count them.
+func TestPeerLine_KeepsTheClientsLimits(t *testing.T) {
+	for _, client := range []*domain.Client{
+		{Name: "k", MaxConcurrent: 2},
+		{Name: "k", Keychain: map[string]domain.ClientCredential{"b": {MaxConcurrent: 2}}},
+	} {
+		inBubble(t, func(t *testing.T) {
+			g := lineGate(t, queueConfig(), false, "b")
+			ctx := as(modelCtx(t, "m"), client)
+			first, second := g.line(ctx, &domain.Ticket{}), g.line(ctx, &domain.Ticket{})
+			wantLine(t, first, "b", 20*time.Second)
+			wantLine(t, second, "b", 20*time.Second)
+			first.Began()
+			if place := g.line(ctx, &domain.Ticket{}); place != nil {
+				t.Errorf("one running and one waiting, and still got %+v", place)
+			}
+			wantLine(t, g.line(as(modelCtx(t, "m"), &domain.Client{Name: "other"}), &domain.Ticket{}), "b", 20*time.Second)
+			second.Release()
+			second = g.line(ctx, &domain.Ticket{})
+			wantLine(t, second, "b", 20*time.Second)
+			first.Release()
+			wantLine(t, g.line(ctx, &domain.Ticket{}), "b", 20*time.Second)
+		})
+	}
 }
 
 // A request that has begun by the clock may end at that very moment.
