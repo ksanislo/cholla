@@ -139,6 +139,7 @@ func TestRequestLog_Times(t *testing.T) {
 			got := newRecord(&tt.at, at(8), tt.outcome)
 			assert.Equal(t, tt.end, got.End)
 			assert.InDelta(t, 8, got.TotalS, 1e-9)
+			assert.Equal(t, tt.name == "streamed", got.ReadMayWait)
 			for name, pair := range map[string][2]domain.Maybe[float64]{
 				"wait": {tt.wait, got.WaitS}, "read": {tt.read, got.ReadS}, "write": {tt.write, got.WriteS}, "tps": {tt.tps, got.WriteTPS},
 			} {

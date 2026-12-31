@@ -124,6 +124,7 @@ func withHostReport(record *domain.RequestRecord, row *domain.HostRequest) *doma
 	if rest := better.TotalS - read.Value - write.Value - paused; read.Known && write.Known && read.Value >= 0 && write.Value >= 0 && rest >= 0 {
 		// Whatever is left was spent waiting, here or there.
 		better.WaitS, better.ReadS, better.WriteS, better.PausedS = domain.Known(rest), read, write, row.PausedS
+		better.ReadMayWait = record.ReadMayWait && !row.ReadS.Known
 	}
 	if row.TPS.Known && row.TPS.Value > 0 {
 		better.WriteTPS = row.TPS

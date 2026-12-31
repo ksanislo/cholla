@@ -40,7 +40,8 @@ type RequestMeasures struct {
 	// UncachedTokens is the part of the prompts that had to be read.
 	UncachedTokens *Spread `json:"uncached_tokens,omitempty"`
 	// ReadTPS and WriteTPS are all tokens by all the time they took, so that a very short
-	// request does not count as much as a long one.
+	// request does not count as much as a long one. Only reading times that a host has
+	// measured itself count.
 	ReadTPS  domain.Maybe[float64] `json:"read_tps,omitzero"`
 	WriteTPS domain.Maybe[float64] `json:"write_tps,omitzero"`
 	Count    int                   `json:"count"`
@@ -109,7 +110,7 @@ func (t *tally) add(record *domain.RequestRecord) {
 	}
 	if unread := record.UncachedTokens(); unread.Known {
 		t.unread = append(t.unread, float64(unread.Value))
-		if unread.Value > 0 && record.ReadS.Known && record.ReadS.Value > 0 {
+		if unread.Value > 0 && record.ReadS.Known && record.ReadS.Value > 0 && !record.ReadMayWait {
 			t.reading.add(float64(unread.Value), record.ReadS.Value)
 		}
 	}

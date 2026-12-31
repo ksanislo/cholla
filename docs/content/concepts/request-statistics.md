@@ -36,7 +36,8 @@ What is not known is left out and never counted as 0. Olla does not change a req
 There is a line for each model on each host, and one for each task. Requests that failed or were given up are counted, and left out of everything else.
 
 - **Time per turn** runs from the arrival of a request to the end of its answer.
-- **Waiting** ends when a host begins with the request. It includes attempts on hosts that failed.
+- **Waiting** ends when a host begins with the request, if the host says when that was. If not, it ends when the request is sent. It includes attempts on hosts that failed.
+- **Reading** is what the host measured. From a host that reports nothing, it is the time from sending to the first token of a stream. Any queue inside that host is then part of it, so such times are marked (`read_may_wait`, or "≤" on the dashboard) and left out of the reading speed and the estimate.
 - **Speeds** are all tokens divided by all the time they took. Reading counts only the part of the prompt that was not cached.
 - **Classes** split a line by how much of the prompt had to be read: under 8k tokens, 8 to 64k, over 64k, and unknown.
 
@@ -50,7 +51,7 @@ For each model and host there is an estimate of a turn with the model's usual pr
 usual waiting + uncached prompt / reading speed + usual output / writing speed
 ```
 
-How much a model writes per turn is taken from all hosts, the speeds and the waiting from the one host. With fewer than five turns for any part there is no estimate.
+How much a model writes per turn is taken from all hosts, the speeds and the waiting from the one host. With fewer than five turns for any part there is no estimate, so a host that does not report its reading times has none.
 
 ## Hosts that say more
 

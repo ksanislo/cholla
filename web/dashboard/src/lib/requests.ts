@@ -37,6 +37,7 @@ const ended = (r: Raw): EndedRequest => ({
   write_s: maybe(r.write_s),
   paused_s: maybe(r.paused_s),
   thinking_tokens: maybe(r.thinking_tokens),
+  read_may_wait: r.read_may_wait === true,
 });
 
 const measures = (r: Raw): RequestMeasures => ({
@@ -92,6 +93,12 @@ export const speedText = (n: number | undefined): string => (n === undefined ? D
 export function promptText(r: { prompt_tokens?: number; cached_tokens?: number }): string {
   if (r.prompt_tokens === undefined) return DASH;
   return fmtInt(r.prompt_tokens) + (r.cached_tokens === undefined ? '' : ` (${fmtInt(r.cached_tokens)} cached)`);
+}
+
+/** Where the time went. Reading that the host did not measure may include waiting there. */
+export function timesText(r: Pick<EndedRequest, 'wait_s' | 'read_s' | 'write_s' | 'read_may_wait'>): string {
+  const read = (r.read_may_wait && r.read_s !== undefined ? '≤ ' : '') + secondsText(r.read_s);
+  return [secondsText(r.wait_s), read, secondsText(r.write_s)].join(' / ');
 }
 
 const END_NAMES: Record<string, string> = {

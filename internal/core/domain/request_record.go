@@ -32,7 +32,10 @@ type RequestRecord struct {
 	OthersRunning Maybe[float64] `json:"others_running,omitzero"`
 	TotalS        float64        `json:"total_s"`
 	Attempts      int            `json:"attempts"`
-	Stream        bool           `json:"stream"`
+	// ReadMayWait is set when the host did not say how long it read. ReadS is then the time
+	// from sending to the first token, in which the request may have waited there as well.
+	ReadMayWait bool `json:"read_may_wait,omitempty"`
+	Stream      bool `json:"stream"`
 }
 
 // UncachedTokens is the part of the prompt that the host had to read.

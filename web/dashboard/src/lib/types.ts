@@ -397,6 +397,8 @@ export interface EndedRequest extends Omit<LiveRequest, 'state'> {
   write_s?: number;
   paused_s?: number;
   thinking_tokens?: number;
+  // read_s is only an upper limit, because the host did not report it.
+  read_may_wait: boolean;
 }
 
 export interface RequestMeasures {

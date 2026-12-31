@@ -219,6 +219,8 @@ func newRecord(at *domain.RequestSnapshot, now time.Time, outcome domain.Request
 		if own := answer.ReadS; own.Known && own.Value <= read {
 			// The rest of the time until the first token was spent in the host's own queue.
 			record.WaitS, read = domain.Known(waited+read-own.Value), own.Value
+		} else {
+			record.ReadMayWait = true
 		}
 		record.ReadS, record.WriteS = domain.Known(read), domain.Known(now.Sub(at.FirstToken).Seconds())
 	case answer.ReadS.Known && answer.WriteS.Known && waited+answer.ReadS.Value+answer.WriteS.Value <= record.TotalS:

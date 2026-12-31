@@ -65,3 +65,19 @@ func TestEstimateTurn_Unknown(t *testing.T) {
 	assert.Nil(t, log.Summaries(nil).Models[0].Estimate)
 	assert.Equal(t, TurnEstimate{}, (*RequestLog)(nil).EstimateTurn("m", "a", 1, 0))
 }
+
+// A host that queues requests without saying so looks like one that reads slowly.
+func TestEstimateTurn_ReadingThatMayBeWaiting(t *testing.T) {
+	t.Parallel()
+	queued := turnRecord("m", "a", 1000, 10, 60, 1)
+	queued.ReadMayWait = true
+	log := logOf(repeated(queued, 10)...)
+	model := log.Summaries(nil).Models[0]
+	assert.False(t, model.ReadTPS.Known)
+	assert.False(t, model.Estimate.Seconds.Known)
+	assert.True(t, model.WriteTPS.Known)
+	assert.Equal(t, 10, model.TurnS.Samples, "the turn did take that long")
+
+	log = logOf(append(repeated(queued, 10), repeated(turnRecord("m", "a", 1000, 10, 2, 1), 5)...)...)
+	assert.InDelta(t, 500, log.Summaries(nil).Models[0].ReadTPS.Value, 1e-9)
+}

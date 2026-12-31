@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { classesText, endsText, lostCount, parseRequests, promptText, secondsText, speedText } from './requests';
+import { classesText, endsText, lostCount, parseRequests, promptText, secondsText, speedText, timesText } from './requests';
 
 describe('parseRequests', () => {
   it('keeps what is not known apart from 0', () => {
@@ -26,6 +26,12 @@ describe('texts', () => {
     expect(promptText({})).toBe('—');
     expect(promptText({ prompt_tokens: 1200 })).toBe('1,200');
     expect(promptText({ prompt_tokens: 1200, cached_tokens: 0 })).toBe('1,200 (0 cached)');
+  });
+
+  it('marks reading times that may include waiting', () => {
+    expect(timesText({ wait_s: 1, read_s: 2, write_s: 3, read_may_wait: true })).toBe('1.0s / ≤ 2.0s / 3.0s');
+    expect(timesText({ wait_s: 1, read_s: 2, write_s: 3, read_may_wait: false })).toBe('1.0s / 2.0s / 3.0s');
+    expect(timesText({ read_may_wait: true })).toBe('— / — / —');
   });
 
   it('counts how requests ended', () => {

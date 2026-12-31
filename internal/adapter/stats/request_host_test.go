@@ -94,10 +94,14 @@ func TestNoteHostRequests_Ended(t *testing.T) {
 func TestNoteHostRequests_AnswerComesFirst(t *testing.T) {
 	t.Parallel()
 	record := turnRecord("m", "s", 100, 10, 2, 2)
+	record.ReadMayWait = true
 	got := withHostReport(&record, &domain.HostRequest{Prompt: domain.Known[int64](1), Output: domain.Known[int64](1), ReadS: domain.Known(50.0), Finish: "error"})
 	assert.Equal(t, record.PromptTokens, got.PromptTokens)
 	assert.Equal(t, record.OutputTokens, got.OutputTokens)
 	assert.Equal(t, record.ReadS, got.ReadS, "longer than the whole request")
+	assert.True(t, got.ReadMayWait)
+	assert.True(t, withHostReport(&record, &domain.HostRequest{WriteS: domain.Known(1.0)}).ReadMayWait, "only the writing was measured")
+	assert.False(t, withHostReport(&record, &domain.HostRequest{ReadS: domain.Known(1.0)}).ReadMayWait)
 	assert.Equal(t, domain.EndAnswer, got.End)
 }
 

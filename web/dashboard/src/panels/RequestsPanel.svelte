@@ -5,7 +5,7 @@
   import SortableTable, { type Column, type SortState } from '../components/SortableTable.svelte';
   import StatusBanner from '../components/StatusBanner.svelte';
   import { requests } from '../lib/stores/requests.svelte';
-  import { classesText, countText, DASH, endsText, endText, lostCount, promptText, secondsText, speedText } from '../lib/requests';
+  import { classesText, countText, DASH, endsText, endText, lostCount, promptText, secondsText, speedText, timesText } from '../lib/requests';
   import { fmtAgo, fmtInt } from '../lib/format';
   import { getNow } from '../lib/clock.svelte';
   import type { RequestSummary } from '../lib/types';
@@ -55,7 +55,7 @@
     { key: 'median', label: 'Median', ...number, hideNarrow: true, title: 'Half of the turns took less' },
     { key: 'p90', label: '90%', ...number, hideNarrow: true, title: 'Nine of ten turns took less' },
     { key: 'output', label: 'Tokens per turn', ...number, title: 'Mean output, with thinking' },
-    { key: 'read', label: 'Read/s', ...number, hideNarrow: true, title: 'Prompt tokens per second, without those that were cached' },
+    { key: 'read', label: 'Read/s', ...number, hideNarrow: true, title: 'Prompt tokens per second, without those that were cached. Only from hosts that report how long they read' },
     { key: 'write', label: 'Write/s', ...number, hideNarrow: true, title: 'Output tokens per second' },
     { key: 'chat', label: 'Time per chat', ...number, hideNarrow: true, title: 'Mean of all turns of a chat together' },
   ];
@@ -153,7 +153,7 @@
                     <td>{r.client || DASH}</td>
                     <td>{endText(r.end)}</td>
                     <td class="num align-right">{secondsText(r.total_s)}</td>
-                    <td class="num align-right hide-narrow">{[r.wait_s, r.read_s, r.write_s].map(secondsText).join(' / ')}{#if r.paused_s}<div class="request-dim">paused {secondsText(r.paused_s)}</div>{/if}</td>
+                    <td class="num align-right hide-narrow" title={r.read_may_wait ? 'At most this long for reading: the host does not say how long the request waited there' : undefined}>{timesText(r)}{#if r.paused_s}<div class="request-dim">paused {secondsText(r.paused_s)}</div>{/if}</td>
                     <td class="num align-right hide-narrow">{promptText(r)}</td>
                     <td class="num align-right">{countText(r.output_tokens)}{#if r.thinking_tokens}<div class="request-dim">{fmtInt(r.thinking_tokens)} thinking</div>{/if}</td>
                   </tr>
