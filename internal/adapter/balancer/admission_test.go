@@ -128,7 +128,10 @@ func (g *gate) waitAll(hold time.Duration, ctxs ...context.Context) <-chan int {
 	got := make(chan int, len(ctxs))
 	for i, ctx := range ctxs {
 		go func() {
-			place, err := g.admit(ctx)
+			ticket := &domain.Ticket{}
+			// As the retry handler does: a place may be kept for it although it has one at a peer.
+			defer g.Leave(ticket)
+			place, err := g.Admit(ctx, ticket, g.endpoints)
 			if err != nil {
 				got <- -1
 				return
