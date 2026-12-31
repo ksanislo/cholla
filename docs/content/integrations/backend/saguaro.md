@@ -151,7 +151,7 @@ Two are passed on instead: `wait_expired`, because the client's own `X-Saguaro-M
 
 ## Cards that others use too {#shared-cards}
 
-A Saguaro from 1.4.5 on reports how much memory other programs hold on its cards. `pause_when_vram_other_gb: 6` on the endpoint keeps new requests away while that is more than 6 GiB on any card, for example during a game. It is off by default. The change has to last for about 10 seconds, both ways. Running answers go on, and the [status](../../api-reference/system.md) shows `cards in use by another program`. A Saguaro that does not report this is never paused.
+A Saguaro from 1.4.5 on reports how much memory other programs hold on its cards. `pause_when_vram_other_gb: 6` on the endpoint keeps new requests away while that is more than 6 GiB on any card, for example during a game. It is off by default. The change has to last for about 10 seconds, both ways. Running answers go on, and the [status](../../api-reference/system.md) shows `cards in use by another program`. A Saguaro that does not report this is never paused, and one that stops reporting it is used again after a minute.
 
 ## Priority {#priority}
 
