@@ -132,6 +132,9 @@ func TestSaguaroWontSwitch(t *testing.T) {
 	if host.Availability.Swapping() {
 		t.Error("it is not loading the model")
 	}
+	if !host.Availability.DeclinedLoadSince("Big", time.Now().Add(-time.Minute)) || host.Availability.DeclinedLoadSince("small", time.Time{}) {
+		t.Error("whoever expects the load has to learn that there is none")
+	}
 }
 
 func TestExecuteWithRetry_TooLong(t *testing.T) {

@@ -134,6 +134,7 @@ type Availability struct {
 	version        atomic.Pointer[string]
 	facts          sync.Map     // modelFacts by model name in lower case
 	failedLoads    sync.Map     // time.Time by model name in lower case
+	declinedLoads  sync.Map     // the same
 	lastSlots      atomic.Int64 // of whatever was loaded last; 0 is unknown
 	lastActive     atomic.Int64 // Unix nanoseconds; 0 is unknown
 	idleUnload     time.Duration

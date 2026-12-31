@@ -2117,6 +2117,18 @@ def scenario_saguaro_no_switch(f):
     got = asked("big")
     f.check("the loaded model still answers", got[:2] == (("s", 200), 1) and s.stats()["swaps"] == 0, (got[:3], s.stats()))
 
+    known = lambda: {m: v["loaded"] for m, v in fleet_report(f)[1].items() if m in ("big", "mid")}
+    wait_for(lambda: known().get("big"), 10, "the host's report")
+    asked("mid")
+    f.check("no load is expected after a refusal", known() == {"big": True, "mid": False}, known())
+    time.sleep(2.1)  # sums are kept for two seconds
+    recent = get_json(f.port, "/internal/stats/requests")[1]["recent"]
+    got = sorted((r["model"], r["host"], r["end"] == "error", r["attempts"]) for r in recent)
+    f.check("each request is counted once, as an error only if the client got the refusal",
+            got == [("big", "s", False, 1), ("mid", "b", False, 2), ("mid", "s", True, 1), ("mid", "s", True, 1)], recent)
+    queue = get_json(f.port, "/internal/stats/queue")[1]
+    f.check("and none as turned away by the queue", (queue["refused"], queue["given_up"]) == (0, 0), queue)
+
 
 def scenario_saguaro_chats(f):
     """Hosts that say which chats they keep: a restart of Olla does not scatter them."""

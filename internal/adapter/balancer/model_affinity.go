@@ -188,12 +188,13 @@ func (l *LoadedModels) host(endpointURL string) *hostModels {
 	return host
 }
 
-// expire drops state that has aged out, given the endpoint's active requests.
-func (h *hostModels) expire(now time.Time, active int64) {
+// expire drops state that has aged out, given the endpoint's active requests, and loads that it
+// has refused.
+func (h *hostModels) expire(now time.Time, active int64, said *domain.Availability) {
 	for model, load := range h.pending {
 		// With nothing running there, no request can still be waiting for the load.
 		age := now.Sub(load.since)
-		if age > pendingLoadMax || (active == 0 && (load.missed || age > pendingLoadGrace)) {
+		if age > pendingLoadMax || (active == 0 && (load.missed || age > pendingLoadGrace)) || said.DeclinedLoadSince(model, load.since) {
 			delete(h.pending, model)
 		}
 	}
@@ -509,7 +510,7 @@ func (p *PrioritySelector) swapCandidate(ctx context.Context, l *LoadedModels, e
 	host := l.host(endpoint.URLString)
 	candidate.touched = later(host.touched, endpoint.Availability.IdleSince())
 	candidate.idle = now.Sub(candidate.touched).Truncate(time.Minute)
-	host.expire(now, candidate.active)
+	host.expire(now, candidate.active, endpoint.Availability)
 	if !host.known(now) {
 		candidate.model, _, _ = pickModel(ctx, endpoint, nil)
 		candidate.unfit = unfit(ctx, candidate.model)
@@ -640,7 +641,7 @@ func (p *PrioritySelector) ObservePinned(ctx context.Context, endpoint *domain.E
 	defer l.mu.Unlock()
 	now := time.Now()
 	host := l.host(endpoint.URLString)
-	host.expire(now, active)
+	host.expire(now, active, endpoint.Availability)
 	var held map[string]struct{}
 	if host.known(now) {
 		held = host.answerable()

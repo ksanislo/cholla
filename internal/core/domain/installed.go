@@ -308,6 +308,23 @@ func (a *Availability) loadFailed(model string) bool {
 	return !failed.IsZero() && time.Since(failed) < FailedLoadPause
 }
 
+// DeclineLoad notes that the backend has just refused to load model for a request.
+func (a *Availability) DeclineLoad(model string) {
+	if a != nil && model != "" {
+		a.declinedLoads.Store(a.canonicalOf(model), time.Now())
+	}
+}
+
+// DeclinedLoadSince reports whether the backend has refused to load model since then.
+func (a *Availability) DeclinedLoadSince(model string, then time.Time) bool {
+	if a == nil {
+		return false
+	}
+	at, _ := a.declinedLoads.Load(a.canonicalOf(model))
+	declined, ok := at.(time.Time)
+	return ok && !declined.Before(then)
+}
+
 func latest(x, y time.Time) time.Time {
 	if x.After(y) {
 		return x

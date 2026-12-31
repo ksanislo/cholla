@@ -514,3 +514,29 @@ func TestLoadedModels_OvertakenLoadOnBusyHost(t *testing.T) {
 		}
 	})
 }
+
+// A host that will not load a model for a request goes on with the one that it has.
+func TestLoadedModels_DeclinedLoad(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newSwapFleet()
+		a := f.endpoints[0]
+		a.Availability = domain.NewAvailability(nil, false, 0)
+		f.report("big")
+		if _, err := f.selector.Select(modelCtx(t, "mid"), f.endpoints[:1]); err != nil {
+			t.Fatal(err)
+		}
+		f.selector.IncrementConnections(a) // others are being answered there
+		time.Sleep(time.Second)
+		if got := f.pick(t, modelCtx(t, "big")); got == "a" {
+			t.Fatal("until it says so, the load is expected")
+		}
+		f.report("big")
+		a.Availability.DeclineLoad("mid")
+		if got := f.pick(t, modelCtx(t, "big")); got != "a" {
+			t.Errorf("a second load of big, on %s", got)
+		}
+		if got := f.pick(t, modelCtx(t, "mid")); got == "a" {
+			t.Error("mid is not there")
+		}
+	})
+}

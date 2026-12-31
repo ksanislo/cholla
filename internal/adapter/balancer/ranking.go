@@ -204,7 +204,7 @@ func (p *PrioritySelector) ModelsOn(endpoint *domain.Endpoint) []ModelStatus {
 	if !ok || !host.known(now) {
 		return nil
 	}
-	host.expire(now, active)
+	host.expire(now, active, endpoint.Availability)
 	models := make([]ModelStatus, 0, len(host.loaded))
 	for _, model := range slices.Sorted(maps.Keys(host.loaded)) {
 		status := ModelStatus{Model: model}
