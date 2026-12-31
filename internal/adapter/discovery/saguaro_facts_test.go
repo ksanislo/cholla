@@ -1,7 +1,9 @@
 package discovery
 
 import (
+	"bytes"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/logger"
 )
 
 func polledSaguaro(t *testing.T, capacity string, cfg config.EndpointConfig) (*domain.Endpoint, *fakeSaguaro) {
@@ -91,6 +94,33 @@ func TestPollSaguaro_FailedAndBlocked(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPollSaguaro_WhyBlocked(t *testing.T) {
+	for _, tt := range []struct{ blocked, want string }{
+		{`{"reason":"cards_in_use","message":"a game has 9 GiB of card 0"}`, "a game has 9 GiB of card 0"},
+		{`{"reason":"cards_in_use"}`, "another program is using its cards"},
+		{`{"reason":"cards_held","message":" "}`, "its cards are reserved for a while"},
+		{`{"reason":"new_code"}`, "it cannot load a model now"},
+		{`{}`, "it cannot load a model now"},
+		{`{"reason":"card in use by another program"}`, "card in use by another program"},
+	} {
+		endpoint, _ := polledSaguaro(t, `{"format":1,"state":"unloaded","blocked":`+tt.blocked+`}`, config.EndpointConfig{})
+		assert.Equal(t, domain.PausedBlocked, endpoint.Availability.Paused(), tt.blocked)
+		assert.Equal(t, tt.want, endpoint.Availability.Report().Blocked.Reason, tt.blocked)
+	}
+}
+
+func TestLogPauses_SaysWhyBlocked(t *testing.T) {
+	fake := &fakeSaguaro{bodies: map[string]string{
+		"/capacity": `{"format":1,"state":"unloaded","blocked":{"reason":"cards_in_use","message":"a game runs"}}`, "/v1/models": saguaroModels,
+	}}
+	poller, _, _ := saguaroPoller(t, fake, config.EndpointConfig{})
+	var out bytes.Buffer
+	poller.logger = logger.NewPlainStyledLogger(slog.New(slog.NewTextHandler(&out, nil)))
+	poller.pollAll(t.Context())
+	poller.logPauses(t.Context())
+	assert.Contains(t, out.String(), `message="a game runs"`)
 }
 
 func TestPollSaguaro_ExpiryFromCapacity(t *testing.T) {

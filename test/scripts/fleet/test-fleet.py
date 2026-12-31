@@ -2771,7 +2771,7 @@ def scenario_saguaro_reports(f):
     r.close()
     a.set(settle=False, waiting=False)
 
-    a.set(extra={"error": {"code": "no_vram", "message": "no room", "at": time.time()}, "blocked": {"reason": "busy cards"}}, status="unloaded", unloaded=True)
+    a.set(extra={"error": {"code": "no_vram", "message": "no room", "at": time.time()}, "blocked": {"reason": "cards_in_use", "message": "busy cards"}}, status="unloaded", unloaded=True)
     host = next(e for e in get_json(f.port, "/internal/status/endpoints")[1]["endpoints"] if e["name"] == "a")
     f.check("the status shows what the host says", host.get("paused") == "blocked" and host["host"]["blocked"]["reason"] == "busy cards"
             and host["host"]["error"]["message"] == "no room", host)

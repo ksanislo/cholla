@@ -404,6 +404,10 @@ func (p *LoadedModelsPoller) logPauses(ctx context.Context) {
 			continue
 		}
 		fields := []any{"endpoint", endpoint.Name, "reason", why}
+		// Not compared above, because its text may have a number in it that keeps changing.
+		if report := endpoint.Availability.Report(); why == domain.PausedBlocked && report != nil && report.Blocked != nil {
+			fields = append(fields, "message", report.Blocked.Reason)
+		}
 		for _, hold := range holds {
 			fields = append(fields, "hold", hold.Path, "note", hold.Note)
 			if !hold.Since.IsZero() {

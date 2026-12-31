@@ -149,8 +149,9 @@ type reportedHost struct {
 		Share optional[float64] `json:"share"`
 	}] `json:"load"`
 	Blocked optional[struct {
-		Reason string  `json:"reason"`
-		Since  float64 `json:"since"`
+		Reason  string  `json:"reason"`
+		Message string  `json:"message"`
+		Since   float64 `json:"since"`
 	}] `json:"blocked"`
 	Hardware optional[struct {
 		Cards []struct {
@@ -182,7 +183,7 @@ func (c *saguaroCapacity) describe(state *domain.BackendState) {
 		}
 	}
 	if blocked := c.Blocked.value; blocked != nil && c.State != capacityReady {
-		state.Blocked = &domain.Blocked{Reason: cleanNote(blocked.Reason), Since: c.clock.time(blocked.Since)}
+		state.Blocked = &domain.Blocked{Reason: blockedReason(blocked.Reason, blocked.Message), Since: c.clock.time(blocked.Since)}
 	}
 	if span := c.PriorityRange.or(nil); len(span) == 2 && span[0] <= span[1] {
 		state.PriorityRange = span
@@ -211,6 +212,23 @@ func (c *saguaroCapacity) describe(state *domain.BackendState) {
 	if state.Blocked != nil && (state.Paused == "" || state.Paused == capacityFailed) {
 		state.Paused, state.Coming = domain.PausedBlocked, ""
 	}
+}
+
+// blockedReason is what people read about why a host cannot load. Since version 10 of the
+// contract reason is a code and message the sentence, before that reason was the sentence.
+func blockedReason(reason, message string) string {
+	if message = cleanNote(message); message != "" {
+		return message
+	}
+	switch reason = cleanNote(reason); {
+	case reason == "cards_in_use":
+		return "another program is using its cards"
+	case reason == "cards_held":
+		return "its cards are reserved for a while"
+	case !strings.Contains(reason, " "):
+		return "it cannot load a model now" // a code that is not known here, or nothing
+	}
+	return reason
 }
 
 // expiry adds when the model will be unloaded, and reports whether the host says that here.
