@@ -85,8 +85,8 @@ func ResolvedModelName(ctx context.Context, endpoint *domain.Endpoint, requested
 func RewriteModelForAlias(ctx context.Context, r *http.Request, endpoint *domain.Endpoint) {
 	actualModel, ok := constants.GetEndpointModel(ctx, endpoint.GetURLString())
 	fields := domain.RequestTaskFrom(ctx).Fields
-	ownRank := saysOwnRank(ctx, endpoint) && Generates(r.Method, r.URL.Path)
-	if !ok && fields == nil && !ownRank {
+	rankFields := ownRankFields(ctx, r, endpoint)
+	if !ok && fields == nil && rankFields == nil {
 		return
 	}
 
@@ -112,8 +112,8 @@ func RewriteModelForAlias(ctx context.Context, r *http.Request, endpoint *domain
 		rewritten = addRequestFields(rewritten, r.URL.Path, actualModel, fields)
 	}
 
-	if ownRank {
-		rewritten = WithoutRank(rewritten)
+	if rankFields != nil {
+		rewritten = withoutFields(rewritten, rankFields)
 	}
 
 	// Replace the request body with the rewritten content

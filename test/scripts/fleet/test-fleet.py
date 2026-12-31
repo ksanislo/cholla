@@ -825,6 +825,35 @@ def scenario_peers_rank(f):
     f.check("0 becomes 1 on the way out only", got == (200, "1", None, set(), 0), got)
 
 
+def scenario_peers_rank_plain(f):
+    """A peer that has no reason to know a Saguaro's header hears the lowered rank as well."""
+    key, b = "alice-at-x-0123456789", Mock(f, "b", ["m"], "m")
+    y, port = f.sibling("y"), free_port()
+    y.start_olla([endpoint(b, 100, 0, ["m"])], port=port, proxy={"rank_routing": {"enabled": True}})
+    f.start_olla([{"name": "peer", "url": f"http://127.0.0.1:{port}", "peer": True, "priority": 50, "check_interval": "2s", "check_timeout": "1s", "_models": ["m"]}], key=key,
+                 clients=[{"name": "alice", "key": key, "keychain": {"peer": {"shared": True}}, "max_rank": 2}])
+    log = y.dir / "olla.log"
+
+    def rank_there(headers, extra):
+        text = f"plain {time.monotonic()}"
+        seen = len(log.read_text().splitlines())
+        r = f.send([user(text)], "m", headers={**bearer(key), **headers}, **extra)
+        ranks = []
+
+        def logged():
+            ranks[:] = [e["rank"] for line in log.read_text().splitlines()[seen:] if '"Request completed"' in line and "rank" in (e := json.loads(line))]
+            return ranks
+        wait_for(logged, 5, "the request in the log")
+        return r.status, ranks[-1]
+
+    for label, headers, extra, want in [
+        ("no rank", {}, {}, 2), ("its own header", {"X-Saguaro-Rank": "9"}, {}, 2), ("the older header", {"X-Priority-Rank": "9"}, {}, 2),
+        ("the word", {"X-Saguaro-Priority": "high"}, {}, 2), ("the body", {}, {"priority": 9}, 2), ("one below the limit", {"X-Saguaro-Rank": "1"}, {}, 1),
+    ]:
+        got = rank_there(headers, extra)
+        f.check(f"{label} arrives within the limit", got == (200, want), got)
+
+
 def scenario_overtake(f):
     """More important requests go to a full host, which lets less important ones wait."""
     a, old = Saguaro(f, "a", ["m"], 2), Saguaro(f, "old", ["o"], 1)

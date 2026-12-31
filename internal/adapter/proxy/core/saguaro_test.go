@@ -187,7 +187,8 @@ func TestSaguaro_GetsTheRankOnce(t *testing.T) {
 		{"old, urgent", saguaro(), domain.RequestRank{Rank: 8, Claimed: true}, "8", "high", cleaned},
 		{"old", saguaro(), domain.RequestRank{Rank: 7, Claimed: true}, "7", "", cleaned},
 		{"another backend", &domain.Endpoint{Name: "v", URLString: "http://v", Type: "vllm"}, domain.RequestRank{Rank: 3, Claimed: true}, "7", "high", sent},
-		{"peer", &domain.Endpoint{Name: "p", URLString: "http://p", Peer: true}, domain.RequestRank{Rank: 3, Claimed: true}, "7", "high", sent},
+		{"peer", &domain.Endpoint{Name: "p", URLString: "http://p", Peer: true}, domain.RequestRank{Rank: 3, Claimed: true}, "3", "", cleaned},
+		{"peer, only the default", &domain.Endpoint{Name: "p", URLString: "http://p", Peer: true}, domain.RequestRank{Rank: 5}, "7", "high", sent},
 		{"peer, by the task", &domain.Endpoint{Name: "p", URLString: "http://p", Peer: true}, domain.RequestRank{Rank: 8, Claimed: true, ByTask: true}, "8", "", cleaned},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

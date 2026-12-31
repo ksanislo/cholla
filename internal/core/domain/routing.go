@@ -127,7 +127,11 @@ const (
 // RequestRank is how important a client said its request is.
 type RequestRank struct {
 	Band RankBand
-	Rank int
+	// Headers and Fields are the names under which the config looks for a rank. A peer may
+	// look under the same ones, so whatever they say must not contradict Rank.
+	Headers []string
+	Fields  []string
+	Rank    int
 	// Claimed is set when the request, its task or its client's limit says so. Otherwise Rank
 	// is only the default here.
 	Claimed bool

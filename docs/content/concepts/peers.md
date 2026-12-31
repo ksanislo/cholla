@@ -75,7 +75,7 @@ A peer without a usable host answers its health check with `503` and gets no req
 
 ### Priority {#priority}
 
-Each Olla applies its own `max_rank` to the user behind a request, so the lower limit of the two always wins: a rank of 9 from a user whose entry at the peer has `max_rank: 5` counts as 5 there, in the peer's queue and on its hosts, and a rank of 2 stays 2. A peer whose entry for you has no `max_rank` lets your users claim up to 9 on its hosts, so set one unless that is what you want.
+Each Olla applies its own `max_rank` to the user behind a request, so the lower limit of the two always wins: a rank of 9 from a user whose entry at the peer has `max_rank: 5` counts as 5 there, in the peer's queue and on its hosts, and a rank of 2 stays 2. Your Olla states the rank in the headers `X-Saguaro-Rank` and `X-Priority-Rank`, and in those your [`rank_routing`](../configuration/reference.md) names, in place of whatever the client sent, so it does not matter which of them the peer reads. A peer whose entry for you has no `max_rank` lets your users claim up to 9 on its hosts, so set one unless that is what you want.
 
 ## Conversations
 

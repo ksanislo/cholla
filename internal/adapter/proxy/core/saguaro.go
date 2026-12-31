@@ -99,13 +99,17 @@ func setSaguaroHeaders(ctx context.Context, out http.Header, endpoint *domain.En
 	dropHeader(out, constants.HeaderXSaguaroClient)
 	dropHeader(out, constants.HeaderXSaguaroChatTag)
 	rank, _ := constants.GetRequestRank(ctx)
-	if endpoint != nil && endpoint.Peer && rank.ByTask {
-		// The peer reads whichever of these its config names.
-		for _, name := range rankHeaders {
+	if endpoint != nil && endpoint.Peer && rank.Claimed {
+		// Which of these the peer reads depends on its config, so all say the same. Left as
+		// they came, one could still hold more than the client's max_rank here.
+		for _, name := range slices.Concat(rankHeaders, rank.Headers) {
 			dropHeader(out, name)
 		}
-		out.Set(constants.HeaderXSaguaroRank, strconv.Itoa(rank.Rank))
-		out.Set(constants.HeaderXPriorityRank, strconv.Itoa(rank.Rank))
+		for _, name := range append([]string{constants.HeaderXSaguaroRank, constants.HeaderXPriorityRank}, rank.Headers...) {
+			if !strings.EqualFold(name, constants.HeaderXSaguaroPriority) {
+				out.Set(name, strconv.Itoa(rank.Rank))
+			}
+		}
 	}
 	if endpoint == nil || !endpoint.IsSaguaro() {
 		return
@@ -146,19 +150,29 @@ func dropHeader(header http.Header, name string) {
 	}
 }
 
-// saysOwnRank reports whether endpoint is told the request's rank in a header, in place of
-// whatever the client wrote into the body.
-func saysOwnRank(ctx context.Context, endpoint *domain.Endpoint) bool {
+// ownRankFields are the body fields that must go because endpoint is told the request's rank
+// in a header. There are none when the body may stay as the client wrote it.
+func ownRankFields(ctx context.Context, r *http.Request, endpoint *domain.Endpoint) []string {
 	if endpoint.Peer {
-		rank, _ := constants.GetRequestRank(ctx)
-		return rank.ByTask
+		// A peer takes the rank of any request, and before a header it believes the body. What
+		// is no rank stays: a backend there may have a use of its own for the field.
+		if rank, _ := constants.GetRequestRank(ctx); rank.Claimed {
+			return slices.Concat(rankFields, rank.Fields)
+		}
+		return nil
 	}
-	return endpoint.IsSaguaro()
+	if endpoint.IsSaguaro() && Generates(r.Method, r.URL.Path) {
+		return rankFields
+	}
+	return nil
 }
 
-// WithoutRank removes the rank fields of body, repeats and other capitalisations included.
-// It returns body itself when there are none.
-func WithoutRank(body []byte) []byte {
+// WithoutRank removes the rank fields of body that a Saguaro knows.
+func WithoutRank(body []byte) []byte { return withoutFields(body, rankFields) }
+
+// withoutFields removes the named top-level fields of body, repeats and other
+// capitalisations included. It returns body itself when there are none.
+func withoutFields(body []byte, names []string) []byte {
 	if !bytes.HasPrefix(bytes.TrimLeft(body, " \t\r\n"), []byte("{")) {
 		return body
 	}
@@ -169,7 +183,7 @@ func WithoutRank(body []byte) []byte {
 			begin = key.Index
 		}
 		end = value.Index + len(value.Raw)
-		if slices.ContainsFunc(rankFields, func(name string) bool { return strings.EqualFold(name, key.String()) }) {
+		if slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, key.String()) }) {
 			found = true
 		} else {
 			kept = append(kept, body[key.Index:end])
