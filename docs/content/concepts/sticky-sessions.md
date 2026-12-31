@@ -108,6 +108,12 @@ proxy:
 
 With both sources configured, a chat is found by its history or its ID and recorded under both, so it stays put when the client compacts its history or leaves out the ID. The source listed first wins if they disagree. Keep `conversation` first: a title or a subagent request often carries the main chat's ID, and then it follows that chat but cannot move it. IDs are kept apart per client and model.
 
+## When the chat's host is full {#full-host}
+
+With the [queue](queueing.md) enabled, a chat waits for its own host while that one is only full, because the host still has the chat in memory. It does not wait for ever: once another host with the model has a free place, the chat goes there as soon as it has waited about as long as reading it again would take. Olla assumes 1,500 tokens per second, and waits at least 5 and at most `max_wait_seconds` (default 60). The pin moves with the chat, and `X-Olla-Sticky-Session` says `repin`.
+
+The new host is chosen by the usual rules, so it may have a lower priority. It must have a suitable model loaded: a move never loads one. If no such host is free, the chat waits on and takes the first place it can get. With `max_wait_seconds: 0` it moves only at the end of the queue's `max_wait`. A request from another Olla cannot wait here, so it goes to a free host at once.
+
 ## Session lifecycle and eviction
 
 Sessions do not live forever. Three mechanisms remove them:
@@ -183,6 +189,8 @@ proxy:
                                 # (not recommended, sessions accumulate until LRU eviction)
 
     max_sessions: 10000         # LRU capacity; oldest entries are evicted when full
+
+    max_wait_seconds: 60        # with the queue: longest wait for a full host while another is free
 
     key_sources:                # ordered cascade, first match wins
       - "session_header"        # X-Olla-Session-ID header (explicit client opt-in)

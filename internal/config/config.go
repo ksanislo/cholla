@@ -116,6 +116,7 @@ func DefaultConfig() *Config {
 			StickySessions: StickySessionConfig{
 				Enabled:         false,
 				IdleTTLSeconds:  600,
+				MaxWaitSeconds:  60,
 				MaxSessions:     10000,
 				KeySources:      []string{"session_header", "prefix_hash", "auth_header"},
 				PrefixHashBytes: 512,

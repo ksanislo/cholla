@@ -73,6 +73,7 @@ proxy:
     enabled: false              # opt-in: route same-prefix conversations to same backend
     idle_ttl_seconds: 600       # 10-min sliding window (refreshed on each matched request)
     max_sessions: 10000         # LRU evicts oldest sessions when full
+    max_wait_seconds: 60        # with the queue: longest wait for a full host while another is free
     key_sources:                # tried in order; first match wins
       - "session_header"        # X-Olla-Session-ID header (explicit client opt-in)
       # - "conversation"        # resent message history: keeps multi-turn chats together with no client changes

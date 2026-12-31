@@ -274,6 +274,10 @@ type StickySessionConfig struct {
 	SessionBodyFields []string `yaml:"session_body_fields"`
 	MaxSessions       uint64   `yaml:"max_sessions"`
 	IdleTTLSeconds    int      `yaml:"idle_ttl_seconds"`
+	// MaxWaitSeconds caps how long a queued request waits for its conversation's own host
+	// while another one could answer it. The wait follows the length of the conversation. 0
+	// waits as long as the queue allows.
+	MaxWaitSeconds int `yaml:"max_wait_seconds"`
 	// PrefixHashBytes is how many leading bytes of the messages field to hash.
 	// Larger values increase hash uniqueness at the cost of slightly more CPU per request.
 	PrefixHashBytes int  `yaml:"prefix_hash_bytes"`

@@ -53,6 +53,8 @@ type Ticket struct {
 	BodyBytes int64
 	// Tokens estimates the context that the request will take, answer included; 0 is unknown.
 	Tokens int64
+	// PromptTokens is Tokens without the answer.
+	PromptTokens int64
 	// NoWait refuses the request at once when no place is free.
 	NoWait bool
 }

@@ -463,6 +463,105 @@ func TestAdmission_PinnedChats(t *testing.T) {
 	})
 }
 
+// A host was away for a while and its chats settled on smaller ones. They must not queue
+// there for long once it is back with free places.
+func TestAdmission_PinnedChatsMoveToFreeHost(t *testing.T) {
+	setup := func(t *testing.T, loadedOnB string) (g *gate, ctx context.Context) {
+		t.Helper()
+		g = newGate(t, queueConfig(), true, 1, 1)
+		g.sticky.cfg.MaxWaitSeconds = 60
+		g.report("m", loadedOnB)
+		go func() { // hosts go on reporting, and an old report counts for nothing
+			for {
+				select {
+				case <-t.Context().Done():
+					return
+				case <-time.After(5 * time.Second):
+					g.report("m", loadedOnB)
+				}
+			}
+		}()
+		ctx = modelCtx(t, "m")
+		g.take(session(ctx, "chat"), "a").Release()
+		g.take(ctx, "a")
+		return g, ctx
+	}
+	// wait returns where the chat's next turn went and after how long.
+	wait := func(g *gate, turn context.Context, ticket *domain.Ticket) (string, time.Duration) {
+		start := time.Now()
+		place, err := g.Admit(turn, ticket, g.endpoints)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer place.Release()
+		return place.Endpoint.Name, time.Since(start).Truncate(time.Second)
+	}
+
+	for name, tc := range map[string]struct {
+		ticket domain.Ticket
+		want   time.Duration
+	}{
+		"short chat":              {domain.Ticket{}, 5 * time.Second},
+		"by its tokens":           {domain.Ticket{PromptTokens: 30_000, Tokens: 90_000, BodyBytes: 1000}, 20 * time.Second},
+		"by its size":             {domain.Ticket{BodyBytes: 120_000}, 20 * time.Second},
+		"very long chat":          {domain.Ticket{PromptTokens: 900_000}, 60 * time.Second},
+		"has waited before":       {domain.Ticket{PromptTokens: 30_000, Waited: 15 * time.Second}, 5 * time.Second},
+		"has waited long already": {domain.Ticket{Waited: time.Minute}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				g, ctx := setup(t, "m")
+				turn := session(ctx, "chat")
+				if host, after := wait(g, turn, &tc.ticket); host != "b" || after != tc.want || outcome(turn) != "repin" {
+					t.Errorf("went to %s after %v, sticky %s", host, after, outcome(turn))
+				}
+				turn = session(ctx, "chat")
+				g.take(turn, "b").Release()
+				if outcome(turn) != "hit" {
+					t.Errorf("the pin did not move: %s", outcome(turn))
+				}
+			})
+		})
+	}
+
+	t.Run("no other place free", func(t *testing.T) {
+		inBubble(t, func(t *testing.T) {
+			g, ctx := setup(t, "m")
+			other := g.take(ctx, "b")
+			got := g.waitAll(0, session(ctx, "chat"))
+			time.Sleep(2 * time.Minute)
+			if len(got) != 0 {
+				t.Fatal("no place was free")
+			}
+			released := time.Now()
+			other.Release()
+			if <-got != 0 || time.Since(released) > time.Second {
+				t.Errorf("took %v", time.Since(released))
+			}
+		})
+	})
+
+	t.Run("a move loads nothing", func(t *testing.T) {
+		inBubble(t, func(t *testing.T) {
+			for _, loaded := range []string{"", "other"} {
+				g, ctx := setup(t, loaded)
+				if host, after := wait(g, session(ctx, "chat"), &domain.Ticket{}); after < 9*time.Minute {
+					t.Errorf("with %q loaded it went to %s after %v", loaded, host, after)
+				}
+			}
+		})
+	})
+
+	t.Run("from another Olla", func(t *testing.T) {
+		inBubble(t, func(t *testing.T) {
+			g, ctx := setup(t, "m")
+			if host, after := wait(g, domain.WithViaOlla(session(ctx, "chat")), &domain.Ticket{}); host != "b" || after != 0 {
+				t.Errorf("went to %s after %v", host, after)
+			}
+		})
+	})
+}
+
 func TestAdmission_NextTryKeepsItsAge(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		g := newGate(t, queueConfig(), true, 1)

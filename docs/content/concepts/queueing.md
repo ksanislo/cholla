@@ -81,7 +81,7 @@ A request that finds no free place waits until there is one. This makes `max_act
 - **Order:** highest rank first, then first come, first served. Each `age_step` of waiting raises a request by one rank, so low ones get their turn in the end. `0` turns that off.
 - **Nobody holds up others.** A request that can only use a busy host does not delay one that can use another.
 - **It reacts at once** when a request ends, and within a quarter of a second to a hold that ended, a host that came back or a report of free slots.
-- **[Chats](sticky-sessions.md) wait for their own host** while it is only full, because it has their history in memory. If it is held, down or declines, the chat moves at once. If it is still full after `max_wait`, the chat moves too. It does not move back.
+- **[Chats](sticky-sessions.md) wait for their own host** while it is only full, because it has their history in memory. If it is held, down or declines, the chat moves at once. If it stays full, the chat moves [after a limited wait](sticky-sessions.md#full-host) to a host that is free. It does not move back.
 - **Loaded models:** a waiting request may [replace a model](load-balancing.md) nobody uses. One that is running requests is only replaced after a wait of 30 seconds, and only if the wanted model is loaded nowhere. `hot_overflow` has no effect.
 - **A host that answers `503` with `Retry-After`** did not take the request, which keeps its turn and stays away from that host for as long as it asked. `retry.unavailable_wait` has no effect.
 

@@ -34,7 +34,7 @@ func newTurn(ctx context.Context, r *http.Request, selector domain.EndpointSelec
 // measure tells the queue how much context memory the request will take.
 func (t *turn) measure(h *RetryHandler, endpoints []*domain.Endpoint, body []byte) {
 	if t.queues {
-		t.ticket.Tokens = h.tokensToPlace(endpoints, body)
+		t.ticket.PromptTokens, t.ticket.Tokens = h.tokensToPlace(endpoints, body)
 	}
 }
 

@@ -327,6 +327,7 @@ KV-cache affinity routing for multi-turn LLM conversations. See [Sticky Sessions
 |-------|------|---------|-------------|
 | `sticky_sessions.enabled` | bool | `false` | Enable affinity routing (opt-in) |
 | `sticky_sessions.idle_ttl_seconds` | int | `600` | Sliding TTL in seconds; 0 = no TTL expiry |
+| `sticky_sessions.max_wait_seconds` | int | `60` | With the queue: the longest a chat [waits for its own full host](../concepts/sticky-sessions.md#full-host) while another could answer it; 0 = as long as the queue allows |
 | `sticky_sessions.max_sessions` | uint64 | `10000` | LRU capacity; oldest entry evicted when full |
 | `sticky_sessions.key_sources` | []string | `["session_header","prefix_hash","auth_header"]` | Ordered key source cascade; first match wins. Sources: `session_header`, [`conversation`](../concepts/sticky-sessions.md#conversation-source), `prefix_hash`, `auth_header`, `ip`. Unknown names are ignored with a startup warning. `conversation` and `session_header` together find a chat by either |
 | `sticky_sessions.session_headers` | []string | `["X-Olla-Session-ID"]` | Headers `session_header` reads, the first one present winning |

@@ -1332,7 +1332,7 @@ def scenario_queue_sticky(f):
     a, b = Mock(f, "a", ["m"], "m"), Mock(f, "b", ["m"], "m")
     hold = f.dir / "a.hold"
     f.start_olla([endpoint(a, 100, 1, ["m"], hold_files=[str(hold)]), endpoint(b, 90, 1, ["m"])],
-                 proxy={"queue": {**QUEUE, "max_wait": "6s"}})
+                 proxy={"queue": QUEUE, "sticky_sessions": {"enabled": True, "key_sources": ["session_header"], "max_wait_seconds": 6}})
     mine = {"X-Olla-Session-ID": "mine"}
     r = f.send([user("one")], headers=mine)
     f.check("the chat starts on a", r.endpoint == "a", r.endpoint)
@@ -1345,7 +1345,7 @@ def scenario_queue_sticky(f):
     f.check("and gets it", got == ("a", 200) and turn.reply.sticky == "hit", (got, turn.reply and turn.reply.sticky))
     late = Later(f, [user("three")], headers=mine)  # a is taken by its own last turn
     got = late.result(12)
-    f.check("it moves when the wait is over", got == ("b", 200) and late.took > 5, (got, late.took))
+    f.check("it moves to a free host when its own stays full", got == ("b", 200) and 4.9 < late.took < 8, (got, late.took))
     f.close_streams()
     time.sleep(0.5)
     r = f.send([user("four")], headers=mine)

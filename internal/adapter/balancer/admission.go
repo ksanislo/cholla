@@ -34,6 +34,13 @@ const (
 	// lateEntryAge is how long after a request ran out of time its next try is recognised.
 	lateEntryAge = 10 * time.Minute
 
+	// A conversation waits for its own host about as long as another one would take to read
+	// it again. assumedReadSpeed is in tokens per second, and bytesPerToken is for requests
+	// whose tokens nobody has counted.
+	assumedReadSpeed = 1500
+	bytesPerToken    = 4
+	minPinPatience   = 5 * time.Second
+
 	defaultQueueRank = 5
 
 	shuttingDown = "shutting down, try again"
@@ -458,23 +465,58 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 			pinned = endpoint
 		}
 	}
+	blocked := func(e *domain.Endpoint) bool {
+		return w.load.fullOn(e) || w.ticket.Declined(e.URLString, now) || !a.contextFits(e, w.ticket.Tokens)
+	}
 	if pinned != nil && !w.anywhere {
 		// Its host holds the conversation's cache, which is worth waiting for. One that is
 		// held, down or declining is not in this place, and the conversation moves on.
 		if w.load.fullOn(pinned) || !a.contextFits(pinned, w.ticket.Tokens) || !a.priority.takePinned(w.ctx, pinned) {
-			return nil
+			if !a.pinTooSlow(w, now) {
+				return nil
+			}
+			// Another host with the model has to be free now. A move is not worth a load,
+			// and none that suits means to go on waiting.
+			endpoint := a.priority.selectPlace(w.ctx, candidates, placeOptions{live: live, loadedOnly: true, blocked: blocked})
+			if endpoint != nil {
+				a.logMove(w, pinned, endpoint, now)
+			}
+			return endpoint
 		}
 		return pinned
 	}
 	return a.priority.selectPlace(w.ctx, candidates, placeOptions{
-		live: live, arriving: w.modelArrives(),
-		blocked: func(e *domain.Endpoint) bool {
-			return w.load.fullOn(e) || w.ticket.Declined(e.URLString, now) || !a.contextFits(e, w.ticket.Tokens)
-		},
+		live: live, arriving: w.modelArrives(), blocked: blocked,
 		// Another Olla has done its own waiting before it sent this.
 		last:      w.anywhere,
 		evictBusy: w.anywhere || domain.IsViaOlla(w.ctx) || now.Sub(w.ticket.Arrived) >= busyModelPatience,
 	})
+}
+
+// pinTooSlow reports whether w has waited for its conversation's host for longer than
+// reading the conversation again elsewhere is likely to take.
+func (a *Admission) pinTooSlow(w *waiter, now time.Time) bool {
+	ceiling := time.Duration(a.sticky.cfg.MaxWaitSeconds) * time.Second
+	if ceiling <= 0 {
+		return false
+	}
+	if domain.IsViaOlla(w.ctx) {
+		return true // it may not wait here at all, and refusing it would move it further away
+	}
+	tokens := w.ticket.PromptTokens
+	if tokens == 0 {
+		tokens = w.ticket.BodyBytes / bytesPerToken
+	}
+	reading := time.Duration(tokens) * time.Second / assumedReadSpeed
+	return w.ticket.Waited+now.Sub(w.since) >= min(max(reading, minPinPatience), ceiling)
+}
+
+func (a *Admission) logMove(w *waiter, from, to *domain.Endpoint, now time.Time) {
+	if a.logger == nil {
+		return
+	}
+	a.logger.Info("Conversation moves to a free host instead of waiting on",
+		"from", from.Name, "to", to.Name, "waited", (w.ticket.Waited + now.Sub(w.since)).Round(time.Millisecond).String())
 }
 
 // modelArrives reports whether an endpoint is loading a model that can answer w.
