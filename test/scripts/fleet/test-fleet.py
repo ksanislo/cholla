@@ -1730,6 +1730,7 @@ def scenario_request_stats(f):
     sent = s.last_request()["headers"].get("X-Saguaro-Request-Id", [""])
     f.check("the host gets Olla's name for the attempt", len(sent) == 1 and sent[0] != "mine" and 16 < len(sent[0]) <= 64, sent)
     wait_for(lambda: "read_s" in report("bob")["recent"][0], 6, "the host's report of the end")
+    time.sleep(2.1)  # sums are kept for two seconds
     got = report("bob")
     f.check("the record has the host's times", got["kept"] == 1 and got["recent"][0]["end"] == "answer"
             and got["recent"][0]["cached_from"] == "card" and "write_s" in got["recent"][0], got["recent"])

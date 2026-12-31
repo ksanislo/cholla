@@ -2,6 +2,7 @@ package stats
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -82,6 +83,28 @@ func TestSummaries_OfOneClient(t *testing.T) {
 	require.Len(t, got.Models, 1)
 	assert.Equal(t, 1, got.Models[0].Count)
 	assert.InDelta(t, 10, got.Models[0].OutputTokens.Mean, 1e-9)
+}
+
+func TestKeptSummaries(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		add := func(log *RequestLog, client string) {
+			record := turnRecord("m", "a", 10, 10, 1, 1)
+			record.Client = client
+			log.file(endedRequest{record: &record})
+		}
+		log, alice, empty := NewRequestLog(), "alice", ""
+		add(log, alice)
+		assert.Equal(t, 1, log.KeptSummaries(nil).Kept)
+		add(log, alice)
+		add(log, "bob")
+		assert.Equal(t, 1, log.KeptSummaries(nil).Kept, "worked out a moment ago")
+		assert.Equal(t, 2, log.KeptSummaries(&alice).Kept, "nobody gets the result of another")
+		assert.Zero(t, log.KeptSummaries(&empty).Kept, "a client without a name is not everybody")
+		time.Sleep(summaryAge)
+		assert.Equal(t, 3, log.KeptSummaries(nil).Kept)
+		assert.Len(t, log.summaries, 1, "old results are dropped")
+	})
 }
 
 func TestClassOf(t *testing.T) {

@@ -2,9 +2,11 @@ package stats
 
 import (
 	"cmp"
+	"maps"
 	"math"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/thushan/olla/internal/core/domain"
 )
@@ -259,4 +261,38 @@ func (l *RequestLog) Summaries(client *string) RequestSummaries {
 	models := byModel(records)
 	addEstimates(models, records)
 	return RequestSummaries{Models: models, Tasks: byTask(records), Kept: len(records)}
+}
+
+// summaryAge is how long a result is good for. Working one out goes through all records, and
+// every open dashboard asks for it.
+const summaryAge = 2 * time.Second
+
+// summaryKey is whose requests a result is about.
+type summaryKey struct {
+	client string
+	all    bool
+}
+
+type keptSummaries struct {
+	at     time.Time
+	result RequestSummaries
+}
+
+// KeptSummaries is Summaries, at most two seconds old. The result is shared and must not be
+// changed.
+func (l *RequestLog) KeptSummaries(client *string) RequestSummaries {
+	key := summaryKey{all: client == nil}
+	if client != nil {
+		key.client = *client
+	}
+	// Held while working, so that many who ask at once wait for one result.
+	l.summaryMu.Lock()
+	defer l.summaryMu.Unlock()
+	if kept, ok := l.summaries[key]; ok && time.Since(kept.at) < summaryAge {
+		return kept.result
+	}
+	maps.DeleteFunc(l.summaries, func(_ summaryKey, kept keptSummaries) bool { return time.Since(kept.at) >= summaryAge })
+	kept := keptSummaries{at: time.Now(), result: l.Summaries(client)}
+	l.summaries[key] = kept
+	return kept.result
 }

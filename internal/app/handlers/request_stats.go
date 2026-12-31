@@ -95,7 +95,7 @@ func (a *Application) requestStatsHandler(w http.ResponseWriter, r *http.Request
 	if log == nil {
 		log = stats.NewRequestLog() // an empty one has the same form
 	}
-	report := requestStatsResponse{Live: log.Live(only), RequestSummaries: log.Summaries(only), Recent: log.Recent(only, recent)}
+	report := requestStatsResponse{Live: log.Live(only), RequestSummaries: log.KeptSummaries(only), Recent: log.Recent(only, recent)}
 	report.Since, report.Limit = log.Since()
 	w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
 	w.Header().Set("Cache-Control", "no-store")

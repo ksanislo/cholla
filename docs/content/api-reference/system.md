@@ -528,7 +528,7 @@ Running requests, how long turns take per model and host and per task, and the l
 curl "http://localhost:40114/internal/stats/requests?recent=10"
 ```
 
-`recent` is how many ended requests are listed, from 0 to 500. Default: 50.
+`recent` is how many ended requests are listed, from 0 to 500. Default: 50. The sums (`models`, `tasks`, `kept`) are worked out at most every two seconds for each client.
 
 ### Response
 

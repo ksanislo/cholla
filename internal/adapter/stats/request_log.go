@@ -30,19 +30,23 @@ const (
 // only. A nil one follows nothing.
 type RequestLog struct {
 	since time.Time
-	live  map[*domain.RequestProgress]liveRequest
+	// summaries are the last results, under a lock of their own, so that working one out
+	// does not hold up requests.
+	summaries map[summaryKey]keptSummaries
+	live      map[*domain.RequestProgress]liveRequest
 	// chats finds the chat that a request continues, by the hashed keys of earlier turns.
 	chats map[uint64]chatTurn
 	// awaited are ended requests that their host has not reported as ended yet, by the name
 	// that the host knows them by.
 	awaited map[string]awaitedReport
 	// ended is a ring once it is full, with the oldest at next.
-	ended []endedRequest
-	next  int
-	turns uint64
-	seed  maphash.Seed
-	limit int
-	mu    sync.Mutex
+	ended     []endedRequest
+	next      int
+	turns     uint64
+	seed      maphash.Seed
+	limit     int
+	summaryMu sync.Mutex
+	mu        sync.Mutex
 }
 
 // liveRequest is what the log knows of a request beyond its progress.
@@ -86,9 +90,10 @@ func newRequestLog(limit int) *RequestLog {
 		live:    make(map[*domain.RequestProgress]liveRequest),
 		chats:   make(map[uint64]chatTurn),
 		// With a new seed after each start, a chat's name tells nothing about its key.
-		seed:  maphash.MakeSeed(),
-		since: time.Now(),
-		limit: limit,
+		seed:      maphash.MakeSeed(),
+		since:     time.Now(),
+		summaries: make(map[summaryKey]keptSummaries),
+		limit:     limit,
 	}
 }
 
