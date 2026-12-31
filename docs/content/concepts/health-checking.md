@@ -143,7 +143,9 @@ endpoints:
 !!! note "Effective check frequency"
     The health checker runs a background poller every `discovery.health_tick_interval` (default 30 seconds). An endpoint becomes eligible for a check once its `check_interval` has elapsed since the last check, but the poller only picks it up on its next tick, so with the default the effective minimum check granularity is approximately 30 seconds. The `check_interval` value determines when the endpoint is next scheduled.
 
-By default one failed check takes an endpoint out. On a busy or wireless host, `offline_after: 3` on the endpoint keeps it in use until three checks in a row have failed, at the normal interval. Two things still take it out at once: a check that finds the port closed (connection refused), and a request that cannot connect. A host that is only busy does neither.
+By default one failed check takes an endpoint out. On a busy or wireless host, `offline_after: 3` on the endpoint keeps it in use until three checks in a row have failed, at the normal interval. Two things still take it out at once: a check that finds the port closed (connection refused), and a request that cannot connect. A host that is only busy does neither if it runs Linux, which leaves new connections without an answer once too many wait. Some systems, such as Windows, refuse them instead. A busy host with such a system can be taken out for about two check intervals.
+
+What an outage costs depends on how long it lasts. After the first failed check, the endpoint gets no requests, and its chats are answered elsewhere. If it answers the next check, it may still have all it held, for example because only a tunnel to it reconnected: its chats [go back to it](sticky-sessions.md#session-lifecycle). Once a second check in a row has failed, Olla forgets which chats and models it had.
 
 To notice an idle host going away within a few seconds, lower the tick as well as the
 endpoint's own interval:
