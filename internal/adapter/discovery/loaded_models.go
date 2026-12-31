@@ -60,6 +60,10 @@ type LoadedModelsPoller struct {
 	patience map[string]*watchPatience
 	// revisions remembers which report of a peer was read last, by endpoint URL.
 	revisions sync.Map
+	// looked is when each peer that can serve nothing was last asked about its hosts, by URL.
+	// Only the poll loop touches it.
+	looked  map[string]time.Time
+	looking sync.WaitGroup
 	// slotsClient carries no credentials, for addresses that a backend gave.
 	slotsClient *http.Client
 	cancel      context.CancelFunc
@@ -121,6 +125,7 @@ func NewLoadedModelsPoller(repo domain.EndpointRepository, sink LoadedModelsSink
 		}),
 		watches:     make(map[string]*peerWatch),
 		patience:    make(map[string]*watchPatience),
+		looked:      make(map[string]time.Time),
 		slotsClient: newModelSlotsClient(),
 		failing:     make(map[string]int),
 		warned:      make(map[string]bool),
@@ -159,6 +164,7 @@ func (p *LoadedModelsPoller) Start() {
 			select {
 			case <-ctx.Done():
 				p.endWatches()
+				p.looking.Wait()
 				return
 			case <-ticker.C:
 			}
@@ -222,6 +228,7 @@ func (p *LoadedModelsPoller) poll(ctx context.Context, endpoint *domain.Endpoint
 
 func (p *LoadedModelsPoller) noteFleet(endpoint *domain.Endpoint, report *domain.FleetReport, asOf time.Time) (unsettled bool) {
 	endpoint.Availability.SetVersion(cleanNote(report.Cholla))
+	notePeerHosts(endpoint, report)
 	return p.sink.SetFleet(endpoint.URLString, report, asOf)
 }
 
@@ -247,6 +254,7 @@ func (p *LoadedModelsPoller) pollAll(ctx context.Context) {
 			} else {
 				p.sink.FleetStale(endpoint.URLString)
 			}
+			p.lookBehind(ctx, endpoint)
 			continue
 		}
 		if p.watching(endpoint.URLString) {
@@ -306,11 +314,15 @@ const stateReady = "ready"
 // fetchFleet reads another Olla's report. One with nothing usable answers 503 with a
 // valid report, which is news rather than a failure.
 func (p *LoadedModelsPoller) fetchFleet(ctx context.Context, endpoint *domain.Endpoint) (*domain.FleetReport, error) {
-	body, status, err := p.get(ctx, endpoint)
+	address, err := fleetURL(endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
-	return parseFleet(body, status)
+	got, err := p.getURL(ctx, endpoint, address)
+	if err != nil {
+		return nil, err
+	}
+	return parseFleet(got.body, got.status)
 }
 
 func parseFleet(body []byte, status int) (*domain.FleetReport, error) {

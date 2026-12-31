@@ -1,0 +1,158 @@
+package discovery
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/thushan/olla/internal/core/domain"
+)
+
+func TestPeerHosts_KeepsWhatItHas(t *testing.T) {
+	t.Parallel()
+	answers := []string{
+		`{"version":1,"hosts_revision":"h1","hosts":[{"name":"a","status":"healthy","revision":"d1","details":{"host":{"version":"1.4.5"}}},{"name":"b","revision":"d2"}]}`,
+		`{"version":1,"hosts_revision":"h2","hosts":[{"name":"a","status":"offline","revision":"d1"},{"name":"b","revision":"d2","details":{"models":[{"model":"m"}]}}]}`,
+		`{"version":1,"hosts_revision":"h2"}`,
+		`{"version":1,"hosts_revision":"h9"}`,
+		`{"version":1,"hosts_revision":"h2","hosts":[]}`,
+		`{"version":1}`,
+	}
+	var asked atomic.Int64
+	queries := make(chan string, len(answers))
+	poller, endpoint := watchedPeer(t, func(w http.ResponseWriter, r *http.Request) {
+		queries <- r.URL.RawQuery
+		_, _ = w.Write([]byte(answers[asked.Add(1)-1]))
+	})
+	next := func() (string, *domain.PeerHosts) {
+		require.NoError(t, poller.poll(t.Context(), endpoint))
+		return <-queries, endpoint.Availability.PeerHosts()
+	}
+	query, got := next()
+	assert.Equal(t, "hosts=", query)
+	require.Len(t, got.Hosts, 2)
+	query, got = next()
+	assert.Equal(t, "details=d1&hosts=h1", query, "the details of b are still to come")
+	assert.Equal(t, "offline", got.Hosts[0].Status)
+	assert.Equal(t, "1.4.5", got.Hosts[0].Details.Host.Version, "from the report before")
+	assert.Equal(t, "m", got.Hosts[1].Details.Models[0].Model)
+	query, same := next()
+	assert.Equal(t, "details=d1.d2&hosts=h2", query)
+	assert.Equal(t, got.Hosts, same.Hosts)
+	assert.False(t, same.At.Before(got.At))
+	_, got = next()
+	assert.Nil(t, got, "it has to tell everything again")
+	_, got = next()
+	assert.Empty(t, got.Hosts)
+	assert.NotNil(t, got)
+	_, got = next()
+	assert.Nil(t, got, "an older one, or one that does not show them")
+}
+
+func TestPeerHosts_AreBounded(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("x", 5000)
+	models, loaded := make([]map[string]any, 0, 500), make([]map[string]any, 0, 500)
+	for i := range 500 {
+		models = append(models, map[string]any{"model": "m" + strconv.Itoa(i), "aliases": strings.Split(strings.Repeat("a,", 99), ","), "slots": -4, "context": 1 << 50, "error": map[string]any{"message": long}})
+		loaded = append(loaded, map[string]any{"model": "m" + strconv.Itoa(i)})
+	}
+	hosts := []any{
+		map[string]any{
+			"name": "a\u202e\x1b[31m\n<b>", "type": long, "status": "<script>", "paused": "x\x00y", "revision": "r1", "lists": "all", "loaded_models": loaded,
+			"places": map[string]any{"name": "other", "running": -1, "max_active": 1 << 40},
+			"details": map[string]any{"models": models, "host": map[string]any{
+				"program": long, "version_differs": true, "priority_range": []int{1, 2, 3}, "load": map[string]any{"share": 7, "eta_s": 1e300},
+				"hardware": map[string]any{"ram_total": -1, "cards": make([]struct{}, 99)},
+			}},
+		},
+		map[string]any{"name": "a\u202e\x1b[31m\n<b>", "revision": "r1"},
+		map[string]any{"name": "", "revision": "r1"},
+		map[string]any{"name": "b", "revision": "a&b"},
+		map[string]any{"name": "c", "revision": long},
+		map[string]any{"name": 7, "revision": "r1"},
+		"no host",
+	}
+	for i := range 200 {
+		hosts = append(hosts, map[string]any{"name": "h" + strconv.Itoa(i), "revision": "r"})
+	}
+	body, err := json.Marshal(map[string]any{"version": 1, "free": 3, "hosts_revision": "r", "hosts": hosts})
+	require.NoError(t, err)
+	report, err := parseFleet(body, http.StatusOK)
+	require.NoError(t, err)
+	assert.Equal(t, 3, report.Free, "routing gets its part whatever the hosts are")
+	endpoint := &domain.Endpoint{Peer: true, Availability: domain.NewAvailability(nil, false, 0)}
+	notePeerHosts(endpoint, report)
+
+	got := endpoint.Availability.PeerHosts().Hosts
+	assert.LessOrEqual(t, len(got), domain.MaxFleetHosts)
+	first := got[0]
+	assert.Equal(t, "a  [31m <b>", first.Name)
+	assert.Equal(t, "h0", got[1].Name, "the others are of no use")
+	assert.Equal(t, []string{"unknown", "x y", ""}, []string{first.Status, first.Paused, first.Lists})
+	assert.LessOrEqual(t, len(first.Type), maxHoldNote+3)
+	assert.Equal(t, &domain.EndpointLoad{Name: first.Name, MaxActive: maxPeerCount}, first.Places)
+	assert.Len(t, first.LoadedModels, maxPeerLoaded)
+	assert.Len(t, first.Details.Models, domain.MaxFleetHostModels)
+	model := first.Details.Models[0]
+	assert.Len(t, model.Aliases, maxPeerAliases)
+	assert.Zero(t, model.Slots)
+	assert.Equal(t, int64(maxPeerContext), model.Context)
+	assert.LessOrEqual(t, len(model.Error.Message), maxHoldNote+3)
+	host := first.Details.Host
+	assert.LessOrEqual(t, len(host.Program), maxHoldNote+3)
+	assert.False(t, host.VersionDiffers)
+	assert.Nil(t, host.PriorityRange)
+	assert.InDelta(t, 1, *host.Load.Share, 0)
+	assert.InDelta(t, maxPeerSeconds, host.Load.ETAS, 0)
+	assert.Zero(t, host.Hardware.RAMTotal)
+	assert.Len(t, host.Hardware.Cards, maxPeerCards)
+
+	for _, odd := range []string{`"none"`, `null`, `{"a":1}`, `7`} {
+		report, err := parseFleet([]byte(`{"version":1,"free":3,"hosts_revision":"r","hosts":`+odd+`}`), http.StatusOK)
+		require.NoError(t, err, odd)
+		assert.Equal(t, 3, report.Free)
+		notePeerHosts(endpoint, report)
+	}
+}
+
+// A peer whose only host is held answers 503 and gets no requests, but still tells of it.
+func TestPeerHosts_WhilePeerServesNothing(t *testing.T) {
+	t.Parallel()
+	var broken atomic.Bool
+	poller, endpoint := watchedPeer(t, func(w http.ResponseWriter, _ *http.Request) {
+		if broken.Load() {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"version":1,"hosts_revision":"h","hosts":[{"name":"a","paused":"held","revision":"d"}]}`))
+	})
+	sink := &fleetSink{reports: make(chan string, 9), asOf: make(chan time.Time, 9), stale: make(chan struct{}, 9)}
+	poller.sink = sink
+	endpoint.Status = domain.StatusOffline
+	require.NoError(t, poller.repo.UpdateEndpoint(t.Context(), endpoint))
+	poller.pollAll(t.Context())
+	poller.looking.Wait()
+	got := endpoint.Availability.PeerHosts()
+	require.NotNil(t, got)
+	assert.Equal(t, "held", got.Hosts[0].Paused)
+	assert.True(t, got.Current(time.Now()))
+	assert.Empty(t, sink.reports, "routing is not told")
+
+	broken.Store(true)
+	poller.pollAll(t.Context())
+	poller.looking.Wait()
+	assert.True(t, endpoint.Availability.PeerHosts().Current(time.Now()), "not asked again so soon")
+	clear(poller.looked)
+	poller.pollAll(t.Context())
+	poller.looking.Wait()
+	assert.False(t, endpoint.Availability.PeerHosts().Current(time.Now()))
+}

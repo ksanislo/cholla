@@ -148,15 +148,11 @@ func (p *LoadedModelsPoller) follow(ctx context.Context, endpoint *domain.Endpoi
 }
 
 func (p *LoadedModelsPoller) awaitFleet(ctx context.Context, endpoint *domain.Endpoint, revision string, wait time.Duration) (*domain.FleetReport, error) {
-	address, err := url.Parse(endpoint.LoadedModelsURLString)
+	address, err := fleetURL(endpoint, url.Values{"after": {revision}, "wait": {wait.String()}})
 	if err != nil {
 		return nil, err
 	}
-	query := address.Query()
-	query.Set("after", revision)
-	query.Set("wait", wait.String())
-	address.RawQuery = query.Encode()
-	got, err := read(ctx, p.waitClient, wait+watchGrace, endpoint, address.String())
+	got, err := read(ctx, p.waitClient, wait+watchGrace, endpoint, address)
 	if err != nil {
 		return nil, err
 	}
