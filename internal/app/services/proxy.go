@@ -22,7 +22,7 @@ const (
 	// defaultConnectionKeepAlive is the fallback when the proxy config omits
 	// connection_keep_alive. Matches the app-layer default to keep behaviour
 	// identical for operators who haven't set the field.
-	defaultConnectionKeepAlive = 30 * time.Second
+	defaultConnectionKeepAlive = 5 * time.Second
 )
 
 // ProxyServiceWrapper adapts the core proxy implementation to the service lifecycle

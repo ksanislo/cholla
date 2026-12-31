@@ -132,6 +132,10 @@ func (s *Service) proxyToSingleEndpoint(ctx context.Context, w http.ResponseWrit
 
 	if err != nil {
 		err = reuse.Classify(err)
+		if core.IsConnectionError(err) && !core.IsStaleConnError(err) {
+			// Idle connections to a host that has just been lost are most likely dead too.
+			transport.CloseIdleConnections()
+		}
 		return s.handleRoundTripError(ctx, cb, attempt, endpoint, resolvedModel, stats, cfg, rlog, err)
 	}
 	defer resp.Body.Close()

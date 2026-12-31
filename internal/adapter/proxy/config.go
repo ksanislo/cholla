@@ -16,7 +16,7 @@ const (
 	DefaultStreamBufferSize = 8 * 1024
 
 	DefaultTimeout   = 60 * time.Second
-	DefaultKeepAlive = 60 * time.Second
+	DefaultKeepAlive = 5 * time.Second
 
 	// tcp connection tuning specifically optimised for ai streaming workloads
 	// we need more connections than typical web apps because llm requests are long-lived

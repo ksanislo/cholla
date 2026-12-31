@@ -11,7 +11,7 @@ const (
 	DefaultReadTimeout      = 60 * time.Second
 	DefaultStreamBufferSize = 8 * 1024
 	DefaultTimeout          = 60 * time.Second
-	DefaultKeepAlive        = 60 * time.Second
+	DefaultKeepAlive        = 5 * time.Second
 
 	// Olla-specific defaults for high-performance
 	OllaDefaultStreamBufferSize    = 64 * 1024 // Larger buffer for better streaming performance
@@ -19,12 +19,12 @@ const (
 	OllaDefaultMaxConnsPerHost     = 50
 	OllaDefaultMaxIdleConnsPerHost = 25 // Half of MaxConnsPerHost; idle slots rarely need to match total capacity
 	OllaDefaultIdleConnTimeout     = 90 * time.Second
-	// Olla uses 30s connection/keep-alive timeouts for faster failure detection in AI
-	// workloads, but ReadTimeout stays at 60s to match DefaultReadTimeout - streaming
+	// Olla uses a 30s connection timeout for faster failure detection in AI workloads, and
+	// a short keep-alive to notice a dead link while a request waits for its answer, but ReadTimeout stays at 60s to match DefaultReadTimeout - streaming
 	// inference responses can legitimately go quiet between tokens for longer than a
 	// connection-establishment timeout would tolerate.
 	OllaDefaultTimeout     = 30 * time.Second
-	OllaDefaultKeepAlive   = 30 * time.Second
+	OllaDefaultKeepAlive   = 5 * time.Second
 	OllaDefaultReadTimeout = 60 * time.Second
 
 	// DefaultResponseHeaderTimeout caps the time a backend may hold the connection
@@ -240,7 +240,7 @@ func (c *OllaConfig) GetConnectionTimeout() time.Duration {
 	return c.ConnectionTimeout
 }
 
-// GetConnectionKeepAlive returns the keep-alive duration, defaulting to OllaDefaultKeepAlive (30s for AI workloads)
+// GetConnectionKeepAlive returns the keep-alive duration, defaulting to OllaDefaultKeepAlive
 func (c *OllaConfig) GetConnectionKeepAlive() time.Duration {
 	if c.ConnectionKeepAlive == 0 {
 		return OllaDefaultKeepAlive

@@ -61,6 +61,10 @@ A peer with nothing usable answers its report with `503` and is taken out of rot
 
 A peer that turned a request down is asked again for the next one. The refusal costs one round trip, and its limit is per user, so avoiding the peer could waste capacity.
 
+### When the link breaks
+
+A link can die without a word, for example when a tunnel or router goes down. Olla notices when the other machine no longer acknowledges data or keep-alive probes, usually within 15 seconds. A request without an answer so far then goes to another endpoint, and a reply that had already begun ends with an error. A machine that is slow but alive keeps its requests, because its operating system acknowledges them however busy the model is. Behind a reverse proxy this only covers the link to the proxy. All endpoints are watched this way; unacknowledged data is only noticed early on Linux, and [`connection_keep_alive`](../configuration/reference.md) sets how soon a quiet connection is probed.
+
 ## Conversations
 
 [Sticky sessions](sticky-sessions.md) with the `conversation` source work across both: your Olla keeps the chat on the peer, and the peer keeps it on one of its hosts. Enable it on both sides. Clients need no changes, on the OpenAI or the Anthropic API.

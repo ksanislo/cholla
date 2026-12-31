@@ -6,7 +6,7 @@ import (
 
 const (
 	DefaultConnectionTimeout   = 30 * time.Second
-	DefaultConnectionKeepAlive = 30 * time.Second
+	DefaultConnectionKeepAlive = 5 * time.Second
 	DefaultResponseTimeout     = 600 * time.Second
 	DefaultReadTimeout         = 300 * time.Second
 	DefaultLoadBalancer        = "priority"

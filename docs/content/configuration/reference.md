@@ -200,7 +200,7 @@ proxy:
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `connection_timeout` | duration | `60s` | Time allowed to connect to a backend. When it expires the endpoint is marked unhealthy and the request fails over |
-| `connection_keep_alive` | duration | `30s` | TCP keep-alive interval for backend connections |
+| `connection_keep_alive` | duration | `5s` | How long a backend connection may be quiet before TCP keep-alive probes check that the link is still there. A dead link ends the connection about 9 seconds later |
 | `response_timeout` | duration | `15m` | Response timeout |
 | `read_timeout` | duration | `10m` | Read timeout |
 | `response_header_timeout` | duration | `30s` | Max wait for the backend's first response header. Raise it for backends that load models on demand (e.g. Lemonade), where the first request blocks until the model is resident and the 30s default would abort the cold start. |
@@ -211,7 +211,7 @@ Example:
 ```yaml
 proxy:
   connection_timeout: 45s
-  connection_keep_alive: 30s
+  connection_keep_alive: 5s
   response_timeout: 0s    # Disable for streaming
   read_timeout: 0s
   response_header_timeout: 180s  # allow slow on-demand model loads
@@ -1136,7 +1136,7 @@ proxy:
   response_timeout: 15m
   read_timeout: 10m
   response_header_timeout: 30s
-  connection_keep_alive: 30s
+  connection_keep_alive: 5s
   tls_handshake_timeout: 10s
   # retry:
   #   enabled: true

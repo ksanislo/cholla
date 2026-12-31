@@ -45,7 +45,6 @@ import (
 
 const (
 	// Sherpa-specific constants that aren't in the base proxy package
-	DefaultSetNoDelay         = true
 	DefaultDisableCompression = false
 
 	DefaultMaxIdleConns        = 20
@@ -103,22 +102,7 @@ func NewService(
 		// intermediary on plain HTTP. The health checker and model discovery follow
 		// the same policy (adapter/factory.NewBackendHTTPClient).
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			dialer := &net.Dialer{
-				Timeout:   configuration.GetConnectionTimeout(),
-				KeepAlive: configuration.GetConnectionKeepAlive(),
-			}
-			conn, err := dialer.DialContext(ctx, network, addr)
-			if err != nil {
-				return nil, err
-			}
-
-			// we disable Nagle's algorithm for token streaming
-			if tcpConn, ok := conn.(*net.TCPConn); ok {
-				if terr := tcpConn.SetNoDelay(DefaultSetNoDelay); terr != nil {
-					logger.Warn("failed to set NoDelay", "err", terr)
-				}
-			}
-			return conn, nil
+			return core.DialBackend(ctx, network, addr, configuration.GetConnectionTimeout(), configuration.GetConnectionKeepAlive())
 		},
 	}
 

@@ -50,7 +50,6 @@ import (
 const (
 	// Olla-specific constants (others are in proxy package)
 	DefaultTLSHandshakeTimeout = 10 * time.Second
-	DefaultSetNoDelay          = true
 
 	ClientDisconnectionBytesThreshold = 1024
 	ClientDisconnectionTimeThreshold  = 5 * time.Second
@@ -184,21 +183,7 @@ func createOptimisedTransport(config *Configuration) *http.Transport {
 		// intermediary on plain HTTP. The health checker and model discovery follow
 		// the same policy (adapter/factory.NewBackendHTTPClient).
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			dialer := &net.Dialer{
-				Timeout:   config.GetConnectionTimeout(),
-				KeepAlive: config.GetConnectionKeepAlive(),
-			}
-			conn, err := dialer.DialContext(ctx, network, addr)
-			if err != nil {
-				return nil, err
-			}
-			if tcpConn, ok := conn.(*net.TCPConn); ok {
-				// We ignore errors for these settings on purpose
-				_ = tcpConn.SetNoDelay(DefaultSetNoDelay)
-				_ = tcpConn.SetKeepAlive(true)
-				_ = tcpConn.SetKeepAlivePeriod(config.GetConnectionKeepAlive())
-			}
-			return conn, nil
+			return core.DialBackend(ctx, network, addr, config.GetConnectionTimeout(), config.GetConnectionKeepAlive())
 		},
 		MaxResponseHeaderBytes: 32 << 10, // 32KB
 		WriteBufferSize:        64 << 10, // 64KB
