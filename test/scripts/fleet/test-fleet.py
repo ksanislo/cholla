@@ -1563,9 +1563,19 @@ def scenario_saguaro_idle(f):
     """An older Saguaro lists nothing while its model is unloaded. A request loads it again."""
     s, b = Saguaro(f, "s", ["m", "m-alias"]), Mock(f, "b", ["small"], "small")
     ranking = "ranking: [m, small]\ntasks: {rest: {at_least: small, exclude: [m], aliases: ['m*']}}\n"
+    s.set(settle=False, unloaded=True)
+    f.start_olla([saguaro_endpoint(s, 100, 2, ["m"]), endpoint(b, 50, 2, ["small"])],
+                 listing="10m", model_ranking_file=ranking_file(f, ranking))
+    r = f.send([user("wake up")], "m")
+    f.check("one that was unloaded at the start is loaded by a request", (host_and_status(r), s.stats()["loads"]) == (("s", 200), 1),
+            (host_and_status(r), r.model, s.stats()["loads"]))
+    wait_for(lambda: "m-alias" in listed(f), 20, "its aliases")
+
+    f.proc.terminate()
+    f.proc.wait(40)
     f.start_olla([saguaro_endpoint(s, 100, 2, ["m", "m-alias"]), endpoint(b, 50, 2, ["small"])],
                  listing="1s", model_ranking_file=ranking_file(f, ranking))
-    for loads, name in enumerate(("m", "m-alias"), 1):
+    for loads, name in enumerate(("m", "m-alias"), 2):
         s.set(settle=False, unloaded=True)
         f.check("the host lists nothing", get_json(s.port, "/v1/models")[1]["data"] == [], name)
         time.sleep(4)  # several listings

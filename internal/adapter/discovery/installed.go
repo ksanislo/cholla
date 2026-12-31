@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tidwall/gjson"
 
@@ -59,6 +60,10 @@ func keepWhileAway(endpoint *domain.Endpoint, last, models []*domain.ModelInfo) 
 		if !slices.ContainsFunc(models, func(m *domain.ModelInfo) bool { return strings.EqualFold(m.Name, model.Name) }) {
 			kept = append(kept, model)
 		}
+	}
+	if report := said.Report(); len(kept) == 0 && report != nil && report.Runs != "" {
+		// It was unloaded already when Olla first asked.
+		kept = append(kept, &domain.ModelInfo{Name: report.Runs, LastSeen: time.Now()})
 	}
 	return kept
 }

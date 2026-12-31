@@ -71,6 +71,10 @@ func (p *LoadedModelsPoller) pollSaguaro(ctx context.Context, endpoint *domain.E
 
 	state := domain.BackendState{At: time.Now(), Paused: report.paused, Coming: report.coming}
 	version := ""
+	if capacity == nil {
+		state.Runs = model
+		noteNewModel(endpoint, model, loaded)
+	}
 	if capacity != nil {
 		version = cleanNote(capacity.Version.or(""))
 		capacity.describe(&state)
@@ -132,6 +136,15 @@ func (p *LoadedModelsPoller) pollSaguaro(ctx context.Context, endpoint *domain.E
 	}
 	endpoint.Availability.SetBackend(state)
 	return nil
+}
+
+// noteNewModel asks for a new list from a Saguaro that lists only what it has loaded, when that
+// has changed. Only then does the list have the model and its aliases.
+func noteNewModel(endpoint *domain.Endpoint, model string, loaded bool) {
+	last := endpoint.Availability.Report()
+	if last == nil || last.Runs != model || (loaded && len(last.Loaded) == 0) {
+		endpoint.Availability.WantListing()
+	}
 }
 
 // noteNewError asks for a new list of models when a load has failed or worked since the last

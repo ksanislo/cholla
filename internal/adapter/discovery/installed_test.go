@@ -82,6 +82,15 @@ func TestDiscoverEndpoint_KeepsModelsOfAnUnloadedSaguaro(t *testing.T) {
 	}
 }
 
+func TestKeepWhileAway_UnloadedFromTheStart(t *testing.T) {
+	host := &domain.Endpoint{LoadedModelsFormat: domain.LoadedModelsSaguaro, Availability: domain.NewAvailability(nil, false, 0)}
+	assert.Empty(t, keepWhileAway(host, nil, nil), "nothing is known yet")
+	host.Availability.SetBackend(domain.BackendState{At: time.Now(), Runs: "M"})
+	assert.Equal(t, []string{"M"}, namesOf(keepWhileAway(host, nil, nil)))
+	last := []*domain.ModelInfo{{Name: "m"}, {Name: "alias"}}
+	assert.Equal(t, []string{"m", "alias"}, namesOf(keepWhileAway(host, last, nil)))
+}
+
 func TestCapacityReport_Additions(t *testing.T) {
 	capacity, err := parseCapacity(200, []byte(`{"format":1,"state":"ready","quant":"q4","images":false,"idle_s":90,"queued":3}`))
 	require.NoError(t, err)

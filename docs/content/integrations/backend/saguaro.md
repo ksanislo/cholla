@@ -81,7 +81,7 @@ What is missing counts as unknown. A host that answers in another way, or with a
 
 ## Installed models {#installed-models}
 
-A Saguaro can switch to another installed model when a request names it. Olla asks for the list with `GET /v1/models?installed=1` whenever it looks for models. No setting is needed. All models on the list can then be requested, and Olla knows the context, slots, picture support and load time of each before it is loaded. A Saguaro that is too old for this lists only what it has loaded, and before 1.4.5 nothing while that is unloaded. Olla then keeps its last list, so that a request can load the model again. A model is forgotten once the host runs another one. Hide models that Olla should not load with `model_filter`, or set [`only_when_loaded`](#a-desktop-that-must-not-be-woken).
+A Saguaro can switch to another installed model when a request names it. Olla asks for the list with `GET /v1/models?installed=1` whenever it looks for models. No setting is needed. All models on the list can then be requested, and Olla knows the context, slots, picture support and load time of each before it is loaded. A Saguaro that is too old for this lists only what it has loaded, and before 1.4.5 nothing while that is unloaded. Olla then keeps its last list, or takes the model's name from `/health` if it has none yet, so that a request can load the model again. A model is forgotten once the host runs another one. Hide models that Olla should not load with `model_filter`, or set [`only_when_loaded`](#a-desktop-that-must-not-be-woken).
 
 Turn on the [queue](../../concepts/queueing.md) for this. A load takes a minute or more, during which Saguaro turns requests away and closes its port for a moment. With the queue:
 
