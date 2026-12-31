@@ -324,7 +324,7 @@ func TestModelCatalogue_NamesLeftOut(t *testing.T) {
 	}, marks(t.Context()))
 	client := &domain.Client{Name: "c", Keychain: map[string]domain.ClientCredential{"own": {}, "peer": {}}}
 	assert.Equal(t, map[string]ModelMark{
-		"shared": {State: modelAbsent}, "long-name": {State: modelUnknown}, "small": {State: modelAbsent}, "plain": {State: modelAvailable},
+		"shared": {State: modelAbsent}, "long-name": {State: modelAbsent}, "small": {State: modelAbsent}, "plain": {State: modelAvailable},
 	}, marks(domain.WithClient(t.Context(), client)), "a client learns no name that it cannot use, nor why")
 }
 

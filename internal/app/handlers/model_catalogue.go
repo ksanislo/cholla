@@ -330,6 +330,9 @@ func (a *Application) catalogueHost(entry *catalogueEntry, endpointIDs map[strin
 	return host
 }
 
+// forClient reports whether a client looks at the entry. It is not told what it cannot use.
+func (e *catalogueEntry) forClient() bool { return e.hidden != nil }
+
 func (a *Application) markOf(entry *catalogueEntry, model string) ModelMark {
 	endpoint, said := entry.endpoint, entry.endpoint.Availability
 	key := config.QualityModelKey(model)
@@ -340,7 +343,7 @@ func (a *Application) markOf(entry *catalogueEntry, model string) ModelMark {
 	}
 	kept := entry.kept[key]
 	switch {
-	case !has && (entry.lists == "" || entry.lists == listsLoaded || kept != "" || said.IsTaskName(model)):
+	case !has && (entry.lists == "" || entry.lists == listsLoaded || kept != "" || !entry.forClient() && said.IsTaskName(model)):
 		return ModelMark{State: modelUnknown, KeptAway: kept}
 	case !has:
 		return ModelMark{State: modelAbsent}
