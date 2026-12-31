@@ -89,6 +89,7 @@ func TestRequestLog_Chats(t *testing.T) {
 	log := NewRequestLog()
 	chat := func(client string, affinity domain.StickyAffinity) string {
 		progress := log.Begin(domain.RequestAbout{Started: time.Now(), Client: client}, affinity)
+		progress.Attempt(host("h"), "m")
 		log.Finish(progress, answered)
 		return log.Recent(nil, 1)[0].Chat
 	}
@@ -103,6 +104,33 @@ func TestRequestLog_Chats(t *testing.T) {
 	session := domain.StickyAffinity{Key: "session", Tags: []string{"t"}}
 	assert.Equal(t, chat("a", session), chat("a", session))
 	assert.Empty(t, chat("a", domain.StickyAffinity{Key: "ip"}), "an address is no chat")
+}
+
+func TestRequestLog_RefusedBeforeAnyHost(t *testing.T) {
+	t.Parallel()
+	log := newRequestLog(3)
+	turn := func(n int, sent bool) {
+		progress := log.Begin(domain.RequestAbout{Started: time.Now()}, turnOf("x", n))
+		if sent {
+			progress.Attempt(host("h"), "m")
+		}
+		log.Finish(progress, domain.RequestOutcome{Status: 503})
+	}
+	turn(1, true)
+	for range 10 {
+		turn(1, false)
+		turn(2, false)
+	}
+	assert.Empty(t, log.live)
+	assert.Len(t, log.records(nil), 1)
+	assert.Len(t, log.chats, 1, "a refused turn leaves no key")
+	turn(2, true)
+	records := log.records(nil)
+	assert.Equal(t, records[0].Chat, records[1].Chat, "the chat goes on after the refusals")
+	for n := range 5 {
+		turn(n+3, true)
+	}
+	assert.Len(t, log.chats, 3, "those of the records that are left")
 }
 
 func TestRequestLog_Times(t *testing.T) {
@@ -127,7 +155,6 @@ func TestRequestLog_Times(t *testing.T) {
 		{name: "streamed, and may have paused", at: domain.RequestSnapshot{Sent: at(1), FirstToken: at(4), Answer: measured, MayPause: true}, wait: known(3), read: known(1), write: known(4), tps: known(20), end: domain.EndAnswer},
 		{name: "in one piece", at: domain.RequestSnapshot{Sent: at(1), Answer: facts}, wait: known(1), read: unknown, write: unknown, tps: unknown, end: domain.EndAnswer},
 		{name: "in one piece, measured", at: domain.RequestSnapshot{Sent: at(1), Answer: measured}, wait: known(5), read: known(1), write: known(2), tps: known(20), end: domain.EndAnswer},
-		{name: "gone while waiting", at: domain.RequestSnapshot{}, outcome: domain.RequestOutcome{ClientGone: true}, wait: known(8), end: domain.EndClientGone},
 		{name: "gone after the end", at: domain.RequestSnapshot{Sent: at(1), Answer: facts}, outcome: domain.RequestOutcome{ClientGone: true, Failed: true}, wait: known(1), end: domain.EndAnswer},
 		{name: "refused", at: domain.RequestSnapshot{Sent: at(1)}, outcome: domain.RequestOutcome{Status: 502}, wait: known(1), end: domain.EndError},
 		{name: "says nothing", at: domain.RequestSnapshot{Sent: at(1)}, wait: known(1), end: domain.EndUnknown},

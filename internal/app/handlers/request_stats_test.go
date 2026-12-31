@@ -300,6 +300,18 @@ func TestRequestStats_OnlyWhatReachesAHost(t *testing.T) {
 	assert.Empty(t, log.Recent(nil, 10), "a wrong name must not push out real requests")
 }
 
+func TestRequestStats_RefusedByTheQueue(t *testing.T) {
+	t.Parallel()
+	for _, route := range statusRoutes() {
+		h, log := recordingHarness(t, "olla", route, answeringBackend(t, "stop", true).URL)
+		h.fleet.app.proxyService = &fullProxy{}
+		w := h.post(tagBareChat, true)
+		assert.Equal(t, http.StatusServiceUnavailable, w.Code, route.name)
+		assert.Empty(t, log.Recent(nil, 10), "%s: the queue counts it", route.name)
+		assert.Empty(t, log.Live(nil), route.name)
+	}
+}
+
 func TestRequestStatsHandler_Access(t *testing.T) {
 	t.Parallel()
 	const path = "/internal/stats/requests"
@@ -352,7 +364,9 @@ func TestRequestStatsHandler_Recent(t *testing.T) {
 	log := stats.NewRequestLog()
 	app.SetRequestLog(log)
 	for range defaultRecentRequests + 10 {
-		log.Finish(log.Begin(domain.RequestAbout{Started: time.Now()}, domain.StickyAffinity{}), domain.RequestOutcome{})
+		progress := log.Begin(domain.RequestAbout{Started: time.Now()}, domain.StickyAffinity{})
+		progress.Attempt(&domain.Endpoint{Name: "host"}, "m")
+		log.Finish(progress, domain.RequestOutcome{})
 	}
 	for query, want := range map[string]int{"": defaultRecentRequests, "?recent=0": 0, "?recent=3": 3, "?recent=500": defaultRecentRequests + 10} {
 		var got requestStatsResponse

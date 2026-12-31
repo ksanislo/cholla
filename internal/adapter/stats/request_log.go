@@ -42,7 +42,6 @@ type RequestLog struct {
 	// ended is a ring once it is full, with the oldest at next.
 	ended     []endedRequest
 	next      int
-	turns     uint64
 	seed      maphash.Seed
 	limit     int
 	summaryMu sync.Mutex
@@ -55,7 +54,6 @@ type liveRequest struct {
 	report   *domain.HostRequest // the host's last word, or nil
 	chat     string
 	keys     chatKeys
-	turn     uint64
 }
 
 // awaitedReport is where the record of an ended request is.
@@ -69,16 +67,15 @@ type awaitedReport struct {
 type endedRequest struct {
 	record *domain.RequestRecord
 	keys   chatKeys
-	turn   uint64
 }
 
 // chatKeys are the names under which the next turn may look for this one; 0 is none.
 type chatKeys [2]uint64
 
-// chatTurn is the last turn that was filed under a key.
+// chatTurn is what a key stands for, and how many requests here have it.
 type chatTurn struct {
-	chat uint64
-	turn uint64
+	chat  uint64
+	users int
 }
 
 // NewRequestLog returns an empty log.
@@ -111,8 +108,7 @@ func (l *RequestLog) Begin(about domain.RequestAbout, chat domain.StickyAffinity
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.turns++
-	entry := liveRequest{turn: l.turns}
+	var entry liveRequest
 	if len(chat.Tags) > 0 { // otherwise the keys stand for a client rather than for a chat
 		entry.chat, entry.keys = l.fileChat(about.Client, chat)
 	}
@@ -144,10 +140,22 @@ func (l *RequestLog) fileChat(client string, chat domain.StickyAffinity) (name s
 	}
 	for _, key := range keys {
 		if key != 0 {
-			l.chats[key] = chatTurn{chat: id, turn: l.turns}
+			l.chats[key] = chatTurn{chat: id, users: l.chats[key].users + 1}
 		}
 	}
 	return strconv.FormatUint(id, 36), keys
+}
+
+// forgetKeys takes back what fileChat did for one request. The caller holds the lock.
+func (l *RequestLog) forgetKeys(keys chatKeys) {
+	for _, key := range keys {
+		if turn := l.chats[key]; turn.users > 1 {
+			turn.users--
+			l.chats[key] = turn
+		} else {
+			delete(l.chats, key)
+		}
+	}
 }
 
 func (l *RequestLog) chatKey(client, key string) uint64 {
@@ -159,7 +167,8 @@ func (l *RequestLog) chatKey(client, key string) uint64 {
 	return h.Sum64()
 }
 
-// Finish files a request that has ended. It counts once, however many hosts it went to.
+// Finish files a request that has ended. It counts once, however many hosts it went to, and
+// not at all if it went to none: refusals of a full queue would push out all the others.
 // Only the first call for a request does anything.
 func (l *RequestLog) Finish(progress *domain.RequestProgress, outcome domain.RequestOutcome) {
 	if l == nil || progress == nil {
@@ -174,13 +183,17 @@ func (l *RequestLog) Finish(progress *domain.RequestProgress, outcome domain.Req
 		return
 	}
 	delete(l.live, progress)
+	if at.Attempts == 0 {
+		l.forgetKeys(entry.keys)
+		return
+	}
 	record := newRecord(&at, now, outcome)
 	record.Chat = entry.chat
 	reported := entry.report != nil && entry.report.ID == at.HostID && entry.report.State == hostEnded
 	if reported {
 		record = withHostReport(record, entry.report)
 	}
-	place := l.file(endedRequest{record: record, keys: entry.keys, turn: entry.turn})
+	place := l.file(endedRequest{record: record, keys: entry.keys})
 	if at.HostID != "" && !reported {
 		l.await(at.HostID, awaitedReport{record: record, place: place})
 	}
@@ -193,11 +206,7 @@ func (l *RequestLog) file(ended endedRequest) (place int) {
 		return len(l.ended) - 1
 	}
 	oldest := l.ended[l.next]
-	for _, key := range oldest.keys {
-		if turn, ok := l.chats[key]; ok && turn.turn == oldest.turn {
-			delete(l.chats, key)
-		}
-	}
+	l.forgetKeys(oldest.keys)
 	place = l.next
 	l.ended[place] = ended
 	l.next = (l.next + 1) % l.limit
@@ -212,10 +221,6 @@ func newRecord(at *domain.RequestSnapshot, now time.Time, outcome domain.Request
 		Started: at.Started, Ended: now, ID: at.ID, Model: recordedName(at.Model), Host: at.Host, Client: at.Client, Task: at.Task,
 		End: outcome.End(answer.End), TotalS: now.Sub(at.Started).Seconds(), Attempts: at.Attempts, Stream: at.Stream,
 		PromptTokens: answer.Prompt, CachedTokens: answer.Cached, OutputTokens: answer.Output, ThinkingTokens: answer.Thinking,
-	}
-	if at.Sent.IsZero() {
-		record.WaitS = domain.Known(record.TotalS)
-		return record
 	}
 	waited := at.Sent.Sub(at.Started).Seconds()
 	record.WaitS = domain.Known(waited)

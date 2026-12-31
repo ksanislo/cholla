@@ -2,7 +2,7 @@ package domain
 
 import "time"
 
-// RequestRecord is a request that has ended: numbers and names, never any of its text.
+// RequestRecord is a request that was sent to a host and has ended: numbers and names, never any of its text.
 //
 // WaitS, ReadS, WriteS and PausedS add up to TotalS where all of them are known.
 type RequestRecord struct {
@@ -11,7 +11,7 @@ type RequestRecord struct {
 	ID      string    `json:"id"`
 	// Model is the model that answered, and Task the task or alias that was asked for.
 	Model  string     `json:"model,omitempty"`
-	Host   string     `json:"host,omitempty"` // empty if no host ever got it
+	Host   string     `json:"host,omitempty"`
 	Client string     `json:"client,omitempty"`
 	Task   string     `json:"task,omitempty"`
 	Chat   string     `json:"chat,omitempty"`

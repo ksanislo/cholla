@@ -22,7 +22,7 @@ For each request that was sent to a host:
 - how it ended: `answer`, `tool_call`, `token_limit`, `error`, `client_gone` or `unknown`
 - a chat's name, made up anew at each start, so that the turns of a chat can be added up
 
-Text of prompts and answers is never recorded, nor are keys. All of it is in memory only: the last 20,000 requests, and none after a restart. A request that is tried on a second host counts once, for the host that answered.
+Text of prompts and answers is never recorded, nor are keys. All of it is in memory only: the last 20,000 requests, and none after a restart. A request that is tried on a second host counts once, for the host that answered. One that never got to a host, because the [queue](queueing.md) refused it or the client left while it waited, is not recorded; the [queue's numbers](../api-reference/system.md#get-internalstatsqueue) have it.
 
 What is not known is left out and never counted as 0. Olla does not change a request to learn more, so:
 
