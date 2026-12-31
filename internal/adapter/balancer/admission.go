@@ -67,13 +67,17 @@ const (
 // Finding a place and taking it happen under one lock, so a place is never given twice and
 // no request can slip past one that has been waiting longer for the same place.
 type Admission struct {
-	domain.EndpointSelector // the selector behind it, for everything else
+	since                   time.Time // when the clients' notStarted began
+	domain.EndpointSelector           // the selector behind it, for everything else
+
+	logger logger.StyledLogger
+	// closing ends with the shutdown, which is its cause.
+	closing context.Context
 
 	priority *PrioritySelector     // only with the queue
 	sticky   *StickySessionWrapper // nil without sticky sessions
 	// live lists the endpoints that take requests right now, for any client.
-	live   func() []*domain.Endpoint
-	logger logger.StyledLogger
+	live func() []*domain.Endpoint
 	// kick wakes the dispatcher when a place was given back.
 	kick    chan struct{}
 	clients map[string]*clientLoad
@@ -89,14 +93,11 @@ type Admission struct {
 	turns map[string]keptTurn
 	// handed are the requests that wait at a peer. They count here as waiting, too.
 	handed      map[*handover]struct{}
-	since       time.Time // when the clients' notStarted began
+	shutDown    context.CancelCauseFunc // ends closing
 	waiting     []*waiter // by number
 	cfg         config.QueueConfig
 	queuedBytes int64
 	lastNumber  uint64
-	// closing ends with the shutdown, which is its cause.
-	closing     context.Context
-	shutDown    context.CancelCauseFunc
 	mu          sync.Mutex
 	dispatching bool
 	closed      bool

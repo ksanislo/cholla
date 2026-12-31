@@ -149,7 +149,7 @@ func TestExecuteWithRetry_PeerLineIsOver(t *testing.T) {
 func TestExecuteWithRetry_PeerLineCloses(t *testing.T) {
 	for _, begun := range []bool{false, true} {
 		synctest.Test(t, func(t *testing.T) {
-			closing, shutDown := context.WithCancelCause(context.Background())
+			closing, shutDown := context.WithCancelCause(t.Context())
 			refusal := &domain.AdmissionError{Status: http.StatusServiceUnavailable, Reason: "shutting down"}
 			time.AfterFunc(3*time.Second, func() { shutDown(refusal) })
 			peer := &domain.Endpoint{Name: "peer", URLString: "http://peer", Peer: true, Status: domain.StatusHealthy}

@@ -32,17 +32,17 @@ import (
 )
 
 type RateLimitValidator struct {
-	// maxBodySize is the limit of the check behind this one, for reading refused requests.
-	maxBodySize int64
-	metrics     ports.SecurityMetricsService
-	logger      logger.StyledLogger
+	metrics ports.SecurityMetricsService
+	logger  logger.StyledLogger
 
-	globalLimiter           *rate.Limiter
-	cleanupTicker           *time.Ticker
-	stopCleanup             chan struct{}
-	rejectLog               *logger.Throttle
-	ipLimiters              *xsync.Map[string, *ipLimiterInfo]
-	trustedCIDRs            []*net.IPNet
+	globalLimiter *rate.Limiter
+	cleanupTicker *time.Ticker
+	stopCleanup   chan struct{}
+	rejectLog     *logger.Throttle
+	ipLimiters    *xsync.Map[string, *ipLimiterInfo]
+	trustedCIDRs  []*net.IPNet
+	// maxBodySize is the limit of the check behind this one, for reading refused requests.
+	maxBodySize             int64
 	globalRequestsPerMinute int
 	perIPRequestsPerMinute  int
 	burstSize               int
