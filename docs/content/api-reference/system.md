@@ -349,11 +349,13 @@ Discovered model inventory, optionally grouped by family. Carries the same weak-
 ```bash
 curl -X GET http://localhost:40114/internal/status/models
 curl -X GET "http://localhost:40114/internal/status/models?detailed=true&group=family"
+curl -X GET "http://localhost:40114/internal/status/models?catalogue=true"
 ```
 
 Query parameters:
 
 - `detailed=true` together with `group=family` adds a `model_groups` array grouping models by family with per-group endpoint lists.
+- `catalogue=true` adds a [`catalogue`](#model-catalogue) of every model and what each endpoint has of it. The dashboard's Models page is made from it.
 - Without those parameters, only `recent_models` and `models_by_family` are returned.
 
 ### Response
@@ -398,6 +400,7 @@ Query parameters:
 | `total_endpoints` | integer | Endpoints that reported at least one model |
 | `models_by_family` | object | Family name to sorted list of model names. A family that no backend reports is read from the name; what is left goes under `"unknown"` |
 | `recent_models` | array | Up to 10 models sorted by descending `last_seen_at` |
+| `catalogue` | object \| omitted | [Every model against every endpoint](#model-catalogue). Only present when `catalogue=true` |
 | `ranked_on_no_host` | []string \| omitted | Models of the [ranking](../concepts/model-ranking.md) that no endpoint has. Not shown to clients |
 | `model_groups` | array \| omitted | Per-family groups with detailed model records. Only present when `detailed=true&group=family` |
 
@@ -424,7 +427,36 @@ Query parameters:
 | `tasks` | []string \| omitted | Tasks that the model may answer |
 | `hosts` | array \| omitted | Per endpoint: `name`, `id` (as in `endpoint_ids`), `state` (`loaded`, `installed`, `loading` or `offline`; omitted if the endpoint does not say), `paused`, `quant`, `context`, `slots`, `images`, `video`, `tools`, `thinking`, `thinking_levels`, `read_tps`, `write_tps`, `load_s`, `load_failed`, `error` |
 
-A [client](../configuration/clients.md) sees only its own endpoints, without `images`, `level`, `tasks` and `hosts`, and `params`, `quant` and `size` only from discovery or the name.
+#### Model catalogue
+
+`catalogue`, only there with `catalogue=true`, sets every model against every endpoint. It also has the models that a [`model_filter`](../configuration/filters.md) keeps away, and those that only the ranking names:
+
+```json
+"catalogue": {
+  "hosts": [
+    {"name": "workstation", "id": "k3x9q", "status": "healthy", "lists": "installed", "clients": ["agents", "voice"],
+     "model_filter": {"exclude": ["*-uncut"]}},
+    {"name": "old-box", "id": "b7t2m", "status": "healthy", "paused": "held", "lists": "loaded", "clients": ["agents"]}
+  ],
+  "models": [
+    {"name": "Qwen3-32B-Q4_K_M", "params": "32B", "level": 1, "tasks": ["coding"],
+     "marks": [{"state": "loaded", "free": 3}, {"state": "unknown"}]}
+  ]
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `hosts[].lists` | What the endpoint's list of models covers: `installed`, everything it can run; `loaded`, only what it has in memory, as with a Saguaro before 1.4.5; `offered`, what a [linked Olla](../concepts/peers.md) can do with all of its hosts. Omitted if it has not sent a list |
+| `hosts[].status`, `paused`, `only_when_loaded`, `model_filter`, `peer` | Health, why it takes no new requests, and its settings |
+| `hosts[].clients` | Names of the clients that may use it. Omitted without client keys |
+| `models[]` | As in `recent_models[]`, best level first. A model has one row, whatever other names endpoints have for it; names of tasks have none |
+| `models[].marks[]` | One for each of `hosts`, in that order |
+| `marks[].state` | `loaded`, `installed`, `loading`, `offline`, `available` (listed, and the endpoint does not say whether it is loaded), `absent`, or `unknown`, where the endpoint does not list what it has |
+| `marks[].free` | How many requests a loaded model could take now. Omitted without a limit, and while the endpoint is paused |
+| `marks[].kept_away` | Why requests do not get the model there: `model_filter`, with the part of the filter in `rule`; `only_when_loaded`; or `load_failed`, for a while after a failed load |
+
+A [client](../configuration/clients.md) sees only its own endpoints, without `images`, `level`, `tasks` and `hosts`, and `params`, `quant` and `size` only from discovery or the name. Its `catalogue` has no `clients`, `model_filter` and `rule`, and none of the models that it cannot use on any endpoint.
 
 A model hosted on several endpoints has its scalar metadata (`family`, `params`, `quant`, `capabilities`, `size`) merged prefer-non-empty: the endpoint with the lowest sorted URL populates each empty field, and conflicting non-empty values keep the one already on the summary. This keeps the ETag stable across polls despite randomised map iteration.
 

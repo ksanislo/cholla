@@ -255,6 +255,36 @@ func (p *PrioritySelector) PeerFree(endpoint *domain.Endpoint) (free int, ok boo
 	return max(0, host.peer.free-len(host.peer.sent)), true
 }
 
+// RoomFor returns what is known of the places for model on endpoint, for display.
+func (p *PrioritySelector) RoomFor(endpoint *domain.Endpoint, model string) domain.ModelRoom {
+	if !endpoint.Peer {
+		limit := p.activeLimit(endpoint, model)
+		if limit <= 0 {
+			return domain.ModelRoom{}
+		}
+		return domain.ModelRoom{Free: new(max(0, limit-p.activeRequests(endpoint)))}
+	}
+	l := p.loadedModels
+	if l == nil {
+		return domain.ModelRoom{}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	host, found := l.hosts[endpoint.URLString]
+	if !found || !host.known(time.Now()) {
+		return domain.ModelRoom{}
+	}
+	offer := host.peer.model(model)
+	if offer == nil {
+		return domain.ModelRoom{}
+	}
+	room := domain.ModelRoom{Loaded: offer.Loaded}
+	if slots := offer.Slots.Loaded; slots >= 0 {
+		room.Free = new(int64(max(0, slots-len(host.peer.sent))))
+	}
+	return room
+}
+
 // finished notes that a request to a peer ended, which frees a slot there whether or not
 // the last report counted it.
 func (l *LoadedModels) finished(endpointURL string) {

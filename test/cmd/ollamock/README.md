@@ -121,7 +121,7 @@ With `capacity: true` it also serves `GET /capacity` (format 1), a 404 otherwise
 
 `idle_s` and `no_images` fill in those fields.
 
-`installed` turns it into a version that switches models: `{"name": {"slots": 2, "context": 131072, "load_ms": 1500, "no_images": false, "fails": false}}`, with the first of `--models` loaded at first. `GET /v1/models?installed=1` then lists them all. A request that names another one gets a 503 with `Retry-After: 30`; the mock lets running answers finish, closes its port for half of `load_ms`, reports `loading` for the other half, and then has the model, or with `fails` the state `failed`.
+`installed` turns it into a version that switches models: `{"name": {"slots": 2, "context": 131072, "load_ms": 1500, "no_images": false, "fails": false}}`, with the first of `--models` loaded at first. `extra` replaces fields of a model's entry, with `null` for what an owner has not filled in. Without `installed` it is an older version, which lists only the loaded model. `GET /v1/models?installed=1` then lists them all. A request that names another one gets a 503 with `Retry-After: 30`; the mock lets running answers finish, closes its port for half of `load_ms`, reports `loading` for the other half, and then has the model, or with `fails` the state `failed`.
 
 `GET /_mock/stats` adds a `saguaro` object with `active`, `loads`, `swaps`, `model` and `requests`.
 

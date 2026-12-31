@@ -14,12 +14,6 @@ import (
 	"github.com/thushan/olla/internal/core/domain"
 )
 
-const (
-	fleetKindModel   = "model"
-	fleetKindAlias   = "alias"
-	fleetKindQuality = "quality"
-)
-
 // FleetFn reports what requests for offers would meet on endpoints.
 type FleetFn func(ctx context.Context, endpoints []*domain.Endpoint, offers []balancer.FleetOffer) domain.FleetReport
 
@@ -89,11 +83,11 @@ func (a *Application) fleetOffers(ctx context.Context, endpoints []*domain.Endpo
 	named := a.naming()
 	if named.quality != nil {
 		for rank, tier := range named.quality.tiers {
-			add(config.QualityClassPrefix+tier.Name, fleetKindQuality, named.quality.models(0, rank, nil), 0)
+			add(config.QualityClassPrefix+tier.Name, domain.FleetKindQuality, named.quality.models(0, rank, nil), 0)
 		}
 	}
 	for _, alias := range slices.Sorted(maps.Keys(named.aliases)) {
-		add(alias, fleetKindAlias, named.aliases[alias], named.contextOf(alias))
+		add(alias, domain.FleetKindAlias, named.aliases[alias], named.contextOf(alias))
 	}
 	for _, endpoint := range endpoints {
 		models, err := a.modelRegistry.GetModelsForEndpoint(ctx, endpoint.URLString)
@@ -102,7 +96,7 @@ func (a *Application) fleetOffers(ctx context.Context, endpoints []*domain.Endpo
 			continue
 		}
 		for _, model := range models {
-			add(model.Name, fleetKindModel, []string{model.Name}, 0)
+			add(model.Name, domain.FleetKindModel, []string{model.Name}, 0)
 		}
 	}
 	// Sorted so that a reader comparing reports sees only real changes.

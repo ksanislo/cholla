@@ -80,7 +80,7 @@ func TestFleetHandler(t *testing.T) {
 	assert.Equal(t, 4, models["Small"].Free)
 	assert.Equal(t, 2, models["Big"].Free)
 	assert.Equal(t, 4, models["default"].Free)
-	assert.Equal(t, fleetKindAlias, models["default"].Kind)
+	assert.Equal(t, domain.FleetKindAlias, models["default"].Kind)
 	assert.Equal(t, 2, models["min:top"].Free)
 	assert.Equal(t, 4, models["min:any"].Free)
 

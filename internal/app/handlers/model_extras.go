@@ -69,7 +69,7 @@ func (a *Application) addModelExtras(ctx context.Context, models []ModelSummary,
 		quality := a.naming().quality
 		for i := range models {
 			addHosts(&models[i], byID, loaded)
-			quality.addLevel(&models[i])
+			quality.addLevel(&models[i], models[i].Name)
 		}
 	}
 	for i := range models {
@@ -159,12 +159,12 @@ func addHosts(model *ModelSummary, byID map[string]*domain.Endpoint, loaded map[
 	}
 }
 
-// addLevel says where the ranking has the model. A nil ranking has nothing.
-func (q *qualityRanking) addLevel(model *ModelSummary) {
+// addLevel says where the ranking has the model under name. A nil ranking has nothing.
+func (q *qualityRanking) addLevel(model *ModelSummary, name string) {
 	if q == nil {
 		return
 	}
-	key := config.QualityModelKey(model.Name)
+	key := config.QualityModelKey(name)
 	if rank, ranked := q.modelRank[key]; ranked {
 		model.Level = rank + 1
 	}

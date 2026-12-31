@@ -23,6 +23,13 @@ const (
 	FleetPath = "/olla/fleet"
 )
 
+// What a name in a FleetReport is.
+const (
+	FleetKindModel   = "model"
+	FleetKindAlias   = "alias"
+	FleetKindQuality = "quality"
+)
+
 // The steps a request can land on, from cheapest to most costly.
 const (
 	FleetStepLoaded   = "loaded"    // a free slot where the model is loaded

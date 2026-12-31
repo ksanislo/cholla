@@ -68,8 +68,10 @@ type ModelGroupSummary struct {
 type ModelStatusResponse struct {
 	Timestamp      time.Time           `json:"timestamp"`
 	ModelsByFamily map[string][]string `json:"models_by_family"`
-	RecentModels   []ModelSummary      `json:"recent_models"`
-	ModelGroups    []ModelGroupSummary `json:"model_groups,omitempty"`
+	// Catalogue is only there when it was asked for.
+	Catalogue    *ModelCatalogue     `json:"catalogue,omitempty"`
+	RecentModels []ModelSummary      `json:"recent_models"`
+	ModelGroups  []ModelGroupSummary `json:"model_groups,omitempty"`
 	// RankedOnNoHost are models of the ranking that nothing has at the moment.
 	RankedOnNoHost []string `json:"ranked_on_no_host,omitempty"`
 	TotalModels    int      `json:"total_models"`
@@ -128,6 +130,10 @@ func (a *Application) modelsStatusHandler(w http.ResponseWriter, r *http.Request
 
 	if detailed && groupBy == "family" {
 		response.ModelGroups = a.groupModelsByFamilyWithDetails(allModels)
+	}
+
+	if r.URL.Query().Get("catalogue") == queryValueTrue {
+		response.Catalogue = a.modelCatalogue(ctx, modelMap, endpoints, endpointIDs, aliases)
 	}
 
 	body, err := json.Marshal(response)
@@ -621,6 +627,14 @@ func hashModelStatusResponse(resp *ModelStatusResponse) string {
 	}
 	for i := range resp.ModelGroups {
 		hashModelGroupSummary(h, &resp.ModelGroups[i])
+	}
+
+	if catalogue := resp.Catalogue; catalogue != nil {
+		hashReport(h, catalogue.Hosts)
+		for i := range catalogue.Models {
+			hashModelSummary(h, &catalogue.Models[i].ModelSummary)
+			hashReport(h, catalogue.Models[i].Marks)
+		}
 	}
 
 	hashEtagStringSlice(h, resp.RankedOnNoHost)
