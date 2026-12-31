@@ -162,6 +162,8 @@ type Application struct {
 	quality          *qualityRanking // nil without a ranking
 	// liveNaming replaces aliasResolver and quality, and changes with the ranking file.
 	liveNaming    atomic.Pointer[modelNaming]
+	members       atomic.Pointer[Members]       // nil until SetMembers
+	configStatus  atomic.Pointer[ConfigStatus]  // nil without a config file
 	rankingStatus atomic.Pointer[RankingStatus] // nil without a ranking file
 	pinnedModelFn func(ctx context.Context) string
 	ownNamesFn    func(useOf func(name string) domain.NameUse)

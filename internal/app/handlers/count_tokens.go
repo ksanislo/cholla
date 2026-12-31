@@ -140,6 +140,9 @@ func (a *Application) askCount(r *http.Request, endpoint *domain.Endpoint, body 
 		return 0, false
 	}
 	core.CopyHeaders(req, r, endpoint)
+	if core.StillAllowed(ctx, endpoint) != nil {
+		return 0, false
+	}
 	req.Header.Set(constants.HeaderContentType, constants.ContentTypeJSON)
 	// The answer is read here, so its encoding is left to the transport.
 	req.Header.Del("Accept-Encoding")

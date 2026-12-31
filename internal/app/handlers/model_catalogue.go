@@ -158,7 +158,7 @@ func (a *Application) modelCatalogue(ctx context.Context, modelMap map[string]*d
 
 	catalogue := &ModelCatalogue{Hosts: make([]CatalogueHost, 0, len(entries)), Models: make([]CatalogueModel, 0, len(summaries))}
 	for i := range entries {
-		catalogue.Hosts = append(catalogue.Hosts, a.catalogueHost(&entries[i], endpointIDs, unrestricted))
+		catalogue.Hosts = append(catalogue.Hosts, a.catalogueHost(ctx, &entries[i], endpointIDs, unrestricted))
 		for _, host := range behindOf(entries[i].endpoint, behind) {
 			catalogue.Hosts = append(catalogue.Hosts, host.column(endpointIDs[host.peer.URLString]))
 		}
@@ -318,7 +318,7 @@ func (a *Application) rankedOnly(models []ModelSummary, entries []catalogueEntry
 	return rest
 }
 
-func (a *Application) catalogueHost(entry *catalogueEntry, endpointIDs map[string]string, unrestricted bool) CatalogueHost {
+func (a *Application) catalogueHost(ctx context.Context, entry *catalogueEntry, endpointIDs map[string]string, unrestricted bool) CatalogueHost {
 	endpoint := entry.endpoint
 	host := CatalogueHost{
 		Name: endpoint.Name, ID: endpointIDs[endpoint.URLString], Status: endpoint.Status.String(), Paused: endpoint.Availability.Paused(),
@@ -330,11 +330,11 @@ func (a *Application) catalogueHost(entry *catalogueEntry, endpointIDs map[strin
 	if endpoint.ModelFilter != nil && !endpoint.ModelFilter.IsEmpty() {
 		host.ModelFilter = endpoint.ModelFilter
 	}
-	if a.Config != nil && len(a.Config.Clients) > 0 {
+	if cfg := a.config(ctx); cfg != nil && len(cfg.Clients) > 0 {
 		host.Clients = []string{}
-		for i := range a.Config.Clients {
-			if _, may := a.Config.Clients[i].Keychain[endpoint.Name]; may {
-				host.Clients = append(host.Clients, a.Config.Clients[i].Name)
+		for i := range cfg.Clients {
+			if _, may := cfg.Clients[i].Keychain[endpoint.Name]; may {
+				host.Clients = append(host.Clients, cfg.Clients[i].Name)
 			}
 		}
 		slices.Sort(host.Clients)

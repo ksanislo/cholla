@@ -23,25 +23,28 @@ const (
 )
 
 // RequireClientKey puts every route in mux behind a client's key, and passes the client
-// on in the request context. A nil registry leaves mux open, as without clients.
+// on in the request context. Whose keys are valid is up to SetMembers, which has to come
+// first. mux is open while that has no clients.
 //
 // Open to all are the health check, and the dashboard's own files behind its own access
 // policy. The status API the dashboard reads takes a key or that same policy. A viewer key
 // opens both, and only those.
-func (a *Application) RequireClientKey(mux *http.ServeMux, clients *security.ClientRegistry) http.Handler {
-	if clients == nil {
-		return mux
-	}
-	a.logger.Info("Client keys required", "clients", clients.Len(), "dashboard_reads_status_without_key", a.Config.Dashboard.Enabled)
-
-	networks := clients.Networks()
-	if len(networks) > 0 {
-		a.logger.Warn("Requests from these networks need NO KEY. Do not run a proxy, tunnel or port forward on them that lets others reach this port",
-			"networks", networks)
-	}
+func (a *Application) RequireClientKey(mux *http.ServeMux) http.Handler {
 	var wrongKeyNoted atomic.Bool
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Read once, so that everything about the request goes by the same set.
+		members := a.members.Load()
+		if members == nil {
+			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+			return
+		}
+		r = r.WithContext(withMembers(r.Context(), members))
+		clients := members.Clients
+		if clients == nil {
+			mux.ServeHTTP(w, r)
+			return
+		}
 		// The pattern rather than the path, so a path the mux would clean or redirect
 		// cannot pass for a different route.
 		_, pattern := mux.Handler(r)

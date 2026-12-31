@@ -1,0 +1,442 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/thushan/olla/internal/adapter/security"
+	"github.com/thushan/olla/internal/app/services"
+	"github.com/thushan/olla/internal/config"
+	"github.com/thushan/olla/internal/logger"
+)
+
+const (
+	aliceKey = "alice-key-0123456789"
+	bobKey   = "bob-key-0123456789ab"
+	newKey   = "new-key-0123456789ab"
+)
+
+// host is a backend that knows its own token and complains about any other.
+type host struct {
+	*httptest.Server
+	token   string
+	foreign atomic.Int64
+	served  atomic.Int64
+	gate    chan struct{} // answers end when it is closed
+}
+
+func newHost(t *testing.T, token string) *host {
+	t.Helper()
+	h := &host{token: token, gate: make(chan struct{})}
+	h.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+h.token {
+			h.foreign.Add(1)
+			http.Error(w, "wrong token", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet {
+			_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"m","object":"model"}]}`)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		h.served.Add(1)
+		if !bytes.Contains(body, []byte("hold")) {
+			_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"done"}}]}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"begun\"}}]}\n\n")
+		_ = http.NewResponseController(w).Flush()
+		select {
+		case <-h.gate:
+			_, _ = io.WriteString(w, "data: [DONE]\n\n")
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(h.Close)
+	return h
+}
+
+func (h *host) endpoint(name string, more ...string) string {
+	return fmt.Sprintf(`
+      - {name: %s, url: "%s", type: openai-compatible, check_interval: 1s, check_timeout: 900ms, auth: {type: bearer, token: "%s"}%s}`,
+		name, h.URL, h.token, strings.Join(append([]string{""}, more...), ", "))
+}
+
+// gateway is a whole running Olla in this process, with its config in a file.
+type gateway struct {
+	t      *testing.T
+	file   string
+	url    string
+	port   int
+	logs   *lockedBuffer
+	svc    *services.HTTPService
+	client *http.Client
+}
+
+type lockedBuffer struct {
+	bytes.Buffer
+	mu sync.Mutex
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.Buffer.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.Buffer.String()
+}
+
+func (g *gateway) text(clients, endpoints, more string) string {
+	if endpoints == "" {
+		endpoints = " []"
+	}
+	return fmt.Sprintf(`
+dashboard: {enabled: true}
+server: {host: 127.0.0.1, port: %d, shutdown_timeout: 2s, rate_limits: {global_requests_per_minute: 0, per_ip_requests_per_minute: 0, health_requests_per_minute: 0}%s}
+proxy: {engine: olla, load_balancer: priority, queue: {enabled: true, max_wait: 30s}, sticky_sessions: {enabled: true}}
+discovery:
+  type: static
+  model_discovery: {enabled: true, interval: 1m, timeout: 5s}
+  static:
+    endpoints:%s
+clients:%s
+`, g.port, more, endpoints, clients)
+}
+
+// write replaces the file at once, as an editor does.
+func (g *gateway) write(text string) {
+	g.t.Helper()
+	require.NoError(g.t, os.WriteFile(g.file+".new", []byte(text), 0o600))
+	require.NoError(g.t, os.Rename(g.file+".new", g.file))
+}
+
+// apply puts text in force without waiting for the watch to see it.
+func (g *gateway) apply(text string) error {
+	next, err := config.Parse([]byte(text), g.file)
+	if err != nil {
+		return err
+	}
+	return g.svc.Members().Apply(context.Background(), func(config.Members) (config.Members, error) { return next.Members(), nil })
+}
+
+func startGateway(t *testing.T, clients, endpoints string) *gateway {
+	t.Helper()
+	port, err := freePort(t.Context())
+	require.NoError(t, err)
+	g := &gateway{
+		t: t, port: port, url: fmt.Sprintf("http://127.0.0.1:%d", port), file: filepath.Join(t.TempDir(), "olla.yaml"),
+		logs: &lockedBuffer{}, client: &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 32}},
+	}
+	g.write(g.text(clients, endpoints, ""))
+	cfg, err := config.Load(g.file)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	log := logger.NewPlainStyledLogger(slog.New(slog.NewTextHandler(g.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	manager, err := CreateAndStartServiceManager(ctx, cfg, log)
+	require.NoError(t, err)
+	g.svc, err = manager.GetRegistry().GetHTTP()
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		cancel()
+		stop, done := context.WithTimeout(t.Context(), 5*time.Second)
+		defer done()
+		_ = manager.Stop(stop)
+		g.client.CloseIdleConnections()
+		for _, secret := range []string{aliceKey, bobKey, newKey, "token-one", "token-two", "token-three"} {
+			if strings.Contains(g.logs.String(), secret) {
+				t.Errorf("the log has the secret %q", secret)
+			}
+		}
+	})
+	return g
+}
+
+func freePort(ctx context.Context) (int, error) {
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer listener.Close()
+	address, ok := listener.Addr().(*net.TCPAddr)
+	if !ok {
+		return 0, errors.New("no TCP address")
+	}
+	return address.Port, nil
+}
+
+// ask sends one chat and returns the status and the name of the host.
+func (g *gateway) ask(key, text string) (status int, name string, body string) {
+	resp, err := g.open(key, text)
+	if err != nil {
+		return 0, "", err.Error()
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, resp.Header.Get("X-Olla-Endpoint"), string(data)
+}
+
+func (g *gateway) open(key, text string) (*http.Response, error) {
+	body := fmt.Sprintf(`{"model":"m","stream":%t,"messages":[{"role":"user","content":%q}]}`, strings.Contains(text, "hold"), text)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, g.url+"/olla/proxy/v1/chat/completions", strings.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	return g.client.Do(req)
+}
+
+func (g *gateway) eventually(what string, ok func() bool) {
+	g.t.Helper()
+	require.Eventually(g.t, ok, 20*time.Second, 25*time.Millisecond, what)
+}
+
+func (g *gateway) answers(key, name string) {
+	g.t.Helper()
+	g.eventually("an answer from "+name, func() bool {
+		status, got, _ := g.ask(key, "hello "+time.Now().String())
+		return status == http.StatusOK && got == name
+	})
+}
+
+func (g *gateway) status() (state struct {
+	Config struct {
+		Error        string   `json:"error"`
+		NeedsRestart []string `json:"needs_restart"`
+	} `json:"config"`
+}) {
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, g.url+"/internal/status/endpoints", http.NoBody)
+	resp, err := g.client.Do(req)
+	if err == nil {
+		defer resp.Body.Close()
+		_ = json.NewDecoder(resp.Body).Decode(&state)
+	}
+	return state
+}
+
+func (g *gateway) configError() string { return g.status().Config.Error }
+
+func clientEntry(name, key, more string, endpoints ...string) string {
+	chain := make([]string, 0, len(endpoints))
+	for _, endpoint := range endpoints {
+		chain = append(chain, endpoint+": {shared: true}")
+	}
+	return fmt.Sprintf("\n  - {name: %s, key: %q%s, keychain: {%s}}", name, key, more, strings.Join(chain, ", "))
+}
+
+// A changed file is taken over by the watch: a new key works, the old one does not, an answer
+// that is running goes on, and one that waits is refused with its client.
+func TestLive_KeysFromTheFile(t *testing.T) {
+	t.Parallel()
+	one := newHost(t, "token-one")
+	host := one.endpoint("one", "max_active: 1")
+	g := startGateway(t, clientEntry("alice", aliceKey, "", "one")+clientEntry("bob", bobKey, "", "one"), host)
+	g.answers(aliceKey, "one")
+
+	running, err := g.open(aliceKey, "hold on")
+	require.NoError(t, err)
+	defer running.Body.Close()
+	require.Equal(t, http.StatusOK, running.StatusCode)
+	waiting := make(chan int, 1)
+	go func() {
+		status, _, _ := g.ask(bobKey, "me too")
+		waiting <- status
+	}()
+	g.eventually("bob waits", func() bool { return strings.Contains(g.queue(""), `"waiting":1`) })
+
+	// Alice gets another key, by its hash, and Bob is gone.
+	g.write(g.text(fmt.Sprintf("\n  - {name: alice, key_hash: %q, keychain: {one: {shared: true}}}", security.HashClientKey(newKey)), host, ""))
+	select {
+	case status := <-waiting:
+		require.Equal(t, http.StatusUnauthorized, status, "who waits with a removed key")
+	case <-time.After(20 * time.Second):
+		t.Fatal("bob still waits")
+	}
+	for _, key := range []string{aliceKey, bobKey, ""} {
+		status, _, _ := g.ask(key, "again")
+		require.Equal(t, http.StatusUnauthorized, status)
+	}
+	require.Contains(t, g.queue(newKey), `"running":1`, "the running answer still counts for alice")
+	close(one.gate)
+	rest, err := io.ReadAll(running.Body)
+	require.NoError(t, err)
+	require.Contains(t, string(rest), "[DONE]")
+	g.answers(newKey, "one")
+	require.Zero(t, one.foreign.Load())
+}
+
+func (g *gateway) queue(key string) string {
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, g.url+"/internal/stats/queue", http.NoBody)
+	if key != "" { // without one it is what the dashboard shows
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	resp, err := g.client.Do(req)
+	if err != nil {
+		return err.Error()
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	return string(data)
+}
+
+// With a file that has a fault nothing at all changes, and the status says what is wrong
+// without giving any key away.
+func TestLive_FaultyFiles(t *testing.T) {
+	t.Parallel()
+	one := newHost(t, "token-one")
+	clients, host := clientEntry("alice", aliceKey, "", "one"), one.endpoint("one")
+	g := startGateway(t, clients, host)
+	g.answers(aliceKey, "one")
+	good := g.text(clients, host, "")
+	bob := clientEntry("bob", bobKey, "", "one")
+	for want, text := range map[string]string{
+		"failed to parse":        good + "\n  - {name: [",
+		"no clients any more":    g.text(" []", host, ""),
+		"at least 16":            g.text(clients+bob+clientEntry("carl", "tiny", "", "one"), host, ""),
+		"nowhere":                g.text(clients+bob+clientEntry("carl", newKey, "", "nowhere"), host, ""),
+		"key":                    g.text(clients+bob+clientEntry("carl", aliceKey, "", "one"), host, ""),
+		"missing.key":            g.text(clients+bob+"\n  - {name: carl, key_file: /nonexistent/missing.key, keychain: {one: {shared: true}}}", host, ""),
+		"two":                    g.text(clients+bob, host+strings.Replace(host, "name: one", "name: two, priority: -1", 1), ""),
+		"is empty":               "\n",
+		"cannot read the config": "",
+	} {
+		if text == "" {
+			require.NoError(t, os.Remove(g.file))
+		} else {
+			g.write(text)
+		}
+		g.eventually(want, func() bool { return strings.Contains(g.configError(), want) })
+		status, _, _ := g.ask(bobKey, "hello")
+		require.Equal(t, http.StatusUnauthorized, status, want)
+		status, _, _ = g.ask(aliceKey, "hello")
+		require.Equal(t, http.StatusOK, status, want)
+		for _, secret := range []string{aliceKey, bobKey, newKey, "tiny"} {
+			require.NotContains(t, g.configError(), secret)
+		}
+	}
+	g.write(strings.Replace(g.text(clients+bob, host, ", read_timeout: 77s"), "max_wait: 30s", "max_wait: 31s", 1))
+	g.answers(bobKey, "one")
+	g.eventually("the status is right again", func() bool { return g.configError() == "" })
+	require.Equal(t, []string{"proxy.queue.max_wait", "server.read_timeout"}, g.status().Config.NeedsRestart)
+	require.Contains(t, g.logs.String(), "need a restart")
+}
+
+// Olla starts without any host, and gets one, loses it and gets another under the same name.
+func TestLive_EmptyFleet(t *testing.T) {
+	one, two := newHost(t, "token-one"), newHost(t, "token-two")
+	nobody := "\n  - {name: alice, key: \"" + aliceKey + "\", keychain: {}}"
+	alice := clientEntry("alice", aliceKey, "", "gpu")
+	g := startGateway(t, nobody, "")
+	status, _, _ := g.ask(aliceKey, "hello")
+	require.GreaterOrEqual(t, status, 400)
+	require.NoError(t, g.apply(g.text(alice, one.endpoint("gpu"), "")))
+	g.answers(aliceKey, "gpu")
+	require.Positive(t, one.served.Load())
+	require.NoError(t, g.apply(g.text(nobody, "", "")))
+	status, _, _ = g.ask(aliceKey, "hello")
+	require.GreaterOrEqual(t, status, 400)
+	before := one.served.Load()
+	require.NoError(t, g.apply(g.text(alice, two.endpoint("gpu"), "")))
+	g.answers(aliceKey, "gpu")
+	require.Equal(t, before, one.served.Load())
+	require.Zero(t, one.foreign.Load()+two.foreign.Load())
+}
+
+// Clients and hosts change all the time while requests run. One name moves between two
+// machines with different tokens, and neither must ever see the other's. Nobody's request
+// fails, since one host is always there.
+func TestLive_SwapsUnderLoad(t *testing.T) {
+	one, two, three := newHost(t, "token-one"), newHost(t, "token-two"), newHost(t, "token-three")
+	alice := clientEntry("alice", aliceKey, ", max_concurrent: 6", "gpu", "base")
+	base := three.endpoint("base", "priority: 10")
+	g := startGateway(t, alice, one.endpoint("gpu", "priority: 90")+base)
+	g.answers(aliceKey, "gpu")
+	g.answers(aliceKey, "gpu")
+
+	stream, err := g.open(aliceKey, "hold on")
+	require.NoError(t, err)
+	defer stream.Body.Close()
+	require.Equal(t, "gpu", stream.Header.Get("X-Olla-Endpoint"))
+
+	sets := []string{
+		g.text(alice+clientEntry("bob", bobKey, "", "gpu"), two.endpoint("gpu", "priority: 90", "max_active: 3")+base, ""),
+		g.text(clientEntry("alice", aliceKey, ", max_concurrent: 6", "base"), base, ""),
+		g.text(alice+clientEntry("bob", bobKey, "", "base"), one.endpoint("gpu", "priority: 90")+three.endpoint("base", "priority: 95", "max_active: 2"), ""),
+		g.text(alice, one.endpoint("gpu", "priority: 5", "model_filter: {exclude: [\"m\"]}")+base, ""),
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	var load sync.WaitGroup
+	var asked, bobIn atomic.Int64
+	for i := range 6 {
+		load.Go(func() {
+			for n := 0; ctx.Err() == nil; n++ {
+				key := aliceKey
+				if i == 5 {
+					key = bobKey
+				}
+				status, name, body := g.ask(key, fmt.Sprintf("chat %d %d", i, n))
+				asked.Add(1)
+				switch {
+				case key == bobKey:
+					if status == http.StatusOK {
+						bobIn.Add(1)
+					}
+				case status != http.StatusOK:
+					t.Errorf("status %d from %q: %s", status, name, body)
+				}
+			}
+		})
+	}
+	settled := 0
+	for round := range 60 {
+		require.NoError(t, g.apply(sets[round%len(sets)]))
+		time.Sleep(20 * time.Millisecond)
+		if round == 20 {
+			runtime.GC()
+			settled = runtime.NumGoroutine()
+		}
+	}
+	require.NoError(t, g.apply(sets[1]))
+	cancel()
+	load.Wait()
+	require.Greater(t, asked.Load(), int64(100))
+	require.Positive(t, bobIn.Load())
+	status, _, _ := g.ask(bobKey, "still there?")
+	require.Equal(t, http.StatusUnauthorized, status)
+
+	close(one.gate)
+	rest, err := io.ReadAll(stream.Body)
+	require.NoError(t, err)
+	require.Contains(t, string(rest), "[DONE]", "an answer from a removed host goes on to its end")
+	for _, h := range []*host{one, two, three} {
+		require.Zero(t, h.foreign.Load(), "a token went to another host")
+	}
+	g.eventually("no goroutines are left behind", func() bool { return runtime.NumGoroutine() <= settled })
+	g.eventually("the counts are right", func() bool { return !strings.Contains(g.queue(aliceKey), `"running":1`) })
+}

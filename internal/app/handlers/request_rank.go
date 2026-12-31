@@ -107,9 +107,9 @@ func rankBand(rank int, cfg *config.RankRoutingConfig) domain.RankBand {
 // be applied to it.
 func (a *Application) injectRankFromBody(ctx context.Context, w http.ResponseWriter, r *http.Request, pr *proxyRequest) (_ context.Context, _ *http.Request, ok bool) {
 	var body []byte
-	cfg := a.Config.RankSources()
-	reads := a.passesRank() && (cfg.BodyField != "" || cfg.RankField != "")
-	if reads || (rankCap(ctx) != nil && len(a.Config.RankFields()) > 0) {
+	cfg := a.config(ctx).RankSources()
+	reads := a.passesRank(ctx) && (cfg.BodyField != "" || cfg.RankField != "")
+	if reads || (rankCap(ctx) != nil && len(a.config(ctx).RankFields()) > 0) {
 		body = a.bufferBody(r)
 	}
 	capped, err := a.capRank(ctx, r, body)
@@ -130,15 +130,16 @@ func (a *Application) injectRankFromBody(ctx context.Context, w http.ResponseWri
 }
 
 // passesRank reports whether anything after this step looks at a request's rank.
-func (a *Application) passesRank() bool {
-	return a.Config.UsesRank() || a.Config.SendsRank() || a.Config.FixesRank()
+func (a *Application) passesRank(ctx context.Context) bool {
+	cfg := a.config(ctx)
+	return cfg.UsesRank() || cfg.SendsRank() || cfg.FixesRank()
 }
 
 // injectRank puts the request's rank into the context for the balancer. The response
 // header is set here, before an endpoint is chosen, so rejections and errors carry it.
 func (a *Application) injectRank(ctx context.Context, w http.ResponseWriter, r *http.Request, pr *proxyRequest, body []byte) (context.Context, *http.Request) {
-	cfg := a.Config.RankSources()
-	if !a.passesRank() {
+	cfg := a.config(ctx).RankSources()
+	if !a.passesRank(ctx) {
 		return ctx, r
 	}
 	var rank domain.RequestRank
@@ -150,7 +151,7 @@ func (a *Application) injectRank(ctx context.Context, w http.ResponseWriter, r *
 		rank.Rank, rank.Claimed = *limit, true
 	}
 	rank.Headers, rank.Fields = rankNames(&cfg)
-	if !a.Config.UsesRank() {
+	if !a.config(ctx).UsesRank() {
 		// Nothing here depends on it, but the endpoint is told.
 		ctx = constants.WithRequestRank(ctx, rank)
 		return ctx, r.WithContext(ctx)
@@ -208,7 +209,7 @@ func (a *Application) capRank(ctx context.Context, r *http.Request, body []byte)
 	if limit == nil {
 		return body, nil
 	}
-	cfg := a.Config.RankSources()
+	cfg := a.config(ctx).RankSources()
 	if cfg.RankHeader != "" {
 		dropHeaderVariants(r.Header, cfg.RankHeader)
 		rank, _ := resolveRank(r.Header, body, &cfg)
@@ -220,7 +221,7 @@ func (a *Application) capRank(ctx context.Context, r *http.Request, body []byte)
 	for _, name := range constants.RankHeaders {
 		capHeaderRank(r.Header, name, 0, *limit)
 	}
-	fields := a.Config.RankFields()
+	fields := a.config(ctx).RankFields()
 	if len(fields) == 0 || len(body) == 0 {
 		return body, nil
 	}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/thushan/olla/internal/adapter/balancer"
@@ -55,9 +57,8 @@ type ProxyServiceWrapper struct {
 	loadedModels       *balancer.LoadedModels // nil when loaded models play no part
 	taskModels         [][]string
 	downgradeAfter     time.Duration
-	// limitsClients and reservesSlots say what the configuration outside config asks for.
-	limitsClients bool
-	reservesSlots bool
+	// limitsClients is whether a client has a max_concurrent.
+	limitsClients atomic.Bool
 }
 
 // NewProxyServiceWrapper creates a new proxy service wrapper
@@ -109,16 +110,16 @@ func (s *ProxyServiceWrapper) Start(ctx context.Context) error {
 	}
 
 	// Create load balancer
-	priorityOptions := []balancer.PriorityOption{balancer.WithPriorityBusyThreshold(s.config.PriorityBusyThreshold), balancer.WithLogger(s.logger)}
+	priorityOptions := []balancer.PriorityOption{
+		balancer.WithPriorityBusyThreshold(s.config.PriorityBusyThreshold), balancer.WithLogger(s.logger),
+		balancer.WithReservedSlots(s.config.RankRouting.LowMax), // only matters where an endpoint has some
+	}
 	loadedModels, err := s.newLoadedModels(ctx)
 	if err != nil {
 		return err
 	}
 	if loadedModels != nil {
 		priorityOptions = append(priorityOptions, balancer.WithLoadedModels(loadedModels))
-	}
-	if s.reservesSlots {
-		priorityOptions = append(priorityOptions, balancer.WithReservedSlots(s.config.RankRouting.LowMax))
 	}
 	if s.config.Queue.Enabled {
 		priorityOptions = append(priorityOptions, balancer.WithQueue())
@@ -176,8 +177,8 @@ func (s *ProxyServiceWrapper) Start(ctx context.Context) error {
 	return nil
 }
 
-// newLoadedModels returns the loaded-model tracker for the priority balancer, or nil
-// when no endpoint reports its models.
+// newLoadedModels returns the loaded-model tracker for the priority balancer. It is there even
+// if no endpoint reports its models, since one that does may be added at any time.
 func (s *ProxyServiceWrapper) newLoadedModels(ctx context.Context) (*balancer.LoadedModels, error) {
 	if s.endpointRepo == nil {
 		return nil, nil //nolint:nilnil // nil means the feature is off
@@ -192,15 +193,11 @@ func (s *ProxyServiceWrapper) newLoadedModels(ctx context.Context) (*balancer.Lo
 			reporting++
 		}
 	}
-	if reporting == 0 && len(s.modelRanks) == 0 {
-		return nil, nil //nolint:nilnil // nil means the feature is off
-	}
 	if s.config.LoadBalancer != balancer.DefaultBalancerPriority {
-		if reporting == 0 {
-			return nil, nil //nolint:nilnil // nil means the feature is off
+		if reporting > 0 {
+			s.logger.Warn("Only the priority load balancer avoids model swaps, loaded_models_url will not affect its choice",
+				"load_balancer", s.config.LoadBalancer)
 		}
-		s.logger.Warn("Only the priority load balancer avoids model swaps, loaded_models_url will not affect its choice",
-			"load_balancer", s.config.LoadBalancer)
 		return nil, nil //nolint:nilnil // nil means the feature is off
 	}
 	if reporting > 0 {
@@ -479,18 +476,36 @@ func (s *ProxyServiceWrapper) SetSecurityService(securityService *SecurityServic
 	s.securityService = securityService
 }
 
-// SetAdmissionNeeds says whether a client has a max_concurrent and whether an endpoint has
-// reserved_slots. Call it before Start.
-func (s *ProxyServiceWrapper) SetAdmissionNeeds(limitsClients, reservesSlots bool) {
-	s.limitsClients, s.reservesSlots = limitsClients, reservesSlots
+// SetLimitsClients says whether a client has a max_concurrent.
+func (s *ProxyServiceWrapper) SetLimitsClients(limits bool) { s.limitsClients.Store(limits) }
+
+// MembersChanged adapts the routing to a change of clients and endpoints that has been
+// committed. endpoints are those there are now.
+func (s *ProxyServiceWrapper) MembersChanged(change *discovery.EndpointChange, endpoints []*domain.Endpoint) {
+	if s.stickyWrapper != nil && len(change.Removed) > 0 {
+		s.stickyWrapper.PurgeDeadEndpoints(slices.DeleteFunc(slices.Clone(endpoints), func(e *domain.Endpoint) bool { return e.Availability.Gone() }))
+	}
+	if engine, ok := s.proxyService.(interface{ ForgetEndpoint(name string) }); ok {
+		for _, endpoint := range change.Removed {
+			engine.ForgetEndpoint(endpoint.Name)
+		}
+	}
+	if collector, ok := s.statsCollector.(interface{ SetEndpointName(url, name string) }); ok {
+		for _, endpoint := range change.Added {
+			collector.SetEndpointName(endpoint.URLString, endpoint.Name)
+		}
+	}
+	if s.loadedModelsPoller != nil {
+		s.loadedModelsPoller.MembersChanged()
+	}
+	if s.admission != nil {
+		s.admission.MembersChanged()
+	}
 }
 
-// applyAdmission puts the queue and the clients' limits in front of the load balancer, only
-// when there are any.
+// applyAdmission puts the queue and the clients' limits in front of the load balancer. It
+// counts even without either, so that a limit that a client gets later is right at once.
 func (s *ProxyServiceWrapper) applyAdmission() {
-	if !s.config.Queue.Enabled && !s.limitsClients {
-		return
-	}
 	priority, _ := s.innerBalancer.(*balancer.PrioritySelector)
 	s.admission = balancer.NewAdmission(s.loadBalancer, priority, s.stickyWrapper, s.config.Queue, s.liveEndpoints, s.logger)
 	s.loadBalancer = s.admission
@@ -517,9 +532,9 @@ func (s *ProxyServiceWrapper) CloseQueue() {
 }
 
 // AdmissionStats reports what is running and waiting: for client alone, or everybody when
-// nil. ok is false when nothing keeps count.
+// nil. ok is false when nothing depends on it.
 func (s *ProxyServiceWrapper) AdmissionStats(ctx context.Context, client *domain.Client) (stats domain.AdmissionStats, ok bool) {
-	if s.admission == nil {
+	if s.admission == nil || !s.config.Queue.Enabled && !s.limitsClients.Load() {
 		return stats, false
 	}
 	endpoints, err := s.endpointRepo.GetAll(ctx)

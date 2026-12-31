@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/thushan/olla/internal/adapter/security"
 	"github.com/thushan/olla/internal/app/handlers"
 	"github.com/thushan/olla/internal/app/handlers/dashboard"
 	"github.com/thushan/olla/internal/app/middleware"
@@ -39,6 +38,7 @@ const (
 // with other services to ensure the server only starts accepting requests after all
 // dependencies are initialised and health checks have completed.
 type HTTPService struct {
+	members          *Members
 	config           *config.ServerConfig
 	fullConfig       *config.Config
 	server           *http.Server
@@ -73,6 +73,10 @@ func NewHTTPService(
 func (s *HTTPService) Name() string {
 	return "http"
 }
+
+// Members returns the one place where clients and endpoints change while Olla runs. It is nil
+// before Start.
+func (s *HTTPService) Members() *Members { return s.members }
 
 // Start initialises and starts the HTTP server
 func (s *HTTPService) Start(ctx context.Context) error {
@@ -128,11 +132,6 @@ func (s *HTTPService) Start(ctx context.Context) error {
 	writeTimeout := s.config.WriteTimeout
 	idleTimeout := s.config.IdleTimeout
 
-	clients, err := security.NewClientRegistry(s.fullConfig)
-	if err != nil {
-		return fmt.Errorf("invalid clients config: %w", err)
-	}
-
 	app, err := handlers.NewApplication(
 		ctx,
 		s.fullConfig,
@@ -178,6 +177,11 @@ func (s *HTTPService) Start(ctx context.Context) error {
 	}
 	s.watchRanking(ctx)
 
+	// Before the first request, which would be refused without them.
+	if s.members, err = newMembers(s.fullConfig, s.application, s.discoverySvc, s.proxySvc, s.logger); err != nil {
+		return err
+	}
+
 	s.application.RegisterRoutes()
 
 	// Wire routes with security middleware
@@ -186,7 +190,7 @@ func (s *HTTPService) Start(ctx context.Context) error {
 	securityAdapters := s.application.GetSecurityAdapters()
 	routeRegistry.WireUpWithSecurityChain(mux, securityAdapters)
 
-	root := middleware.MarkViaOlla(s.application.RequireClientKey(mux, clients))
+	root := middleware.MarkViaOlla(s.application.RequireClientKey(mux))
 	root = applyCORS(root, s.fullConfig.Server.Cors)
 
 	if s.fullConfig.Server.Cors.Enabled {
@@ -225,11 +229,20 @@ func (s *HTTPService) Start(ctx context.Context) error {
 		}
 	}()
 
+	s.watchConfig(ctx)
+
 	s.logger.Info("Olla started, waiting for requests...", "bind", addr)
 
 	s.printWarnings()
 	s.printDashboardURL(addr)
 	return nil
+}
+
+// watchConfig follows the config file, if there is one.
+func (s *HTTPService) watchConfig(ctx context.Context) {
+	if s.fullConfig.Filename != "" && s.discoverySvc != nil {
+		go newConfigWatch(s.fullConfig, s.members, s.application, s.logger).run(ctx)
+	}
 }
 
 // watchRanking follows the model ranking file, if there is one, until ctx ends.

@@ -43,7 +43,8 @@ func TestViewerKey(t *testing.T) {
 		reg.WireUp(mux)
 		clients, err := security.NewClientRegistry(f.app.Config)
 		require.NoError(t, err)
-		h := f.app.RequireClientKey(mux, clients)
+		f.app.SetMembers(&Members{Config: f.app.Config, Clients: clients})
+		h := f.app.RequireClientKey(mux)
 
 		// As nginx in a container passes a visitor on, from an address that the policy lets in.
 		proxied := func(r *http.Request) {

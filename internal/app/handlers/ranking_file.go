@@ -113,7 +113,7 @@ func (w *rankingWatch) poll(ctx context.Context) {
 }
 
 func (w *rankingWatch) change(ctx context.Context, data []byte) error {
-	ranking, err := w.app.Config.CheckRanking(data)
+	ranking, err := w.app.config(ctx).CheckRanking(data)
 	if err != nil {
 		return err
 	}
@@ -148,7 +148,7 @@ func (w *rankingWatch) report(err error) {
 // checkHosts compares the names in force with what the hosts have. That can only be a
 // warning: a host may be away for a while, or get a model later.
 func (w *rankingWatch) checkHosts(ctx context.Context) {
-	w.status.MissingModels, w.status.ShadowedModels, w.status.UnknownHosts = nil, nil, w.unknownHosts()
+	w.status.MissingModels, w.status.ShadowedModels, w.status.UnknownHosts = nil, nil, w.unknownHosts(ctx)
 	for _, tier := range w.ranking.Tiers {
 		for _, model := range tier.Models {
 			if !w.onHost(ctx, model) {
@@ -169,11 +169,11 @@ func (w *rankingWatch) checkHosts(ctx context.Context) {
 	w.warnOnce("Task has the name of a model, which can no longer be asked for", "model", w.status.ShadowedModels)
 }
 
-func (w *rankingWatch) unknownHosts() []string {
+func (w *rankingWatch) unknownHosts(ctx context.Context) []string {
 	var unknown []string
 	for _, task := range w.ranking.Tasks {
 		for _, host := range task.PreferHosts {
-			if !slices.ContainsFunc(w.app.Config.Discovery.Static.Endpoints, func(e config.EndpointConfig) bool { return strings.EqualFold(e.Name, host) }) {
+			if !slices.ContainsFunc(w.app.config(ctx).Discovery.Static.Endpoints, func(e config.EndpointConfig) bool { return strings.EqualFold(e.Name, host) }) {
 				unknown = append(unknown, host)
 			}
 		}

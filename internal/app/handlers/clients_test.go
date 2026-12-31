@@ -63,7 +63,8 @@ func newClientFleet(t *testing.T, passthrough bool, change func(*config.Config))
 	reg.WireUp(mux)
 	clients, err := security.NewClientRegistry(cfg)
 	require.NoError(t, err)
-	return f, f.app.RequireClientKey(mux, clients)
+	f.app.SetMembers(&Members{Config: f.app.Config, Clients: clients})
+	return f, f.app.RequireClientKey(mux)
 }
 
 func sendAs(h http.Handler, method, path, key, body string, change ...func(*http.Request)) *httptest.ResponseRecorder {
@@ -248,9 +249,7 @@ func TestClients_GiveBack(t *testing.T) {
 	})
 	mux := http.NewServeMux()
 	mux.HandleFunc(domain.FleetPath, f.app.fleetHandler)
-	clients, err := security.NewClientRegistry(f.app.Config)
-	require.NoError(t, err)
-	h := f.app.RequireClientKey(mux, clients)
+	h := f.app.RequireClientKey(mux)
 	const path = domain.FleetPath + "?recall=x"
 	for range 3 {
 		w := sendAs(h, "POST", path, aliceKey, "")

@@ -17,6 +17,7 @@ import (
 	"github.com/thushan/olla/pkg/profiler"
 	"github.com/thushan/olla/theme"
 
+	"github.com/thushan/olla/internal/adapter/security"
 	"github.com/thushan/olla/internal/app"
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/env"
@@ -57,6 +58,7 @@ var (
 	showVersion        bool
 	configFile         string
 	validateConfigFlag bool
+	newKeyFlag         bool
 )
 
 func init() {
@@ -64,6 +66,7 @@ func init() {
 	flag.BoolVar(&showVersion, "version", false, "Show version information")
 	flag.StringVar(&configFile, "c", "", "Config file path")
 	flag.StringVar(&configFile, "config", "", "Config file path")
+	flag.BoolVar(&newKeyFlag, "new-key", false, "Print a new random key for a client and its key_hash, then exit")
 	flag.BoolVar(&validateConfigFlag, "validate-config", false, "Validate config.yaml, models.yaml and profiles, then exit without starting the server")
 }
 func main() {
@@ -71,6 +74,13 @@ func main() {
 	// and parsing the test binary's own flags (-test.*) against our flag set
 	// fails the build. main() only runs for the real binary.
 	flag.Parse()
+
+	if newKeyFlag {
+		key, hash := security.NewClientKey()
+		fmt.Printf("key:      %s\nkey_hash: %s\n", key, hash)
+		fmt.Fprintln(os.Stderr, "\nGive the key to the client and put key_hash in its entry under clients. The key is not kept anywhere and cannot be shown again.")
+		return
+	}
 
 	if os.Getenv("OLLA_ENABLE_PROFILER") == "true" {
 		enableProfiling = true
@@ -126,6 +136,8 @@ func main() {
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	// The config watch listens too. Until it does, a reload must not end the process.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGHUP)
 	var shutdownTime time.Time
 
 	go func() {

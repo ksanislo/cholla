@@ -60,7 +60,7 @@ func (a *Application) fleetReport(ctx context.Context) *domain.FleetReport {
 	slices.SortFunc(own, func(x, y *domain.Endpoint) int { return strings.Compare(x.Name, y.Name) })
 
 	// Places kept for more important requests are not free for a caller that cannot send any.
-	if limit := rankCap(ctx); limit != nil && a.Config.ReservesSlots() {
+	if limit := rankCap(ctx); limit != nil && a.config(ctx).ReservesSlots() {
 		ctx = constants.WithRequestRank(ctx, domain.RequestRank{Rank: *limit})
 	}
 

@@ -71,7 +71,7 @@ func registerServices(manager *services.ServiceManager, cfg *config.Config, logg
 		logger,
 	)
 	proxyService.SetModelRanking(cfg.Ranking(), cfg.Quality.DowngradeAfter)
-	proxyService.SetAdmissionNeeds(cfg.LimitsClients(), cfg.ReservesSlots())
+	proxyService.SetLimitsClients(cfg.LimitsClients())
 	if err := manager.Register(proxyService); err != nil {
 		return fmt.Errorf("failed to register proxy service: %w", err)
 	}

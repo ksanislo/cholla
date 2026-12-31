@@ -62,7 +62,9 @@ type EndpointSummary struct {
 
 type EndpointStatusResponse struct {
 	// ModelRanking is absent without a ranking file.
-	ModelRanking  *RankingStatus    `json:"model_ranking,omitempty"`
+	ModelRanking *RankingStatus `json:"model_ranking,omitempty"`
+	// Config is absent without a config file.
+	Config        *ConfigStatus     `json:"config,omitempty"`
 	Timestamp     time.Time         `json:"timestamp"`
 	Endpoints     []EndpointSummary `json:"endpoints"`
 	TotalCount    int               `json:"total_count"`
@@ -148,6 +150,7 @@ func (a *Application) endpointsStatusHandler(w http.ResponseWriter, r *http.Requ
 			withNames.WildcardNames = a.wildcards.list()
 			response.ModelRanking = &withNames
 		}
+		response.Config = a.configStatus.Load()
 	}
 
 	body, err := json.Marshal(response)
@@ -351,6 +354,7 @@ func hashEndpointStatusResponse(resp *EndpointStatusResponse) string {
 		hashEndpointSummary(h, &resp.Endpoints[i])
 	}
 	hashRankingStatus(h, resp.ModelRanking)
+	hashConfigStatus(h, resp.Config)
 	hashEtagInt64(h, int64(resp.TotalCount))
 	hashEtagInt64(h, int64(resp.HealthyCount))
 	hashEtagInt64(h, int64(resp.RoutableCount))

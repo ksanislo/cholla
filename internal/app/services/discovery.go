@@ -20,6 +20,9 @@ import (
 	"github.com/thushan/olla/internal/logger"
 )
 
+// firstCheckPause is how long to wait for a health check that is being done already.
+const firstCheckPause = 50 * time.Millisecond
+
 // DiscoveryService orchestrates endpoint discovery, health monitoring, and model
 // cataloguing. It runs initial health checks during startup to ensure endpoints
 // are validated before the proxy accepts traffic, preventing "no healthy endpoints"
@@ -34,6 +37,10 @@ type DiscoveryService struct {
 	modelDiscovery *discovery.ModelDiscoveryService
 	registry       domain.ModelRegistry
 	endpointRepo   domain.EndpointRepository
+	// staticRepo is endpointRepo as the one whose endpoints can be changed.
+	staticRepo *discovery.StaticEndpointRepository
+	// running ends with the service.
+	running context.Context
 	// purgeDeadFn, when set, is called with the endpoints that are not dead
 	// whenever a backend has died. Wired by the proxy layer so sticky
 	// session entries for dead backends are evicted promptly rather than waiting for TTL.
@@ -65,6 +72,7 @@ func (s *DiscoveryService) Name() string {
 // Start initialises discovery components
 func (s *DiscoveryService) Start(ctx context.Context) error {
 	s.logger.Info("Initialising discovery service")
+	s.running = ctx
 
 	if s.statsService != nil {
 		collector, err := s.statsService.GetCollector()
@@ -103,7 +111,7 @@ func (s *DiscoveryService) Start(ctx context.Context) error {
 		if err := staticRepo.LoadFromConfig(ctx, s.config.Static.Endpoints); err != nil {
 			return fmt.Errorf("failed to load endpoints from config: %w", err)
 		}
-		s.endpointRepo = staticRepo
+		s.endpointRepo, s.staticRepo = staticRepo, staticRepo
 	default:
 		return fmt.Errorf("unsupported discovery type: %s", s.config.Type)
 	}
@@ -200,6 +208,60 @@ func (s *DiscoveryService) Start(ctx context.Context) error {
 		"endpoints", len(endpoints))
 
 	return nil
+}
+
+// PrepareEndpoints checks other endpoints and works out what differs from the present ones.
+func (s *DiscoveryService) PrepareEndpoints(ctx context.Context, endpoints []config.EndpointConfig, generation uint64) (*discovery.EndpointChange, error) {
+	if s.staticRepo == nil {
+		return nil, errors.New("endpoint repository not initialised")
+	}
+	return s.staticRepo.Prepare(ctx, endpoints, generation)
+}
+
+// MembersChanged has added and changed endpoints checked at once and asks the new ones for
+// their models, as at the start but in the background: one may be down.
+func (s *DiscoveryService) MembersChanged(change *discovery.EndpointChange) {
+	if s.modelDiscovery != nil {
+		s.modelDiscovery.MembersChanged(s.running, change)
+	}
+	for _, endpoint := range change.Changed {
+		go s.healthChecker.CheckNow(s.running, endpoint)
+	}
+	for _, endpoint := range change.Added {
+		go func() {
+			checked := s.firstCheck(endpoint)
+			if checked == nil || checked.Status != domain.StatusHealthy || s.modelDiscovery == nil {
+				return // it is asked when it comes up
+			}
+			if err := s.modelDiscovery.DiscoverEndpoint(s.running, checked); err != nil {
+				s.logger.Warn("Failed to discover models for an added endpoint", "endpoint", endpoint.Name, "error", err)
+			}
+		}()
+	}
+}
+
+// firstCheck returns endpoint after its first health check, or nil if it is gone by then.
+func (s *DiscoveryService) firstCheck(endpoint *domain.Endpoint) *domain.Endpoint {
+	for {
+		s.healthChecker.CheckNow(s.running, endpoint)
+		endpoints, err := s.endpointRepo.GetAll(s.running)
+		if err != nil {
+			return nil
+		}
+		i := slices.IndexFunc(endpoints, func(e *domain.Endpoint) bool { return e.Availability == endpoint.Availability })
+		if i < 0 {
+			return nil
+		}
+		if !endpoints[i].LastChecked.IsZero() {
+			return endpoints[i]
+		}
+		// The scheduler was quicker, or its URL was being checked for the endpoint before it.
+		select {
+		case <-s.running.Done():
+			return nil
+		case <-time.After(firstCheckPause):
+		}
+	}
 }
 
 // Stop gracefully shuts down discovery components

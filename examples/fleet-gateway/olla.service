@@ -12,6 +12,8 @@ WorkingDirectory=/opt/olla
 # fail to start because it cannot create ./logs.
 Environment=OLLA_FILE_OUTPUT=false
 ExecStart=/opt/olla/olla -c /etc/olla/olla.yaml
+# Changed clients and endpoints count within seconds even without this.
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=2
 TimeoutStopSec=30

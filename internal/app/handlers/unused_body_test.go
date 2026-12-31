@@ -115,7 +115,8 @@ func TestClients_KeyComesBeforeTheBody(t *testing.T) {
 	cfg.Clients = []config.ClientConfig{{Name: "alice", Key: aliceKey}}
 	clients, err := security.NewClientRegistry(cfg)
 	require.NoError(t, err)
-	h := app.RequireClientKey(mux, clients)
+	app.SetMembers(&Members{Config: app.Config, Clients: clients})
+	h := app.RequireClientKey(mux)
 	for _, path := range []string{"/olla/proxy/v1/chat/completions", "/olla/ollama/api/chat", "/v1/chat/completions", "/olla/anthropic/v1/messages", "/olla/models", domain.FleetPath, "/internal/status"} {
 		for _, key := range []string{"", "Bearer wrong-key-0123456789"} {
 			for _, length := range []int64{-1, 1000} {
@@ -142,7 +143,8 @@ func TestRefusals_ReadBodiesForModelsOnly(t *testing.T) {
 	cfg.Clients = []config.ClientConfig{{Name: "alice", Key: aliceKey, RequestsPerMinute: 1}}
 	clients, err := security.NewClientRegistry(cfg)
 	require.NoError(t, err)
-	h := app.RequireClientKey(mux, clients)
+	app.SetMembers(&Members{Config: app.Config, Clients: clients})
+	h := app.RequireClientKey(mux)
 	var read atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Body = countedBody{r.Body, &read}
