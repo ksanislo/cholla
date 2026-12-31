@@ -121,6 +121,12 @@ func TestPeerHosts_AreBounded(t *testing.T) {
 		assert.Equal(t, 3, report.Free)
 		notePeerHosts(endpoint, report)
 	}
+	for _, odd := range []string{`5`, `null`, `{"a":1}`, `[]`} {
+		report, err := parseFleet([]byte(`{"version":1,"free":3,"hosts_revision":`+odd+`,"hosts":[]}`), http.StatusOK)
+		require.NoError(t, err, odd)
+		assert.Equal(t, 3, report.Free)
+		assert.Empty(t, report.HostsRevision, odd)
+	}
 }
 
 // A peer whose only host is held answers 503 and gets no requests, but still tells of it.

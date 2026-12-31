@@ -71,11 +71,12 @@ func (p *LoadedModelsPoller) lookBehind(ctx context.Context, endpoint *domain.En
 // notePeerHosts keeps what the report says about the hosts behind a peer, for display.
 func notePeerHosts(endpoint *domain.Endpoint, report *domain.FleetReport) {
 	said := endpoint.Availability
-	if !isPeerRevision(report.HostsRevision) {
+	revision := string(report.HostsRevision)
+	if !isPeerRevision(revision) {
 		said.SetPeerHosts(nil)
 		return
 	}
-	now := &domain.PeerHosts{At: time.Now(), Revision: report.HostsRevision}
+	now := &domain.PeerHosts{At: time.Now(), Revision: revision}
 	before := said.PeerHosts()
 	if report.Hosts == nil {
 		if before == nil || before.Revision != now.Revision {

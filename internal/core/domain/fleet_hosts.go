@@ -57,6 +57,18 @@ type FleetHostModel struct {
 	NotLoaded bool `json:"not_loaded,omitempty"`
 }
 
+// HostsRevision reads as empty what is no text, for the reason given at FleetHosts.
+type HostsRevision string
+
+func (h *HostsRevision) UnmarshalJSON(text []byte) error {
+	var revision string
+	if json.Unmarshal(text, &revision) != nil {
+		revision = ""
+	}
+	*h = HostsRevision(revision)
+	return nil
+}
+
 // FleetHosts reads leniently: the hosts are only for display, so one that cannot be read is
 // left out rather than spoiling the report that routing needs.
 type FleetHosts []FleetHost

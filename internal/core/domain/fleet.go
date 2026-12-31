@@ -51,7 +51,7 @@ type FleetReport struct {
 	// Cholla is the version of the program that reports. Older ones leave it out.
 	Cholla string `json:"cholla_version,omitempty"`
 	// HostsRevision names what is known of the hosts. It is empty if the caller may not see them.
-	HostsRevision string `json:"hosts_revision,omitempty"`
+	HostsRevision HostsRevision `json:"hosts_revision,omitempty"`
 	// Models has one entry for each name a request may use.
 	Models []FleetModel `json:"data"`
 	// Hosts describes the hosts behind the reporting Olla, for a client that may see them and

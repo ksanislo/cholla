@@ -49,7 +49,7 @@ func (a *Application) addFleetHosts(ctx context.Context, report *domain.FleetRep
 		revisions[i] = hosts[i]
 		revisions[i].Details = nil
 	}
-	report.HostsRevision = revisionOf(revisions)
+	report.HostsRevision = domain.HostsRevision(revisionOf(revisions))
 
 	missing, size := false, 0
 	for i := range hosts {
@@ -64,7 +64,7 @@ func (a *Application) addFleetHosts(ctx context.Context, report *domain.FleetRep
 		}
 		missing, size = true, size+len(text)
 	}
-	if !missing && report.HostsRevision == seen.revision {
+	if !missing && string(report.HostsRevision) == seen.revision {
 		return false
 	}
 	report.Hosts = hosts

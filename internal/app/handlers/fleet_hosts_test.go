@@ -142,7 +142,7 @@ func TestFleetHosts(t *testing.T) {
 	assert.Equal(t, int64(4096), ready.Details.Models[1].Context)
 
 	// Only what is new is sent again.
-	have := "?hosts=" + report.HostsRevision + "&details=" + held.Revision + "." + ready.Revision
+	have := "?hosts=" + string(report.HostsRevision) + "&details=" + held.Revision + "." + ready.Revision
 	again, _, _ := f.ask(t.Context(), gateway(true), have)
 	assert.Nil(t, again.Hosts)
 	assert.Equal(t, report.HostsRevision, again.HostsRevision)
@@ -152,7 +152,7 @@ func TestFleetHosts(t *testing.T) {
 	assert.Equal(t, int64(2), moved.Hosts[1].Places.Running)
 	assert.Nil(t, moved.Hosts[1].Details, "the caller has them")
 	f.setBackend(8<<30+1<<20, nil)
-	same, _, _ := f.ask(t.Context(), gateway(true), "?hosts="+moved.HostsRevision+"&details="+held.Revision+"."+ready.Revision)
+	same, _, _ := f.ask(t.Context(), gateway(true), "?hosts="+string(moved.HostsRevision)+"&details="+held.Revision+"."+ready.Revision)
 	assert.Nil(t, same.Hosts, "nobody would notice a megabyte")
 	f.setBackend(12<<30, nil)
 	grown, _, _ := f.ask(t.Context(), gateway(true), have)
@@ -252,7 +252,7 @@ func TestFleetHosts_EndTheWait(t *testing.T) {
 		f := newFleetOfHosts()
 		f.ready.Availability.SetBackend(domain.BackendState{}) // that of a host that says little, as nobody polls here
 		first, _, _ := f.ask(t.Context(), gateway(true), "?hosts=")
-		have := "?wait=20s&after=" + first.Revision + "&hosts=" + first.HostsRevision + "&details=" + first.Hosts[0].Revision + "." + first.Hosts[1].Revision
+		have := "?wait=20s&after=" + first.Revision + "&hosts=" + string(first.HostsRevision) + "&details=" + first.Hosts[0].Revision + "." + first.Hosts[1].Revision
 		quiet, _, took := f.ask(t.Context(), gateway(true), have)
 		assert.Equal(t, 20*time.Second, took)
 		assert.Nil(t, quiet.Hosts)
