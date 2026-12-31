@@ -253,6 +253,20 @@ class Fleet:
         wait_for(listed, 20, "model discovery")
         time.sleep(1.5)  # let the first loaded-model poll land
 
+    def change(self, edit):
+        """Edits the config of the running Olla, replacing the file at once."""
+        path = self.dir / "olla.yaml"
+        config = json.loads(path.read_text())
+        edit(config)
+        for e in config["discovery"]["static"]["endpoints"]:
+            e.pop("_models", None)
+        new = path.with_suffix(".new")
+        new.write_text(json.dumps(config, indent=2))
+        new.replace(path)
+
+    def config_status(self):
+        return get_json(self.port, "/internal/status/endpoints")[1]["config"]
+
     def healthy(self):
         data = get_json(self.port, "/internal/status/endpoints")[1]
         return {e["name"] for e in data["endpoints"] if e["status"] == "healthy"}
@@ -3283,6 +3297,148 @@ def scenario_downgrade(f):
     f.check("the log says why", "nothing has needed the better model" in log)
     got = ask("best"), ask("any")
     f.check("the better one comes back and stays", got == ("Big", "Big"), got)
+
+
+def scenario_live_keys(f):
+    a = Mock(f, "a", ["m"], "m")
+    alice, bob, on_a = "alice-old-key-0123456789", "bob-old-key-0123456789", "token-on-a-0123456789"
+    bob_file = f.dir / "bob.key"
+    bob_file.write_text(bob)
+    f.start_olla([endpoint(a, 100, 4, ["m"], auth={"type": "bearer", "token": on_a})], key=alice, clients=[
+        {"name": "alice", "key": alice, "max_concurrent": 1, "keychain": {"a": {"shared": True}}},
+        {"name": "bob", "key_file": str(bob_file), "keychain": {"a": {"key": "bob-on-a-0123456789"}}}])
+    pid = f.proc.pid
+
+    def status(key):
+        return f.send([user(f"hello {time.monotonic()}")], headers=bearer(key), timeout=10).status
+
+    def takes(label, key, seconds=8):
+        try:
+            wait_for(lambda: status(key) == 200, seconds, label)
+            f.check(label, True)
+        except Exception as e:
+            f.check(label, False, e)
+
+    out = subprocess.run([f.olla_bin, "--new-key"], cwd=REPO, capture_output=True, text=True, check=True).stdout
+    made = dict(line.split(":", 1) for line in out.splitlines())
+    key, key_hash = made["key"].strip(), made["key_hash"].strip()
+    running = f.send([user("a long one")], headers=bearer(alice), stream=True)
+
+    def hashed(c):
+        del c["clients"][0]["key"]
+        c["clients"][0]["key_hash"] = key_hash
+        c["clients"][0]["max_concurrent"] = 2
+
+    f.change(hashed)
+    takes("a new key works without a restart", key)
+    f.check("the old one does not", status(alice) == 401)
+    f.check("the hash is no key", status(key_hash) == 401)
+    got = queue_stats(f, key)["clients"][0]
+    f.check("the running answer still counts for the client", (got["running"], got["max_concurrent"]) == (1, 2), got)
+    try:
+        f.check("and goes on to its end", b"[DONE]" in running.drain())
+    except Exception as e:
+        f.check("and goes on to its end", False, e)
+
+    bob_file.write_text("bob-new-key-0123456789")
+    takes("a changed key file is enough", "bob-new-key-0123456789")
+    f.check("its old key is refused", status(bob) == 401)
+
+    # A file that is written slowly is never read half way.
+    path = f.dir / "olla.yaml"
+    config = json.loads(path.read_text())
+    config["clients"].append({"name": "carl", "key": "carl-key-0123456789", "keychain": {"a": {"shared": True}}})
+    config["server"]["read_timeout"] = "99s"
+    text = json.dumps(config, indent=2)
+    with open(path, "w") as out:
+        for i in range(0, len(text), len(text) // 6):
+            out.write(text[i:i + len(text) // 6])
+            out.flush()
+            time.sleep(0.9)
+    takes("a slowly written file counts once it is whole", "carl-key-0123456789")
+    got = f.config_status()
+    f.check("what needs a restart is named", got.get("needs_restart") == ["server.read_timeout"], got)
+    log = (f.dir / "olla.log").read_text()
+    f.check("and no error came of it", "Config file cannot be used" not in log)
+
+    path.write_text(text[:len(text) // 2])
+    wait_for(lambda: f.config_status().get("error"), 8, "the fault to show")
+    f.check("with half a file everybody keeps working", (status(key), status("carl-key-0123456789")) == (200, 200))
+    path.write_text(text.replace('"carl"', '"alice"'))
+    f.proc.send_signal(signal.SIGHUP)
+    wait_for(lambda: "twice" in f.config_status().get("error", ""), 1.5, "SIGHUP to be quick")
+    f.check("a fault in one client changes nothing for the others", (status(key), status("carl-key-0123456789")) == (200, 200))
+    path.write_text(text)
+    f.proc.send_signal(signal.SIGHUP)
+    wait_for(lambda: not f.config_status().get("error"), 1.5, "SIGHUP to be quick")
+    f.change(lambda c: c["clients"].pop())
+    wait_for(lambda: status("carl-key-0123456789") == 401, 8, "carl to be gone")
+    f.check("a removed client is refused, the others are not", status(key) == 200)
+    f.check("it was one process all the time", f.proc.poll() is None and f.proc.pid == pid)
+    log = (f.dir / "olla.log").read_text()
+    secrets = [alice, bob, on_a, key, key_hash, key_hash[7:], "bob-new-key-0123456789", "bob-on-a-0123456789", "carl-key-0123456789"]
+    f.check("no key, token or hash is in the log", not [s for s in secrets if s in log], [s for s in secrets if s in log])
+
+
+def scenario_live_hosts(f):
+    a, b, s = Mock(f, "a", ["m"], "m"), Mock(f, "b", ["m"], "m"), Saguaro(f, "s", ["m"])
+    f.start_olla([])
+    r = f.send([user("anybody?")])
+    f.check("it runs without any host", r.status >= 400, r.status)
+
+    def hosts():
+        return {e["name"]: e for e in get_json(f.port, "/internal/status/endpoints")[1]["endpoints"]}
+
+    def use(*endpoints):
+        def edit(c):
+            c["discovery"]["static"]["endpoints"] = list(endpoints)
+        f.change(edit)
+
+    def on(name, what):
+        wait_for(lambda: f.send([user(f"where {time.monotonic()}")], timeout=10).endpoint == name, 12, what)
+
+    on_a, on_b = endpoint(a, 100, 4, ["m"]), endpoint(b, 90, 4, ["m"])
+    use(on_a, on_b)
+    on("a", "added hosts to be used")
+    f.check("added hosts are used", True)
+    chat = Chat(f, "stay with me")
+    first = chat.say().endpoint
+    stream = f.send([user("a long one")], stream=True)
+    f.check("both are on a", (first, stream.endpoint) == ("a", "a"), (first, stream.endpoint))
+
+    swaps = total_swaps(a, b)
+    hold = f.dir / "a.hold"
+    use({**on_a, "priority": 80, "max_active": 3, "hold_files": [str(hold)]}, on_b)
+    on("b", "the changed priority")
+    got = hosts()["a"]
+    f.check("a changed host stays up with its model", got["status"] == "healthy" and got["loaded_models"][0]["model"] == "m", got)
+    r = chat.say()
+    f.check("its chat stays", (r.endpoint, r.status) == ("a", 200), r.endpoint)
+    hold.write_text("since=now")
+    wait_for(lambda: hosts()["a"].get("paused"), 8, "the new hold file")
+    r = chat.say()
+    f.check("a hold file that was added holds it", r.endpoint == "b", r.endpoint)
+    hold.unlink()
+
+    use(on_b, saguaro_endpoint(s, 95, 2, ["m"]))
+    on("s", "the Saguaro to take over")
+    wait_for(lambda: hosts()["s"].get("host", {}).get("version") or hosts()["s"].get("loaded_models"), 8, "its report")
+    f.check("a removed host is gone from the status", set(hosts()) == {"b", "s"}, set(hosts()))
+    f.check("nothing was loaded for all this", total_swaps(a, b) == swaps, (swaps, total_swaps(a, b)))
+    asked = a.last_request()
+    try:
+        whole = stream.drain()
+        f.check("an answer from the removed host goes on to its end", b"[DONE]" in whole, whole)
+    except Exception as e:
+        f.check("an answer from the removed host goes on to its end", False, e)
+    f.check("it gets nothing new", a.last_request() == asked, a.last_request())
+    use()
+    wait_for(lambda: hosts() == {}, 8, "no hosts")
+    r = f.send([user("and now?")])
+    f.check("the last host can go too", r.status >= 400, r.status)
+    use(on_a)
+    on("a", "a to be back")
+    f.check("and come back", True)
 
 
 SCENARIOS = {n.removeprefix("scenario_"): fn for n, fn in list(globals().items()) if n.startswith("scenario_")}
