@@ -1,9 +1,11 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
 	"github.com/thushan/olla/internal/core/ports"
+	"github.com/thushan/olla/internal/logger"
 )
 
 func TestDeclined_Saguaro(t *testing.T) {
@@ -157,6 +160,48 @@ func TestSaguaroWontSwitch(t *testing.T) {
 	}
 	if !host.Availability.DeclinedLoadSince("Big", time.Now().Add(-time.Minute)) || host.Availability.DeclinedLoadSince("small", time.Time{}) {
 		t.Error("whoever expects the load has to learn that there is none")
+	}
+}
+
+// A key without the right to load models is the same for the request, but the operator has to
+// hear of it. Any other 403 is about the caller.
+func TestSaguaroNoLoadRight(t *testing.T) {
+	var log bytes.Buffer
+	h := NewRetryHandler(&testDiscoveryService{}, logger.NewPlainStyledLogger(slog.New(slog.NewTextHandler(&log, nil))))
+	const mayNot = `{"error":{"code":"model_load_not_allowed","message":"x"}}`
+	for _, tt := range []struct {
+		name, path, sent, body, client string
+		want                           error
+		warned                         int // so far
+	}{
+		{"another right", "/v1/chat/completions", "{}", `{"error":{"code":"model_manage_not_allowed"}}`, "", nil, 0},
+		{"no code", "/v1/chat/completions", "{}", `{"error":{"message":"no"}}`, "", nil, 0},
+		{"the code of the 409", "/v1/chat/completions", "{}", `{"error":{"code":"model_switch_refused"}}`, "", nil, 0},
+		{"loading by hand", "/models/load", "{}", mayNot, "", nil, 0},
+		{"an answer to continue", "/v1/responses", `{"previous_response_id":"r1"}`, mayNot, "", nil, 1},
+		{"chat", "/v1/chat/completions", "{}", mayNot, "", ErrWontSwitch, 1},
+		{"a client with the same key", "/v1/chat/completions", "{}", mayNot, "shares", ErrWontSwitch, 1},
+		{"a client with its own", "/v1/chat/completions", "{}", mayNot, "own", ErrWontSwitch, 2},
+		{"and again", "/v1/messages", "{}", mayNot, "own", ErrWontSwitch, 2},
+	} {
+		host := &domain.Endpoint{Name: "s", Type: domain.ProfileSaguaro, Availability: domain.NewAvailability(nil, false, 0)}
+		resp := answer(http.StatusForbidden, "", tt.body)
+		resp.Request = httptest.NewRequest(http.MethodPost, tt.path, http.NoBody)
+		if tt.client != "" {
+			client := &domain.Client{Name: tt.client, Keychain: map[string]domain.ClientCredential{"s": {Shared: tt.client == "shares"}}}
+			resp.Request = resp.Request.WithContext(domain.WithClient(t.Context(), client))
+		}
+		SetReplayableBody(resp.Request, []byte(tt.sent))
+		if err := h.Declined(resp, host); !errors.Is(err, tt.want) {
+			t.Errorf("%s: %v, want %v", tt.name, err, tt.want)
+		}
+		if left, _ := io.ReadAll(resp.Body); tt.want == nil && string(left) != tt.body {
+			t.Errorf("%s: %q left to relay", tt.name, left)
+		}
+		_ = resp.Body.Close()
+		if got := strings.Count(log.String(), "level=WARN"); got != tt.warned {
+			t.Errorf("%s: %d warnings, want %d", tt.name, got, tt.warned)
+		}
 	}
 }
 

@@ -2522,7 +2522,7 @@ def scenario_saguaro_no_switch(f):
         f.send([user("x")], "other")
         wait_for(lambda: known().get("mid") is False, 5, "nobody to have the model")
 
-    for form in ("switch_1.4.4", "switch"):
+    for form in ("switch_1.4.4", "load_right", "switch"):
         nobody_has_it()
         s.set(settle=False, refuse=form)
         got = asked("mid")
@@ -2549,6 +2549,13 @@ def scenario_saguaro_no_switch(f):
     wait_for(lambda: "b" not in f.healthy(), 20, "b offline")
     got = asked("mid")
     f.check("without another host the client is told at once", got[:2] == (("s", 409), 1) and got[2] < 2 and b"does not switch" in got[3].body, (got[:3], got[3].body))
+    s.set(settle=False, refuse="load_right")
+    got = asked("mid")
+    f.check("nor does it wait when the key may not load models", got[:2] == (("s", 403), 1) and got[2] < 2 and b"model_load_not_allowed" in got[3].body, (got[:3], got[3].body))
+    warned = [line for line in (f.dir / "olla.log").read_text().splitlines() if "may not load models, so" in line]
+    f.check("the operator is warned about the key once", len(warned) == 1 and "WARN" in warned[0], warned)
+    f.check("which is no fault of the host", "s" in f.healthy() and not host().get("coming_model"), host())
+    s.set(settle=False, refuse="switch")
     got = asked("big")
     f.check("the loaded model still answers", got[:2] == (("s", 200), 1) and s.stats()["swaps"] == 0, (got[:3], s.stats()))
 
@@ -2559,7 +2566,7 @@ def scenario_saguaro_no_switch(f):
     recent = get_json(f.port, "/internal/stats/requests")[1]["recent"]
     got = sorted((r["model"], r["host"], r["end"] == "error", r["attempts"]) for r in recent if r["model"] != "other")
     f.check("each request is counted once, as an error only if the client got the refusal",
-            got == [("big", "s", False, 1), *[("mid", "b", False, 2)] * 6, *[("mid", "s", True, 1)] * 4], recent)
+            got == [("big", "s", False, 1), *[("mid", "b", False, 2)] * 7, *[("mid", "s", True, 1)] * 5], recent)
     queue = get_json(f.port, "/internal/stats/queue")[1]
     f.check("and none as turned away by the queue", (queue["refused"], queue["given_up"]) == (0, 0), queue)
 

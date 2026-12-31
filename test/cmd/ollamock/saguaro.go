@@ -19,6 +19,7 @@ const (
 	saguaroRefuseStart   = "starting"     // 503 without: what 1.4.4 says while its engine starts
 	saguaroRefuseExpired = "wait_expired" // 503 without: the client's own time limit ran out
 	saguaroRefuseSwitch  = "switch"       // 409, only for an installed model that is not loaded
+	saguaroRefuseLoad    = "load_right"   // 403 in the same case, as for a key that may not load models
 	saguaroRefuseSwitch4 = "switch_1.4.4" // the same as 1.4.4 says it, without a code
 )
 
@@ -215,7 +216,7 @@ type saguaro struct {
 }
 
 func (s *saguaroState) refusesSwitch() bool {
-	return s.Refuse == saguaroRefuseSwitch || s.Refuse == saguaroRefuseSwitch4
+	return s.Refuse == saguaroRefuseSwitch || s.Refuse == saguaroRefuseLoad || s.Refuse == saguaroRefuseSwitch4
 }
 
 func newSaguaro(model string, slots int) *saguaro {
@@ -267,11 +268,16 @@ func (srv *mockServer) saguaroInference(w http.ResponseWriter, r *http.Request, 
 		detail := map[string]any{
 			"message": req.Model + " is installed, but this server does not switch models by request (load-by-name is off)", "type": "invalid_request_error", "saguaro_code": "ERR-6",
 		}
-		if s.state.Refuse == saguaroRefuseSwitch {
+		answer := http.StatusConflict
+		switch s.state.Refuse {
+		case saguaroRefuseSwitch:
 			detail["code"] = "model_switch_refused"
+		case saguaroRefuseLoad:
+			answer, detail["code"] = http.StatusForbidden, "model_load_not_allowed"
+			detail["message"] = "this key may not load models"
 		}
 		s.mu.Unlock()
-		writeJSON(w, http.StatusConflict, map[string]any{"error": detail})
+		writeJSON(w, answer, map[string]any{"error": detail})
 		return
 	}
 	if s.startSwap(req.Model) {
@@ -796,7 +802,7 @@ func (srv *mockServer) handleSetSaguaro(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	if !slices.Contains([]string{"", saguaroRefuseBusy, saguaroRefuseStart, saguaroRefuseExpired, saguaroRefuseSwitch, saguaroRefuseSwitch4}, next.Refuse) || strings.TrimSpace(next.Status) == "" {
+	if !slices.Contains([]string{"", saguaroRefuseBusy, saguaroRefuseStart, saguaroRefuseExpired, saguaroRefuseSwitch, saguaroRefuseLoad, saguaroRefuseSwitch4}, next.Refuse) || strings.TrimSpace(next.Status) == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown status or refuse"})
 		return
 	}

@@ -157,7 +157,7 @@ Two are passed on instead: `wait_expired`, because the client's own `X-Saguaro-M
 
 ### What Olla's key may do {#key}
 
-For requests that need another model than the one loaded, the key that Olla uses needs `"manage": "load"` in Saguaro's settings, next to `"max_priority": 9` for the [priority](#priority). Without it Saguaro answers them with a `403`. Olla passes that on to the client and does not try another host, because it looks the same as any other `403` for the key. If the key is not to load models, set [`only_when_loaded`](#a-desktop-that-must-not-be-woken), so that Olla only asks for what is loaded.
+For requests that need another model than the one loaded, the key that Olla uses needs `"manage": "load"` in Saguaro's settings, next to `"max_priority": 9` for the [priority](#priority). Without it Saguaro answers them with a `403` (`model_load_not_allowed`). Olla then tries another host, as with the `409` [above](#when-a-host-says-no), and warns about the key in its log. Any other `403` goes to the client. If the key is not to load models, set [`only_when_loaded`](#a-desktop-that-must-not-be-woken), so that Olla only asks for what is loaded.
 
 ## Cards that others use too {#shared-cards}
 

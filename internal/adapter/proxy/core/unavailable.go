@@ -63,7 +63,7 @@ func (h *RetryHandler) Declined(resp *http.Response, endpoint *domain.Endpoint) 
 		return nil
 	}
 	if endpoint.IsSaguaro() {
-		if refusal, known := saguaroRefusal(resp, endpoint); known {
+		if refusal, known := h.saguaroRefusal(resp, endpoint); known {
 			return refusal
 		}
 	}

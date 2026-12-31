@@ -42,6 +42,11 @@ const (
 	saguaroTooLong     = "context_length_exceeded"
 	saguaroWontSwitch  = "model_switch_refused"
 	saguaroCardsHeld   = "cards_held"
+	// saguaroNoLoadRight is the code of the 403 for a key without "manage": "load".
+	saguaroNoLoadRight = "model_load_not_allowed"
+
+	// noLoadRightAgain is how long a warning about such a key is not repeated.
+	noLoadRightAgain = time.Hour
 
 	// saguaroLoadingWait is the Retry-After that a Saguaro sends while it loads. Some of the
 	// refusals in saguaroNotBegun come without one.
@@ -79,10 +84,14 @@ func begunUnlessSaid(message string) bool {
 // saguaroRefusal reads what a Saguaro says in its errors about whether it began with the
 // request. known is false if it does not say, as older versions do not. refusal is nil if
 // the answer is to be passed on.
-func saguaroRefusal(resp *http.Response, endpoint *domain.Endpoint) (refusal error, known bool) {
+func (h *RetryHandler) saguaroRefusal(resp *http.Response, endpoint *domain.Endpoint) (refusal error, known bool) {
 	status := resp.StatusCode
-	if status != http.StatusBadRequest && status != http.StatusNotFound && status != http.StatusConflict && status < http.StatusInternalServerError {
-		return nil, false
+	switch status {
+	case http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound, http.StatusConflict:
+	default:
+		if status < http.StatusInternalServerError {
+			return nil, false
+		}
 	}
 	body, ok := peekError(resp)
 	if !ok {
@@ -111,8 +120,11 @@ func saguaroRefusal(resp *http.Response, endpoint *domain.Endpoint) (refusal err
 			resp.Header.Set(headerRetryAfter, saguaroLoadingWait)
 		}
 	}
+	if lacksLoadRight(resp.Request, status, code) {
+		h.warnNoLoadRight(resp.Request.Context(), endpoint)
+	}
 	switch {
-	case status == http.StatusConflict && wontSwitch(resp.Request, code):
+	case wontSwitch(resp.Request, status, code):
 		return hostRefusal(ErrWontSwitch, resp, endpoint, body), true
 	case status == http.StatusBadRequest && code == saguaroTooLong:
 		return hostRefusal(ErrTooLong, resp, endpoint, body), true
@@ -131,12 +143,33 @@ func saguaroRefusal(resp *http.Response, endpoint *domain.Endpoint) (refusal err
 	return hostRefusal(ErrNotStarted, resp, endpoint, body), true
 }
 
-// wontSwitch reports whether a 409 to r says that the host stays with the model it has, which
+// warnNoLoadRight tells the operator about a key that lacks a right, which is a fault in the
+// setup, but not again for every request.
+func (h *RetryHandler) warnNoLoadRight(ctx context.Context, endpoint *domain.Endpoint) {
+	key, fields := endpoint.Name, []any{"endpoint", endpoint.Name}
+	if client := domain.ClientFrom(ctx); client != nil && !client.Keychain[endpoint.Name].Shared {
+		key, fields = key+"\x00"+client.Name, append(fields, "client", client.Name)
+	}
+	now := time.Now()
+	last, warned := h.noLoadRight.LoadOrStore(key, now)
+	if at, _ := last.(time.Time); warned && (now.Sub(at) < noLoadRightAgain || !h.noLoadRight.CompareAndSwap(key, last, now)) {
+		return
+	}
+	h.logger.Warn(`The key for this Saguaro may not load models, so requests that need another one than is loaded go elsewhere or fail. Give it "manage": "load" there`, fields...)
+}
+
+// wontSwitch reports whether a 409 to r, or the 403 for a key that may not load, says that the host stays with the model it has, which
 // it decides before anything else. On other paths, such as for loading or removing a model, a
 // 409 is an answer to the caller, and so it is if the request is about this host only. Before
 // 1.4.5 there is no code.
-func wontSwitch(r *http.Request, code string) bool {
-	return isModelRequest(r) && (code == "" || code == saguaroWontSwitch) && !tiedToHost(r)
+func wontSwitch(r *http.Request, status int, code string) bool {
+	stays := status == http.StatusConflict && (code == "" || code == saguaroWontSwitch)
+	return (stays || lacksLoadRight(r, status, code)) && isModelRequest(r) && !tiedToHost(r)
+}
+
+// lacksLoadRight reports whether r was refused because its key may not load models.
+func lacksLoadRight(r *http.Request, status int, code string) bool {
+	return status == http.StatusForbidden && code == saguaroNoLoadRight && isModelRequest(r)
 }
 
 func isModelRequest(r *http.Request) bool { return r != nil && Generates(r.Method, r.URL.Path) }
