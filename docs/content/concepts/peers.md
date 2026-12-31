@@ -106,7 +106,7 @@ It is off by default, and without `clients` nothing is sent. Both sides need ver
 **What is never sent:** addresses, keys, headers, the files and notes of holds, names of clients, anything about single requests, when a model was last needed, and models that a [`model_filter`](../configuration/filters.md) keeps away. Whoever has the client's key can read all this, not only the other gateway's dashboard.
 
 - **Only one gateway deep.** A gateway passes on its own hosts, never those of its peers, so two that list each other do not get their own back.
-- **It is for display.** Requests still go to the peer as one endpoint, and the gateway there picks the host. What you set for the peer here, such as `max_active` or a hold, counts for all its hosts together and is on the gateway's own card, under Peers.
+- **It is for display.** Requests still go to the peer as one endpoint, and the gateway there picks the host. What you set for the peer here, such as `max_active` or a hold, counts for all its hosts together. The dashboard shows it on the card of each host, with "shared by 2 hosts" at a limit that several have together.
 - **Names may be the same on both sides,** also those of a gateway and a host behind it. To put a link on such a host's card, write `endpoint: other-site/gpu-1` in [`dashboard.links`](../configuration/dashboard.md#title-and-links).
 - **On your side, clients do not see these hosts,** only those who may see the whole dashboard.
 - **If the peer is silent,** its hosts show as `unknown` within about 35 seconds, or sooner once it counts as down. A peer whose hosts are all held or loading gets no requests, but is still asked about them every 5 seconds.

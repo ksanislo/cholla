@@ -5,6 +5,9 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 ## 0.12.1 - unreleased
 
 - The icons of the dashboard have new file names. Safari kept showing the old one, since it does not ask again for an address that it knows.
+- **A host behind a linked gateway has all that concerns it on its own card**, like a host of your own: how many places you may use, when it gets new chats, and your holds with their reason. The gateway's card under Peers has only its state, version and the names of its hosts, and it has no column on the Models page any more. A gateway that does not show its hosts looks as before.
+- Requests to a linked gateway with exactly one host are shown under that host's name on the Overview, in the queue and on the Requests page.
+- A link in `dashboard.links` to a host that is not configured any more is left out with a warning. Until now Cholla refused the whole config file.
 
 ## 0.12.0 - 2026-12-31
 
