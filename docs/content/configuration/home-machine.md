@@ -64,12 +64,11 @@ clients:
     trusted_networks: ["192.0.2.0/24"]
     accept_wrong_key: true        # some programs send a dummy one
     any_model: house              # whatever model they ask for
-    max_rank: 5
-    hosts: all                    # card-a, card-b, friend, and whatever is added
+    max_rank: 5                   # without a keychain it may use every host, friend too
 
   - name: tester
     key_file: /etc/olla/tester.key
-    hosts: all
+    hosts: all                    # with exceptions
     keychain:
       friend: {excluded: true}    # only the cards here
 ```

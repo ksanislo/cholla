@@ -4,12 +4,20 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 
 ## 0.14.0 - unreleased
 
-- **A client needs no list of hosts any more.** With `hosts: all` it may use every endpoint, linked gateways and those added later included, so a new client is a name, a key and this line, and a new host needs no change at any client. Its keychain is then for exceptions: a key of its own, a `max_concurrent`, or `excluded: true`. Existing configs mean what they meant: a client with a list gets no more than that. See [All hosts](docs/content/configuration/clients.md#all-hosts).
-- The log warns of a client that has neither a keychain nor `hosts: all`, since it can use nothing.
+- **A client needs no list of hosts any more.** A name and a key are enough: such a client may use every endpoint, linked gateways and those added later included, and a new host needs no change at any client. For exceptions write `hosts: all` and a keychain with only those: a key of its own, a `max_concurrent`, or `excluded: true`. A client with a keychain and no `hosts` still gets exactly what is listed. See [All hosts](docs/content/configuration/clients.md#all-hosts).
+- The log names each client that may use all hosts, at the start and when a change makes it so.
 - The Models page names a host behind a linked gateway like your own in its table of hosts, and says which gateway only if two hosts have the same name. Where every client may use a host it says "all clients". The status has `all_clients` for that.
 - `/olla/places` leaves out linked gateways for a request that came through an Olla, since it would not go on to them.
 
-An older version does not start with `hosts` or `excluded` in its config, so take them out before you go back to one.
+**Before the upgrade:** look for clients without a `keychain`. **Until now they could use no host, and now they may use all of them**, without a key if they have `trusted_networks`.
+
+- Write `keychain: {}` for a client that is to have none.
+- A `keychain:` line without a value is refused, since it does not say which of the two is meant.
+- If an endpoint has `forward_client_key`, a client without a keychain is refused too, since there is no key to send there for it.
+
+`--validate-config` of the new version finds the last two. The first shows in the log, as "Client may use all hosts".
+
+An older version does not start with `hosts` or `excluded` in its config, so take them out before you go back to one. A client without a keychain has no hosts there.
 
 ## 0.13.0 - 2026-12-31
 

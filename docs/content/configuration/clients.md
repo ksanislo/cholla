@@ -6,13 +6,12 @@ keywords: olla clients, api keys, keychain, multi user, client authentication, m
 
 # Clients and Keychains
 
-By default anyone who can reach Olla can use every backend. List `clients` and each request must carry a client's key instead. The shortest client is a name, a key and [`hosts: all`](#all-hosts):
+By default anyone who can reach Olla can use every backend. List `clients` and each request must carry a client's key instead. A name and a key are enough, and such a client may use [every endpoint](#all-hosts):
 
 ```yaml
 clients:
   - name: alice
     key_hash: "sha256:..."                   # from: olla --new-key
-    hosts: all
 ```
 
 A client that is not to use everything, or has keys of its own at the hosts, gets a keychain instead: the endpoints it may use, and the key Olla presents at each one for it.
@@ -45,8 +44,8 @@ Clients send their key as `Authorization: Bearer <key>` or `X-Api-Key: <key>`, s
 | `key`, `key_file` or `key_hash` | The client's Olla key, at least 16 characters, or [its hash](#key-hash). `olla --new-key` makes one |
 | `trusted_networks` | Instead of a key: [networks whose requests need none](#a-client-without-a-key) |
 | `accept_wrong_key` | `true` lets a request from there in although its key is unknown. Default: `false` |
-| `hosts` | `all` lets the client use [every endpoint](#all-hosts), also those added later. Default: only those in the keychain |
-| `keychain` | Endpoint name to credential. **An endpoint that is not listed is never used for this client**, unless it has `hosts: all` |
+| `hosts` | `all` lets the client use [every endpoint](#all-hosts), also those added later, beside a keychain that has only exceptions. Not needed without a keychain |
+| `keychain` | Endpoint name to credential. **An endpoint that is not listed is never used for this client**, unless it has `hosts: all`. No keychain at all means every endpoint, and `keychain: {}` none |
 | `keychain.<endpoint>.key` or `key_file` | Key sent to that endpoint |
 | `keychain.<endpoint>.shared` | `true` sends the endpoint's own `auth` credential |
 | `keychain.<endpoint>.excluded` | `true` leaves this endpoint out of `hosts: all` |
@@ -70,9 +69,9 @@ Olla refuses to start, and `--validate-config` fails, when a key is missing, sho
 
 ## All Hosts {#all-hosts}
 
-With `hosts: all` a client may use every endpoint, [linked gateways](../concepts/peers.md) included, each with the endpoint's own `auth`. An endpoint that you add later is there for the client at once, and a removed one is gone. A new client or host then needs no change anywhere else.
+A client without a `keychain` may use every endpoint, [linked gateways](../concepts/peers.md) included, each with the endpoint's own `auth`. An endpoint that you add later is there for the client at once, and a removed one is gone. A new client or host then needs no change anywhere else.
 
-A keychain beside it is for the exceptions:
+For exceptions, write `hosts: all` and a keychain that has only those:
 
 ```yaml
 clients:
@@ -90,7 +89,8 @@ clients:
 - At a linked gateway all such clients share this Olla's account there, with its limits. For an account of its own, give the client a key in its keychain.
 - **The client for a linked gateway may have it too.** Nothing that came through an Olla goes on to another one, and its report and places have only your own hosts, so there is no way round in a circle. Only somebody who uses that key directly, without the other gateway, would reach the link. Exclude it if that matters.
 - It works with `trusted_networks`. Everybody on them then reaches each new host without a key, so think of that when you add one.
-- A client with a keychain and no `hosts` keeps exactly what is listed. One with neither can use nothing, and Olla says so in the log.
+- A client with a keychain and no `hosts` gets exactly what is listed, and with `keychain: {}` nothing. A `keychain:` line without a value is an error, because it could mean either.
+- The log names each client that may use all hosts, at the start and when a change makes it so.
 
 ## Keys as Hashes {#key-hash}
 

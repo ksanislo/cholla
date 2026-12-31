@@ -200,7 +200,7 @@ location /internal/ {
 
 ### Client Keys
 
-Olla is open to anyone who can reach it until you list `clients`. Each then needs a key and reaches only the endpoints in its keychain. See [Clients and Keychains](../clients.md), including how to expose only `/olla/` through a reverse proxy.
+Olla is open to anyone who can reach it until you list `clients`. Each then needs a key and reaches only the endpoints in its keychain, or all of them if it has none. See [Clients and Keychains](../clients.md), including how to expose only `/olla/` through a reverse proxy.
 
 ### Backend Endpoint Security
 
