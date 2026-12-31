@@ -11,6 +11,7 @@ Usage: test-fleet.py /path/to/olla [--mock /path/to/ollamock] [--only NAME] [--k
 
 import argparse
 import contextlib
+import datetime
 import gzip
 import http.client
 import json
@@ -1259,6 +1260,7 @@ def scenario_peers_wait(f):
     f.check("and then the others", [r.result(5) for r in four] == [("peer", 200)] * 4, [r.result(0) for r in four])
 
     conn = http.client.HTTPConnection("127.0.0.1", f.port)
+    sent = datetime.datetime.now(datetime.timezone.utc)
     conn.request("POST", OPENAI, json.dumps({"model": "m", "messages": [user("leaves")]}), {"Content-Type": "application/json", **RANK[5]})
     wait_for(lambda: waiting() == (1, 3), 5, "it to wait")
     conn.close()
@@ -1267,7 +1269,8 @@ def scenario_peers_wait(f):
     counts = [(s["refused"], s["given_up"]) for s in (queue_stats(f), queue_stats(y))]
     f.check("and is counted where it came from only", counts == [(0, 1), (0, 0)], counts)
 
-    gone = [r["total_s"] for r in get_json(f.port, "/internal/stats/requests")[1]["recent"] if r["wait_s"] < 0.01]
+    gone = [r["total_s"] for r in get_json(f.port, "/internal/stats/requests")[1]["recent"]
+            if datetime.datetime.fromisoformat(r["started"]) >= sent]
     f.check("and is not recorded, since no host had it", not gone, gone)
 
     r = y.send([user("asks for no wait")], headers={"Via": "1.1 olla/v0.9", **RANK[5]})
