@@ -33,19 +33,41 @@ ANTHROPIC = "/olla/anthropic/v1/messages"
 BLACK_HOLES = ("192.0.2.1", "10.255.255.1")
 LONG_SYSTEM = "You are a careful assistant for a shared deployment. " * 100
 
+# Below the ports that systems hand out by themselves, or an outgoing connection could take
+# one while the process that owns it is restarting.
+PORTS = range(20000, 32000)
+PORTS_PER_RUN = 500
+
+
+def run_ports():
+    """Yields the ports of this run. It listens on the first of its block to the end, which
+    keeps other runs away from the rest."""
+    for first in PORTS[::PORTS_PER_RUN]:
+        with socket.socket() as claim:
+            try:
+                claim.bind(("127.0.0.1", first))
+                claim.listen()
+            except OSError:
+                continue
+            for port in range(first + 1, first + PORTS_PER_RUN):
+                with socket.socket() as s:
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # as servers do
+                    try:
+                        s.bind(("127.0.0.1", port))
+                    except OSError:
+                        continue
+                yield port
+            raise RuntimeError(f"a run needs more than {PORTS_PER_RUN} ports")
+    raise RuntimeError(f"no block of ports is free between {PORTS.start} and {PORTS.stop}")
+
+
 _port_lock = threading.Lock()
-_ports_used = set()
+_ports = run_ports()
 
 
 def free_port():
     with _port_lock:
-        while True:
-            with socket.socket() as s:
-                s.bind(("127.0.0.1", 0))
-                port = s.getsockname()[1]
-            if port not in _ports_used:
-                _ports_used.add(port)
-                return port
+        return next(_ports)
 
 
 def bearer(key):
