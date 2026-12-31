@@ -37,7 +37,7 @@ Where [client keys](../configuration/clients.md) are required, `/version` needs 
 
 ## Making a release
 
-1. In `CHANGELOG.md`, change the heading `## Unreleased` to `## 0.9.1 - <date>` and commit.
+1. In `CHANGELOG.md`, give the new entry the heading `## 0.9.1 - <date>` and commit.
 2. Run `make release-cholla V=0.9.1`.
 
 It stops unless everything is committed, the changelog has an entry for the version, and the tag does not exist yet. Then it runs `make ready` and `make ci-web`, and builds archives for Linux (amd64 and arm64) and macOS (arm64) with a file of checksums and the release notes into `dist/`. It does not tag, push or publish, and ends with the commands that do.

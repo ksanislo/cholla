@@ -5,7 +5,7 @@
   import SortableTable, { type Column, type SortState } from '../components/SortableTable.svelte';
   import StatusBanner from '../components/StatusBanner.svelte';
   import { requests } from '../lib/stores/requests.svelte';
-  import { classesText, countText, DASH, endsText, endText, leftOutText, promptText, secondsText, speedText, timesText } from '../lib/requests';
+  import { classesText, countText, DASH, endsText, endText, leftOutText, promptText, secondsText, speedText, timesText, timesTitle } from '../lib/requests';
   import { fmtAgo, fmtInt } from '../lib/format';
   import { getNow } from '../lib/clock.svelte';
   import type { RequestSummary } from '../lib/types';
@@ -23,12 +23,9 @@
     name: string;
     host: string;
     count: number;
-    turn: number;
+    turn: number | undefined; // the table puts what is not known last
     summary: RequestSummary;
   }
-
-  // Unknown times go after all known ones when the fastest is first.
-  const last = Number.MAX_VALUE;
 
   function rowOf(s: RequestSummary): SummaryRow {
     return {
@@ -37,14 +34,14 @@
       host: s.host,
       summary: s,
       count: s.count,
-      turn: s.turn_s?.mean ?? last,
-      median: s.turn_s?.median ?? last,
-      p90: s.turn_s?.p90 ?? last,
-      output: s.output_tokens?.mean ?? last,
-      read: s.read_tps ?? 0,
-      write: s.write_tps ?? 0,
-      chat: s.chat_s?.mean ?? last,
-      estimate: s.estimate?.seconds ?? last,
+      turn: s.turn_s?.mean,
+      median: s.turn_s?.median,
+      p90: s.turn_s?.p90,
+      output: s.output_tokens?.mean,
+      read: s.read_tps,
+      write: s.write_tps,
+      chat: s.chat_s?.mean,
+      estimate: s.estimate?.seconds,
     };
   }
 
@@ -79,7 +76,7 @@
     {#snippet rowSnippet({ row, cellClass })}
       {@const s = row.summary}
       <td class="col-sticky request-name"><strong>{row.name}</strong></td>
-      {#if ofModels}<td>{s.host}</td>{/if}
+      {#if ofModels}<td class="request-party" title={s.host}>{s.host}</td>{/if}
       <td class={cellClass('count')} title={endsText(s.ends)}>{fmtInt(s.count)}{#if leftOutText(s.ends)}<div class="request-dim">{leftOutText(s.ends)}</div>{/if}</td>
       <td class={cellClass('turn')} title={classesText(s.classes)}>{secondsText(s.turn_s?.mean)}</td>
       <td class={cellClass('median')}>{secondsText(s.turn_s?.median)}</td>
@@ -110,9 +107,9 @@
                   <tr>
                     <td data-request-state={r.state}>{r.state}{#if r.attempts > 1}<div class="request-dim">attempt {r.attempts}</div>{/if}</td>
                     <td class="request-name"><strong>{r.model || DASH}</strong>{#if r.task}<div class="request-dim">for {r.task}</div>{/if}</td>
-                    <td>{r.host || DASH}</td>
-                    <td>{r.client || DASH}</td>
-                    <td class="num align-right">{secondsText(Math.max(r.total_s, (now - Date.parse(r.started)) / 1000 || 0))}</td>
+                    <td class="request-party" title={r.host}>{r.host || DASH}</td>
+                    <td class="request-party" title={r.client}>{r.client || DASH}</td>
+                    <td class="num align-right">{secondsText(r.total_s)}</td>
                     <td class="num align-right hide-narrow">{promptText(r)}</td>
                     <td class="num align-right">{countText(r.output_tokens)}</td>
                     <td class="num align-right hide-narrow">{speedText(r.write_tps)}</td>
@@ -154,11 +151,11 @@
                   <tr>
                     <td>{fmtAgo(r.ended, now)}</td>
                     <td class="request-name"><strong>{r.model || DASH}</strong>{#if r.task}<div class="request-dim">for {r.task}</div>{/if}</td>
-                    <td>{r.host || DASH}</td>
-                    <td>{r.client || DASH}</td>
+                    <td class="request-party" title={r.host}>{r.host || DASH}</td>
+                    <td class="request-party" title={r.client}>{r.client || DASH}</td>
                     <td>{r.end === 'unknown' ? 'unknown' : endText(r.end)}</td>
                     <td class="num align-right">{secondsText(r.total_s)}</td>
-                    <td class="num align-right hide-narrow" title={r.read_may_wait ? 'At most this long for reading: the host does not say how long the request waited there' : undefined}>{timesText(r)}{#if r.paused_s}<div class="request-dim">paused {secondsText(r.paused_s)}</div>{/if}</td>
+                    <td class="num align-right hide-narrow" title={timesTitle(r)}>{timesText(r)}{#if r.paused_s}<div class="request-dim">paused {secondsText(r.paused_s)}</div>{/if}</td>
                     <td class="num align-right hide-narrow">{promptText(r)}</td>
                     <td class="num align-right">{countText(r.output_tokens)}{#if r.thinking_tokens}<div class="request-dim">{fmtInt(r.thinking_tokens)} thinking</div>{/if}</td>
                   </tr>
@@ -179,6 +176,13 @@
     min-width: 120px;
     max-width: 320px;
     overflow-wrap: anywhere;
+  }
+  /* Both may be up to 200 characters long. */
+  .request-party {
+    max-width: 160px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .request-dim {
     font-size: 0.65rem;

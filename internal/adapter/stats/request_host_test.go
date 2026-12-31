@@ -125,6 +125,47 @@ func TestWithHostReport_Paused(t *testing.T) {
 		times(domain.HostRequest{TPS: seconds(25), PausedS: seconds(4)}), "the host's speed is without them")
 }
 
+func TestWithHostReport_WriteSpeed(t *testing.T) {
+	t.Parallel()
+	seconds, unknown := domain.Known[float64], domain.Maybe[float64]{}
+	// 100 tokens, 30 s after the first one, 20 s of them paused.
+	log := NewRequestLog()
+	progress := beginAt(log, 40*time.Second, "a")
+	host := saguaro("s")
+	host.Availability = domain.NewAvailability(nil, false, 0)
+	host.Availability.SetBackend(domain.BackendState{PriorityRange: []int{0, 9}, At: time.Now()})
+	progress.Attempt(host, "m")
+	progress.NoteFirstToken(time.Now().Add(-30 * time.Second))
+	progress.NoteAnswer(domain.AnswerFacts{End: domain.EndAnswer, Output: domain.Known[int64](100)})
+	log.Finish(progress, answered)
+	record := log.Recent(nil, 1)[0]
+	assert.True(t, record.WriteMayPause)
+	assert.InDelta(t, 30, record.WriteS.Value, 1)
+	assert.Equal(t, unknown, record.WriteTPS)
+	record.TotalS = 40
+
+	unmarked := record
+	unmarked.WriteMayPause, unmarked.WriteTPS = false, seconds(3.3)
+	for name, tt := range map[string]struct {
+		record  domain.RequestRecord
+		row     domain.HostRequest
+		tps     float64
+		may     bool
+		unknown bool
+	}{
+		"its own time":             {record: record, row: domain.HostRequest{WriteS: seconds(10), PausedS: seconds(20)}, tps: 10},
+		"its time without a pause": {record: unmarked, row: domain.HostRequest{WriteS: seconds(10)}, tps: 10},
+		"no pause":                 {record: record, row: domain.HostRequest{PausedS: seconds(0)}, tps: 100 / record.WriteS.Value},
+		"only its speed":           {record: record, row: domain.HostRequest{TPS: seconds(7)}, tps: 7, may: true},
+		"nothing about it":         {record: record, may: true, unknown: true},
+	} {
+		got := withHostReport(&tt.record, &tt.row)
+		assert.Equal(t, tt.may, got.WriteMayPause, name)
+		assert.Equal(t, tt.unknown, !got.WriteTPS.Known, name)
+		assert.InDelta(t, tt.tps, got.WriteTPS.Value, 1e-6, name)
+	}
+}
+
 func TestAwaited_IsBounded(t *testing.T) {
 	t.Parallel()
 	log := newRequestLog(10)

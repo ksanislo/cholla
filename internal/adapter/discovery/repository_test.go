@@ -1,12 +1,18 @@
 package discovery
 
 import (
+	"bytes"
+	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
+
 	"github.com/thushan/olla/internal/config"
+	"github.com/thushan/olla/internal/logger"
 )
 
 // TestApplyEndpointDefaults_SetsZeroValues verifies that zero-value timing and priority
@@ -910,12 +916,20 @@ func TestJoinsUnseen(t *testing.T) {
 		{"one that nobody asks about", []config.EndpointConfig{swaps, sag, plain("low", 10, 0)}, nil},
 		{"nobody joins", []config.EndpointConfig{plain("a", 100, 0), plain("b", 60, 0)}, nil},
 	} {
+		var logged bytes.Buffer
 		repo := NewStaticEndpointRepository()
+		repo.SetLogger(logger.NewPlainStyledLogger(slog.New(slog.NewJSONHandler(&logged, nil))))
 		if err := repo.LoadFromConfig(t.Context(), tt.endpoints); err != nil {
 			t.Fatalf("%s: %v", tt.name, err)
 		}
-		if got := joinsUnseen(repo.endpoints); !slices.Equal(got, tt.want) {
-			t.Errorf("%s: got %v, want %v", tt.name, got, tt.want)
+		var got []string
+		for line := range strings.Lines(logged.String()) {
+			if strings.Contains(line, "neither adds nor counts") {
+				got = append(got, gjson.Get(line, "endpoint").String())
+			}
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%s: warned about %v, want %v", tt.name, got, tt.want)
 		}
 	}
 }

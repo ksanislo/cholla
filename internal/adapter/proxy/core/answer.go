@@ -47,7 +47,7 @@ func WatchAnswer(ctx context.Context, resp *http.Response) {
 	}
 	kind := strings.ToLower(resp.Header.Get(constants.HeaderContentType))
 	stream := strings.HasPrefix(kind, constants.ContentTypeEventStream) || strings.HasPrefix(kind, constants.ContentTypeNDJSON)
-	progress.Answering(stream)
+	progress.Answering(resp.StatusCode, stream)
 	encoding := resp.Header.Get(constants.HeaderContentEncoding)
 	if !stream && !strings.Contains(kind, "json") || (encoding != "" && !strings.EqualFold(encoding, "identity")) {
 		return

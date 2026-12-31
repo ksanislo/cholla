@@ -418,10 +418,16 @@ func (a *Application) injectStickyKey(ctx context.Context, r *http.Request, mode
 	return a.injectStickyKeyWithBody(ctx, r, modelName, bodySnap)
 }
 
+// nestedTooDeeply leaves out encoded bodies, whose bytes may look like brackets by chance.
+// Nothing here decodes them, and what looks into bodies has limits of its own.
+func (a *Application) nestedTooDeeply(r *http.Request) bool {
+	return util.BodyEncoding(r.Header) == "" && util.JSONTooDeep(a.bufferBody(r))
+}
+
 // admitDepth refuses a body that is nested too deeply to look through. It answers the
 // request and returns false then.
 func (a *Application) admitDepth(w http.ResponseWriter, r *http.Request, pr *proxyRequest) bool {
-	if !util.JSONTooDeep(a.bufferBody(r)) {
+	if !a.nestedTooDeeply(r) {
 		return true
 	}
 	a.logRequestRejected(pr, http.StatusBadRequest, util.ErrJSONTooDeep.Error())

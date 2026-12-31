@@ -2,16 +2,16 @@
 
 What is new in each version of Cholla. The numbers are explained in [Versions and releases](docs/content/about/versions.md). For Olla, which Cholla is based on, see its [release notes](docs/content/about/release-notes.md).
 
-## Unreleased
+## 0.10.0 - 2026-12-30
 
-- **Versions:** Cholla has its own version numbers and introduces itself by its own name, with the Olla version it is based on. The number is in the log, in `/version`, in `/internal/status` and on the dashboard.
+- **Requests page:** the dashboard has a new page, with the same data in `/internal/stats/requests`. It shows what every request is doing, the last ones that ended, the time and tokens a turn takes by model, host and task, and an estimate of how long the next one will take. Times that may include waiting inside a host are marked and left out of its speed. A client's key shows only its own requests.
+- **Versions:** Cholla introduces itself by its own name and number, with the Olla version it is based on. They are in the log, in `/version`, in `/internal/status` and on the dashboard.
 - **Versions of others:** the dashboard shows the version of linked gateways and of each Saguaro, and warns when a linked gateway is from another release. They keep working together all the same.
-- **Request statistics:** a new page and `/internal/stats/requests` show what every request is doing, what turns take by model, host and task, and an estimate of how long the next one will take. A client's key shows only its own requests.
-- Requests of priority 9 go ahead of those that only came that far by waiting.
-- Which model a host loads next goes by priority, also between hosts that share a `join_at_percent` rule.
-- A log warning when `join_at_percent` cannot work because a host does not report what it has loaded.
-- Deeply nested JSON is refused, where it could bring the gateway down.
-- A request that is refused while its client leaves is counted as an error.
+- **Priority 9** goes ahead of requests that only waited their way up. Keep it for the few requests that somebody is waiting for, such as a voice assistant's.
+- Which model a host loads next goes by priority, also between hosts that have joined by `join_at_percent`.
+- The log warns when `join_at_percent` cannot work, because a host does not report what it has loaded.
+- **Security:** a request with very deeply nested JSON could end the whole process. It now gets an error 400 that says why.
+- `make release-cholla` checks and builds a release.
 
 For programs that read `/version`: `name` is now `Cholla`, and `version` has no `v` in front. Headers and paths have not changed.
 

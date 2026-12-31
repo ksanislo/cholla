@@ -572,12 +572,13 @@ A number that is not known is left out.
 |-------|-------------|
 | `since` | When this Olla began to count |
 | `kept`, `limit` | How many requests the numbers are about, and how many are remembered at most, of all clients together |
+| `wait_s` | Only of requests that reached a host. Those that the queue refused, or whose client left while waiting, are not recorded |
 | `live[].state` | `waiting`, `reading`, `writing`, `paused`, or `running` where the host does not say more |
 | `live[].write_tps` | Output tokens per second over the last seconds, from hosts that report it |
 | `models[]`, `tasks[]` | One entry per model and host, and per task. `turn_s` and the rest leave out requests that ended with `error`, `client_gone` or `unknown` |
 | `models[].estimate` | A turn with the model's usual prompt. `seconds` is missing with fewer than five samples |
 | `classes[]` | The same measures by how much of the prompt had to be read: `<8k`, `8-64k`, `>64k`, `unknown` |
-| `recent[]` | Newest first: the fields of a live request, and `ended`, `end`, `stream`, `read_s`, `write_s`, `paused_s`, `thinking_tokens`. `read_may_wait` is set when the host did not report `read_s`, which may then include waiting there. `read_s` and `write_s` do not include `paused_s`. From a Saguaro also `cached_from` (`card`, `ram` or `file`) and `others_running` |
+| `recent[]` | Newest first: the fields of a live request except `state`, and `ended`, `end`, `stream`, `read_s`, `write_s`, `paused_s`, `thinking_tokens`. `read_may_wait` is set when the host did not report `read_s`, which may then include waiting there. `write_may_pause` is set when `write_s` may include pauses that the host did not report; otherwise `read_s` and `write_s` do not include `paused_s`. From a Saguaro also `cached_from` (`card`, `ram` or `file`) and `others_running` |
 
 ---
 

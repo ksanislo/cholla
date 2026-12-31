@@ -214,10 +214,8 @@ func (a *Application) capRank(ctx context.Context, r *http.Request, body []byte)
 	if (cfg.BodyField == "" && cfg.RankField == "") || len(body) == 0 {
 		return body, nil
 	}
-	for _, encoding := range r.Header.Values("Content-Encoding") {
-		if encoding = strings.TrimSpace(encoding); encoding != "" && !strings.EqualFold(encoding, "identity") {
-			return nil, errRankBodyEncoded
-		}
+	if util.BodyEncoding(r.Header) != "" {
+		return nil, errRankBodyEncoded
 	}
 	// Strictly JSON, so that every parser finds the same fields in it.
 	if !bytes.HasPrefix(bytes.TrimLeft(body, " \t\r\n"), []byte("{")) || !utf8.Valid(body) || !util.ValidJSON(body) {

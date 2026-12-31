@@ -2,7 +2,7 @@ package domain
 
 import "time"
 
-// RequestRecord is a request that has ended: numbers and names, never any of its text.
+// RequestRecord is a request that was sent to a host and has ended: numbers and names, never any of its text.
 //
 // WaitS, ReadS, WriteS and PausedS add up to TotalS where all of them are known.
 type RequestRecord struct {
@@ -11,7 +11,7 @@ type RequestRecord struct {
 	ID      string    `json:"id"`
 	// Model is the model that answered, and Task the task or alias that was asked for.
 	Model  string     `json:"model,omitempty"`
-	Host   string     `json:"host,omitempty"` // empty if no host ever got it
+	Host   string     `json:"host,omitempty"`
 	Client string     `json:"client,omitempty"`
 	Task   string     `json:"task,omitempty"`
 	Chat   string     `json:"chat,omitempty"`
@@ -35,7 +35,10 @@ type RequestRecord struct {
 	// ReadMayWait is set when the host did not say how long it read. ReadS is then the time
 	// from sending to the first token, in which the request may have waited there as well.
 	ReadMayWait bool `json:"read_may_wait,omitempty"`
-	Stream      bool `json:"stream"`
+	// WriteMayPause is set when the host may have paused the answer and did not say so. WriteS
+	// is then the time from the first token to the end, pauses included.
+	WriteMayPause bool `json:"write_may_pause,omitempty"`
+	Stream        bool `json:"stream"`
 }
 
 // UncachedTokens is the part of the prompt that the host had to read.
@@ -51,14 +54,20 @@ type RequestOutcome struct {
 	Status     int // of the answer, 0 if there was none
 	Failed     bool
 	ClientGone bool
+	// HostStatus is what the host answered with, 0 if it did not. RequestLog sets it.
+	HostStatus int
 }
 
 // End combines the outcome with what the answer said of its own end.
 func (o RequestOutcome) End(answer RequestEnd) RequestEnd {
 	switch {
+	case o.ClientGone && o.HostStatus >= 400:
+		// It may leave as soon as it has the error. Status does not count: with the client
+		// gone that may be an error of ours, which nobody reads.
+		return EndError
 	case o.ClientGone && answer == "":
 		return EndClientGone
-	case o.ClientGone && o.Status < 400:
+	case o.ClientGone:
 		// It may leave as soon as it has seen the end.
 		return answer
 	case o.Failed || o.Status == 0 || o.Status >= 400:

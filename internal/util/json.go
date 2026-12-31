@@ -11,6 +11,11 @@ import (
 // stack, and walking a value costs a pass over it for every level.
 const MaxJSONDepth = 512
 
+// MaxJSONWalk is how many levels the code that looks through a request goes down. Every level
+// costs another pass over all that lies below it, which for a long body nested up to
+// MaxJSONDepth took half a minute. Chats have about ten levels.
+const MaxJSONWalk = 16
+
 // ErrJSONTooDeep is the answer to a request that is nested more deeply.
 var ErrJSONTooDeep = errors.New("the request body has more than 512 levels of nested arrays and objects")
 

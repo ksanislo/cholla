@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -204,6 +205,56 @@ func TestRequestStats_ClientAborts(t *testing.T) {
 	}
 }
 
+// The host's status decides, and not the error that is written for a client that has gone. An
+// error answer need not say in a known way that it is one.
+func TestRequestStats_ClientLeavesDuringTheAnswer(t *testing.T) {
+	t.Parallel()
+	for _, engine := range []string{"sherpa", "olla"} {
+		for _, route := range statusRoutes() {
+			for status, want := range map[int]domain.RequestEnd{http.StatusOK: domain.EndClientGone, http.StatusBadRequest: domain.EndError} {
+				for _, stream := range []string{"true", "false"} {
+					t.Run(fmt.Sprintf("%s/%s/%d/stream %s", engine, route.name, status, stream), func(t *testing.T) {
+						t.Parallel()
+						begun := make(chan struct{})
+						backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+							_, _ = io.Copy(io.Discard, r.Body)
+							w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
+							w.WriteHeader(status)
+							_, _ = io.WriteString(w, `{"detail":"no"`)
+							w.(http.Flusher).Flush()
+							close(begun)
+							<-r.Context().Done()
+						}))
+						t.Cleanup(backend.Close)
+						h, log := recordingHarness(t, engine, route, backend.URL)
+						front := newFront(t, h)
+
+						ctx, cancel := context.WithCancel(t.Context())
+						defer cancel()
+						body := strings.Replace(streamReqBody, `"stream":true`, `"stream":`+stream, 1)
+						require.Contains(t, body, `"stream":`+stream)
+						req, err := http.NewRequestWithContext(ctx, http.MethodPost, front.URL+route.path, strings.NewReader(body))
+						require.NoError(t, err)
+						req.Header.Set(constants.HeaderContentType, constants.ContentTypeJSON)
+						go func() {
+							<-begun
+							// A translated answer only reaches the client once it is complete.
+							time.Sleep(100 * time.Millisecond)
+							cancel()
+						}()
+						if resp, derr := http.DefaultClient.Do(req); derr == nil {
+							_, _ = io.Copy(io.Discard, resp.Body)
+							_ = resp.Body.Close()
+						}
+						require.Eventually(t, func() bool { return len(log.Recent(nil, 5)) == 1 }, 10*time.Second, 5*time.Millisecond)
+						assert.Equal(t, want, log.Recent(nil, 5)[0].End)
+					})
+				}
+			}
+		}
+	}
+}
+
 func TestRequestStats_RetryCountsOnce(t *testing.T) {
 	t.Parallel()
 	for _, engine := range []string{"sherpa", "olla"} {
@@ -263,6 +314,18 @@ func TestRequestStats_OnlyWhatReachesAHost(t *testing.T) {
 	assert.Empty(t, log.Recent(nil, 10), "a wrong name must not push out real requests")
 }
 
+func TestRequestStats_RefusedByTheQueue(t *testing.T) {
+	t.Parallel()
+	for _, route := range statusRoutes() {
+		h, log := recordingHarness(t, "olla", route, answeringBackend(t, "stop", true).URL)
+		h.fleet.app.proxyService = &fullProxy{}
+		w := h.post(tagBareChat, true)
+		assert.Equal(t, http.StatusServiceUnavailable, w.Code, route.name)
+		assert.Empty(t, log.Recent(nil, 10), "%s: the queue counts it", route.name)
+		assert.Empty(t, log.Live(nil), route.name)
+	}
+}
+
 func TestRequestStatsHandler_Access(t *testing.T) {
 	t.Parallel()
 	const path = "/internal/stats/requests"
@@ -315,7 +378,9 @@ func TestRequestStatsHandler_Recent(t *testing.T) {
 	log := stats.NewRequestLog()
 	app.SetRequestLog(log)
 	for range defaultRecentRequests + 10 {
-		log.Finish(log.Begin(domain.RequestAbout{Started: time.Now()}, domain.StickyAffinity{}), domain.RequestOutcome{})
+		progress := log.Begin(domain.RequestAbout{Started: time.Now()}, domain.StickyAffinity{})
+		progress.Attempt(&domain.Endpoint{Name: "host"}, "m")
+		log.Finish(progress, domain.RequestOutcome{})
 	}
 	for query, want := range map[string]int{"": defaultRecentRequests, "?recent=0": 0, "?recent=3": 3, "?recent=500": defaultRecentRequests + 10} {
 		var got requestStatsResponse

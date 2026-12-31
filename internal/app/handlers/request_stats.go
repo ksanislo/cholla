@@ -19,7 +19,7 @@ func (a *Application) SetRequestLog(log *stats.RequestLog) {
 }
 
 // followRequest begins to record a request that is about to be sent to a host. One that is
-// refused before that is not recorded, so that a client which repeats a wrong model name
+// refused before that is not recorded, nor is one that the queue refuses, so that a client which repeats a wrong model name
 // cannot push out everything else. finishRequest has to follow.
 func (a *Application) followRequest(ctx context.Context, r *http.Request, pr *proxyRequest) (context.Context, *http.Request) {
 	if a.requestLog == nil || !core.Generates(r.Method, r.URL.Path) {

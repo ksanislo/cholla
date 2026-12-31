@@ -183,10 +183,11 @@ func (h *RetryHandler) measureText(body []byte) textSize {
 }
 
 // add counts the text in a JSON value, keys included because tool definitions are mostly
-// keys. The body may be anything, so level keeps it from going down without end.
+// keys. What lies util.MaxJSONWalk levels down counts as text, encoded data included, which
+// errs on the large side.
 func (s *textSize) add(value gjson.Result, perToken float64, level int) {
 	switch {
-	case (value.IsObject() || value.IsArray()) && level < util.MaxJSONDepth:
+	case (value.IsObject() || value.IsArray()) && level < util.MaxJSONWalk:
 		value.ForEach(func(key, item gjson.Result) bool {
 			s.bytes += int64(len(key.Raw))
 			s.add(item, perToken, level+1)

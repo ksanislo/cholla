@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { classesText, endsText, leftOutText, parseRequests, promptText, secondsText, speedText, timesText } from './requests';
+import { classesText, endsText, leftOutText, parseRequests, promptText, secondsText, speedText, timesText, timesTitle } from './requests';
 
 describe('parseRequests', () => {
   it('keeps what is not known apart from 0', () => {
@@ -29,9 +29,16 @@ describe('texts', () => {
   });
 
   it('marks reading times that may include waiting', () => {
-    expect(timesText({ wait_s: 1, read_s: 2, write_s: 3, read_may_wait: true })).toBe('1.0s / ≤ 2.0s / 3.0s');
-    expect(timesText({ wait_s: 1, read_s: 2, write_s: 3, read_may_wait: false })).toBe('1.0s / 2.0s / 3.0s');
-    expect(timesText({ read_may_wait: true })).toBe('— / — / —');
+    expect(timesText({ wait_s: 1, read_s: 2, write_s: 3, read_may_wait: true, write_may_pause: false })).toBe('1.0s / ≤ 2.0s / 3.0s');
+    expect(timesText({ wait_s: 1, read_s: 2, write_s: 3, read_may_wait: false, write_may_pause: false })).toBe('1.0s / 2.0s / 3.0s');
+    expect(timesText({ read_may_wait: true, write_may_pause: false })).toBe('— / — / —');
+  });
+
+  it('marks writing times that may include pauses', () => {
+    const r = { wait_s: 1, read_s: 2, write_s: 3, read_may_wait: false, write_may_pause: true };
+    expect(timesText(r)).toBe('1.0s / 2.0s / ≤ 3.0s');
+    expect(timesTitle(r)).toContain('paused');
+    expect(timesTitle({ read_may_wait: false, write_may_pause: false })).toBeUndefined();
   });
 
   it('counts how requests ended', () => {

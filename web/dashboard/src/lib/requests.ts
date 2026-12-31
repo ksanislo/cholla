@@ -38,6 +38,7 @@ const ended = (r: Raw): EndedRequest => ({
   paused_s: maybe(r.paused_s),
   thinking_tokens: maybe(r.thinking_tokens),
   read_may_wait: r.read_may_wait === true,
+  write_may_pause: r.write_may_pause === true,
 });
 
 const measures = (r: Raw): RequestMeasures => ({
@@ -95,10 +96,22 @@ export function promptText(r: { prompt_tokens?: number; cached_tokens?: number }
   return fmtInt(r.prompt_tokens) + (r.cached_tokens === undefined ? '' : ` (${fmtInt(r.cached_tokens)} cached)`);
 }
 
-/** Where the time went. Reading that the host did not measure may include waiting there. */
-export function timesText(r: Pick<EndedRequest, 'wait_s' | 'read_s' | 'write_s' | 'read_may_wait'>): string {
-  const read = (r.read_may_wait && r.read_s !== undefined ? '≤ ' : '') + secondsText(r.read_s);
-  return [secondsText(r.wait_s), read, secondsText(r.write_s)].join(' / ');
+/**
+ * Where the time went. Reading that the host did not measure may include waiting there, and
+ * writing may include pauses.
+ */
+export function timesText(r: Pick<EndedRequest, 'wait_s' | 'read_s' | 'write_s' | 'read_may_wait' | 'write_may_pause'>): string {
+  const upTo = (limit: boolean, s?: number) => (limit && s !== undefined ? '≤ ' : '') + secondsText(s);
+  return [secondsText(r.wait_s), upTo(r.read_may_wait, r.read_s), upTo(r.write_may_pause, r.write_s)].join(' / ');
+}
+
+/** What the marks in timesText mean, or undefined if there are none. */
+export function timesTitle(r: Pick<EndedRequest, 'read_may_wait' | 'write_may_pause'>): string | undefined {
+  const notes = [
+    r.read_may_wait ? 'At most this long for reading: the host does not say how long the request waited there' : '',
+    r.write_may_pause ? 'At most this long for writing: the host does not say how long the answer was paused' : '',
+  ].filter(Boolean);
+  return notes.length ? notes.join('. ') : undefined;
 }
 
 const END_NAMES: Record<string, string> = {
