@@ -37,6 +37,13 @@ func TestKeptChats_DecideWithoutAPin(t *testing.T) {
 			g.keeps("b", domain.ChatOnCard, 5, "k")
 			g.keeps("c", domain.ChatInRAM, 9, "k")
 		}, "c", "hit"},
+		{"a chat that went another way", func(g *gate) {
+			g.keeps("b", domain.ChatOnCard, 9, "k")
+			g.keeps("c", domain.ChatOnCard, 90, "k")
+			g.endpoints[2].Availability.SetChats(domain.NewChatList([]domain.KeptChat{
+				{Tag: domain.ChatTag("k"), Model: "m", Where: domain.ChatOnCard, Tokens: 90, Position: 5},
+			}, true, time.Now()))
+		}, "b", "hit"},
 		{"the latest turn first", func(g *gate) {
 			g.keeps("b", domain.ChatOnCard, 5, "k")
 			g.keeps("c", domain.ChatOnCard, 9, "older")

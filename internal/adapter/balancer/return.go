@@ -90,7 +90,7 @@ func (w *waiter) keptOn(endpoint *domain.Endpoint) (tokens int64, known bool) {
 		}
 		known = true
 		if chat.Where != domain.ChatOnFile {
-			tokens = max(tokens, chat.Tokens)
+			tokens = max(tokens, chat.Usable())
 		}
 	}
 	return tokens, known
