@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -540,17 +541,41 @@ func (h *RetryHandler) executeProxyAttempt(ctx context.Context, w *ResponseStart
 		})
 		defer begun.Stop()
 	}
-	err := proxyFunc(ctx, w, r, place.Endpoint, stats)
+	gaveUp, err := sendOrGiveUp(ctx, w, r, place, stats, proxyFunc)
 	noteAttempt(stats, err, tries.Load() > 1)
 	if err != nil && !w.Started() {
 		place.Refused()
 	}
-	if OnlyWaited(err) || place.InLine() && !w.Started() && IsClientAbort(ctx, err) {
+	if gaveUp || OnlyWaited(err) || place.InLine() && !w.Started() && IsClientAbort(ctx, err) {
 		// Most likely no host had it, and one that had says so at the peer.
 		domain.RequestProgressFrom(ctx).TakeBack()
 	}
 	noteLoad(ctx, place.Endpoint, requestedModel(stats), err)
 	return err
+}
+
+// sendOrGiveUp sends the request. One that still waits at a peer when this Olla shuts down is
+// answered at once, like those that wait here.
+func sendOrGiveUp(ctx context.Context, w *ResponseStartedWriter, r *http.Request,
+	place *domain.Place, stats *ports.RequestStats, proxyFunc ProxyFunc) (gaveUp bool, err error) {
+
+	if place.Closing == nil {
+		return false, proxyFunc(ctx, w, r, place.Endpoint, stats)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var over atomic.Bool
+	stop := context.AfterFunc(place.Closing, func() {
+		if place.GiveUp() {
+			over.Store(true)
+			cancel()
+		}
+	})
+	defer stop()
+	if err = proxyFunc(ctx, w, r, place.Endpoint, stats); err != nil && over.Load() && !w.Started() {
+		return true, context.Cause(place.Closing)
+	}
+	return false, err
 }
 
 // handleConnectionFailure processes connection failures and manages endpoint removal.

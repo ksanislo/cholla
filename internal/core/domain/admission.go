@@ -26,7 +26,10 @@ type Admitter interface {
 type Place struct {
 	Endpoint *Endpoint
 	// Line is set when the place is only one in the queue of Endpoint, which is a peer.
-	Line    *PeerWait
+	Line *PeerWait
+	// Closing, set together with Line, ends when the wait there has to be given up. Its cause
+	// is what to answer.
+	Closing context.Context
 	release func()
 	refused func()
 	began   func()
@@ -46,6 +49,9 @@ func (p *Place) OnRefusal(undo func()) { p.refused = undo }
 // OnBegin says what to do once the answer begins, for a place with a Line. It is for whoever
 // gives the place, before it is used.
 func (p *Place) OnBegin(note func()) { p.began = note }
+
+// GiveUp ends the wait at a peer, unless the answer has begun: then it returns false.
+func (p *Place) GiveUp() bool { return p.begun.CompareAndSwap(false, true) }
 
 // Began notes that the answer has begun, so that the request no longer waits.
 func (p *Place) Began() {

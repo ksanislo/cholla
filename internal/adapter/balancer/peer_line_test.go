@@ -2,6 +2,7 @@ package balancer
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -381,5 +382,22 @@ func TestPeerLine_LeavesWithTheClient(t *testing.T) {
 		if _, err := g.admit(ctx); err == nil || g.Stats(nil, nil).Waiting != 0 || len(g.turns) != 0 {
 			t.Errorf("got %v, %+v", err, g.Stats(nil, nil))
 		}
+	})
+}
+
+func TestPeerLine_EndsWithTheShutdown(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := lineGate(t, queueConfig(), false, "b")
+		place := g.line(modelCtx(t, "m"), &domain.Ticket{})
+		wantLine(t, place, "b", 20*time.Second)
+		if place.Closing.Err() != nil {
+			t.Error("already over")
+		}
+		g.Close()
+		refusal, ok := errors.AsType[*domain.AdmissionError](context.Cause(place.Closing))
+		if !ok || refusal.Status != 503 || refusal.RetryAfter <= 0 {
+			t.Errorf("got %v", context.Cause(place.Closing))
+		}
+		place.Release()
 	})
 }

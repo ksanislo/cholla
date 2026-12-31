@@ -92,6 +92,9 @@ type Admission struct {
 	cfg         config.QueueConfig
 	queuedBytes int64
 	lastNumber  uint64
+	// closing ends with the shutdown, which is its cause.
+	closing     context.Context
+	shutDown    context.CancelCauseFunc
 	mu          sync.Mutex
 	dispatching bool
 	closed      bool
@@ -175,6 +178,7 @@ func NewAdmission(selector domain.EndpointSelector, priority *PrioritySelector, 
 		turns:            make(map[string]keptTurn),
 		handed:           make(map[*handover]struct{}),
 	}
+	a.closing, a.shutDown = context.WithCancelCause(context.Background())
 	if priority != nil && priority.loadedModels != nil {
 		priority.loadedModels.onFleet = a.wake
 	}
@@ -720,7 +724,7 @@ func (a *Admission) handOver(w *waiter, endpoint *domain.Endpoint, turn *turnEnd
 		}
 		h.running.Release()
 	})
-	place.Line = w.line
+	place.Line, place.Closing = w.line, a.closing
 	place.OnBegin(func() {
 		a.mu.Lock()
 		defer a.mu.Unlock()
@@ -908,10 +912,10 @@ func (a *Admission) Close() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.closed = true
+	refusal := &domain.AdmissionError{Status: http.StatusServiceUnavailable, RetryAfter: limitRetryAfter, Reason: shuttingDown}
+	a.shutDown(refusal) // for those that wait at a peer
 	for _, w := range slices.Clone(a.waiting) {
-		w.err = &domain.AdmissionError{
-			Status: http.StatusServiceUnavailable, RetryAfter: limitRetryAfter, Reason: shuttingDown,
-		}
+		w.err = refusal
 		a.dequeue(w)
 		close(w.done)
 	}

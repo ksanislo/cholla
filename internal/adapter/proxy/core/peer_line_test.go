@@ -40,6 +40,7 @@ type lineKeeper struct {
 	peer    *domain.Endpoint
 	tickets []domain.Ticket
 	began   int
+	closing context.Context
 }
 
 func (*lineKeeper) Queues() bool { return true }
@@ -48,7 +49,7 @@ func (l *lineKeeper) Admit(_ context.Context, ticket *domain.Ticket, _ []*domain
 	l.tickets = append(l.tickets, *ticket)
 	line := ticket.JoinLine(l.peer.URLString, 20*time.Second)
 	place := domain.NewPlace(l.peer, func() {})
-	place.Line = &line
+	place.Line, place.Closing = &line, l.closing
 	place.OnBegin(func() { l.began++ })
 	return place, nil
 }
@@ -136,6 +137,44 @@ func TestExecuteWithRetry_PeerLineIsOver(t *testing.T) {
 			at := progress.Snapshot()
 			assert.Equal(t, tt.began, at.Attempts)
 			assert.Equal(t, tt.began == 1, at.Host == "peer", "its record names the host that ran it")
+		})
+	}
+}
+
+// A shutdown is not held up by a request that waits elsewhere, but one that runs goes on.
+func TestExecuteWithRetry_PeerLineCloses(t *testing.T) {
+	for _, begun := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			closing, shutDown := context.WithCancelCause(context.Background())
+			refusal := &domain.AdmissionError{Status: http.StatusServiceUnavailable, Reason: "shutting down"}
+			time.AfterFunc(3*time.Second, func() { shutDown(refusal) })
+			peer := &domain.Endpoint{Name: "peer", URLString: "http://peer", Peer: true, Status: domain.StatusHealthy}
+			disc, began := &testDiscoveryService{}, time.Now()
+			h := NewRetryHandler(disc, logger.NewPlainStyledLogger(slog.New(slog.DiscardHandler)))
+			progress := domain.NewRequestProgress(domain.RequestAbout{})
+			ctx := domain.WithRequestProgress(t.Context(), progress)
+			r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{}`)).WithContext(ctx)
+			err := h.ExecuteWithRetry(ctx, httptest.NewRecorder(), r, []*domain.Endpoint{peer}, &lineKeeper{peer: peer, closing: closing}, &ports.RequestStats{},
+				func(ctx context.Context, w http.ResponseWriter, _ *http.Request, _ *domain.Endpoint, _ *ports.RequestStats) error {
+					if begun {
+						w.WriteHeader(http.StatusOK)
+					}
+					select {
+					case <-ctx.Done():
+						return ctx.Err()
+					case <-time.After(10 * time.Second):
+						return nil
+					}
+				})
+			if begun {
+				require.NoError(t, err)
+				assert.Equal(t, 10*time.Second, time.Since(began))
+				return
+			}
+			assert.Same(t, refusal, err)
+			assert.Equal(t, 3*time.Second, time.Since(began))
+			assert.Nil(t, disc.updatedEndpoint, "it says nothing against the peer")
+			assert.Zero(t, progress.Snapshot().Attempts)
 		})
 	}
 }
