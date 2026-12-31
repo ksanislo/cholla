@@ -51,19 +51,19 @@ type LoadedModelsPoller struct {
 	repo   domain.EndpointRepository
 	sink   LoadedModelsSink
 	logger logger.StyledLogger
-	client *http.Client
+	// requests is who wants to know about requests, or nil. requestRevs remembers how far
+	// each host's list was read, and noRequests until when a host without one is not asked.
+	requests RequestSink
+	client   *http.Client
 	// waitClient is for peers that answer when there is something new.
 	waitClient *http.Client
 	// watches are the peers that are asked like that, by URL. Only the poll loop touches it.
 	watches map[string]*peerWatch
 	// patience is how long each peer may take, by URL. Only the poll loop touches the map.
 	patience map[string]*watchPatience
-	// revisions remembers which report of a peer was read last, by endpoint URL.
-	revisions sync.Map
 	// looked is when each peer that can serve nothing was last asked about its hosts, by URL.
 	// Only the poll loop touches it.
-	looked  map[string]time.Time
-	looking sync.WaitGroup
+	looked map[string]time.Time
 	// slotsClient carries no credentials, for addresses that a backend gave.
 	slotsClient *http.Client
 	cancel      context.CancelFunc
@@ -80,6 +80,8 @@ type LoadedModelsPoller struct {
 	warned  map[string]bool
 	// answered remembers which endpoints have ever answered. Only the poll loop touches it.
 	answered map[string]bool
+	// revisions remembers which report of a peer was read last, by endpoint URL.
+	revisions sync.Map
 	// aliases remembers the names of a Saguaro's model by endpoint URL.
 	aliases sync.Map
 	// quants remembers the format of a Saguaro's model from /health, by endpoint URL.
@@ -91,15 +93,14 @@ type LoadedModelsPoller struct {
 	// noCapacity holds until when each backend is not asked for its capacity.
 	noCapacity sync.Map
 	// chatRevs remembers which of a backend's chat lists was read last, by endpoint URL.
-	chatRevs sync.Map
-	// requests is who wants to know about requests, or nil. requestRevs remembers how far
-	// each host's list was read, and noRequests until when a host without one is not asked.
-	requests    RequestSink
+	chatRevs    sync.Map
 	requestRevs sync.Map
 	noRequests  sync.Map
 	// cards remembers which endpoints share their cards with other programs, by URL.
 	cards sync.Map
-	stop  sync.Once
+	// looking counts the questions to peers that can serve nothing.
+	looking sync.WaitGroup
+	stop    sync.Once
 }
 
 // NewLoadedModelsPoller creates a poller; call Start to run it. sink is nil when the

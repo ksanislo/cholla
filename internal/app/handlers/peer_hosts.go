@@ -40,7 +40,7 @@ func (a *Application) peerHostStatuses(ctx context.Context, endpoint *domain.End
 		host := &hosts[i]
 		status := PeerHostStatus{
 			ID: peerHostID(endpointID, host.Name), Name: host.Name, Type: host.Type, Status: host.Status, Places: host.Places,
-			PausedStatus: PausedStatus{Paused: host.Paused, ComingModel: host.ComingModel},
+			Paused: host.Paused, ComingModel: host.ComingModel,
 			LoadedModels: slices.Clone(host.LoadedModels),
 		}
 		for j := range status.LoadedModels {
@@ -130,6 +130,19 @@ func hostsBehind(entries []catalogueEntry, endpointIDs map[string]string) []behi
 	return behind
 }
 
+// behindOf returns those of behind that are behind peer, which are next to each other.
+func behindOf(peer *domain.Endpoint, behind []behindHost) []behindHost {
+	first := slices.IndexFunc(behind, func(b behindHost) bool { return b.peer == peer })
+	if first < 0 {
+		return nil
+	}
+	rest := behind[first:]
+	if end := slices.IndexFunc(rest, func(b behindHost) bool { return b.peer != peer }); end >= 0 {
+		rest = rest[:end]
+	}
+	return rest
+}
+
 func (b *behindHost) addModels(entries []catalogueEntry) {
 	add := func(name string, model *domain.FleetHostModel) {
 		for _, known := range []string{name, nameOnOwnHosts(entries, name)} {
@@ -149,13 +162,14 @@ func (b *behindHost) addModels(entries []catalogueEntry) {
 		}
 	}
 	// The details may still be on their way.
-	running := []string{b.host.ComingModel}
+	running := make([]string, 0, 1+len(b.host.LoadedModels))
+	running = append(running, b.host.ComingModel)
 	for i := range b.host.LoadedModels {
 		running = append(running, b.host.LoadedModels[i].Model)
 	}
 	for _, name := range running {
 		if name != "" && b.models[config.QualityModelKey(name)] == nil {
-			add(name, &domain.FleetHostModel{InstalledModelStatus: domain.InstalledModelStatus{Model: name}})
+			add(name, &domain.FleetHostModel{Model: name})
 		}
 	}
 }

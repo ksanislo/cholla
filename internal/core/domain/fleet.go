@@ -50,23 +50,24 @@ type FleetReport struct {
 	Revision string `json:"revision,omitempty"`
 	// Cholla is the version of the program that reports. Older ones leave it out.
 	Cholla string `json:"cholla_version,omitempty"`
+	// HostsRevision names what is known of the hosts. It is empty if the caller may not see them.
+	HostsRevision string `json:"hosts_revision,omitempty"`
 	// Models has one entry for each name a request may use.
-	Models  []FleetModel `json:"data"`
-	Version int          `json:"version"`
+	Models []FleetModel `json:"data"`
+	// Hosts describes the hosts behind the reporting Olla, for a client that may see them and
+	// asks for it. It is absent when the caller has that already, which HostsRevision tells.
+	Hosts   FleetHosts `json:"hosts,omitzero"`
+	Version int        `json:"version"`
 	// HeldMs is how long the request had been waiting when the report was written.
 	HeldMs int64 `json:"held_ms,omitempty"`
 	// Free is the free slots over all hosts, or FleetNoLimit.
-	Free      int  `json:"free"`
-	Available bool `json:"available"`
-	// Waits is whether requests may wait here when the caller asks for it with a PeerWait.
-	Waits bool `json:"waits,omitempty"`
-	// Hosts describes the hosts behind the reporting Olla, for a client that may see them and
-	// asks for it. It is absent when the caller has that already, which HostsRevision tells.
-	Hosts         FleetHosts `json:"hosts,omitzero"`
-	HostsRevision string     `json:"hosts_revision,omitempty"`
+	Free int `json:"free"`
 	// Patience is for the reader of the report: how long an answer from this peer may take
 	// before something in between gives up, 0 if that is not known.
-	Patience time.Duration `json:"-"`
+	Patience  time.Duration `json:"-"`
+	Available bool          `json:"available"`
+	// Waits is whether requests may wait here when the caller asks for it with a PeerWait.
+	Waits bool `json:"waits,omitempty"`
 }
 
 // FleetModel is how soon a request for one name could be served.

@@ -49,10 +49,10 @@ type FleetHostModel struct {
 	Family       string `json:"family,omitempty"`
 	Params       string `json:"params,omitempty"`
 	ActiveParams string `json:"active_params,omitempty"`
-	InstalledModelStatus
 	// Aliases are other names that the host takes for it.
 	Aliases []string `json:"aliases,omitempty"`
-	Size    int64    `json:"size_bytes,omitempty"`
+	InstalledModelStatus
+	Size int64 `json:"size_bytes,omitempty"`
 	// NotLoaded is set if the host lists what it could load and would have to load this one.
 	NotLoaded bool `json:"not_loaded,omitempty"`
 }

@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -32,9 +33,7 @@ func fleetURL(endpoint *domain.Endpoint, query url.Values) (string, error) {
 		return "", err
 	}
 	all := address.Query()
-	for name, values := range query {
-		all[name] = values
-	}
+	maps.Copy(all, query)
 	all.Set("hosts", "")
 	if known := endpoint.Availability.PeerHosts(); known != nil {
 		all.Set("hosts", known.Revision)

@@ -16,7 +16,7 @@ import (
 )
 
 func modelBehind(name string, notLoaded bool, aliases ...string) domain.FleetHostModel {
-	return domain.FleetHostModel{InstalledModelStatus: domain.InstalledModelStatus{Model: name, Context: 4096}, NotLoaded: notLoaded, Aliases: aliases}
+	return domain.FleetHostModel{Model: name, Context: 4096, NotLoaded: notLoaded, Aliases: aliases}
 }
 
 func newPeerHostsApp() (app *Application, own, peer *domain.Endpoint) {
