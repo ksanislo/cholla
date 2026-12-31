@@ -148,7 +148,58 @@ func TestFollow_Pace(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), 10*watchPace)
 	defer cancel()
-	require.Error(t, poller.follow(ctx, endpoint, "r0"))
+	require.Error(t, poller.follow(ctx, endpoint, "r0", &watchPatience{wait: domain.FleetWait}))
 	assert.LessOrEqual(t, asked.Load(), int64(10), "a peer that always has news")
 	assert.Greater(t, asked.Load(), int64(1))
+}
+
+func TestWatchPatience(t *testing.T) {
+	t.Parallel()
+	const s = time.Second
+	for _, tt := range []struct {
+		name  string
+		steps []time.Duration // negative for a failure
+		want  time.Duration
+	}{
+		{"one restart", []time.Duration{-10 * s, 20 * s, -10 * s}, 20 * s},
+		{"a proxy that gives up after 10 s", []time.Duration{-10 * s, -10 * s}, 5 * s},
+		{"also with news in between", []time.Duration{-10 * s, 3 * s, -10 * s}, 5 * s},
+		{"still too long", []time.Duration{-10 * s, -10 * s, -4 * s, -4 * s}, 2 * s},
+		{"never faster than polling", []time.Duration{-2 * s, -2 * s}, LoadedModelsPollInterval},
+		{"refused at once", []time.Duration{-s / 10, -s / 10, -s / 10}, 20 * s},
+	} {
+		patience := &watchPatience{wait: domain.FleetWait}
+		for _, step := range tt.steps {
+			if step < 0 {
+				patience.failed(-step)
+			} else {
+				patience.lasted(step)
+			}
+		}
+		assert.Equal(t, tt.want, patience.wait, tt.name)
+	}
+}
+
+func TestWatchPeer_ShorterWaitBehindAProxy(t *testing.T) {
+	t.Parallel()
+	waits := make(chan string, 9)
+	poller, endpoint := watchedPeer(t, func(w http.ResponseWriter, r *http.Request) {
+		wait := r.URL.Query().Get("wait")
+		if wait == settleWait.String() {
+			_, _ = w.Write([]byte(`{"version":1,"revision":"two"}`))
+			return
+		}
+		waits <- wait
+		if wait == domain.FleetWait.String() {
+			time.Sleep(minWatchCut + 50*time.Millisecond)
+			w.WriteHeader(http.StatusGatewayTimeout)
+		}
+	})
+	poller.revisions.Store(endpoint.URLString, "one")
+	for _, want := range []string{"20s", "20s", LoadedModelsPollInterval.String()} {
+		require.False(t, poller.watching(endpoint.URLString))
+		poller.watchPeer(t.Context(), endpoint)
+		assert.Equal(t, want, <-waits)
+		<-poller.watches[endpoint.URLString].done
+	}
 }

@@ -56,6 +56,8 @@ type LoadedModelsPoller struct {
 	waitClient *http.Client
 	// watches are the peers that are asked like that, by URL. Only the poll loop touches it.
 	watches map[string]*peerWatch
+	// patience is how long each peer may take, by URL. Only the poll loop touches the map.
+	patience map[string]*watchPatience
 	// revisions remembers which report of a peer was read last, by endpoint URL.
 	revisions sync.Map
 	// slotsClient carries no credentials, for addresses that a backend gave.
@@ -113,6 +115,7 @@ func NewLoadedModelsPoller(repo domain.EndpointRepository, sink LoadedModelsSink
 			IdleConnTimeout:     DefaultIdleConnTimeout,
 		}),
 		watches:     make(map[string]*peerWatch),
+		patience:    make(map[string]*watchPatience),
 		slotsClient: newModelSlotsClient(),
 		failing:     make(map[string]int),
 		warned:      make(map[string]bool),

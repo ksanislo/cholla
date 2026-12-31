@@ -67,7 +67,9 @@ A link can die without a word, for example when a tunnel or router goes down. Ol
 
 ### How soon a change is known
 
-Your Olla keeps one request to `/olla/fleet` open at each peer. The peer answers it when a place there is taken or freed, or when a host loads a model, is held or goes down, as far as your key may use that host. A waiting request at your side then gets a freed place within a fraction of a second. After 20 quiet seconds the request is renewed, so proxies in between need no special settings. A peer that is too old for this is asked every two seconds.
+Your Olla keeps one request to `/olla/fleet` open at each peer. The peer answers it when a place there is taken or freed, or when a host loads a model, is held or goes down, as far as your key may use that host. A waiting request at your side then gets a freed place within a fraction of a second. After 20 quiet seconds the request is renewed, so a proxy in between should allow an answer to take at least 25 seconds. The default of nginx, 60 seconds, is enough. If requests are cut off earlier twice in a row, your Olla asks for shorter ones. A peer that is too old for this is asked every two seconds.
+
+A peer keeps up to four such requests open per client, and 64 in all. Without client keys it counts per address, so every Olla behind the same reverse proxy shares four. Those beyond that are answered at once and ask again every two seconds.
 
 What your Olla has sent since the last report is subtracted from it, and the peer refuses what no longer fits, so two sides that act at the same moment never overfill a host.
 

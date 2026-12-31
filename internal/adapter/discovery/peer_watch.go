@@ -19,7 +19,35 @@ const (
 	// watchPace is the least time between two requests, however often the peer has news. It
 	// collects changes for as long itself.
 	watchPace = 75 * time.Millisecond
+
+	// minWatchCut tells a wait that was cut off from a peer that refuses or is down.
+	minWatchCut = time.Second
 )
+
+// watchPatience learns how long a request to a peer may stay open, for a proxy in between
+// that gives up before the peer answers. Only the watch that runs touches it.
+type watchPatience struct {
+	wait time.Duration
+	cut  time.Duration // after which the last request failed, or 0 when one has lasted longer
+}
+
+func (w *watchPatience) lasted(took time.Duration) {
+	if took >= w.cut {
+		w.cut = 0
+	}
+}
+
+// failed asks for less at the second time in a row, since once may be a restart.
+func (w *watchPatience) failed(took time.Duration) {
+	if took < minWatchCut {
+		return
+	}
+	if w.cut == 0 {
+		w.cut = took
+		return
+	}
+	w.wait, w.cut = max(min(w.cut, took, w.wait)/2, LoadedModelsPollInterval), 0
+}
 
 // peerWatch is a peer that has a request of ours open and answers it when something changes.
 type peerWatch struct {
@@ -53,9 +81,14 @@ func (p *LoadedModelsPoller) watchPeer(ctx context.Context, endpoint *domain.End
 	ctx, cancel := context.WithCancel(ctx)
 	watch := &peerWatch{cancel: cancel, done: make(chan struct{})}
 	p.watches[endpoint.URLString] = watch
+	patience := p.patience[endpoint.URLString]
+	if patience == nil {
+		patience = &watchPatience{wait: domain.FleetWait}
+		p.patience[endpoint.URLString] = patience
+	}
 	go func() {
 		defer close(watch.done)
-		err := p.follow(ctx, endpoint, revision)
+		err := p.follow(ctx, endpoint, revision, patience)
 		if ctx.Err() != nil {
 			return
 		}
@@ -79,18 +112,22 @@ func (p *LoadedModelsPoller) endWatches() {
 }
 
 // follow asks for one report after another until something goes wrong.
-func (p *LoadedModelsPoller) follow(ctx context.Context, endpoint *domain.Endpoint, revision string) error {
+func (p *LoadedModelsPoller) follow(ctx context.Context, endpoint *domain.Endpoint, revision string, patience *watchPatience) error {
 	unsettled := true
 	for {
-		wait := domain.FleetWait
+		wait := patience.wait
 		if unsettled {
 			wait = settleWait
 		}
 		asked := time.Now()
 		report, err := p.awaitFleet(ctx, endpoint, revision, wait)
+		if err != nil && ctx.Err() == nil {
+			patience.failed(time.Since(asked))
+		}
 		if err != nil || report.Revision == "" {
 			return err
 		}
+		patience.lasted(time.Since(asked))
 		held := min(time.Duration(max(0, report.HeldMs))*time.Millisecond, time.Since(asked))
 		unsettled = p.sink.SetFleet(endpoint.URLString, report, asked.Add(held))
 		pause := watchPace - time.Since(asked)
