@@ -6,9 +6,11 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 
 **Before you upgrade:**
 
-- **A linked gateway has one of your models under another name?** If it offers yours only as an alias, it is no longer asked for that model, and other hosts have to do the work. The log warns once, and the Models page says "name used here". List both names, yours first, in `config.yaml` and restart: `model_aliases: {your-name: [your-name, its-name]}`. The log gives the line to write. With a ranking file, put both names on one level too. The other gateway does not have to change. See [the same model under another name](docs/content/concepts/peers.md#other-name).
+- **A linked gateway has one of your models under another name?** If it offers yours only as an alias, it is no longer asked for that model, and other hosts have to do the work. The log warns once, and the Models page says "name used here". List both names, yours first, in `config.yaml` and restart: `model_aliases: {your-name: [your-name, its-name]}`. The log gives the line to write. It works on 0.9.1 too, so you can add it before the upgrade. With a ranking file, put both names on one level too. The other gateway does not have to change. See [the same model under another name](docs/content/concepts/peers.md#other-name).
+- **An alias with `*` in your ranking file?** One like `claude-*` now also answers for the models of a linked gateway whose names it covers. A request for such a model then gets the alias's task, and the model is gone from your list. To keep it, put the model in the ranking.
 - **A client has a `max_rank` below 5?** With a Saguaro or a linked gateway among the endpoints, or with `rank_header` set, hosts not entered with `type: saguaro` are now told `low` as well as the number, also when the client claims nothing. Until now they were told `normal`. Some run `low` only while they have nothing else to do, so it may wait long there. Give the client `max_rank: 5` or more if it must not.
 - With a Saguaro or a linked gateway, requests of a client with `max_rank` must have a plain JSON body, now also with `body_field: ""`. Others are refused.
+- **A task that sets `priority` or `rank`** for its requests makes the ranking file invalid if you have a Saguaro or a linked gateway, now also with `body_field: ""`. Take the setting out before the upgrade, or Cholla does not start.
 
 **New and changed:**
 
@@ -18,16 +20,24 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 - **Versions:** Cholla introduces itself by its own name and number, with the Olla version it is based on. They are in the log, in `/version`, in `/internal/status` and on the dashboard.
 - **Versions of others:** the dashboard shows the version of linked gateways and of each Saguaro, and warns when a linked gateway is from another release. They keep working together all the same.
 - **Priority 9** goes ahead of requests that only waited their way up. Keep it for the few requests that somebody is waiting for, such as a voice assistant's.
+- **Waiting at a linked gateway:** a request that has no place at your own hosts now waits in the linked gateway's queue, by its rank there, instead of only at home, where others always got the free place first. After at most 20 seconds it comes back, with nothing begun, and is handed over again if there is still no place at home.
+  - Both gateways need 0.10.0 and the queue. With an older one, requests wait at home as before.
+  - A proxy between the two must allow an answer to take 20 seconds plus the time a host needs to begin.
+  - A waiting request counts for its client's `max_concurrent`, and its body is sent again each time.
+  - If the connection breaks during the wait, the client gets a `502` that says so, because a host may have begun.
+  - See [the queue with peers](docs/content/concepts/queueing.md#with-peers).
+- A linked gateway's own limits (too many requests, or a request that is too large) no longer end a request here while another host could take it, nor make the gateway look unhealthy.
 - Which model a host loads next goes by priority, also between hosts that have joined by `join_at_percent`.
 - **Your own names count:** a task, alias or model of a linked gateway can no longer stop your ranking file from loading, nor answer for a name that means something at your side. The log says once which names are left out, and the Models page shows it. See [Peers](docs/content/concepts/peers.md#names).
 - An alias with `*` now also covers models that only a linked gateway has. To use such a model by its name, put it in the ranking.
 - **`max_rank` holds at every host.** Once a linked gateway was configured, a client with `max_rank: 2` could reach hosts that know only `low`, `normal` and `high` as `normal`. Every known rank header and body field is now held to the limit without any setting.
 - **An endpoint's own `headers` win** over what a client sends and what Cholla makes of it. If they set a rank, that endpoint is told no other.
-- When a Saguaro will not switch models for a request (`409`), another host that has the model gets it. Without one, the client is told at once.
+- When a Saguaro will not switch models for a request (`409`), another host that has the model gets it. Without one, the client is told at once. The same goes for one whose cards are reserved for a while (`cards_held`), though a client may wait for that one in the queue. A `409` to a request for unloading a model, or to one that goes on from an earlier answer, goes to the client.
 - A model that a host no longer lists disappears from the model lists and is no longer looked for there. A Saguaro that has only unloaded its model, or is just loading it, keeps it.
 - When a host changed its model twice within two seconds, the gateway could take the wrong one for loaded, for half a minute or, on a busy host, much longer. Linked gateways were told the same, so chats stayed on a full host instead of moving to the other gateway. Now what the host reports counts from its next report on. The model it no longer has can still count as loaded too, until one more report on an idle host, and up to 15 minutes while requests run there.
 - The log warns when `join_at_percent` cannot work, because a host does not report what it has loaded.
 - **Security:** a request with very deeply nested JSON could end the whole process. It now gets an error 400 that says why.
+- **Security:** anyone who could reach the gateway could fill its memory without a key, by sending large requests to paths such as `/internal/health`. Paths that need no body now refuse one over 8 KB, and a request that is refused is read to its end only on the paths for models, after its key was accepted.
 - `make release-cholla` checks and builds a release.
 
 For programs that read `/version`: `name` is now `Cholla`, and `version` has no `v` in front. Headers and paths have not changed.
