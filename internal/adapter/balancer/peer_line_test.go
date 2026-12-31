@@ -315,7 +315,9 @@ func TestPeerLine_BeginsAsItEnds(t *testing.T) {
 	g := lineGate(t, queueConfig(), false, "b")
 	defer g.Close()
 	for range 200 {
-		place := g.line(modelCtx(t, "m"), &domain.Ticket{BodyBytes: 7})
+		ctx, cancel := context.WithTimeout(modelCtx(t, "m"), 5*time.Second)
+		place, _ := g.Admit(ctx, &domain.Ticket{BodyBytes: 7}, g.endpoints)
+		cancel()
 		if place == nil {
 			t.Fatal("no place in line")
 		}
