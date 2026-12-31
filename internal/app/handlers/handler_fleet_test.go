@@ -16,6 +16,7 @@ import (
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/version"
 )
 
 type fleetRegistry struct {
@@ -77,11 +78,12 @@ func TestFleetHandler(t *testing.T) {
 	status, report, models := get(t.Context(), a, b, peer)
 	assert.Equal(t, http.StatusOK, status)
 	assert.Equal(t, 4, report.Free)
+	assert.Equal(t, version.Version, report.Cholla)
 	assert.Len(t, models, 5, "models, alias and tiers of own hosts only: %v", models)
 	assert.Equal(t, 4, models["Small"].Free)
 	assert.Equal(t, 2, models["Big"].Free)
 	assert.Equal(t, 4, models["default"].Free)
-	assert.Equal(t, fleetKindAlias, models["default"].Kind)
+	assert.Equal(t, domain.FleetKindAlias, models["default"].Kind)
 	assert.Equal(t, 2, models["min:top"].Free)
 	assert.Equal(t, 4, models["min:any"].Free)
 

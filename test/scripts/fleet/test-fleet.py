@@ -653,6 +653,9 @@ def scenario_peers(f):
 
     _, report = fleet_report(y)
     f.check("the report covers only its own hosts", set(report) == {"m1", "m2", "y-only"}, set(report))
+    runs = get_json(y.port, "/version")[1]["version"]
+    seen_as = {e["name"]: e.get("host", {}) for e in get_json(f.port, "/internal/status/endpoints")[1]["endpoints"]}
+    f.check("each shows the version of the other", seen_as["peer"] == {"program": "Cholla", "version": runs}, (runs, seen_as))
     m2 = report["m2"]
     f.check("the report gives slots per step", (m2["loaded"], m2["free"], m2["slots"]["overflow"]) == (True, 2, 2), m2)
 
@@ -2049,6 +2052,83 @@ def scenario_installed_models(f):
     got = late.result(25)
     f.check("after a failed load another host takes over", got == ("a", 200), got)
     f.check("with one try each", swaps() == (1, 2), swaps())
+
+
+def scenario_two_swaps(f):
+    """Two loads between two polls: the report shows the second and never the first."""
+    c = Mock(f, "c", ["m", "n"], "m")
+    f.start_olla([endpoint(c, 100, 4, ["m", "n"])])
+
+    def seen():
+        models = fleet_report(f)[1]
+        return models["m"]["loaded"], models["n"]["loaded"]
+
+    for i in range(2):  # a poll that comes between the two loads would hide the fault
+        f.send([user(f"n {i}")], model="n")
+        f.send([user(f"m {i}")], model="m")
+        try:
+            wait_for(lambda: seen() == (True, False), 8, "two of the host's reports to count")
+        except TimeoutError:  # the check below says what it was
+            pass
+        f.check(f"the host's own report counts after two loads, round {i + 1}",
+                (*seen(), c.stats()["loaded"]) == (True, False, "m"), (*seen(), c.stats()["loaded"]))
+
+
+def scenario_models_page(f):
+    """Every model against every host: Saguaros of both ages, a filter, a linked Olla."""
+    def model(params, size, **extra):
+        return {"slots": 2, "context": 131072, "aliases": extra.pop("aliases", []), "extra": {"params": params, "size_bytes": size, **extra}}
+
+    big, mid, uncut = "Qwen9-35B-A3B-UD-Q4_K_XL", "Gem-12B-Q8_0", "Gem-12B-uncut-Q8_0"
+    new, old, picky, gone, far = (Saguaro(f, n, m) for n, m in (("new", [big]), ("old", [mid]), ("picky", [mid]), ("gone", [mid]), ("far", [big])))
+    # What a host does not know it leaves out, or here sends as null.
+    new.set(settle=False, capacity=True, installed={big: model("35B", 21_000_000_000, aliases=["fast"]), mid: model(None, None, quant=None)})
+    picky.set(settle=False, capacity=True, installed={mid: model("12B", 13_000_000_000), big: model("35B", 21_000_000_000), uncut: model("12B", 13_000_000_000)})
+    far.set(settle=False, capacity=True, installed={big: model("35B", 21_000_000_000), "far-only": model("7B", 5_000_000_000)})
+    hold, key = f.dir / "old.hold", {n: f"{n}-olla-key-0123456789" for n in ("alice", "bob")}
+    x_side = {"model_ranking_file": ranking_file(f, f"ranking: [{big}, {mid}, nowhere-70B-Q2_K]\ntasks: {{chat: {big}, coding: {mid}}}\n"), "clients": [
+        {"name": "alice", "key": key["alice"], "keychain": {h: {"shared": True} for h in ("new", "old", "picky", "gone", "peer")}},
+        {"name": "bob", "key": key["bob"], "keychain": {h: {"shared": True} for h in ("old", "picky")}}]}
+    y_ranking = f.dir / "y.yaml"
+    y_ranking.write_text(f"ranking: [{big}]\ntasks: {{writing: {big}}}\n")
+    pair(f, [saguaro_endpoint(new, 100, 0, []), saguaro_endpoint(old, 90, 0, [], hold_files=[str(hold)]), saguaro_endpoint(gone, 70, 0, []),
+             saguaro_endpoint(picky, 80, 0, [], only_when_loaded=True, model_filter={"exclude": ["*uncut*"]})],
+         [saguaro_endpoint(far, 100, 0, [])], x_side=x_side, y_side={"model_ranking_file": str(y_ranking), "peer_key": key["alice"]})
+
+    def table(who=None):
+        status, answer = get_json(f.port, "/internal/status/models?catalogue=true", headers=bearer(who and key[who]))
+        hosts, rows = answer["catalogue"]["hosts"], {}
+        for m in answer["catalogue"]["models"]:
+            m["on"] = {h["name"]: tuple(v for v in (k["state"], k.get("free"), k.get("kept_away")) if v is not None) for h, k in zip(hosts, m["marks"])}
+            rows[m["name"]] = m
+        return {h["name"]: h for h in hosts}, rows, json.dumps(answer)
+
+    gone.stop()
+    wait_for(lambda: "gone" not in f.healthy() and table()[1].get("far-only"), 20, "the linked Olla's models, and one host less")
+    time.sleep(2.5)
+    hosts, rows, _ = table()
+    f.check("one row for each model, and none for aliases and tasks", list(rows) == [big, mid, "nowhere-70B-Q2_K", "far-only", uncut], list(rows))
+    f.check("the best model", rows[big]["on"] == {"gone": ("unknown",), "new": ("loaded", 2), "old": ("unknown",), "peer": ("loaded", 2),
+                                                 "picky": ("installed", "only_when_loaded")}, rows[big]["on"])
+    f.check("one that some have", {h: rows[mid]["on"][h] for h in ("new", "old", "picky", "peer")}
+            == {"new": ("installed",), "old": ("loaded", 2), "picky": ("loaded", 2), "peer": ("absent",)}, rows[mid]["on"])
+    f.check("one that a filter keeps away", rows[uncut]["on"]["picky"] == ("installed", "model_filter")
+            and next(m for m in rows[uncut]["marks"] if m.get("rule"))["rule"] == "exclude: *uncut*", rows[uncut])
+    f.check("one that is only on the linked Olla", rows["far-only"]["on"] == {"gone": ("unknown",), "new": ("absent",), "old": ("unknown",),
+                                                                            "peer": ("installed",), "picky": ("absent",)}, rows["far-only"]["on"])
+    got = [(m.get("level"), m.get("tasks"), m.get("params"), m.get("size"), m.get("quant"), m.get("guessed")) for m in (rows[big], rows["nowhere-70B-Q2_K"])]
+    f.check("size, quant, level and tasks", got == [(1, ["chat", "coding"], "35B", "19.56 GB", "mock-q4", ["family", "active_params"]),
+                                                    (3, None, "70B", None, "Q2_K", ["family", "params", "quant"])], got)
+    f.check("what the lists cover", {h: hosts[h].get("lists") for h in ("new", "old", "picky", "peer")}
+            == {"new": "installed", "old": "loaded", "picky": "installed", "peer": "offered"}, hosts)
+    f.check("who may use a host", (hosts["old"]["clients"], hosts["new"]["clients"]) == (["alice", "bob"], ["alice"]), hosts)
+
+    hold.write_text("a private reason")
+    wait_for(lambda: table()[0]["old"].get("paused") == "held", 5, "the hold")
+    f.check("a held host has no free places", table()[1][mid]["on"]["old"] == ("loaded",), table()[1][mid]["on"])
+    hosts, rows, text = table("bob")
+    f.check("a client sees its own hosts only", set(hosts) == {"old", "picky"} and set(rows) == {big, mid}, (list(hosts), list(rows)))
+    f.check("and nothing that is not its business", not [w for w in ("alice", "bob", "uncut", "far-only", "nowhere", "private", '"level"', '"tasks"', *key.values()) if w in text], text)
 
 
 def scenario_saguaro_chats(f):

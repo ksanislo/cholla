@@ -130,7 +130,7 @@ func (p *LoadedModelsPoller) follow(ctx context.Context, endpoint *domain.Endpoi
 		patience.lasted(time.Since(asked))
 		report.Patience = patience.wait
 		held := min(time.Duration(max(0, report.HeldMs))*time.Millisecond, time.Since(asked))
-		unsettled = p.sink.SetFleet(endpoint.URLString, report, asked.Add(held))
+		unsettled = p.noteFleet(endpoint, report, asked.Add(held))
 		pause := watchPace - time.Since(asked)
 		if report.Revision == revision && held < settleWait/2 {
 			// It does not wait, because too many do already or it is shutting down.

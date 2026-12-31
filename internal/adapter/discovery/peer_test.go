@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/thushan/olla/internal/config"
+	"github.com/thushan/olla/internal/core/domain"
 )
 
 func TestApplyPeerDefaults(t *testing.T) {
@@ -51,6 +52,71 @@ func TestApplyPeerDefaults(t *testing.T) {
 	kept := config.EndpointConfig{URL: "http://old:1", HealthCheckURL: "/internal/health", Peer: true}
 	if err := applyPeerDefaults(&kept); err != nil || kept.HealthCheckURL != "/internal/health" {
 		t.Errorf("explicit health check: got %s, %v", kept.HealthCheckURL, err)
+	}
+}
+
+func TestLoadedModelsPoller_PeerVersion(t *testing.T) {
+	body, status := "", http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	repo := NewStaticEndpointRepository()
+	if err := repo.LoadFromConfig(t.Context(), []config.EndpointConfig{{Name: "p", URL: srv.URL, Peer: true}}); err != nil {
+		t.Fatal(err)
+	}
+	poller := NewLoadedModelsPoller(repo, nil, nil)
+	for _, step := range []struct {
+		body, want string
+		status     int
+	}{
+		{`{"version":1,"data":[]}`, "", http.StatusOK},
+		{`{"version":1,"cholla_version":"0.9.1\n+3.gabc","data":[]}`, "0.9.1 +3.gabc", http.StatusOK},
+		{`{"version":1,"cholla_version":"0.10.0","data":[]}`, "0.10.0", http.StatusServiceUnavailable},
+		{`{"version":1,"data":[]}`, "", http.StatusOK}, // went back to an older one
+	} {
+		body, status = step.body, step.status
+		endpoints, err := repo.GetAll(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := poller.poll(t.Context(), endpoints[0]); err != nil {
+			t.Fatal(err)
+		}
+		if got := endpoints[0].Availability.Version(); got != step.want {
+			t.Errorf("%s: got %q, want %q", step.body, got, step.want)
+		}
+	}
+
+	endpoints, _ := repo.GetAll(t.Context())
+	endpoints[0].Availability.SetVersion("0.10.0")
+	endpoints[0].Status = domain.StatusOffline
+	if err := repo.UpdateEndpoint(t.Context(), endpoints[0]); err != nil {
+		t.Fatal(err)
+	}
+	poller.pollAll(t.Context())
+	if got := endpoints[0].Availability.Version(); got != "" {
+		t.Errorf("an endpoint that is down still has version %q", got)
+	}
+}
+
+func TestLearnTaskNames(t *testing.T) {
+	peer := &domain.Endpoint{Peer: true, Availability: domain.NewAvailability(nil, false, 0)}
+	learnTaskNames(peer, []byte(`{"data":[{"id":"Coding","kind":"alias"},{"id":"quality:good","kind":"quality"},{"id":"m","kind":"model"},{"id":"old"}]}`))
+	for name, want := range map[string]bool{"coding": true, "Quality:Good": true, "m": false, "old": false, "gone": false} {
+		if got := peer.Availability.IsTaskName(name); got != want {
+			t.Errorf("%s: got %v", name, got)
+		}
+	}
+	learnTaskNames(peer, []byte(`{"data":[{"id":"coding","kind":"model"}]}`))
+	if peer.Availability.IsTaskName("coding") {
+		t.Error("it is a model now")
+	}
+	host := &domain.Endpoint{Availability: domain.NewAvailability(nil, false, 0)}
+	learnTaskNames(host, []byte(`{"data":[{"id":"m","kind":"alias"}]}`))
+	if host.Availability.IsTaskName("m") {
+		t.Error("only a peer says so")
 	}
 }
 

@@ -1,6 +1,6 @@
 // Pure view logic for the Requests panel. A number that the API leaves out is not known,
 // which is shown as a dash and never as 0.
-import type { EndedRequest, LiveRequest, RequestMeasures, RequestStats, RequestSummary, Spread } from './types';
+import type { EndedRequest, LiveRequest, QueueStats, RequestMeasures, RequestStats, RequestSummary, Spread } from './types';
 import { fmtDuration, fmtInt } from './format';
 import { guarded, isObj, num, str } from './runtime';
 
@@ -145,3 +145,12 @@ export function classesText(classes: RequestSummary['classes']): string {
     .map((c) => `${c.class === 'unknown' ? 'unknown part' : c.class} to read: ${fmtInt(c.count)}, turn ${secondsText(c.turn_s?.mean)}, read ${speedText(c.read_tps)}/s, write ${speedText(c.write_tps)}/s`)
     .join('\n');
 }
+
+/** "3 refused, 1 given up while waiting", or "" for none. */
+export function notStartedText(n: { refused: number; given_up: number }): string {
+  return [n.refused > 0 && `${fmtInt(n.refused)} refused`, n.given_up > 0 && `${fmtInt(n.given_up)} given up while waiting`].filter(Boolean).join(', ');
+}
+
+/** The same for each client that has any. */
+export const notStartedByClient = (queue: QueueStats): string[] =>
+  queue.clients.filter((c) => c.name && notStartedText(c)).map((c) => `${c.name}: ${notStartedText(c)}`);

@@ -117,7 +117,7 @@ func main() {
 
 	slog.SetDefault(logInstance)
 
-	styledLogger.Info("Initialising", "version", version.Version, "pid", os.Getpid())
+	styledLogger.Info("Initialising", "name", version.Name, "version", version.Version, "commit", version.Commit, "based_on", version.BasedOn, "pid", os.Getpid())
 	styledLogger.Info("System Configuration", "isContainerised", container.IsContainerised(), "numCPU", runtime.NumCPU(), "goVersion", runtime.Version())
 
 	// Setup graceful shutdown

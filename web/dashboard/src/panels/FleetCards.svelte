@@ -4,9 +4,10 @@
   // answered. Read-only.
   import StatusTag from '../components/StatusTag.svelte';
   import { endpoints } from '../lib/stores/endpoints.svelte';
+  import { overview } from '../lib/stores/overview.svelte';
   import { queue } from '../lib/stores/queue.svelte';
   import { settings } from '../lib/stores/settings.svelte';
-  import { cardsText, clientLabel, hardwareText, hostCards, installedText, levelText, loadText, looseLinks, places, rankingLevels, shortWait } from '../lib/fleet';
+  import { cardsText, clientLabel, hardwareText, hostCards, installedText, levelText, loadText, looseLinks, places, rankingLevels, shortWait, versionWarning } from '../lib/fleet';
   import { fmtAgo, fmtDuration, fmtInt } from '../lib/format';
   import { issueList } from '../lib/herd';
   import { jumpToEndpoint } from '../lib/jump-to-endpoint';
@@ -23,6 +24,7 @@
   const list = $derived(endpoints.data?.endpoints ?? []);
   const links = $derived(settings.data?.links ?? []);
   const cards = $derived(hostCards(list, queue.data, links));
+  const otherRelease = $derived(versionWarning(list, overview.data?.system?.version));
   const loose = $derived(looseLinks(links, cards));
   const ranking = $derived(endpoints.data?.model_ranking);
   const levels = $derived(ranking ? rankingLevels(ranking, list) : []);
@@ -45,6 +47,12 @@
 {#if cards.length > 0}
   <div class="section" data-testid="fleet-hosts">
     <div class="section-head"><h3>Hosts</h3></div>
+    {#if otherRelease}
+      <div class="banner stale" role="status" data-testid="version-warning">
+        <span class="glyph" aria-hidden="true">◐</span>
+        <span class="banner-message">{otherRelease}</span>
+      </div>
+    {/if}
     <div class="card-grid" data-state={degraded(endpoints.status)}>
       {#each cards as { endpoint: e, load, links: pages }, i (`${e.id}-${i}`)}
         <article class="fleet-card" aria-label={e.name}>
@@ -106,6 +114,10 @@
 
           {#if hardwareText(e.host)}
             <div class="card-dim" title={cardsText(e.host)}>{hardwareText(e.host)}</div>
+          {/if}
+
+          {#if e.host?.version}
+            <div class="card-dim">{e.host.program ? `${e.host.program} ` : ''}{e.host.version}</div>
           {/if}
 
           {#if pages.length > 0}

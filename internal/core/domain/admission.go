@@ -187,6 +187,8 @@ func (e *AdmissionError) Error() string {
 
 // AdmissionStats is what the queue is doing.
 type AdmissionStats struct {
+	// Since is when Refused and GivenUp began to count.
+	Since     time.Time      `json:"since,omitzero"`
 	MaxWait   string         `json:"max_wait,omitempty"`
 	Clients   []ClientLoad   `json:"clients"`
 	Endpoints []EndpointLoad `json:"endpoints"`
@@ -194,8 +196,16 @@ type AdmissionStats struct {
 	// LongestWaitMs is how long the one that has waited longest has, among those counted.
 	LongestWaitMs int64 `json:"longest_wait_ms,omitempty"`
 	QueuedBytes   int64 `json:"queued_bytes"`
+	NotStarted
 	// Enabled is whether requests wait. The limits below apply without it too.
 	Enabled bool `json:"enabled"`
+}
+
+// NotStarted counts the requests that never got a place, each of them once.
+type NotStarted struct {
+	// Refused were told to come back later, and GivenUp left while they waited.
+	Refused int64 `json:"refused"`
+	GivenUp int64 `json:"given_up"`
 }
 
 // ClientLoad is what one client has running and waiting. Name is empty without client keys.
@@ -206,6 +216,7 @@ type ClientLoad struct {
 	Waiting       int                           `json:"waiting"`
 	MaxConcurrent int                           `json:"max_concurrent,omitempty"`
 	LongestWaitMs int64                         `json:"longest_wait_ms,omitempty"`
+	NotStarted
 }
 
 // ClientEndpointLoad is a client's part of one endpoint.

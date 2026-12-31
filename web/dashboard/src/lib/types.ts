@@ -42,6 +42,8 @@ export interface SystemSummary {
   uptime: string;
   version: string;
   commit: string;
+  // The program this one is a fork of, with its version. Absent on older builds.
+  based_on?: string;
   active_connections: number;
   security_violations: number;
   total_requests: number;
@@ -130,6 +132,11 @@ export interface LoadError {
 
 // What the backend says about itself and its machine. Sizes are in bytes.
 export interface HostReport {
+  // What runs there, "Cholla" for a linked gateway, and its version.
+  program?: string;
+  version?: string;
+  // Set for a linked gateway from another release than this one.
+  version_differs?: boolean;
   started_at?: string;
   error?: LoadError;
   load?: { since?: string; eta_s?: number; share?: number };
@@ -256,7 +263,40 @@ export interface ModelGroupSummary {
   model_count: number;
 }
 
+// Every model against every host, with catalogue=true.
+export interface ModelCatalogue {
+  hosts: CatalogueHost[];
+  models: CatalogueModel[];
+}
+
+export interface CatalogueHost {
+  name: string;
+  id: string;
+  status: string;
+  paused?: string;
+  // What its list of models covers: absent if it has not sent any.
+  lists?: 'installed' | 'loaded' | 'offered';
+  // Names. Absent when no keys are needed, and for a client's key.
+  clients?: string[];
+  model_filter?: { include?: string[]; exclude?: string[] };
+  peer?: boolean;
+  only_when_loaded?: boolean;
+}
+
+export interface CatalogueModel extends ModelSummary {
+  // One for each host, in the same order.
+  marks: ModelMark[];
+}
+
+export interface ModelMark {
+  state: 'loaded' | 'installed' | 'loading' | 'offline' | 'available' | 'absent' | 'unknown';
+  free?: number;
+  kept_away?: 'model_filter' | 'only_when_loaded' | 'load_failed';
+  rule?: string;
+}
+
 export interface ModelStatusResponse {
+  catalogue?: ModelCatalogue;
   timestamp: string;
   models_by_family: Record<string, string[]>;
   recent_models: ModelSummary[];
@@ -345,6 +385,8 @@ export interface ClientLoad {
   waiting: number;
   max_concurrent: number;
   longest_wait_ms: number;
+  refused: number;
+  given_up: number;
 }
 
 export interface EndpointLoad {
@@ -361,6 +403,10 @@ export interface QueueStats {
   max_wait: string;
   waiting: number;
   longest_wait_ms: number;
+  // Requests that never started, counted from since, which older versions leave out.
+  since: string;
+  refused: number;
+  given_up: number;
   clients: ClientLoad[];
   endpoints: EndpointLoad[];
 }

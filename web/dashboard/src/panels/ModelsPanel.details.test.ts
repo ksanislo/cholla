@@ -2,6 +2,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { stableId } from '../lib/dom-id';
 import { models } from '../lib/stores/models.svelte';
+import type { ModelCatalogue } from '../lib/types';
 import ModelsPanel from './ModelsPanel.svelte';
 
 let component: ReturnType<typeof mount> | undefined;
@@ -11,70 +12,90 @@ afterEach(() => {
 });
 
 const big = 'Qwen9-35B-A3B-UD-Q4_K_XL';
-const payload = {
-  ranked_on_no_host: ['gone-1', '<b>gone-2</b>'],
-  model_groups: [
+const catalogue: ModelCatalogue = {
+  hosts: [
+    { name: 'new', id: 'i1', status: 'healthy', lists: 'installed', clients: ['agents', '<i>voice</i>'], model_filter: { exclude: ['*-uncut'] } },
+    { name: 'old', id: 'i2', status: 'healthy', paused: 'held', lists: 'loaded', clients: [] },
+    { name: 'far', id: 'i3', status: 'offline', lists: 'offered', peer: true, clients: ['agents'] },
+  ],
+  models: [
     {
-      family: 'qwen',
-      model_count: 2,
-      endpoints: ['a', 'b'],
-      models: [
-        {
-          name: big, params: '35B', active_params: '3B', quant: 'Q4_K', size: '19.56 GB', images: true, level: 1, tasks: ['chat', 'coding'],
-          guessed: ['family', 'params', 'active_params'], endpoints: ['a', 'b'], endpoint_ids: ['ia', 'ib'],
-          hosts: [
-            { name: 'a', id: 'ia', state: 'loaded', context: 262144, slots: 4 },
-            { name: 'b', id: 'ib', state: 'installed', context: 131072, slots: 4, load_s: 60 },
-          ],
-        },
-        { name: 'qwen-8b', params: '8B', guessed: ['family', 'params'], images: false, endpoints: ['b'], endpoint_ids: ['ib'],
-          hosts: [{ name: 'b', id: 'ib', state: 'offline' }] },
-      ],
+      name: big, params: '35B', active_params: '3B', quant: 'Q4_K', size: '19.56 GB', images: true, level: 1, tasks: ['chat', 'coding'], aliases: ['best'],
+      guessed: ['family', 'params', 'active_params'], endpoints: ['new'], endpoint_ids: ['i1'], last_seen: '',
+      hosts: [{ name: 'new', id: 'i1', state: 'loaded', context: 262144, slots: 4 }],
+      marks: [{ state: 'loaded', free: 3 }, { state: 'unknown' }, { state: 'absent' }],
     },
+    { name: '<b>gone-8B</b>', level: 2, params: '8B', guessed: ['params'], endpoints: [], last_seen: '', marks: [{ state: 'absent' }, { state: 'unknown' }, { state: 'absent' }] },
+    { name: 'x-uncut', images: false, endpoints: ['new'], last_seen: '', marks: [{ state: 'installed', kept_away: 'model_filter', rule: 'exclude: *-uncut' }, { state: 'loaded' }, { state: 'offline' }] },
   ],
 };
 
-async function show() {
-  global.fetch = vi.fn(async () => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => payload })) as unknown as typeof fetch;
+async function show(shown: ModelCatalogue = catalogue) {
+  global.fetch = vi.fn(async () => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => ({ catalogue: shown }) })) as unknown as typeof fetch;
   component = mount(ModelsPanel, { target: document.body });
   models.refresh();
-  await vi.waitFor(() => expect(models.data?.ranked_on_no_host?.length).toBe(2));
+  await vi.waitFor(() => expect(models.data?.catalogue).toEqual(shown));
   flushSync();
 }
-const cells = (name: string) =>
-  [...document.getElementById(`model-${stableId(name)}`)!.querySelectorAll('td')].map((td) => td.textContent!.trim().replace(/\s+/g, ' '));
+const clean = (e: Element) => e.textContent!.trim().replace(/\s+/g, ' ');
+const cells = (name: string) => [...document.getElementById(`model-${stableId(name)}`)!.querySelectorAll('td')].map(clean);
+const names = () => [...document.querySelectorAll('table.models tbody strong')].map((e) => e.textContent);
+const heads = () => [...document.querySelectorAll('table.models thead th')].map((e) => clean(e).replace(/[↕▲▼]/g, ''));
 
-describe('ModelsPanel details', () => {
-  it('shows what the hosts report and where the model is loaded', async () => {
+describe('ModelsPanel', () => {
+  it('has a row for every model and a column for every host', async () => {
     await show();
-    expect(cells(big).slice(0, 9)).toEqual([
-      `${big} for chat, coding`, '35B 3B active', 'Q4_K', '19.56 GB', '128K–256K', 'yes', '4', '1', 'a loadedb installed',
-    ]);
-    expect(cells('qwen-8b').slice(1, 9)).toEqual(['8B', '—', '—', '—', 'no', '—', '—', 'b offline']);
-    expect(document.querySelectorAll('thead th').length).toBe(cells(big).length);
+    expect(names()).toEqual([big, '<b>gone-8B</b>', 'x-uncut']);
+    expect(heads()).toEqual(['Model', 'Level', 'Params', 'Size', 'Quant', 'Context', 'Images', 'new', 'old on hold', 'far offline']);
+    expect(cells(big).slice(1)).toEqual(['1', '35B 3B active', '19.56 GB', 'Q4_K', '256K', 'yes', 'loaded 3 free', '?', 'no']);
+    expect(cells('<b>gone-8B</b>').slice(1)).toEqual(['2', '8B', '—', '—', '—', '—', 'no', '?', 'no']);
+    expect(cells('x-uncut').slice(1)).toEqual(['—', '—', '—', '—', '—', 'no', 'kept away model filter', 'loaded on hold', 'offline']);
+    expect(cells(big)[0]).toContain('for chat, coding');
+    expect(clean(document.querySelector('.model-aliases')!)).toBe('best');
+    // The narrow page has the hidden columns under the name.
+    expect(clean(document.querySelector('.model-short')!)).toBe('level 1 · 35B · 19.56 GB · Q4_K · 256K · images');
   });
 
   it('marks guesses, and only those', async () => {
     await show();
     const row = document.getElementById(`model-${stableId(big)}`)!;
-    expect([...row.querySelectorAll('em.guess')].map((e) => e.textContent)).toEqual(['35B', '3B active']);
+    expect([...row.querySelectorAll('td:not(.model-name) em.guess')].map((e) => e.textContent)).toEqual(['35B', '3B active']);
+    expect(document.querySelector('.models-note')!.textContent).toContain('does not say whether it has the model');
   });
 
-  it('lists ranked models that no host has apart from the rows', async () => {
+  it('says of each host what it lists, keeps away, and who may use it', async () => {
     await show();
-    expect(document.querySelector('.ranked-missing')!.textContent).toBe('Ranked, on no host: gone-1, <b>gone-2</b>');
-    expect(document.querySelectorAll('tbody tr:not(.family-row)').length).toBe(2);
+    const rows = [...document.querySelectorAll('table.model-hosts tbody tr')].map((r) => [...r.querySelectorAll('td')].map(clean));
+    expect(rows).toEqual([
+      ['new', 'ready', 'all that it has', 'not *-uncut', 'agents, <i>voice</i>'],
+      ['old', 'on hold', 'only what is loaded, not what else is installed', '—', 'none'],
+      ['far', 'offline', 'what the linked gateway offers over all its hosts', '—', 'agents'],
+    ]);
   });
 
-  it('sorts parameters by number', async () => {
+  it('leaves out columns that have nothing to say, as for a client', async () => {
+    await show({ hosts: [{ name: 'new', id: 'i1', status: 'healthy', lists: 'installed' }], models: [{ name: 'm', endpoints: [], last_seen: '', marks: [{ state: 'available' }] }] });
+    expect(heads()).toEqual(['Model', 'Params', 'Size', 'Quant', 'Context', 'Images', 'new']);
+    expect(document.querySelectorAll('table.model-hosts th').length).toBe(3);
+    expect(cells('m').at(-1)).toBe('there');
+    expect(clean(document.querySelector('.models-note')!)).toBe('');
+  });
+
+  it('sorts by number and by host, with what is not known last', async () => {
     await show();
-    const names = () => [...document.querySelectorAll('tbody tr:not(.family-row) strong')].map((e) => e.textContent);
-    const button = [...document.querySelectorAll<HTMLButtonElement>('thead button')].find((b) => b.textContent!.includes('Params'))!;
-    button.click();
-    flushSync();
-    expect(names()).toEqual([big, 'qwen-8b']);
-    button.click();
-    flushSync();
-    expect(names()).toEqual(['qwen-8b', big]);
+    const sortBy = (label: string) => {
+      [...document.querySelectorAll<HTMLButtonElement>('table.models thead button')].find((b) => b.textContent!.includes(label))!.click();
+      flushSync();
+      return names();
+    };
+    expect(sortBy('Params')).toEqual([big, '<b>gone-8B</b>', 'x-uncut']);
+    expect(sortBy('Params')).toEqual(['<b>gone-8B</b>', big, 'x-uncut']);
+    expect(sortBy('old')[0]).toBe('x-uncut');
+    expect(sortBy('old')[0]).toBe('x-uncut');
+  });
+
+  it('says so when there are no models', async () => {
+    await show({ hosts: [], models: [] });
+    expect(document.body.textContent).toContain('No models discovered yet');
   });
 });

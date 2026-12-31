@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/version"
 )
 
 // ModelAbilities is what a host says about running a model, beyond its places. What it does
@@ -32,6 +33,9 @@ type LoadErrorStatus struct {
 
 // HostStatus is what a host says about itself.
 type HostStatus struct {
+	// Program is what runs there, and Version which one, where it says so.
+	Program   string           `json:"program,omitempty"`
+	Version   string           `json:"version,omitempty"`
 	StartedAt *time.Time       `json:"started_at,omitempty"`
 	Error     *LoadErrorStatus `json:"error,omitempty"`
 	Load      *LoadStatus      `json:"load,omitempty"`
@@ -39,6 +43,9 @@ type HostStatus struct {
 	Hardware  *domain.Hardware `json:"hardware,omitempty"`
 	// PriorityRange is the range of ranks that also count for running answers there.
 	PriorityRange []int `json:"priority_range,omitempty"`
+	// VersionDiffers is set for a linked gateway whose version differs from this one's in
+	// the first two numbers. It is only a hint for the operator, nothing is refused for it.
+	VersionDiffers bool `json:"version_differs,omitempty"`
 }
 
 // LoadStatus is a load that is under way.
@@ -80,21 +87,30 @@ func timeOrNil(at time.Time) *time.Time {
 
 // hostStatus returns nil when the host says nothing of the kind.
 func hostStatus(endpoint *domain.Endpoint) *HostStatus {
+	status := HostStatus{Version: endpoint.Availability.Version()}
+	switch {
+	case status.Version == "":
+	case endpoint.Peer:
+		status.Program, status.VersionDiffers = version.Name, version.Differs(status.Version, version.Version)
+	default:
+		status.Program = "Saguaro"
+	}
 	report := endpoint.Availability.Report()
 	if report == nil {
-		return nil
+		if status.Version == "" {
+			return nil
+		}
+		return &status
 	}
-	status := HostStatus{
-		StartedAt: timeOrNil(report.StartedAt), Error: loadErrorStatus(report.Error),
-		Hardware: report.Hardware, PriorityRange: report.PriorityRange,
-	}
+	status.StartedAt, status.Error = timeOrNil(report.StartedAt), loadErrorStatus(report.Error)
+	status.Hardware, status.PriorityRange = report.Hardware, report.PriorityRange
 	if load := report.Load; load != nil {
 		status.Load = &LoadStatus{Since: timeOrNil(load.Since), ETAS: load.ETA.Seconds(), Share: load.Share}
 	}
 	if blocked := report.Blocked; blocked != nil {
 		status.Blocked = &BlockedStatus{Since: timeOrNil(blocked.Since), Reason: blocked.Reason}
 	}
-	if status.StartedAt == nil && status.Error == nil && status.Load == nil && status.Blocked == nil && status.Hardware == nil && status.PriorityRange == nil {
+	if status.Version == "" && status.StartedAt == nil && status.Error == nil && status.Load == nil && status.Blocked == nil && status.Hardware == nil && status.PriorityRange == nil {
 		return nil
 	}
 	return &status

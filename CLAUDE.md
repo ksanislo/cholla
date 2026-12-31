@@ -20,6 +20,7 @@ make build           # Optimised binary   make build-local  # Fast build to ./bu
 make run             # Run                make run-debug    # Run with debug logging
 make docker-build-local        # Build amd64 image locally (no goreleaser)
 make docker-build-local-arm64  # Build ARM64 image locally (no goreleaser)
+make release-cholla V=0.9.1  # Check and build a release into dist/; tags and publishes nothing
 make ci              # Full CI pipeline locally
 make help            # All targets
 ```
@@ -93,7 +94,7 @@ Hexagonal architecture - domain (`internal/core`) → infrastructure (`internal/
 - **Load balancing** - priority-based recommended for production. Optional `proxy.rank_routing` sends low-rank requests to the lowest-priority endpoint when all are full.
 - **Admission** - `balancer/admission.go` wraps the selector when `proxy.queue` or a client's `max_concurrent` is set. It finds and takes a place under one lock; the retry handler releases it exactly once per attempt.
 - **Request statistics** - `domain.RequestProgress` travels in the context: the retry handler notes each attempt, `proxy/core/answer.go` reads the answer as it passes (only when the engine asks for more, so it delays nothing), and `stats/request_log.go` keeps the last 20,000 records in memory, never text. `discovery/requests.go` adds a Saguaro's `GET /requests`. `EstimateTurn` predicts a turn; routing does not use it.
-- **Version management** - build-time injection via `internal/version`.
+- **Version management** - build-time injection via `internal/version`. `scripts/version.sh` is the only place that works the version out, from tags `cholla-v*`. The program is Cholla, but headers and paths keep the name Olla (`version.WireName`): linked gateways recognise forwarded requests by it. The fleet report carries `cholla_version`.
 
 ## Testing Strategy
 Unit (isolation) · integration (full request flow through engines) · benchmark (balancers, engines, repos) · security (rate/size limits, `test/scripts/security/`) · stress (under load) · script (e2e, `test/scripts/`).

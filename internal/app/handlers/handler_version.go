@@ -16,6 +16,7 @@ type VersionResponse struct {
 	Build                    BuildInfo         `json:"build"`
 	Name                     string            `json:"name"`
 	Version                  string            `json:"version"`
+	BasedOn                  string            `json:"based_on"`
 	Edition                  string            `json:"edition"`
 	Description              string            `json:"description"`
 	Capabilities             []string          `json:"capabilities"`
@@ -40,6 +41,7 @@ func (a *Application) versionHandler(w http.ResponseWriter, r *http.Request) {
 	versionInfo := VersionResponse{
 		Name:        version.Name,
 		Version:     version.Version,
+		BasedOn:     version.BasedOn,
 		Edition:     version.Edition,
 		Description: version.Description,
 		Build: BuildInfo{
@@ -64,7 +66,8 @@ func (a *Application) versionHandler(w http.ResponseWriter, r *http.Request) {
 		Links: map[string]string{
 			"homepage":      version.GithubHomeUri,
 			"documentation": version.GithubHomeUri + "#readme",
-			"releases":      version.GithubLatestUri,
+			"releases":      version.GithubReleasesUri,
+			"upstream":      version.GithubUpstreamUri,
 		},
 	}
 

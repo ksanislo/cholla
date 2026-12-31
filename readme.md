@@ -20,7 +20,7 @@ Cholla is a fork of [Olla](https://github.com/thushan/olla) by [TensorFoundry](h
 | Stands in for llama-swap in front of small home services | [Home machine](docs/content/configuration/home-machine.md) |
 | A dashboard of the whole fleet | [Dashboard](docs/content/configuration/dashboard.md) |
 
-**Status:** in daily use by its author, and changing quickly. There are no releases or container images of Cholla yet, so build it from source. That needs Go 1.27, [Bun](https://bun.sh) for the dashboard, and make:
+**Status:** in daily use by its author, and changing quickly. There are no container images of Cholla. [Releases](https://github.com/ksanislo/cholla/releases) have their own [version numbers](docs/content/about/versions.md), and [CHANGELOG.md](CHANGELOG.md) says what is new in each. To build it from source you need Go 1.27, [Bun](https://bun.sh) for the dashboard, and make:
 
 ```bash
 git clone https://github.com/ksanislo/cholla.git
@@ -29,7 +29,7 @@ make build-release      # writes ./bin/olla
 ./bin/olla --config config.yaml
 ```
 
-The program, its settings and its headers still carry the name Olla. The badges, downloads, images and hosted documentation below belong to Olla and don't contain the additions above. The documentation in this repository's `docs/` folder does.
+The binary, its settings and its headers still carry the name Olla. The badges, downloads, images and hosted documentation below belong to Olla and don't contain the additions above. The documentation in this repository's `docs/` folder does.
 
 ---
 

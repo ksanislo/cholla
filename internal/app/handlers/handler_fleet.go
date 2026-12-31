@@ -12,12 +12,7 @@ import (
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
-)
-
-const (
-	fleetKindModel   = "model"
-	fleetKindAlias   = "alias"
-	fleetKindQuality = "quality"
+	"github.com/thushan/olla/internal/version"
 )
 
 // FleetFn reports what requests for offers would meet on endpoints.
@@ -67,6 +62,7 @@ func (a *Application) fleetReport(ctx context.Context) *domain.FleetReport {
 		report = balancer.NewPrioritySelector(a.statsCollector).Fleet(ctx, own, offers)
 	}
 	report.Waits = a.Config.Proxy.Queue.Enabled
+	report.Cholla = version.Version // nothing new to anyone who may ask: /version says it to the same keys
 	report.Revision = revisionOf(&report)
 	return &report
 }
@@ -90,11 +86,11 @@ func (a *Application) fleetOffers(ctx context.Context, endpoints []*domain.Endpo
 	named := a.naming()
 	if named.quality != nil {
 		for rank, tier := range named.quality.tiers {
-			add(config.QualityClassPrefix+tier.Name, fleetKindQuality, named.quality.models(0, rank, nil), 0)
+			add(config.QualityClassPrefix+tier.Name, domain.FleetKindQuality, named.quality.models(0, rank, nil), 0)
 		}
 	}
 	for _, alias := range slices.Sorted(maps.Keys(named.aliases)) {
-		add(alias, fleetKindAlias, named.aliases[alias], named.contextOf(alias))
+		add(alias, domain.FleetKindAlias, named.aliases[alias], named.contextOf(alias))
 	}
 	for _, endpoint := range endpoints {
 		models, err := a.modelRegistry.GetModelsForEndpoint(ctx, endpoint.URLString)
@@ -103,7 +99,7 @@ func (a *Application) fleetOffers(ctx context.Context, endpoints []*domain.Endpo
 			continue
 		}
 		for _, model := range models {
-			add(model.Name, fleetKindModel, []string{model.Name}, 0)
+			add(model.Name, domain.FleetKindModel, []string{model.Name}, 0)
 		}
 	}
 	// Sorted so that a reader comparing reports sees only real changes.

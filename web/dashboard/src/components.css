@@ -417,15 +417,14 @@ thead th {
    header and the cell - driven by `column.align` in SortableTable, never by
    `num` (which is sort semantics only). `text-align: right` moves inline
    text (Priority, Requests, Size, ...); composite cells whose children are
-   block/flex (PctBar, RangeBar, endpoint chips) additionally need the child
+   block/flex (PctBar, RangeBar) additionally need the child
    pushed right via auto margin, since text-align does nothing for them. */
 thead th.align-right,
 td.align-right {
   text-align: right;
 }
 td.align-right > .pct-cell,
-td.align-right > .range-wrap,
-td.align-right > .endpoint-pills {
+td.align-right > .range-wrap {
   margin-left: auto;
 }
 .sort-btn {
@@ -662,6 +661,16 @@ tbody tr:hover .col-sticky {
   color: var(--text-dim);
 }
 
+/* The second line of a column's heading. */
+.th-note {
+  padding: 0 10px 4px;
+  font-size: 0.65rem;
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text-faint);
+}
+
 /* FAMILY GROUP ROWS */
 tr.family-row th {
   text-align: left;
@@ -687,15 +696,6 @@ tr.family-row:first-child th {
   margin-left: 6px;
 }
 
-.endpoint-pills {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 3px;
-  /* Capped so a model hosted on many endpoints does not blow the column wide
-     and leave the chips drifting far from a right-aligned header. */
-  max-width: 180px;
-}
 .pill {
   font-size: 0.65rem;
   border: 1px solid var(--border);

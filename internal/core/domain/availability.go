@@ -124,8 +124,11 @@ type Availability struct {
 	backend        atomic.Pointer[BackendState]
 	installed      atomic.Pointer[[]InstalledModel]
 	aliases        atomic.Pointer[map[string]string] // of installed models, in lower case
+	keptAway       atomic.Pointer[[]*ModelInfo]
+	taskNames      atomic.Pointer[map[string]struct{}] // in lower case
 	swap           atomic.Pointer[modelSwap]
 	chats          atomic.Pointer[ChatList]
+	version        atomic.Pointer[string]
 	facts          sync.Map     // modelFacts by model name in lower case
 	failedLoads    sync.Map     // time.Time by model name in lower case
 	lastSlots      atomic.Int64 // of whatever was loaded last; 0 is unknown
@@ -292,6 +295,24 @@ func (a *Availability) PauseBackend(why string) {
 	if a != nil {
 		a.SetBackend(BackendState{At: time.Now(), Paused: why})
 	}
+}
+
+// SetVersion records which version the program there says it is, or "" if it does not say.
+func (a *Availability) SetVersion(version string) {
+	if a != nil {
+		a.version.Store(&version)
+	}
+}
+
+// Version is what SetVersion was last given.
+func (a *Availability) Version() string {
+	if a == nil {
+		return ""
+	}
+	if version := a.version.Load(); version != nil {
+		return *version
+	}
+	return ""
 }
 
 // NoteActive records that the backend was generating at the given time, which restarts

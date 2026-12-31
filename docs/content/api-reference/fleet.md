@@ -25,6 +25,7 @@ With `?after=<revision>&wait=20s` the answer comes as soon as the report differs
   "free": 5,
   "waits": true,
   "revision": "9f2c41d07ab3e655",
+  "cholla_version": "0.10.0",
   "data": [
     {
       "id": "large-chat",
@@ -44,6 +45,7 @@ With `?after=<revision>&wait=20s` the answer comes as soon as the report differs
 |---|---|
 | `version` | Format version. Readers must ignore a version they do not know; added fields do not change it |
 | `revision` | Names what this report says. It changes with everything the caller could notice, and with a restart |
+| `cholla_version` | Version of the program that reports. Absent before 0.10.0. The other side only shows it |
 | `held_ms` | How long the request had been waiting when the report was written |
 | `free` (top level) | Free slots over all hosts; `-1` when a host has no limit |
 | `waits` | A request may [wait here for a place](../concepts/queueing.md#with-peers) if the caller asks for it. Absent when not |

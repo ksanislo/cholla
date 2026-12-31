@@ -3,6 +3,7 @@ package balancer
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -414,10 +415,102 @@ func TestPrioritySelector_AlongsideModels(t *testing.T) {
 		f := fleet()
 		f.report("", helper, "")
 		f.models.mu.Lock()
-		f.models.host(f.endpoints[1].URLString).pending["m"] = time.Now()
+		f.models.host(f.endpoints[1].URLString).pending["m"] = &pendingLoad{since: time.Now()}
 		f.models.mu.Unlock()
 		if got := f.pick(t, modelCtx(t, helper)); got != "b" {
 			t.Errorf("got %s, want b", got)
+		}
+	})
+}
+
+// A load may come and go between two reports, and no report ever shows it.
+func TestLoadedModels_OvertakenLoad(t *testing.T) {
+	const both = "first second"
+	// Steps: "first" and "second" are requests for that model, "end" is the end of one of them,
+	// "has X" a report and "had X" one that was asked for before the last request.
+	tests := []struct {
+		name  string
+		steps []string
+		want  string // what counts as loaded
+		next  string // a request for this must go there too, though other hosts are empty
+	}{
+		{"one report", []string{"has second", "first", "end", "second", "end", "has second"}, both, "second"},
+		{"two reports", []string{"has second", "first", "end", "second", "end", "has second", "has second"}, "second", "second"},
+		{"the client left, the load goes on", []string{"has second", "first", "second", "end", "has second", "end"}, both, "first"},
+		{"nothing loaded, since the load goes on", []string{"has second", "first", "second", "end", "has second", "end", "has "}, "first", "first"},
+		{"the load went on", []string{"has second", "first", "second", "end", "has second", "end", "has ", "has first"}, "first", "first"},
+		{"a request may still wait for it", []string{"has second", "first", "second", "has second", "has second"}, both, "second"},
+		{"asked for again", []string{"has second", "first", "second", "has second", "first", "end", "end", "end", "has second"}, "first", "first"},
+		{"there and back between two reports", []string{"has ", "first", "end", "second", "end", "first", "end", "has first", "has first"}, "first", "first"},
+		{"the other one is still to come", []string{"has ", "first", "second", "first", "second", "has first", "has first"}, "second", "second"},
+		{"a report from before the last request", []string{"has second", "first", "end", "second", "end", "had second", "had second"}, both, "second"},
+		{"such a report, then a new one", []string{"has ", "first", "second", "first", "had first", "has first"}, both, "first"},
+		{"a third one is on its way", []string{"has second", "first", "second", "has second", "third"}, "first", "first"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newSwapFleet()
+				a := f.endpoints[:1]
+				a[0].MaxActive = 9
+				before := time.Now()
+				for _, step := range tt.steps {
+					time.Sleep(time.Second)
+					verb, model, _ := strings.Cut(step, " ")
+					switch verb {
+					case "end":
+						f.selector.DecrementConnections(a[0])
+					case "has":
+						f.report(model)
+					case "had":
+						f.models.SetLoaded(a[0].URLString, []string{model}, before)
+					default:
+						before = time.Now()
+						time.Sleep(time.Millisecond)
+						if _, err := f.selector.Select(modelCtx(t, verb), a); err != nil {
+							t.Fatal(err)
+						}
+						f.selector.IncrementConnections(a[0])
+					}
+				}
+				var offers []FleetOffer
+				for model := range strings.FieldsSeq(both) {
+					offers = append(offers, FleetOffer{ID: model, Candidates: map[string][]string{a[0].URLString: {model}}})
+				}
+				var loaded []string
+				for _, model := range f.selector.Fleet(t.Context(), a, offers).Models {
+					if *model.Loaded {
+						loaded = append(loaded, model.ID)
+					}
+				}
+				if got := strings.Join(loaded, " "); got != tt.want {
+					t.Errorf("loaded: %q, want %q", got, tt.want)
+				}
+				if got := f.pick(t, modelCtx(t, tt.next)); got != "a" {
+					t.Errorf("%s goes to %s", tt.next, got)
+				}
+			})
+		})
+	}
+}
+
+// Answers may take minutes, and all that time the host has what it reports.
+func TestLoadedModels_OvertakenLoadOnBusyHost(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newSwapFleet()
+		for _, model := range []string{"first", "second"} {
+			if _, err := f.selector.Select(modelCtx(t, model), f.endpoints[:1]); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Millisecond)
+		}
+		f.selector.IncrementConnections(f.endpoints[0]) // the second one's
+		for range 420 {
+			f.report("second")
+			time.Sleep(2 * time.Second)
+		}
+		if got := f.pick(t, modelCtx(t, "second")); got != "a" {
+			t.Errorf("loaded a second time, on %s", got)
 		}
 	})
 }

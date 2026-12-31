@@ -15,6 +15,8 @@
     align?: 'right';
     sticky?: boolean;
     title?: string;
+    // A second, quiet line under the label.
+    note?: string;
     // Hidden below 600px by CSS (.hide-narrow) so a wide table can keep its
     // core columns on a phone without a JS resize listener.
     hideNarrow?: boolean;
@@ -244,6 +246,7 @@
             {:else}
               <span class="sort-btn" style="cursor:default">{c.label}</span>
             {/if}
+            {#if c.note}<div class="th-note">{c.note}</div>{/if}
           </th>
         {/each}
       </tr>

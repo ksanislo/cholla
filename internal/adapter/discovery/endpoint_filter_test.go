@@ -165,6 +165,7 @@ func TestDiscoveryServiceEndpointFiltering(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := t.Context()
+			tt.endpoint.Availability = domain.NewAvailability(nil, false, 0)
 
 			// Create mock components using a modified mockDiscoveryClient
 			discoveredModels := tt.discoveredModels
@@ -212,6 +213,15 @@ func TestDiscoveryServiceEndpointFiltering(t *testing.T) {
 			// Verify filtering worked correctly
 			assert.ElementsMatch(t, tt.expectedModels, registeredNames,
 				"Registered models should match expected after filtering")
+
+			var all []string
+			for _, model := range tt.discoveredModels {
+				all = append(all, model.Name)
+			}
+			for _, model := range tt.endpoint.Availability.KeptAway() {
+				registeredNames = append(registeredNames, model.Name)
+			}
+			assert.ElementsMatch(t, all, registeredNames, "the others are remembered, for display")
 		})
 	}
 }

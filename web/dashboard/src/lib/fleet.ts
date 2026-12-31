@@ -14,12 +14,17 @@ export const parseQueue = guarded((raw: unknown): QueueStats | null => {
     max_wait: str(raw.max_wait),
     waiting: num(raw.waiting),
     longest_wait_ms: num(raw.longest_wait_ms),
+    since: str(raw.since),
+    refused: num(raw.refused),
+    given_up: num(raw.given_up),
     clients: list(raw.clients).map((c) => ({
       name: str(c.name),
       running: num(c.running),
       waiting: num(c.waiting),
       max_concurrent: num(c.max_concurrent),
       longest_wait_ms: num(c.longest_wait_ms),
+      refused: num(c.refused),
+      given_up: num(c.given_up),
       endpoints: Object.entries(isObj(c.endpoints) ? c.endpoints : {})
         .filter((e): e is [string, Record<string, unknown>] => isObj(e[1]))
         .map(([name, e]) => ({ name, running: num(e.running), max_concurrent: num(e.max_concurrent) }))
@@ -72,9 +77,16 @@ export function hostCards(endpoints: EndpointSummary[], queue: QueueStats | null
     };
   });
   const known = cards.some(
-    (c) => c.endpoint.loaded_models || c.endpoint.paused || c.links.length > 0 || (c.load && c.load.max_active > 0)
+    (c) => c.endpoint.loaded_models || c.endpoint.host?.version || c.endpoint.paused || c.links.length > 0 || (c.load && c.load.max_active > 0)
   );
   return known ? cards : [];
+}
+
+/** Which linked gateways are from another release than this one, in words, or "". */
+export function versionWarning(endpoints: EndpointSummary[], own: string | undefined): string {
+  const others = endpoints.filter((e) => e.host?.version_differs).map((e) => `${e.name} has ${e.host?.version}`);
+  if (others.length === 0) return '';
+  return `Linked gateways run another release than this one${own ? ` (${own})` : ''}: ${others.join(', ')}. They keep working together, but new features need the same release on both sides.`;
 }
 
 /** Links that no card shows, so that a host's page stays reachable without its card. */
