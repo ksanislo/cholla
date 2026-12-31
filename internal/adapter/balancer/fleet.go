@@ -246,8 +246,8 @@ func (p *PrioritySelector) peerNews(endpointURL string) time.Time {
 
 // lineAtPeer picks the one of peers in whose queue a request may wait that has no place
 // anywhere, and how long at a time, or returns nil. before is where it has waited already
-// and has its turn.
-func (p *PrioritySelector) lineAtPeer(ctx context.Context, peers []*domain.Endpoint, before string) (*domain.Endpoint, time.Duration) {
+// and has its turn, and handed counts those that wait at one.
+func (p *PrioritySelector) lineAtPeer(ctx context.Context, peers []*domain.Endpoint, before string, handed func(*domain.Endpoint) int64) (*domain.Endpoint, time.Duration) {
 	l := p.loadedModels
 	if l == nil {
 		return nil, 0
@@ -274,7 +274,7 @@ func (p *PrioritySelector) lineAtPeer(ctx context.Context, peers []*domain.Endpo
 	}
 	chosen := slices.MinFunc(open, func(x, y *domain.Endpoint) int {
 		return cmp.Or(cmp.Compare(other(x), other(y)), cmp.Compare(y.Priority, x.Priority),
-			cmp.Compare(p.activeRequests(x), p.activeRequests(y)), cmp.Compare(x.Name, y.Name))
+			cmp.Compare(p.activeRequests(x)+handed(x), p.activeRequests(y)+handed(y)), cmp.Compare(x.Name, y.Name))
 	})
 	host := l.host(chosen.URLString)
 	l.recordPeer(ctx, chosen, host, now)

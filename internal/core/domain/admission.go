@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -30,6 +31,7 @@ type Place struct {
 	refused func()
 	began   func()
 	once    sync.Once
+	begun   atomic.Bool
 }
 
 // NewPlace takes what to do when the request ends.
@@ -43,14 +45,17 @@ func (p *Place) OnRefusal(undo func()) { p.refused = undo }
 
 // OnBegin says what to do once the answer begins, for a place with a Line. It is for whoever
 // gives the place, before it is used.
-func (p *Place) OnBegin(note func()) { p.began = sync.OnceFunc(note) }
+func (p *Place) OnBegin(note func()) { p.began = note }
 
 // Began notes that the answer has begun, so that the request no longer waits.
 func (p *Place) Began() {
-	if p.began != nil {
+	if p.begun.CompareAndSwap(false, true) && p.began != nil {
 		p.began()
 	}
 }
+
+// InLine reports whether the request waits at a peer, as far as is known here.
+func (p *Place) InLine() bool { return p.Line != nil && !p.begun.Load() }
 
 // Refused notes that the request got no answer here, so that nothing remains of the choice.
 func (p *Place) Refused() {
@@ -61,7 +66,6 @@ func (p *Place) Refused() {
 
 // Release gives the place back. Only the first call counts.
 func (p *Place) Release() {
-	p.Began() // or never will
 	p.once.Do(p.release)
 }
 

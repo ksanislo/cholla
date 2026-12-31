@@ -97,17 +97,18 @@ type clientLoad struct {
 	// limits is the client as last seen; nil without client keys.
 	limits  *domain.Client
 	running map[string]int // by endpoint name
-	handed  map[string]int // those of running that only wait there
 	total   int
 	waiting int
 }
 
 // handover is a request that waits at a peer.
 type handover struct {
-	since    time.Time // when it would have begun to wait if it had never done anything else
-	load     *clientLoad
-	endpoint *domain.Endpoint
-	bytes    int64
+	since time.Time // when it would have begun to wait if it had never done anything else
+	w     *waiter
+	// running is its place once the answer has begun. Until then it takes none, or requests
+	// that only wait there would keep a more important one from getting in line.
+	running *domain.Place
+	over    bool // it no longer waits
 }
 
 // keptTurn is where a request stood.
@@ -206,7 +207,7 @@ func (a *Admission) load(client *domain.Client) *clientLoad {
 	}
 	load, ok := a.clients[name]
 	if !ok {
-		load = &clientLoad{running: make(map[string]int), handed: make(map[string]int)}
+		load = &clientLoad{running: make(map[string]int)}
 		a.clients[name] = load
 	}
 	load.limits = client
@@ -543,7 +544,11 @@ func (a *Admission) dispatch(live []*domain.Endpoint) {
 		if a.sticky != nil {
 			turn, undo = a.sticky.settle(w.ctx, w.home, endpoint.URLString, w.length())
 		}
-		w.place = a.occupy(w.load, endpoint, w.ticket, sentRank(w.ctx), turn)
+		if w.line != nil {
+			w.place = a.handOver(w, endpoint, turn)
+		} else {
+			w.place = a.occupy(w.load, endpoint, w.ticket, sentRank(w.ctx), turn)
+		}
 		if undo != nil {
 			w.place.OnRefusal(func() {
 				undo()
@@ -552,10 +557,6 @@ func (a *Admission) dispatch(live []*domain.Endpoint) {
 			})
 		}
 		a.dequeue(w)
-		if w.line != nil {
-			w.place.Line = w.line
-			w.place.OnBegin(a.handOver(w, endpoint))
-		}
 		close(w.done)
 	}
 }
@@ -653,7 +654,7 @@ func (a *Admission) joinLine(w *waiter, candidates []*domain.Endpoint, now time.
 	if len(peers) == 0 {
 		return nil
 	}
-	endpoint, patience := a.priority.lineAtPeer(w.ctx, peers, w.ticket.LineURL())
+	endpoint, patience := a.priority.lineAtPeer(w.ctx, peers, w.ticket.LineURL(), a.handedTo)
 	if endpoint == nil {
 		return nil
 	}
@@ -666,24 +667,56 @@ func (a *Admission) joinLine(w *waiter, candidates []*domain.Endpoint, now time.
 	return endpoint
 }
 
-// handOver counts w, which has left the queue here, as waiting until the returned function is
-// called. The caller holds the lock.
-func (a *Admission) handOver(w *waiter, endpoint *domain.Endpoint) (began func()) {
-	h := &handover{since: w.since.Add(-w.ticket.Waited), load: w.load, endpoint: endpoint, bytes: w.ticket.BodyBytes}
-	a.handed[h] = struct{}{}
-	a.queuedBytes += h.bytes
-	h.load.waiting++
-	h.load.handed[endpoint.Name]++
-	return func() {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		delete(a.handed, h)
-		a.queuedBytes -= h.bytes
-		h.load.waiting--
-		if h.load.handed[endpoint.Name]--; h.load.handed[endpoint.Name] == 0 {
-			delete(h.load.handed, endpoint.Name)
+// handedTo counts the requests that wait at a peer. The caller holds the lock.
+func (a *Admission) handedTo(endpoint *domain.Endpoint) (waiting int64) {
+	for h := range a.handed {
+		if h.w.ticket.LineURL() == endpoint.URLString {
+			waiting++
 		}
 	}
+	return waiting
+}
+
+// handOver gives w, which has left the queue here, a place in the queue of a peer. It goes on
+// counting as waiting here until the answer begins, and only then as running. The caller
+// holds the lock.
+func (a *Admission) handOver(w *waiter, endpoint *domain.Endpoint, turn *turnEnd) *domain.Place {
+	h := &handover{since: w.since.Add(-w.ticket.Waited), w: w}
+	a.handed[h] = struct{}{}
+	a.queuedBytes += w.ticket.BodyBytes
+	w.load.waiting++
+	place := domain.NewPlace(endpoint, func() {
+		a.mu.Lock()
+		a.leaveLine(h)
+		a.mu.Unlock()
+		if h.running == nil {
+			turn.note()
+			a.wake() // there is room for another one to wait
+			return
+		}
+		h.running.Release()
+	})
+	place.Line = w.line
+	place.OnBegin(func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.leaveLine(h) {
+			h.running = a.occupy(w.load, endpoint, w.ticket, sentRank(w.ctx), turn)
+		}
+	})
+	return place
+}
+
+// leaveLine ends the wait of h, and returns false if it had ended. The caller holds the lock.
+func (a *Admission) leaveLine(h *handover) bool {
+	if h.over {
+		return false
+	}
+	h.over = true
+	delete(a.handed, h)
+	a.queuedBytes -= h.w.ticket.BodyBytes
+	h.w.load.waiting--
+	return true
 }
 
 // noteWaiting notes where w could get its place, for the requests whose turn comes later.
@@ -870,10 +903,8 @@ func (a *Admission) Stats(client *domain.Client, endpoints []*domain.Endpoint) d
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	longest, now := make(map[*clientLoad]int64), time.Now()
-	linedUp := make(map[string]int64) // by endpoint, of those that it is not running yet
 	for h := range a.handed {
-		longest[h.load] = max(longest[h.load], now.Sub(h.since).Milliseconds())
-		linedUp[h.endpoint.Name]++
+		longest[h.w.load] = max(longest[h.w.load], now.Sub(h.since).Milliseconds())
 	}
 	for _, w := range a.waiting {
 		longest[w.load] = max(longest[w.load], (w.ticket.Waited + now.Sub(w.since)).Milliseconds())
@@ -896,7 +927,7 @@ func (a *Admission) Stats(client *domain.Client, endpoints []*domain.Endpoint) d
 	for _, endpoint := range endpoints {
 		others := endpoint.Availability.Others()
 		load := domain.EndpointLoad{
-			Name: endpoint.Name, Running: a.priority.activeRequests(endpoint) - others - linedUp[endpoint.Name], Others: others,
+			Name: endpoint.Name, Running: a.priority.activeRequests(endpoint) - others, Others: others,
 			MaxActive: a.priority.activeLimit(endpoint, ""), ReservedSlots: endpoint.ReservedSlots,
 		}
 		if load.MaxActive > 0 {
@@ -912,17 +943,13 @@ func (a *Admission) Stats(client *domain.Client, endpoints []*domain.Endpoint) d
 }
 
 func (c *clientLoad) report(name string, longestWaitMs int64) domain.ClientLoad {
-	running := c.total
-	for _, handed := range c.handed {
-		running -= handed
-	}
-	load := domain.ClientLoad{Name: name, Running: running, Waiting: c.waiting, LongestWaitMs: longestWaitMs}
+	load := domain.ClientLoad{Name: name, Running: c.total, Waiting: c.waiting, LongestWaitMs: longestWaitMs}
 	if c.limits == nil {
 		return load
 	}
 	load.MaxConcurrent = c.limits.MaxConcurrent
 	for endpoint, credential := range c.limits.Keychain {
-		if running := c.running[endpoint] - c.handed[endpoint]; running > 0 || credential.MaxConcurrent > 0 {
+		if running := c.running[endpoint]; running > 0 || credential.MaxConcurrent > 0 {
 			if load.Endpoints == nil {
 				load.Endpoints = make(map[string]domain.ClientEndpointLoad)
 			}

@@ -200,6 +200,65 @@ func TestPeerLine_CountsAsWaiting(t *testing.T) {
 	})
 }
 
+// The peer decides who runs there, so those that wait there must not keep others from it.
+func TestPeerLine_TakesNoPlaceWhileItWaits(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		cfg := queueConfig()
+		cfg.MaxQueued = 6
+		g := lineGate(t, cfg, false, "b") // which takes 4 at once
+		low := as(ranked(modelCtx(t, "m"), 1), &domain.Client{Name: "k", MaxConcurrent: 2})
+		var places []*domain.Place
+		for range 5 {
+			places = append(places, g.line(low, &domain.Ticket{}))
+			wantLine(t, places[len(places)-1], "b", 20*time.Second)
+		}
+		high := g.line(ranked(modelCtx(t, "m"), 9), &domain.Ticket{})
+		wantLine(t, high, "b", 20*time.Second)
+		g.refused(ranked(modelCtx(t, "m"), 9), 503)
+
+		for _, place := range places[:2] {
+			place.Began()
+		}
+		if place := g.line(low, &domain.Ticket{}); place != nil {
+			t.Errorf("a client with all its requests running got %+v", place)
+		}
+		for _, place := range append(places[2:], high) {
+			place.Began()
+		}
+		if place := g.line(ranked(modelCtx(t, "m"), 9), &domain.Ticket{}); place != nil {
+			t.Errorf("got %+v at a peer that has begun all it may be sent", place)
+		}
+		for _, place := range append(places, high) {
+			place.Release()
+		}
+		if got := g.priority.activeRequests(g.endpoints[1]); got != 0 {
+			t.Errorf("%d still counted at the peer", got)
+		}
+	})
+}
+
+// A request that has begun by the clock may end at that very moment.
+func TestPeerLine_BeginsAsItEnds(t *testing.T) {
+	g := lineGate(t, queueConfig(), false, "b")
+	for range 200 {
+		place := g.line(modelCtx(t, "m"), &domain.Ticket{BodyBytes: 7})
+		if place == nil {
+			t.Fatal("no place in line")
+		}
+		done := make(chan struct{})
+		go func() {
+			place.Began()
+			close(done)
+		}()
+		place.Release()
+		<-done
+	}
+	all := g.Stats(nil, g.endpoints)
+	if all.Waiting != 0 || all.QueuedBytes != 0 || g.priority.activeRequests(g.endpoints[1]) != 0 {
+		t.Errorf("left over: %+v", all)
+	}
+}
+
 func TestPeerLine_ChatStaysWhereItWas(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		g := lineGate(t, queueConfig(), true, "a", "b")
