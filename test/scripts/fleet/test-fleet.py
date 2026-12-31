@@ -744,6 +744,120 @@ def scenario_peers_down(f):
     f.check("the peer comes back with its host", y.healthy() == {"peer"}, y.healthy())
 
 
+def shown_behind(f, peer="peer"):
+    """The hosts that the status shows behind a peer, by name."""
+    entries = get_json(f.port, "/internal/status/endpoints")[1]["endpoints"]
+    return {h["name"]: h for e in entries if e["name"] == peer for h in e.get("hosts", [])}
+
+
+def saguaro_pair(f, allow=True, y_bin=None):
+    """Two gateways that list each other, each with two Saguaros of the same names. The far one
+    lets the near one use only its first."""
+    GIB = 1 << 30
+    hosts = {}
+    for side in "xy":
+        for name in ("gpu", "spare"):
+            host = hosts[side + name] = Saguaro(f, name, ["deep"])
+            host.set(settle=False, capacity=True, context=4000, installed={
+                "deep": {"slots": 4, "context": 4000, "aliases": ["nick"]}, f"small-{side}": {"slots": 2, "context": 2000}},
+                extra={"hardware": {"cards": [{"name": f"card-{side}", "vram_total": 16 * GIB, "vram_used": 8 * GIB}]}})
+    hold = f.dir / "secret.hold"
+    key = {side: f"gateway-{side}-0123456789" for side in "xy"}
+
+    def side(me, other):
+        may = {"show_hosts": True} if allow else {}
+        return {
+            "peer_key": key[me],
+            "peer": {"max_active": 3},
+            "proxy": {"queue": {"enabled": True, "max_wait": "20s"}},
+            "clients": [
+                {"name": f"secret-{other}", "key": key[other], "keychain": {"gpu": {"key": f"{other}-on-gpu"}}, **may},
+                {"name": "user", "key": f"user-of-{me}-0123456789", "keychain": {"gpu": {"key": "u-on-gpu"}, "spare": {"key": "u-on-spare"}, "peer": {"key": key[me]}}},
+            ],
+        }
+
+    def own(side):
+        return [saguaro_endpoint(hosts[side + n], 100, 4, ["deep"], **({"hold_files": [str(hold)]} if side + n == "ygpu" else {}))
+                for n in ("gpu", "spare")]
+
+    y_side = side("y", "x")
+    if y_bin:
+        for client in y_side["clients"]:
+            client.pop("show_hosts", None)
+    y = pair(f, own("x"), own("y"), x_side=side("x", "y"), y_side=y_side, y_bin=y_bin)
+    return y, hosts, hold, key
+
+
+def scenario_peers_hosts(f):
+    y, hosts, hold, key = saguaro_pair(f)
+    wait_for(lambda: shown_behind(f).get("gpu", {}).get("host"), 15, "the host behind the peer")
+    gpu = shown_behind(f)["gpu"]
+    f.check("only hosts that the client may use are shown, and no peer of the peer", set(shown_behind(f)) == {"gpu"} == set(shown_behind(y)), shown_behind(f))
+    own = {e["name"]: e for e in get_json(y.port, "/internal/status/endpoints")[1]["endpoints"]}["gpu"]
+    same = ("type", "status", "loaded_models", "installed_models", "host")
+    # When a request last needed a model is not passed on.
+    want = {k: [{n: v for n, v in m.items() if n != "last_needed"} for m in own[k]] if k == "loaded_models" else own[k] for k in same}
+    got = {k: gpu[k] for k in same}
+    f.check("with all that the peer itself shows of it", got == want and got["host"]["hardware"]["cards"][0]["name"] == "card-y", (got, want))
+    f.check("and its places", gpu["places"]["max_active"] == 4, gpu["places"])
+
+    def raw(who, query=""):
+        return json.dumps(get_json(y.port, f"/olla/fleet{query}", headers=bearer(who))[1])
+
+    asked = raw(key["x"], "?hosts=")
+    f.check("the report has no addresses, clients or keys", not any(s in asked for s in ("127.0.0.1", "secret", "0123456789")), asked)
+    f.check("the hosts are only sent when asked for", '"hosts"' not in raw(key["x"]))
+    f.check("nor to another client", '"hosts"' not in raw("user-of-y-0123456789", "?hosts="))
+
+    y.send([user("busy")], model="deep", stream=True, headers=bearer(key["x"]))
+    took = wait_for(lambda: shown_behind(f)["gpu"]["places"]["running"] == 1, 6, "a taken place shown")
+    f.check(f"a taken place is shown ({took:.1f}s)", took < 4)
+
+    page = get_json(f.port, "/internal/status/models?catalogue=true")[1]["catalogue"]
+    columns = [(h["name"], h.get("via")) for h in page["hosts"]]
+    f.check("the models page has a column for it", columns == [("gpu", None), ("spare", None), ("peer", None), ("gpu", "peer")], columns)
+    marks = {m["name"]: m["marks"][3]["state"] for m in page["models"]}
+    f.check("with what it has of each model", marks.items() >= {"deep": "loaded", "small-y": "installed", "small-x": "absent"}.items(), marks)
+
+    # The peer has nothing else to offer now, so it goes down, but its host is still shown.
+    y.close_streams()
+    hold.write_text("secret note")
+    wait_for(lambda: shown_behind(f)["gpu"].get("paused") == "held", 10, "the hold shown")
+    wait_for(lambda: "peer" not in f.healthy(), 10, "peer without a free host seen as down")
+    time.sleep(7)
+    gpu = shown_behind(f)["gpu"]
+    f.check("a held host stays in view while the peer can serve nothing", (gpu["status"], gpu.get("paused")) == ("healthy", "held"), gpu)
+    f.check("without the note or its file", "secret" not in json.dumps(gpu), gpu)
+    hold.unlink()
+    wait_for(lambda: "peer" in f.healthy() and not shown_behind(f)["gpu"].get("paused"), 15, "the end of the hold")
+
+    hosts["ygpu"].stop()
+    took = wait_for(lambda: shown_behind(f)["gpu"]["status"] == "offline", 15, "the host shown as offline")
+    f.check(f"a host that goes down is shown so ({took:.1f}s)", True)
+    y.proc.kill()
+    took = wait_for(lambda: shown_behind(f)["gpu"]["status"] == "unknown", 25, "a peer that is gone")
+    gpu = shown_behind(f)["gpu"]
+    f.check(f"nothing is claimed about the hosts of a peer that is gone ({took:.1f}s)", not gpu.get("loaded_models") and not gpu.get("places"), gpu)
+
+
+def scenario_peers_hosts_off(f):
+    y, _, _, key = saguaro_pair(f, allow=False)
+    time.sleep(4)
+    f.check("without show_hosts nothing is shown", shown_behind(f) == {} == shown_behind(y), shown_behind(f))
+
+
+def scenario_peers_hosts_older(f):
+    if not f.old_peer:
+        f.check("needs --old-peer", None)
+        return
+    y, _, _, key = saguaro_pair(f, y_bin=f.old_peer)
+    time.sleep(4)
+    f.check("an older peer is shown as before", shown_behind(f) == {} and "peer" in f.healthy())
+    f.check("and does not mind one that offers its hosts", "peer" in y.healthy())
+    r = f.send([user("over there")], model="small-y", headers=bearer("user-of-x-0123456789"))
+    f.check("requests go through", (r.status, r.endpoint) == (200, "peer"), (r.status, r.endpoint, r.body[:200]))
+
+
 def scenario_peers_sticky(f):
     a = Mock(f, "a", ["other"], "other")
     c, d = Mock(f, "c", ["m"], "m"), Mock(f, "d", ["m"], "m")
