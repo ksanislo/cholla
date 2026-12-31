@@ -18,7 +18,8 @@ The circuit breaker pattern protects your LLM infrastructure by automatically is
 > **Key Settings**:
 >
 > - Opens after 5 consecutive transport failures
-> - Waits 30 seconds before testing recovery, or until a health check finds the endpoint back after an outage
+> - Waits 30 seconds before testing recovery
+- Closes at once, with its count cleared, when a health check finds the endpoint back after an outage
 > - One successful request in half-open state closes the circuit
 >
 > **Note**: These values are currently hardcoded and not configurable via YAML or environment variables.
@@ -31,7 +32,8 @@ The Olla proxy engine has a circuit breaker for each endpoint to prevent cascadi
 stateDiagram-v2
     [*] --> Closed
     Closed --> Open: Failure threshold reached
-    Open --> HalfOpen: Timeout expires or endpoint recovers
+    Open --> HalfOpen: Timeout expires
+    Open --> Closed: Health check finds the endpoint back
     HalfOpen --> Closed: Success
     HalfOpen --> Open: Failure
     Closed --> Closed: Success
@@ -87,10 +89,12 @@ The circuit breaker tracks these failure conditions:
 
 ### Recovery Process
 
-1. After 30 seconds in Open state, or once a health check finds the endpoint back after an outage, transitions to Half-Open
+1. After 30 seconds in Open state, transitions to Half-Open
 2. One request is allowed through as a test
 3. If that request succeeds, the circuit closes immediately
 4. Any failure returns to Open state
+
+An outage is another matter. Once a health check has found the endpoint back, nothing is left to test: the next request closes the circuit and clears the count, and all requests pass. If requests still fail while the health checks pass, five failures open it again.
 
 ## Integration with Health Checking
 

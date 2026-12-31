@@ -293,7 +293,7 @@ The Olla proxy engine has a circuit breaker for each endpoint, which governs liv
 ### Circuit Breaker Behaviour
 
 1. **Failure Threshold**: 5 consecutive transport failures
-2. **Open Duration**: Circuit stays open for 30 seconds, or until a health check finds that the endpoint is back after an outage
+2. **Open Duration**: Circuit stays open for 30 seconds. If a health check finds that the endpoint is back after an outage, the circuit closes at once and the failures so far are forgotten
 3. **Half-Open Test**: Allows one test request through
 4. **Recovery**: First successful request closes the circuit
 5. **What counts as a failure**: only transport-level errors (connection refused, reset, timeout), not backend HTTP 5xx responses. Client cancels and client deadlines do not count either: a request the client abandons says nothing about the backend, and a cancelled half-open probe frees its slot for the next request without closing or re-opening the circuit. Backend timeouts (such as the response-header timeout) do count.

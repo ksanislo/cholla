@@ -168,10 +168,12 @@ func (b *Breaker) RecordFailure(attempt int64) {
 	// on IsOpen).
 }
 
-// EndWait lets an open breaker admit its next probe at once, because there is news from the
-// backend since it opened.
-func (b *Breaker) EndWait() {
-	b.state.CompareAndSwap(stateOpen, stateHalfOpen)
+// Reset closes the breaker and forgets its failures, because there is news from the backend
+// since the last of them. A probe that is still out no longer counts either way.
+func (b *Breaker) Reset() {
+	if b.Tripped() || b.Failures() > 0 {
+		b.RecordSuccess(0)
+	}
 }
 
 // Abandon releases a half-open probe that ended without learning anything

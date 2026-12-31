@@ -324,7 +324,7 @@ This means all backends are failing health checks. Check:
 
 ### "Circuit breaker open"
 
-The circuit breaker has tripped after multiple failures. It will automatically retry after 30 seconds, or sooner if a health check finds that the endpoint is back after an outage. To manually reset, restart Olla.
+The circuit breaker has tripped after multiple failures. It will automatically retry after 30 seconds. If a health check finds that the endpoint is back after an outage, the circuit closes at once. To manually reset, restart Olla.
 
 ### Response headers missing
 

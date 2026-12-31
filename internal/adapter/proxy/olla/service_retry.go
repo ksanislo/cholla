@@ -270,11 +270,12 @@ func (s *Service) ProxyRequestWithRetry(ctx context.Context, w http.ResponseWrit
 	return s.ProxyRequestToEndpointsWithRetry(ctx, w, r, endpoints, stats, rlog)
 }
 
-// breakerOpen asks the breaker whether it blocks requests to endpoint. If the outage that
-// opened it is over, it need not wait to try the endpoint.
+// breakerOpen asks the breaker whether it blocks requests to endpoint. Failures from an outage
+// that is over do not count: a health check has already tried the endpoint, and a single
+// request sent to try it again would hold up all others until it is answered.
 func breakerOpen(cb *circuitBreaker, endpoint *domain.Endpoint) (open bool, attempt int64) {
 	if endpoint.Availability.RecoveredSince(time.Unix(0, cb.LastFailureNanos())) {
-		cb.EndWait()
+		cb.Reset()
 	}
 	return cb.IsOpen(HalfOpenStaleness)
 }
