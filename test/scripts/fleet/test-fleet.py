@@ -841,6 +841,9 @@ def scenario_peers_clients(f):
     f.check("then the peer does, with that user's key", (r.status, r.endpoint, seen(c)[0], c.stats()["loaded"])
             == (200, "peer", ["Bearer x-batch-on-c"], "m"), (r.status, r.endpoint, seen(c), c.stats()))
     f.close_streams()
+    # Or the next one finds a still full and goes to the peer.
+    wait_for(lambda: a.stats()["in_flight"] == 0, 5, "a to be free again")
+    time.sleep(0.5)
     f.send([user("hold a")], stream=True, headers=main)
     wait_for(lambda: fleet_report(y, key["x-main@y"])[1]["m"]["free"] == 4, 5, "the peer's places to be free again")
     time.sleep(0.5)
