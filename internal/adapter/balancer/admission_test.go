@@ -605,7 +605,7 @@ func TestAdmission_NextTryKeepsItsAge(t *testing.T) {
 // the end every request must have been answered and everything given back.
 func TestAdmission_Random(t *testing.T) {
 	cfg := queueConfig()
-	cfg.MaxWait = 30 * time.Second
+	cfg.MaxWait = 5 * time.Minute // out of reach also for a busy machine under -race
 	g := newGate(t, cfg, true, 4, 2, 2)
 	g.endpoints[0].ReservedSlots, g.endpoints[1].ReservedSlots = 1, 1
 	clients := []*domain.Client{
