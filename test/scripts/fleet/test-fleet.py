@@ -106,6 +106,11 @@ class Reply:
         self.headers = resp.headers
         self.body = b"" if stream else resp.read()
         if not stream:
+            # Olla gives the place back just after the last byte. It answers a second request
+            # on the connection only after that, so the next check finds the place free.
+            with contextlib.suppress(OSError, http.client.HTTPException):
+                conn.request("GET", "/internal/health")
+                conn.getresponse().read()
             conn.close()
 
     def drain(self):
@@ -2173,6 +2178,8 @@ def scenario_home(f):
     f.check("with the fields, to the host that the peer prefers", (body.get("temperature"), body.get("top_p"), body.get("chat_template_kwargs"))
             == (0.2, 0.8, {"enable_thinking": False}), body)
     f.check("and not to the other", not far_1.last_request().get("body"), far_1.last_request())
+    # The peer may have written its last report while the request before this one still ran.
+    wait_for(lambda: state("peer")["places"] == 8, 5, "the peer's report")
     own, house, now = state("card-b"), places({"X-None": "1"}), state("card-b")
     f.check("not drained while requests run", (now["state"], now["places"], now["running"], now["drained"]) == ("held", 0, 0, False), now)
     f.check("each client sees its own", (own["running"], house["running"], house["places_total"]) == (0, 1, 8), (own, house))
