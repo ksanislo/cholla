@@ -1,54 +1,38 @@
 ---
-title: Olla - High-Performance LLM Proxy and Load Balancer
-description: Olla is a high-performance proxy, model unifier and load balancer for Ollama, LM Studio, vLLM, SGLang, Lemonade SDK, oMLX, Rapid-MLX and OpenAI-compatible LLM backends. Unified model catalogues, intelligent routing, and automatic failover.
-keywords: llm proxy, ollama proxy, lm studio proxy, vllm proxy, sglang, lemonade sdk, omlx, oMLX, Rapid-MLX, model unification, load balancer, ai infrastructure
+title: Cholla - A Gateway for Your Own LLM Hosts
+description: Cholla is a gateway in front of your own LLM hosts, a fork of Olla. One address, priorities, queueing, sticky chats, linked gateways and a dashboard.
+keywords: llm gateway, llm proxy, saguaro, llama.cpp, ollama, vllm, load balancer, queueing, sticky sessions
 ---
 
-<div align="center">
-  <img src="assets/images/banner.png" alt="Olla - LLM Proxy & Load Balancer" style="max-width: 100%; height: auto;">
-  <p>
-    <a href="https://github.com/thushan/olla/blob/master/LICENSE"><img src="https://img.shields.io/github/license/thushan/olla" alt="License"></a>
-    <a href="https://golang.org/"><img src="https://img.shields.io/github/go-mod/go-version/thushan/olla" alt="Go"></a>
-    <a href="https://github.com/thushan/olla/actions/workflows/ci.yml"><img src="https://github.com/thushan/olla/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-    <a href="https://github.com/thushan/olla/releases/latest"><img src="https://img.shields.io/github/release/thushan/olla" alt="Latest Release"></a> <br />
-    <a href="https://github.com/ggerganov/llama.cpp"><img src="https://img.shields.io/badge/llama.cpp-native-lightgreen.svg" alt="llama.cpp: Native Support"></a>
-    <a href="https://github.com/vllm-project/vllm"><img src="https://img.shields.io/badge/vLLM-native-lightgreen.svg" alt="vLLM: Native Support"></a>
-    <a href="https://github.com/sgl-project/sglang"><img src="https://img.shields.io/badge/SGLang-native-lightgreen.svg" alt="SGLang: Native Support"></a>
-    <a href="https://github.com/BerriAI/litellm"><img src="https://img.shields.io/badge/LiteLLM-native-lightgreen.svg" alt="LiteLLM: Native Support"></a>
-    <a href="https://github.com/InternLM/lmdeploy"><img src="https://img.shields.io/badge/LM Deploy-native-lightgreen.svg" alt="LM Deploy: Native Support"></a> <br/> 
-    <a href="https://github.com/waybarrios/vllm-mlx/"><img src="https://img.shields.io/badge/vLLM--MLX-native-lightgreen.svg" alt="vLLM-MLX: Native Support"></a>
-    <a href="https://docs.docker.com/ai/model-runner/"><img src="https://img.shields.io/badge/Docker Model Runner-native-lightgreen.svg" alt="Docker Model Runner: Native Support"></a>
-    <a href="https://github.com/jundot/omlx"><img src="https://img.shields.io/badge/oMLX-native-lightgreen.svg" alt="oMLX: Native Support"></a><br/>
-    <a href="https://github.com/raullenchai/Rapid-MLX">Rapid-MLX: Native Support</a>
-    <a href="https://ollama.com"><img src="https://img.shields.io/badge/Ollama-native-lightgreen.svg" alt="Ollama: Native Support"></a>
-    <a href="https://lmstudio.ai/"><img src="https://img.shields.io/badge/LM Studio-native-lightgreen.svg" alt="LM Studio: Native Support"></a>
-    <a href="https://github.com/lemonade-sdk/lemonade"><img src="https://img.shields.io/badge/LemonadeSDK-native-lightgreen.svg" alt="LemonadeSDK: Native Support"></a>      
-  </P>
-</div>
+# Cholla
 
-Olla is a high-performance, low-overhead, low-latency proxy and load balancer for managing LLM infrastructure. It intelligently routes LLM requests across self-hosted inference nodes with a [wide variety](https://thushan.github.io/olla/integrations/overview/) of natively supported engines and is extensible enough to support others. Olla provides model discovery and unified model catalogues within each provider, enabling seamless routing to available models on compatible endpoints.
+Cholla is a gateway in front of your own LLM hosts. Programs talk to one address with the OpenAI or Anthropic API, and Cholla picks the host.
 
-Olla works alongside API gateways like [LiteLLM](https://github.com/BerriAI/litellm) or orchestration platforms like [GPUStack](https://github.com/gpustack/gpustack), focusing on making your **existing** LLM infrastructure reliable through intelligent routing and failover. The high-performance **Olla** engine is the default, with **Sherpa** available as a simpler, maintenance-mode alternative.
+It is a fork of [Olla](https://github.com/thushan/olla) by [Thushan Fernando](https://github.com/thushan) ([TensorFoundry](https://tensorfoundry.io)). Start with [Olla's site](https://thushan.github.io/olla/) if you want the original. The pages here describe Cholla.
+
+!!! info "Why the pages say Olla"
+    The binary (`olla`), the response headers (`X-Olla-*`), the paths (`/olla/...`) and the environment variables (`OLLA_*`) keep their names on purpose, so that clients and linked gateways go on working. Most pages also call the program Olla. They mean Cholla.
+
+## What Cholla adds to Olla
+
+- [A key for every client](configuration/clients.md), with its own hosts, limits and priority
+- [Model ranking and tasks](concepts/model-ranking.md): "this model or a better one"
+- [A queue](concepts/queueing.md) by priority, when the hosts are full
+- [Sticky chats](concepts/sticky-sessions.md) that move on when waiting costs too much
+- [Linked gateways](concepts/peers.md) that share their hosts
+- [Saguaro](integrations/backend/saguaro.md): places, contexts and models come from the host
+- [Request statistics](concepts/request-statistics.md) and estimates
+- [Dashboard](configuration/dashboard.md) pages for the hosts, every model on every host, and every request
+- [Replacing llama-swap](configuration/home-machine.md) in front of small home services
+
+The [changelog](https://github.com/ksanislo/cholla/blob/HEAD/CHANGELOG.md) says what is new in each [version](about/versions.md).
 
 !!! info "Local-First"
-    Olla is built for local, self-hosted inference: Ollama, llama.cpp, vLLM, LM Studio, LiteLLM, SGLang, and similar engines running on hardware you control. Remote authenticated APIs (Ollama Cloud, OpenAI, Anthropic, OpenRouter, Groq, etc.) are not a first-class use case. The auth implementation is generic enough to point at them, but Olla makes no guarantees about health check accuracy, rate limit handling, or model unification for cloud providers. 
-    
-    If you want to proxy remote APIs, see [Remote Backend Auth (Experimental)](configuration/endpoint-auth-remote.md) or consider a control plane like [Alloy](https://tensorfoundry.io/products/alloy).
+    Cholla is built for self-hosted inference. Hosted APIs are not a first-class use case: health checks, rate limits and model unification are not guaranteed for them. See [Remote Backend Auth (Experimental)](configuration/endpoint-auth-remote.md).
 
-## Key Features
+## Start
 
-- **Unified Model Registry**: Unifies models registered across instances (of the same type - Eg. Ollama or LMStudio)
-- **Dual Proxy Engines**: Choose between Sherpa (simple, maintainable) and Olla (high-performance with advanced features)
-- **Intelligent Load Balancing**: Priority-based, round-robin, and least-connections strategies
-- **Health Monitoring**: Circuit breakers and automatic failover
-- **High Performance**: Connection pooling, object pooling, and lock-free statistics
-- **Security**: Built-in rate limiting, request validation, optional CORS for browser clients, and outbound authentication for protected backends
-- **Observability**: Comprehensive metrics and request tracing
-- **API Translation**: [Anthropic Messages API](concepts/api-translation.md) support for Claude-compatible clients
-- **Admin Dashboard**: [Read-only fleet overview](configuration/dashboard.md) embedded in the binary at `/internal/ui/`
-
-[![Admin dashboard - read-only fleet overview with live request sparkline](assets/images/dashboard/overview-light.png#only-light)](configuration/dashboard.md)
-[![Admin dashboard - read-only fleet overview with live request sparkline](assets/images/dashboard/overview-dark.png#only-dark)](configuration/dashboard.md)
+[Install it](getting-started/installation.md), then follow the [quick start](getting-started/quickstart.md). There are no container images of Cholla and no install script; those of Olla install Olla.
 
 ## Core Concepts
 
@@ -64,45 +48,9 @@ Understand these key concepts to get the most from Olla:
 
 ---
 
-## Quick Start
-
-Get up and running with Olla in minutes:
-
-=== "Installer"    
-    ```bash
-    # Linux/macOS
-    bash <(curl -s https://raw.githubusercontent.com/thushan/olla/main/install.sh)
-    ```
-=== "Using Docker"
-    ```bash
-    # If you have ollama or lmstudio locally
-    docker run -t -p 40114:40114 ghcr.io/thushan/olla:latest
-    ```
-
-=== "Using Go"
-
-    ```bash
-    go install github.com/thushan/olla@latest
-    olla
-    ```
-    <small>Dashboard needs a release binary or Docker: `go install` binaries serve a `503` at `/internal/ui/` since the frontend isn't embedded.</small>
-
-=== "From Binaries"
-
-    <small>Visit [Github Releases](https://github.com/thushan/olla/releases/latest)</small>
-
-=== "From Source"
-
-    ```bash
-    git clone https://github.com/thushan/olla.git
-    cd olla
-    make build-release
-    ./bin/olla
-    ```
-
 ## Response Headers
 
-Olla provides detailed response headers for observability:
+Cholla provides detailed response headers for observability:
 
 | Header | Description |
 |--------|-------------|
@@ -112,28 +60,11 @@ Olla provides detailed response headers for observability:
 | `X-Olla-Request-ID` | Unique request identifier |
 | `X-Olla-Response-Time` | Total processing time |
 
-## Why Olla?
-
-- **Production Ready**: Built for high-throughput production environments
-- **Flexible**: Works with any OpenAI-compatible endpoint
-- **Observable**: Rich metrics and tracing out of the box
-- **Reliable**: Circuit breakers and automatic failover
-- **Fast**: Optimised for minimal latency and maximum throughput
-
-See how Olla compares to [LiteLLM](compare/litellm.md), [GPUStack](compare/gpustack.md) and [LocalAI](compare/localai.md) in our [comparison guide](compare/overview.md).
-
-More thoughts are available on our [blog](https://tensorfoundry.io/blog) including [Olla vs LiteLLM](https://tensorfoundry.io/blog/olla-vs-litellm) and [Benchmarking Olla](https://tensorfoundry.io/blog/olla-performance-benchmarks).
+The [API reference](api-reference/overview.md#response-headers) lists them all.
 
 ## Next Steps
 
-- [Installation Guide](getting-started/installation.md) - Get Olla installed
-- [Quick Start](getting-started/quickstart.md) - Basic setup and configuration
-- [Architecture Overview](development/architecture.md) - Understand how Olla works
-- [Configuration Reference](configuration/reference.md) - Complete configuration options
-
-## Community
-
-- 🐛 [Report Issues](https://github.com/thushan/olla/issues)
-- 💡 [Feature Requests](https://github.com/thushan/olla/discussions)
-- 📖 [Documentation](https://thushan.github.io/olla/)
-- ⭐ [Star on GitHub](https://github.com/thushan/olla)
+- [Installation Guide](getting-started/installation.md)
+- [Quick Start](getting-started/quickstart.md)
+- [Architecture Overview](development/architecture.md)
+- [Configuration Reference](configuration/reference.md)

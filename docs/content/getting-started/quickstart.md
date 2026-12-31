@@ -1,16 +1,16 @@
 ---
-title: Quick Start Guide - Get Olla Running in Minutes
-description: Learn how to install and configure Olla for proxying and load balancing LLM backends including Ollama, LM Studio, vLLM, SGLang, and Lemonade SDK. Step-by-step setup with examples.
+title: Quick Start Guide - Get Cholla Running
+description: Learn how to install and configure Cholla for proxying and load balancing LLM backends including Ollama, LM Studio, vLLM, SGLang, and Lemonade SDK. Step-by-step setup with examples.
 keywords: olla quickstart, llm proxy setup, ollama configuration, lm studio proxy, vllm load balancer, sglang, lemonade sdk
 ---
 
 # Quick Start
 
-Get Olla up and running with this quick start guide.
+Get Cholla up and running. The binary is `olla`; run the commands below as `./bin/olla` if it is not in your `PATH`, from the repository folder.
 
 ## Prerequisites
 
-- [Olla installed](installation.md) on your system
+- [Cholla installed](installation.md) on your system
 - At least one [compatible LLM](../integrations/overview.md) endpoint running
 
 
@@ -83,7 +83,7 @@ olla --config my-awesome-config.yaml
 On startup, you'll see which configuration was loaded:
 
 ```json
-{"level":"INFO","msg":"Initialising","version":"v0.x.x","pid":123456}
+{"level":"INFO","msg":"Initialising","name":"Cholla","version":"0.10.1","commit":"1a2b3c4","based_on":"Olla 0.2.0","pid":123456}
 {"level":"INFO","msg":"System Configuration","isContainerised":false,...}
 {"level":"INFO","msg":"Loaded configuration","config":"config/config.local.yaml"}
 {"level":"INFO","msg":"Initialising stats collector"}
@@ -112,9 +112,8 @@ curl http://localhost:40114/olla/ollama/v1/models
 
 Open [http://localhost:40114/internal/ui/](http://localhost:40114/internal/ui/) for the embedded
 [read-only dashboard](../configuration/dashboard.md) - fleet health, per-endpoint latency and the
-discovered model inventory. Release binaries and the Docker image ship it with no extra setup; a
-`go install` binary embeds only a placeholder and serves a `503` there instead, unless you run
-`make build-web` first (see [Installation](installation.md)).
+discovered model inventory. `make build-release` and the release archives include it. A binary from a plain `go build`
+serves a `503` there instead, unless `make build-web` ran first (see [Installation](installation.md)).
 
 [![Admin dashboard showing fleet overview](../assets/images/dashboard/overview-light.png#only-light)](../configuration/dashboard.md)
 [![Admin dashboard showing fleet overview](../assets/images/dashboard/overview-dark.png#only-dark)](../configuration/dashboard.md)
@@ -317,4 +316,4 @@ proxy:
   load_balancer: "least-connections"
 ```
 
-For more detailed troubleshooting, check the logs and [open an issue](https://github.com/thushan/olla/issues) if needed.
+For more detailed troubleshooting, check the logs and see the [FAQ](../faq.md).
