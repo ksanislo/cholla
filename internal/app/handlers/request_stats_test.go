@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -204,39 +205,52 @@ func TestRequestStats_ClientAborts(t *testing.T) {
 	}
 }
 
-// An error answer need not say in a known way that it is one.
-func TestRequestStats_ClientLeavesWithTheError(t *testing.T) {
+// The host's status decides, and not the error that is written for a client that has gone. An
+// error answer need not say in a known way that it is one.
+func TestRequestStats_ClientLeavesDuringTheAnswer(t *testing.T) {
 	t.Parallel()
 	for _, engine := range []string{"sherpa", "olla"} {
-		for _, route := range statusRoutes()[:3] { // a translated error is only sent once it is complete
-			t.Run(engine+"/"+route.name, func(t *testing.T) {
-				t.Parallel()
-				backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					_, _ = io.Copy(io.Discard, r.Body)
-					w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
-					w.WriteHeader(http.StatusBadRequest)
-					_, _ = io.WriteString(w, `{"detail":"no"`)
-					w.(http.Flusher).Flush()
-					<-r.Context().Done()
-				}))
-				t.Cleanup(backend.Close)
-				h, log := recordingHarness(t, engine, route, backend.URL)
-				front := newFront(t, h)
+		for _, route := range statusRoutes() {
+			for status, want := range map[int]domain.RequestEnd{http.StatusOK: domain.EndClientGone, http.StatusBadRequest: domain.EndError} {
+				for _, stream := range []string{"true", "false"} {
+					t.Run(fmt.Sprintf("%s/%s/%d/stream %s", engine, route.name, status, stream), func(t *testing.T) {
+						t.Parallel()
+						begun := make(chan struct{})
+						backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+							_, _ = io.Copy(io.Discard, r.Body)
+							w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
+							w.WriteHeader(status)
+							_, _ = io.WriteString(w, `{"detail":"no"`)
+							w.(http.Flusher).Flush()
+							close(begun)
+							<-r.Context().Done()
+						}))
+						t.Cleanup(backend.Close)
+						h, log := recordingHarness(t, engine, route, backend.URL)
+						front := newFront(t, h)
 
-				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
-				req, err := http.NewRequestWithContext(ctx, http.MethodPost, front.URL+route.path, strings.NewReader(streamReqBody))
-				require.NoError(t, err)
-				req.Header.Set(constants.HeaderContentType, constants.ContentTypeJSON)
-				resp, err := http.DefaultClient.Do(req)
-				require.NoError(t, err)
-				defer resp.Body.Close()
-				require.Equal(t, http.StatusBadRequest, resp.StatusCode)
-				cancel()
-
-				require.Eventually(t, func() bool { return len(log.Recent(nil, 5)) == 1 }, 10*time.Second, 5*time.Millisecond)
-				assert.Equal(t, domain.EndError, log.Recent(nil, 5)[0].End)
-			})
+						ctx, cancel := context.WithCancel(t.Context())
+						defer cancel()
+						body := strings.Replace(streamReqBody, `"stream":true`, `"stream":`+stream, 1)
+						require.Contains(t, body, `"stream":`+stream)
+						req, err := http.NewRequestWithContext(ctx, http.MethodPost, front.URL+route.path, strings.NewReader(body))
+						require.NoError(t, err)
+						req.Header.Set(constants.HeaderContentType, constants.ContentTypeJSON)
+						go func() {
+							<-begun
+							// A translated answer only reaches the client once it is complete.
+							time.Sleep(100 * time.Millisecond)
+							cancel()
+						}()
+						if resp, derr := http.DefaultClient.Do(req); derr == nil {
+							_, _ = io.Copy(io.Discard, resp.Body)
+							_ = resp.Body.Close()
+						}
+						require.Eventually(t, func() bool { return len(log.Recent(nil, 5)) == 1 }, 10*time.Second, 5*time.Millisecond)
+						assert.Equal(t, want, log.Recent(nil, 5)[0].End)
+					})
+				}
+			}
 		}
 	}
 }

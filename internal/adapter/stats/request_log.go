@@ -216,7 +216,7 @@ func (l *RequestLog) file(ended endedRequest) (place int) {
 // newRecord works out the times of a request that ended at now.
 func newRecord(at *domain.RequestSnapshot, now time.Time, outcome domain.RequestOutcome) *domain.RequestRecord {
 	answer := at.Answer
-	outcome.Answering = at.Answering
+	outcome.HostStatus = at.HostStatus
 	record := &domain.RequestRecord{
 		Started: at.Started, Ended: now, ID: at.ID, Model: recordedName(at.Model), Host: at.Host, Client: at.Client, Task: at.Task,
 		End: outcome.End(answer.End), TotalS: now.Sub(at.Started).Seconds(), Attempts: at.Attempts, Stream: at.Stream,
