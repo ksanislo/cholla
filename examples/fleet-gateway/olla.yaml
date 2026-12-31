@@ -162,9 +162,13 @@ model_registry:
 # quality:
 #   downgrade_after: 20m         # give lesser work its own model again after this long
 
-# Users of this gateway. Once any is listed, every request needs a key, and a user only
-# ever reaches the hosts in their keychain. Make a key with: openssl rand -hex 32
+# Users of this gateway. Once any is listed, every request needs a key. "hosts: all" opens
+# every host, also those added later. Without it a user only ever reaches the hosts in
+# their keychain. Make a key and its hash with: olla --new-key
 # clients:
+#   - name: agents
+#     key_hash: "sha256:..."
+#     hosts: all
 #   - name: alice
 #     key_file: "/etc/olla/clients/alice.key"      # what Alice sends to Olla
 #     keychain:

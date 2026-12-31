@@ -797,8 +797,10 @@ Require a key to use Olla, and decide which endpoints each user may reach. Empty
 |-------|------|---------|-------------|
 | `clients[].name` | string | | Unique name, shown in logs |
 | `clients[].key` / `key_file` / `key_hash` | string | | The client's Olla key, at least 16 characters, or [its hash](clients.md#key-hash). Set exactly one |
-| `clients[].keychain.<endpoint>.key` / `key_file` | string | | Key to present at that endpoint. Endpoints not listed are never used |
+| `clients[].keychain.<endpoint>.key` / `key_file` | string | | Key to present at that endpoint. Endpoints not listed are never used, unless `hosts` is `all` |
 | `clients[].keychain.<endpoint>.shared` | bool | `false` | Present the endpoint's own `auth` credential instead |
+| `clients[].keychain.<endpoint>.excluded` | bool | `false` | Leave this endpoint out of `hosts: all` |
+| `clients[].hosts` | string | | `all`: the client may use [every endpoint](clients.md#all-hosts), also those added later, with the endpoint's own `auth` |
 | `clients[].trusted_networks` | []string | | Networks whose requests need no key, instead of `key`. Private ranges only |
 | `clients[].accept_wrong_key` | bool | `false` | Requests from there with an unknown key count as well |
 | `clients[].max_rank` | int | none | Highest priority (0 to 9) the client may claim |
@@ -820,6 +822,9 @@ Example:
 
 ```yaml
 clients:
+  - name: agents
+    key: "${AGENTS_KEY}"
+    hosts: all
   - name: alice
     key: "${ALICE_KEY}"
     keychain:

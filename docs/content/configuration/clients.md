@@ -6,7 +6,16 @@ keywords: olla clients, api keys, keychain, multi user, client authentication, m
 
 # Clients and Keychains
 
-By default anyone who can reach Olla can use every backend. List `clients` and each request must carry a client's key instead. Each client has a keychain: the endpoints it may use, and the key Olla presents at each one for it.
+By default anyone who can reach Olla can use every backend. List `clients` and each request must carry a client's key instead. The shortest client is a name, a key and [`hosts: all`](#all-hosts):
+
+```yaml
+clients:
+  - name: alice
+    key_hash: "sha256:..."                   # from: olla --new-key
+    hosts: all
+```
+
+A client that is not to use everything, or has keys of its own at the hosts, gets a keychain instead: the endpoints it may use, and the key Olla presents at each one for it.
 
 ```yaml
 clients:
@@ -36,9 +45,11 @@ Clients send their key as `Authorization: Bearer <key>` or `X-Api-Key: <key>`, s
 | `key`, `key_file` or `key_hash` | The client's Olla key, at least 16 characters, or [its hash](#key-hash). `olla --new-key` makes one |
 | `trusted_networks` | Instead of a key: [networks whose requests need none](#a-client-without-a-key) |
 | `accept_wrong_key` | `true` lets a request from there in although its key is unknown. Default: `false` |
-| `keychain` | Endpoint name to credential. **An endpoint that is not listed is never used for this client** |
+| `hosts` | `all` lets the client use [every endpoint](#all-hosts), also those added later. Default: only those in the keychain |
+| `keychain` | Endpoint name to credential. **An endpoint that is not listed is never used for this client**, unless it has `hosts: all` |
 | `keychain.<endpoint>.key` or `key_file` | Key sent to that endpoint |
 | `keychain.<endpoint>.shared` | `true` sends the endpoint's own `auth` credential |
+| `keychain.<endpoint>.excluded` | `true` leaves this endpoint out of `hosts: all` |
 | `max_rank` | Highest [request priority](../concepts/load-balancing.md#route-by-request-rank) the client can claim, 0 to 9. Default: no cap |
 | `max_concurrent` | How many requests the client may [run at once](../concepts/queueing.md#limits-per-client). Default: no limit |
 | `keychain.<endpoint>.max_concurrent` | The same on one endpoint |
@@ -56,6 +67,30 @@ Olla refuses to start, and `--validate-config` fails, when a key is missing, sho
 
 !!! warning "Make sure Olla never starts open"
     Without `clients` Olla needs no key. Set `server.require_clients: true` and it will not start without them. An unknown key anywhere under `clients`, or a top-level one that is nearly `clients`, is also an error rather than the usual warning.
+
+## All Hosts {#all-hosts}
+
+With `hosts: all` a client may use every endpoint, [linked gateways](../concepts/peers.md) included, each with the endpoint's own `auth`. An endpoint that you add later is there for the client at once, and a removed one is gone. A new client or host then needs no change anywhere else.
+
+A keychain beside it is for the exceptions:
+
+```yaml
+clients:
+  - name: agents
+    key_hash: "sha256:..."
+    hosts: all
+    keychain:
+      big-server: {max_concurrent: 4}                      # a limit, otherwise like the others
+      workstation: {key_file: /etc/olla/keys/agents.key}   # a key of its own there
+      old-box: {excluded: true}                            # never this one
+```
+
+- An entry for an endpoint that does not exist is an error here too, so a misspelt exclusion cannot open a host. Remove it in the same change as the endpoint.
+- An endpoint with `forward_client_key` has no `auth` for this. Olla refuses the config until the client has a key for it or excludes it.
+- At a linked gateway all such clients share this Olla's account there, with its limits. For an account of its own, give the client a key in its keychain.
+- **The client for a linked gateway may have it too.** Nothing that came through an Olla goes on to another one, and its report and places have only your own hosts, so there is no way round in a circle. Only somebody who uses that key directly, without the other gateway, would reach the link. Exclude it if that matters.
+- It works with `trusted_networks`. Everybody on them then reaches each new host without a key, so think of that when you add one.
+- A client with a keychain and no `hosts` keeps exactly what is listed. One with neither can use nothing, and Olla says so in the log.
 
 ## Keys as Hashes {#key-hash}
 
@@ -127,8 +162,8 @@ clients:
 
 ## What Each Client Gets
 
-- **Routing:** only endpoints in the keychain are considered, including for retries, overflow, aliases and requests without a model. If none can serve the request the client gets a `404` or `503`.
-- **Model lists and status:** only models and endpoints in the keychain, and [aliases](../concepts/model-aliases.md) that the client could use. Totals that are not per endpoint, such as request counts, cover all clients.
+- **Routing:** only endpoints that the client may use are considered, including for retries, overflow, aliases and requests without a model. If none can serve the request the client gets a `404` or `503`.
+- **Model lists and status:** only models on endpoints that it may use, these endpoints, and [aliases](../concepts/model-aliases.md) that the client could use. Totals that are not per endpoint, such as request counts, cover all clients.
 - **Sticky sessions:** pins are separate, even when two clients send the same session ID.
 - **Host credentials:** a keychain key goes in the header the endpoint's `auth` type uses, or `Authorization: Bearer` when it has no `auth`. Olla removes the client's own Olla key. The endpoint's `auth` is still used for health checks and model discovery.
 - **Logs:** request lines carry `client`.

@@ -2,6 +2,15 @@
 
 What is new in each version of Cholla. The numbers are explained in [Versions and releases](docs/content/about/versions.md). For Olla, which Cholla is based on, see its [release notes](docs/content/about/release-notes.md).
 
+## 0.14.0 - unreleased
+
+- **A client needs no list of hosts any more.** With `hosts: all` it may use every endpoint, linked gateways and those added later included, so a new client is a name, a key and this line, and a new host needs no change at any client. Its keychain is then for exceptions: a key of its own, a `max_concurrent`, or `excluded: true`. Existing configs mean what they meant: a client with a list gets no more than that. See [All hosts](docs/content/configuration/clients.md#all-hosts).
+- The log warns of a client that has neither a keychain nor `hosts: all`, since it can use nothing.
+- The Models page names a host behind a linked gateway like your own in its table of hosts, and says which gateway only if two hosts have the same name. Where every client may use a host it says "all clients". The status has `all_clients` for that.
+- `/olla/places` leaves out linked gateways for a request that came through an Olla, since it would not go on to them.
+
+An older version does not start with `hosts` or `excluded` in its config, so take them out before you go back to one.
+
 ## 0.13.0 - 2026-12-31
 
 - **A gateway that shows its hosts can be asked for one of them.** A client with `show_hosts` may send a request for a host in its keychain, or for the first of several that has a place, with the header `X-Olla-Host`. No other host gets it then, and keys, limits, ranks, filters and holds count as before. The report about the hosts can say what each has left for that key. This is the first step towards treating hosts behind a linked gateway like your own: Cholla does not send such requests itself yet. See [Requests for named hosts](docs/content/api-reference/fleet.md#named-hosts).

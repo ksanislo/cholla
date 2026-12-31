@@ -122,8 +122,8 @@ It is off by default, and without `clients` nothing is sent. Both sides need ver
 
 When the other Olla requires [client keys](../configuration/clients.md), each of your users needs an account there:
 
-- The other Olla lists your user under `clients`, with keys for its own hosts and, if you like, a `max_rank`. It leaves out a keychain entry for your Olla.
-- Your Olla puts that account's key in the user's keychain under the peer's name.
+- The other Olla lists your user under `clients`, with keys for its own hosts and, if you like, a `max_rank`. It needs no keychain entry for your Olla, and with [`hosts: all`](../configuration/clients.md#all-hosts) nothing has to be excluded: a request that came through an Olla goes to own hosts only.
+- Your Olla puts that account's key in the user's keychain under the peer's name. A user with `hosts: all` and no such entry goes there with the peer endpoint's own `auth`.
 - The peer endpoint needs an `auth` key too. Olla uses it for the report, health checks and model list, so it decides which of the peer's hosts you see. Use an account with the same keychain as your users.
 
 Hosts behind the peer then see which of your users a request is for, and limits set per key apply across both.

@@ -65,16 +65,13 @@ clients:
     accept_wrong_key: true        # some programs send a dummy one
     any_model: house              # whatever model they ask for
     max_rank: 5
-    keychain:
-      card-a: {shared: true}
-      card-b: {shared: true}
-      friend: {shared: true}
+    hosts: all                    # card-a, card-b, friend, and whatever is added
 
   - name: tester
     key_file: /etc/olla/tester.key
+    hosts: all
     keychain:
-      card-a: {shared: true}
-      card-b: {shared: true}
+      friend: {excluded: true}    # only the cards here
 ```
 
 ```yaml
