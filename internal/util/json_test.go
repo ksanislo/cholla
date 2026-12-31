@@ -43,7 +43,9 @@ func TestValidJSON(t *testing.T) {
 
 func TestJSONTooDeep_NeedsNoMemory(t *testing.T) {
 	data := []byte("[" + strings.Repeat(`{"a":"x"},`, 10_000) + "1]")
-	assert.Zero(t, testing.AllocsPerRun(10, func() { ValidJSON(data) }))
+	assert.Zero(t, testing.AllocsPerRun(10, func() { JSONTooDeep(data) }))
+	// The scanner comes from a pool, which the race detector empties at random.
+	assert.LessOrEqual(t, testing.AllocsPerRun(10, func() { ValidJSON(data) }), 3.0)
 }
 
 // What it accepts is what others accept, up to the depth.
