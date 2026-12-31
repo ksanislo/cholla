@@ -457,6 +457,7 @@ Query parameters:
 | `hosts[].lists` | What the endpoint's list of models covers: `installed`, everything it can run; `loaded`, only the model that it runs, as with a Saguaro before 1.4.5; `offered`, what a [linked Olla](../concepts/peers.md) can do with all of its hosts. Omitted if it has not sent a list |
 | `hosts[].status`, `paused`, `only_when_loaded`, `model_filter`, `peer` | Health, why it takes no new requests, and its settings |
 | `hosts[].clients` | Names of the clients that may use it. Omitted without client keys |
+| `hosts[].all_clients` | `true` if these are all clients that there are. Omitted otherwise |
 | `models[]` | As in `recent_models[]`, best level first. A model has one row, whatever other names endpoints have for it; names of tasks have none |
 | `models[].marks[]` | One for each of `hosts`, in that order |
 | `marks[].state` | `loaded`, `installed`, `loading`, `offline`, `available` (listed, and the endpoint does not say whether it is loaded), `absent`, or `unknown`, where the endpoint does not list what it has |

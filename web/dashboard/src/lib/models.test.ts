@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contextRange, coversText, hostNote, largestContext, markOf, markText, paramCount, settingsText, shownHosts, sizeBytes } from './models';
+import { clientsText, contextRange, coversText, hostNote, largestContext, markOf, markText, paramCount, settingsText, shownHosts, sizeBytes, twinNote } from './models';
 import type { CatalogueHost, ModelSummary } from './types';
 
 const model = (hosts: ModelSummary['hosts']): ModelSummary => ({ name: 'm', last_seen: '', endpoints: [], hosts });
@@ -82,6 +82,24 @@ describe('columns for linked gateways', () => {
       ['a', 2, 'held', ['agents'], false],
       ['b', 3, 'held', ['agents'], false],
     ]);
+  });
+
+  it('says where a host is only if another one has its name', () => {
+    const own = { name: 'gpu', id: 'o', status: 'healthy' };
+    const twin = { ...behind('t'), name: 'gpu' };
+    expect(twinNote(behind('a'), [own, behind('a')])).toBe('');
+    expect([twinNote(own, [own, twin]), twinNote(twin, [own, twin])]).toEqual(['', 'via peer north']);
+    const two = { ...twin, via: 'south', via_id: 'q' };
+    expect([twin, two].map((h) => twinNote(h, [twin, two]))).toEqual(['via peer north', 'via peer south']);
+    expect(twinNote(link, [own, link])).toBe('peer');
+  });
+
+  it('says who may use a host, also one behind a link', () => {
+    const all = { ...link, clients: ['a', 'b'], all_clients: true };
+    expect(shownHosts([all, behind('x')]).map((s) => clientsText(s.host))).toEqual(['all clients']);
+    expect(clientsText({ ...all, all_clients: undefined })).toBe('a, b');
+    expect(clientsText({ ...all, clients: ['a'] })).toBe('a');
+    expect(clientsText({ ...all, clients: [], all_clients: undefined })).toBe('none');
   });
 
   it('keeps what only the mark of the gateway says', () => {

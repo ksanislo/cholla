@@ -301,6 +301,8 @@ export interface CatalogueHost {
   lists?: 'installed' | 'loaded' | 'offered';
   // Names. Absent when no keys are needed, and for a client's key.
   clients?: string[];
+  // These are all clients that there are.
+  all_clients?: boolean;
   model_filter?: { include?: string[]; exclude?: string[] };
   peer?: boolean;
   // For a host behind a linked gateway: that one's name and id.

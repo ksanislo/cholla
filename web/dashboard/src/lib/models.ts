@@ -93,9 +93,9 @@ export function shownHosts(all: CatalogueHost[]): ShownHost[] {
     if (h.peer && all.some((o) => o.via_id === h.id)) return [];
     const link = h.via_id ? all.findIndex((o) => o.id === h.via_id) : -1;
     if (link < 0) return [{ host: h, index }];
-    const { paused, clients, model_filter, only_when_loaded } = all[link];
+    const { paused, clients, all_clients, model_filter, only_when_loaded } = all[link];
     const alone = all.filter((o) => o.via_id === h.via_id).length === 1;
-    return [{ host: { ...h, paused: h.paused || paused, clients, model_filter, only_when_loaded }, index, link, alone }];
+    return [{ host: { ...h, paused: h.paused || paused, clients, all_clients, model_filter, only_when_loaded }, index, link, alone }];
   });
 }
 
@@ -126,6 +126,17 @@ export function markOf(marks: ModelMark[], on: ShownHost): ModelMark | undefined
 
 /** What tells a linked gateway, and a host behind one, from an own host of the same name, or "". */
 export const placeNote = (h: CatalogueHost): string => (h.via ? `via peer ${h.via}` : h.peer ? 'peer' : '');
+
+/**
+ * The same for the table of hosts, where a host behind a linked gateway is one like the others
+ * and only says where it is if another one has its name.
+ */
+export const twinNote = (h: CatalogueHost, all: CatalogueHost[]): string =>
+  h.via && all.filter((o) => o.name === h.name).length === 1 ? '' : placeNote(h);
+
+/** Who may use a host. */
+export const clientsText = (h: CatalogueHost): string =>
+  !h.clients?.length ? 'none' : h.all_clients && h.clients.length > 1 ? 'all clients' : h.clients.join(', ');
 
 /** The line below the host's name in the table. */
 export const columnNote = (h: CatalogueHost): string => [placeNote(h), hostNote(h)].filter(Boolean).join(', ');

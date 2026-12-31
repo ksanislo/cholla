@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -147,6 +148,17 @@ func TestModelCatalogue(t *testing.T) {
 	assert.Equal(t, []string{listsInstalled, listsLoaded, listsOffered, ""}, []string{byName["current"].Lists, byName["older"].Lists, byName["peer"].Lists, byName["silent"].Lists})
 	assert.Equal(t, []string{"agents", "voice"}, byName["current"].Clients)
 	assert.Equal(t, []string{"voice"}, byName["peer"].Clients)
+	assert.Equal(t, []bool{true, false}, []bool{byName["current"].AllClients, byName["peer"].AllClients})
+	everywhere := *cfg
+	everywhere.Clients = append(slices.Clone(cfg.Clients), config.ClientConfig{Name: "tools", Hosts: config.AllHosts, Keychain: map[string]config.KeychainEntry{"picky": {Excluded: true}}})
+	may := func(endpoint *domain.Endpoint) CatalogueHost {
+		changed := &Application{Config: &everywhere}
+		return changed.catalogueHost(t.Context(), &catalogueEntry{endpoint: endpoint}, nil, true)
+	}
+	assert.Equal(t, []string{"tools"}, may(silent).Clients)
+	assert.Equal(t, []string{"tools", "voice"}, may(peer).Clients)
+	assert.Empty(t, may(picky).Clients)
+	assert.True(t, may(current).AllClients)
 	assert.Contains(t, body, `"clients":[]`, "nobody may use it, which is not the same as no keys")
 	assert.NotContains(t, body, "secret")
 	assert.Equal(t, filtered.ModelFilter, byName["filtered"].ModelFilter)

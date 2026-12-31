@@ -5,7 +5,7 @@
   import SortableTable from '../components/SortableTable.svelte';
   import type { Column } from '../components/SortableTable.svelte';
   import StatusBanner from '../components/StatusBanner.svelte';
-  import { columnNote, placeNote, contextRange, coversText, hostNote, largestContext, markOf, markText, paramCount, settingsText, shownHosts, sizeBytes } from '../lib/models';
+  import { clientsText, columnNote, twinNote, contextRange, coversText, hostNote, largestContext, markOf, markText, paramCount, settingsText, shownHosts, sizeBytes } from '../lib/models';
   import { stableId } from '../lib/dom-id';
   import { jumpToEndpoint } from '../lib/jump-to-endpoint';
   import type { CatalogueModel } from '../lib/types';
@@ -139,11 +139,11 @@
           <tbody>
             {#each hosts as h}
               <tr>
-                <td><button type="button" class="host-link" data-endpoint-id={h.via_id ?? h.id} title="Open {h.via ?? 'it'} on the Endpoints page" onclick={() => jumpToEndpoint(h.via_id ?? h.id)}>{h.name}</button>{#if placeNote(h)}{' '}<span class="model-dim">{placeNote(h)}</span>{/if}</td>
+                <td><button type="button" class="host-link" data-endpoint-id={h.via_id ?? h.id} title="Open {h.via ?? 'it'} on the Endpoints page" onclick={() => jumpToEndpoint(h.via_id ?? h.id)}>{h.name}</button>{#if twinNote(h, hosts)}{' '}<span class="model-dim">{twinNote(h, hosts)}</span>{/if}</td>
                 <td>{hostNote(h) || 'ready'}</td>
                 <td class="host-text">{coversText(h)}</td>
                 {#if limited}<td class="host-text">{settingsText(h) || '—'}</td>{/if}
-                {#if keyed}<td class="host-text">{h.clients?.length ? h.clients.join(', ') : 'none'}</td>{/if}
+                {#if keyed}<td class="host-text">{clientsText(h)}</td>{/if}
               </tr>
             {/each}
           </tbody>

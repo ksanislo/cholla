@@ -59,6 +59,8 @@ type CatalogueHost struct {
 	// Clients names the clients that may use the endpoint. It is nil if no keys are needed,
 	// and for a client.
 	Clients []string `json:"clients,omitzero"`
+	// AllClients is set when these are all that there are.
+	AllClients bool `json:"all_clients,omitempty"`
 	// Peer is set for another Olla, which stands for all of its hosts.
 	Peer           bool `json:"peer,omitempty"`
 	OnlyWhenLoaded bool `json:"only_when_loaded,omitempty"`
@@ -333,11 +335,12 @@ func (a *Application) catalogueHost(ctx context.Context, entry *catalogueEntry, 
 	if cfg := a.config(ctx); cfg != nil && len(cfg.Clients) > 0 {
 		host.Clients = []string{}
 		for i := range cfg.Clients {
-			if _, may := cfg.Clients[i].Keychain[endpoint.Name]; may {
+			if _, may := cfg.Clients[i].Entry(endpoint.Name); may {
 				host.Clients = append(host.Clients, cfg.Clients[i].Name)
 			}
 		}
 		slices.Sort(host.Clients)
+		host.AllClients = len(host.Clients) == len(cfg.Clients)
 	}
 	return host
 }
