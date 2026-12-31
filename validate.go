@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/thushan/olla/internal/adapter/discovery"
@@ -23,6 +25,7 @@ type validationItem struct {
 	Detail    string   // human-readable summary, shown when there's no fatal Err
 	Warnings  []string // non-fatal issues - the source is usable, typically via fallback
 	IgnoredIn string   // file the ignored keys came from, for the section heading
+	Notes     []string // what is right, but may not be meant; never affects the verdict
 	Ignored   []string // keys the file sets that nothing reads; reported but never affect the verdict
 }
 
@@ -53,6 +56,12 @@ func buildValidationReport(items []validationItem) (report string, exitCode int)
 			clean = false
 		default:
 			fmt.Fprintf(&buf, "[OK]   %-12s %s\n", item.Name, item.Detail)
+		}
+	}
+
+	for _, item := range items {
+		for _, note := range item.Notes {
+			fmt.Fprintf(&buf, "[NOTE] %-12s %s\n", item.Name, note)
 		}
 	}
 
@@ -101,7 +110,8 @@ func runValidateConfig(configFile string) (string, int) {
 		} else {
 			source = "loaded from " + source
 		}
-		items = append(items, validationItem{Name: "config.yaml", Detail: source, IgnoredIn: cfg.Filename, Ignored: append(unknownKeyStrings(cfg.UnknownKeys), deprecatedProxyRetryKeys(cfg)...), Warnings: discovery.DuplicateEndpointURLWarnings(cfg.Discovery.Static.Endpoints), Err: errors.Join(endpointErrors(cfg.Discovery.Static.Endpoints), clientErrors(cfg))})
+		clients, clientErr := security.NewClientRegistry(cfg)
+		items = append(items, validationItem{Name: "config.yaml", Detail: source, Notes: allHostsNotes(clients), IgnoredIn: cfg.Filename, Ignored: append(unknownKeyStrings(cfg.UnknownKeys), deprecatedProxyRetryKeys(cfg)...), Warnings: discovery.DuplicateEndpointURLWarnings(cfg.Discovery.Static.Endpoints), Err: errors.Join(endpointErrors(cfg.Discovery.Static.Endpoints), clientErr)})
 		if ranking := cfg.Ranking(); cfg.ModelRankingFile != "" {
 			items = append(items, validationItem{
 				Name:   "ranking",
@@ -207,10 +217,21 @@ func warnUnknownKeys(warn func(msg string, args ...any), keys []config.UnknownKe
 		"count", len(keys), "keys", list)
 }
 
-// clientErrors reports what would stop Olla starting with the configured clients.
-func clientErrors(cfg *config.Config) error {
-	_, err := security.NewClientRegistry(cfg)
-	return err
+// allHostsNotes says which clients may use every host, as the log does at the start.
+func allHostsNotes(clients *security.ClientRegistry) []string {
+	if clients == nil {
+		return nil
+	}
+	all := clients.AllHosts()
+	notes := make([]string, 0, len(all))
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		note := all[name].String() + ": " + name
+		if except := all[name].Excluded; len(except) > 0 {
+			note += ", except " + strings.Join(except, ", ")
+		}
+		notes = append(notes, note)
+	}
+	return notes
 }
 
 // endpointErrors loads each endpoint the way startup does, so that --validate-config cannot

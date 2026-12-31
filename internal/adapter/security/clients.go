@@ -51,7 +51,8 @@ type AuthenticatedClient struct {
 	perMinute  int // 0 when unlimited
 	burst      int
 	// all is set for a client that may use every endpoint but those in excluded.
-	all bool
+	all     bool
+	keyless bool // known by its network
 }
 
 type allowance struct {
@@ -247,7 +248,7 @@ func newAuthenticatedClient(c *config.ClientConfig, endpoints map[string]*config
 	domain.NewClientAccount(client)
 	authenticated := &AuthenticatedClient{
 		Client: client, allowance: &allowance{}, perMinute: c.RequestsPerMinute,
-		all: c.MayUseAll(),
+		all: c.MayUseAll(), keyless: len(c.TrustedNetworks) > 0,
 		// A burst above the allowance would let a client exceed it in its first minute.
 		burst: max(1, min(cfg.Server.RateLimits.BurstSize, c.RequestsPerMinute)),
 	}
@@ -390,13 +391,26 @@ func (r *ClientRegistry) Len() int {
 	return len(r.clients) + len(r.networks)
 }
 
-// AllHosts returns the clients that may use every endpoint, also those added later, by name
-// with the ones that they are kept away from.
-func (r *ClientRegistry) AllHosts() map[string][]string {
-	clients := make(map[string][]string)
+// AllHostsAccess is about a client that may use every endpoint, also those added later.
+type AllHostsAccess struct {
+	Excluded []string // but for these
+	NoKey    bool     // whoever is on its trusted networks is that client
+}
+
+// String is the message for the log and --validate-config.
+func (a AllHostsAccess) String() string {
+	if a.NoKey {
+		return "Client may use all hosts WITHOUT A KEY, also those added later"
+	}
+	return "Client may use all hosts, also those added later"
+}
+
+// AllHosts returns the clients that may use every endpoint, by name.
+func (r *ClientRegistry) AllHosts() map[string]AllHostsAccess {
+	clients := make(map[string]AllHostsAccess)
 	for _, client := range r.all {
 		if client.all {
-			clients[client.Client.Name] = client.excluded
+			clients[client.Client.Name] = AllHostsAccess{Excluded: client.excluded, NoKey: client.keyless}
 		}
 	}
 	return clients

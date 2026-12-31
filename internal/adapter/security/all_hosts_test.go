@@ -39,14 +39,14 @@ func TestAllHosts_Keychain(t *testing.T) {
 	assert.Equal(t, []string{"basic", "bearer", "open", "own-header", "replaced", "replaced-key"}, slices.Sorted(maps.Keys(r.all[1].Client.Keychain)))
 	assert.Equal(t, map[string]domain.ClientCredential{"open": shared}, r.all[2].Client.Keychain, "a list is all that there is")
 	assert.Empty(t, r.all[3].Client.Keychain)
-	assert.Equal(t, map[string][]string{"all": {"basic"}, "lan": {"forwards"}}, r.AllHosts())
+	assert.Equal(t, map[string]AllHostsAccess{"all": {Excluded: []string{"basic"}}, "lan": {Excluded: []string{"forwards"}, NoKey: true}}, r.AllHosts())
 
 	short := registry(t, config.ClientConfig{Name: "short", Key: testClientKey}, config.ClientConfig{Name: "long", Key: testClientKey + "2", Hosts: config.AllHosts},
 		config.ClientConfig{Name: "none", Key: testClientKey + "3", Keychain: map[string]config.KeychainEntry{}})
 	assert.Len(t, short.all[0].Client.Keychain, 6, "a name and a key are enough")
 	assert.Equal(t, short.all[1].Client.Keychain, short.all[0].Client.Keychain)
 	assert.Empty(t, short.all[2].Client.Keychain)
-	assert.Equal(t, map[string][]string{"short": nil, "long": nil}, short.AllHosts())
+	assert.Equal(t, map[string]AllHostsAccess{"short": {}, "long": {}}, short.AllHosts())
 }
 
 func TestAllHosts_EndpointsChange(t *testing.T) {

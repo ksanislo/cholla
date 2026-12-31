@@ -59,20 +59,25 @@ func (a *Application) SetMembers(members *Members) {
 // logAllHosts says which clients may use every host, where that is new. It needs no more than a
 // client without a keychain, which had no host at all before 0.14.0.
 func (a *Application) logAllHosts(before, now *Members) {
-	var known map[string][]string
+	var known map[string]security.AllHostsAccess
 	if before != nil && before.Clients != nil {
 		known = before.Clients.AllHosts()
 	}
 	clients := now.Clients.AllHosts()
 	for _, name := range slices.Sorted(maps.Keys(clients)) {
-		if excluded, was := known[name]; was && slices.Equal(excluded, clients[name]) {
+		access := clients[name]
+		if was, ok := known[name]; ok && was.NoKey == access.NoKey && slices.Equal(was.Excluded, access.Excluded) {
 			continue
 		}
 		fields := []any{"client", name}
-		if len(clients[name]) > 0 {
-			fields = append(fields, "except", strings.Join(clients[name], ", "))
+		if len(access.Excluded) > 0 {
+			fields = append(fields, "except", strings.Join(access.Excluded, ", "))
 		}
-		a.logger.Info("Client may use all hosts, also those added later", fields...)
+		if access.NoKey {
+			a.logger.Warn(access.String(), fields...)
+		} else {
+			a.logger.Info(access.String(), fields...)
+		}
 	}
 }
 

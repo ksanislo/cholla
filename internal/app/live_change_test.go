@@ -623,6 +623,7 @@ func TestLive_AllHosts(t *testing.T) {
 	clients := fmt.Sprintf("\n  - {name: alice, key: %q}", aliceKey) + clientEntry("bob", bobKey, "", "one")
 	g := startGateway(t, clients, one.endpoint("one"))
 	const said = `msg="Client may use all hosts, also those added later" client=`
+	const saidNoKey = `level=WARN msg="Client may use all hosts WITHOUT A KEY, also those added later" client=house`
 	require.Contains(t, g.logs.String(), said+"alice")
 	require.NotContains(t, g.logs.String(), said+"bob")
 	g.answers(aliceKey, "one")
@@ -649,8 +650,14 @@ func TestLive_AllHosts(t *testing.T) {
 	unclear := strings.Replace(clients, "keychain: {one: {shared: true}}", "keychain: ", 1)
 	require.NotEqual(t, clients, unclear)
 	require.ErrorContains(t, g.apply(g.text(unclear, one.endpoint("one")+two.endpoint("two"), "")), `client "bob": keychain has no value`)
+	misplaced := strings.Replace(clients, ", keychain: {one: {shared: true}}", "", 1)
+	require.NotEqual(t, clients, misplaced)
+	require.ErrorContains(t, g.apply(g.text(misplaced, one.endpoint("one")+two.endpoint("two"), "")+"\nkeychain: {one: {shared: true}}\n"), "keychain in line ")
 	_, name, _ = g.ask(bobKey, "hello")
 	require.Equal(t, "one", name)
 	require.NoError(t, g.apply(g.text(strings.Replace(clients, ", keychain: {one: {shared: true}}", "", 1), one.endpoint("one"), "")))
 	require.Contains(t, g.logs.String(), said+"bob")
+	require.NoError(t, g.apply(g.text(clients+`
+  - {name: house, trusted_networks: ["192.0.2.0/24"]}`, one.endpoint("one"), "")))
+	require.Contains(t, g.logs.String(), saidNoKey)
 }

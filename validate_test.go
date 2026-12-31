@@ -206,6 +206,41 @@ func TestRunValidateConfig_UnknownKeyReportedAndExitUnchanged(t *testing.T) {
 	}
 }
 
+func TestRunValidateConfig_ClientsWithAllHosts(t *testing.T) {
+	const text = `discovery: {static: {endpoints: [{name: gpu, url: "http://127.0.0.1:1"}, {name: old, url: "http://127.0.0.1:2"}]}}
+clients:
+  - {name: short, key: some-key-0123456789}
+  - {name: few, key: other-key-0123456789, keychain: {gpu: {shared: true}}}
+  - {name: most, key: third-key-0123456789, hosts: all, keychain: {old: {excluded: true}}}
+  - {name: home, trusted_networks: ["192.168.7.0/24"]}
+`
+	path := filepath.Join(t.TempDir(), "clients.yaml")
+	check := func(text string) string {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		report, _ := runValidateConfig(path)
+		return report
+	}
+	report := check(text)
+	for _, want := range []string{
+		"Client may use all hosts, also those added later: short\n",
+		"Client may use all hosts, also those added later: most, except old\n",
+		"Client may use all hosts WITHOUT A KEY, also those added later: home\n",
+		"[OK]   config.yaml",
+	} {
+		if !strings.Contains(report, want) {
+			t.Errorf("expected %q in the report, got:\n%s", want, report)
+		}
+	}
+	if strings.Contains(report, "few") || strings.Contains(report, "0123456789") {
+		t.Errorf("a client with a list, or a key, is in the report:\n%s", report)
+	}
+	if report = check(text + "keychain: {gpu: {shared: true}}\n"); !strings.Contains(report, "[FAIL] config.yaml") {
+		t.Errorf("a keychain at the top level passed:\n%s", report)
+	}
+}
+
 func TestWarnUnknownKeys_SingleLineListingAll(t *testing.T) {
 	t.Parallel()
 
