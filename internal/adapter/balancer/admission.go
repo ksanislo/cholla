@@ -65,8 +65,8 @@ type Admission struct {
 	// contexts holds the running requests of each endpoint, by URL, whose length is known.
 	contexts map[string]map[*contextPlace]struct{}
 	// waitedFor holds, by URL, the endpoints where a request waits that has its turn before
-	// the one being dispatched.
-	waitedFor map[string]struct{}
+	// the one being dispatched, and the highest rank that one of them came with.
+	waitedFor map[string]int
 	// late remembers when requests that ran out of time first arrived.
 	late        map[string]time.Time
 	waiting     []*waiter // by number
@@ -437,7 +437,7 @@ func (a *Admission) dispatch(live []*domain.Endpoint) {
 	slices.SortFunc(order, func(x, y *waiter) int {
 		return cmp.Or(cmp.Compare(a.urgency(y, now), a.urgency(x, now)), cmp.Compare(x.ticket.Number, y.ticket.Number))
 	})
-	a.waitedFor = make(map[string]struct{})
+	a.waitedFor = make(map[string]int)
 	for _, w := range order {
 		if w.ctx.Err() != nil {
 			continue
@@ -523,7 +523,7 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 		evictBusy: w.anywhere || domain.IsViaOlla(w.ctx) || now.Sub(w.ticket.Arrived) >= busyModelPatience,
 	})
 	if endpoint == nil {
-		endpoint = a.priority.overtake(w.ctx, candidates, a.notAhead(blocked))
+		endpoint = a.priority.overtake(w.ctx, candidates, a.notAhead(w, blocked))
 	}
 	if endpoint == nil {
 		a.noteWaiting(w, candidates, barred)
@@ -536,17 +536,20 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 func (a *Admission) noteWaiting(w *waiter, candidates []*domain.Endpoint, barred func(*domain.Endpoint) bool) {
 	open := slices.DeleteFunc(slices.Clone(candidates), barred)
 	for _, endpoint := range a.priority.holders(w.ctx, open) {
-		a.waitedFor[endpoint.URLString] = struct{}{}
+		a.waitedFor[endpoint.URLString] = max(w.rank, a.waitedFor[endpoint.URLString])
 	}
 }
 
 // notAhead adds to blocked the endpoints that a more urgent request waits for, or an equal
 // one that came first. If others kept going ahead of the running ones there, no place would
 // ever be free for it.
-func (a *Admission) notAhead(blocked func(*domain.Endpoint) bool) func(*domain.Endpoint) bool {
+//
+// Waiting makes no request as urgent as one that came with the highest rank, which only
+// gives way to its own kind. Somebody is waiting for its answer right now.
+func (a *Admission) notAhead(w *waiter, blocked func(*domain.Endpoint) bool) func(*domain.Endpoint) bool {
 	return func(e *domain.Endpoint) bool {
-		_, waited := a.waitedFor[e.URLString]
-		return waited || blocked(e)
+		rank, waited := a.waitedFor[e.URLString]
+		return waited && (w.rank < domain.MaxRank || rank == domain.MaxRank) || blocked(e)
 	}
 }
 
@@ -559,7 +562,7 @@ func (a *Admission) placePinned(w *waiter, pinned *domain.Endpoint, candidates [
 	// Its host holds the conversation's cache, which is worth waiting for. One that is
 	// held, down or declining is not in this place, and the conversation moves on.
 	if opts.blocked(pinned) || !a.priority.takePinned(w.ctx, pinned) {
-		if a.priority.overtake(w.ctx, []*domain.Endpoint{pinned}, a.notAhead(opts.blocked)) != nil {
+		if a.priority.overtake(w.ctx, []*domain.Endpoint{pinned}, a.notAhead(w, opts.blocked)) != nil {
 			return pinned
 		}
 		if !a.pinTooSlow(w, pinned, now) {
@@ -570,7 +573,7 @@ func (a *Admission) placePinned(w *waiter, pinned *domain.Endpoint, candidates [
 		opts.loadedOnly, opts.filed = true, w.home.filed
 		endpoint := a.priority.selectPlace(w.ctx, candidates, opts)
 		if endpoint == nil {
-			endpoint = a.priority.overtake(w.ctx, candidates, a.notAhead(opts.blocked))
+			endpoint = a.priority.overtake(w.ctx, candidates, a.notAhead(w, opts.blocked))
 		}
 		if endpoint != nil {
 			a.logMove(w, pinned, endpoint, now)

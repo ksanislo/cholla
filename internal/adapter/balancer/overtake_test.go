@@ -332,3 +332,29 @@ func TestOvertake_WholeAnswersAreNotPaused(t *testing.T) {
 		})
 	}
 }
+
+func TestOvertake_TheHighestRankPassesWhoWaitedLong(t *testing.T) {
+	for _, tt := range []struct {
+		waits, comes int
+		want         bool
+	}{
+		{2, 9, true}, {8, 9, true}, {9, 9, false}, {2, 8, false},
+	} {
+		inBubble(t, func(t *testing.T) {
+			g := newGate(t, queueConfig(), false, 1)
+			g.report("m")
+			g.saguaro(0, true, 0)
+			g.take(claims(modelCtx(t, "m"), min(tt.waits, 8)), "a")
+			ctx, cancel := context.WithCancel(claims(modelCtx(t, "m"), tt.waits))
+			defer cancel()
+			go func() { _, _ = g.admit(ctx) }()
+			time.Sleep(9 * time.Minute)
+			g.report("m")
+			g.saguaro(0, true, 0)
+			_, err := g.Admit(claims(modelCtx(t, "m"), tt.comes), &domain.Ticket{NoWait: true}, g.endpoints)
+			if (err == nil) != tt.want {
+				t.Errorf("rank %d after one of rank %d has waited for long: went ahead %t, want %t", tt.comes, tt.waits, err == nil, tt.want)
+			}
+		})
+	}
+}
