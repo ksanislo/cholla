@@ -210,7 +210,7 @@ func (srv *mockServer) saguaroInference(w http.ResponseWriter, r *http.Request, 
 	}
 	if _, installed := s.state.Installed[req.Model]; installed && req.Model != s.model && s.state.refusesSwitch() {
 		detail := map[string]any{
-			"message": req.Model + " is installed, but this server does not switch models by request", "type": "invalid_request_error", "saguaro_code": "ERR-6",
+			"message": req.Model + " is installed, but this server does not switch models by request (load-by-name is off)", "type": "invalid_request_error", "saguaro_code": "ERR-6",
 		}
 		if s.state.Refuse == saguaroRefuseSwitch {
 			detail["code"] = "model_switch_refused"
@@ -222,7 +222,7 @@ func (srv *mockServer) saguaroInference(w http.ResponseWriter, r *http.Request, 
 	if s.startSwap(req.Model) {
 		s.mu.Unlock()
 		w.Header().Set("Retry-After", "30")
-		writeSaguaroError(w, map[string]any{"message": "loading model " + req.Model, "type": "server_error", "code": "model_loading"})
+		writeSaguaroError(w, map[string]any{"message": "loading model " + req.Model + ": Saguaro starts again with it (a big model takes minutes)", "type": "server_error", "code": "model_loading", "saguaro_code": "ERR-7"})
 		return
 	}
 	status, refuse, waiting := s.state.Status, s.state.Refuse, s.state.Waiting
@@ -245,14 +245,14 @@ func (srv *mockServer) saguaroInference(w http.ResponseWriter, r *http.Request, 
 
 	switch {
 	case refuse == saguaroRefuseExpired:
-		writeSaguaroError(w, map[string]any{"message": "the request waited too long", "type": "server_error", "code": "wait_expired", "saguaro_code": "ERR-10"})
+		writeSaguaroError(w, map[string]any{"message": "the inference queue wait deadline expired; retry later", "type": "server_error", "code": "wait_expired", "saguaro_code": "ERR-10"})
 		return
 	case refuse == saguaroRefuseStart:
 		writeSaguaroError(w, map[string]any{"message": "the model is starting; try again in a moment", "type": "invalid_request_error", "saguaro_code": "ERR-2"})
 		return
 	case status != saguaroStatusOK || refuse == saguaroRefuseBusy:
 		w.Header().Set("Retry-After", "1")
-		writeSaguaroError(w, map[string]any{"message": "the model is loading", "type": "server_error", "code": "model_loading"})
+		writeSaguaroError(w, map[string]any{"message": "the model is loading", "type": "server_error", "code": "model_loading", "saguaro_code": "ERR-7"})
 		return
 	}
 	defer func() {

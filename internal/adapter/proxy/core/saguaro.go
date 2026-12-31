@@ -50,6 +50,10 @@ const (
 	// The rest of the refusal "card 0 has 900 MiB free and the load needs 20000 MiB of it".
 	saguaroCard, saguaroCardNeeds = "card ", " MiB free and the load needs "
 
+	// saguaroNotNow begins the 404 without a code by which 1.4.4 refuses to switch while its
+	// cards are reserved.
+	saguaroNotNow = "not now - "
+
 	// maxSaguaroClient is the longest name that a Saguaro shows.
 	maxSaguaroClient = 32
 )
@@ -87,6 +91,12 @@ func saguaroRefusal(resp *http.Response, endpoint *domain.Endpoint) (refusal err
 	fields := gjson.GetManyBytes(body, "error.code", "error.started", "error.message")
 	code, started := fields[0].String(), fields[1]
 	held := code == saguaroCardsHeld
+	if status == http.StatusNotFound && code == "" && strings.HasPrefix(fields[2].String(), saguaroNotNow) && isModelRequest(resp.Request) {
+		if resp.Header.Get(headerRetryAfter) == "" {
+			resp.Header.Set(headerRetryAfter, saguaroLoadingWait)
+		}
+		return hostRefusal(ErrCardsHeld, resp, endpoint, body), true
+	}
 	if status == http.StatusServiceUnavailable {
 		if !started.IsBool() && !held && begunUnlessSaid(fields[2].String()) {
 			return nil, true
@@ -117,17 +127,13 @@ func saguaroRefusal(resp *http.Response, endpoint *domain.Endpoint) (refusal err
 
 // wontSwitch reports whether a 409 to r says that the host stays with the model it has, which
 // it decides before anything else. On other paths, such as for loading or removing a model, a
-// 409 is an answer to the caller. Before 1.4.5 there is no code, and it is one as well if the
-// request is about this host only.
+// 409 is an answer to the caller, and so it is if the request is about this host only. Before
+// 1.4.5 there is no code.
 func wontSwitch(r *http.Request, code string) bool {
-	if r == nil || !Generates(r.Method, r.URL.Path) {
-		return false
-	}
-	if code != "" {
-		return code == saguaroWontSwitch
-	}
-	return !tiedToHost(r)
+	return isModelRequest(r) && (code == "" || code == saguaroWontSwitch) && !tiedToHost(r)
 }
+
+func isModelRequest(r *http.Request) bool { return r != nil && Generates(r.Method, r.URL.Path) }
 
 // tiedToHost reports whether r only makes sense at the host that it was sent to: it goes on
 // with an answer that this host keeps, or unloads its model. A body that cannot be read may

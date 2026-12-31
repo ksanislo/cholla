@@ -149,7 +149,7 @@ Older versions do not say it, and send the same `503` with `Retry-After` when a 
 Olla also tries another host when
 
 - the host does not have the model after all (`404` `model_not_found`). Its list is then read again, and it stays healthy.
-- the host's cards are reserved for a while (`cards_held`, or a `404` from 1.4.4). No load is expected there, and the next request may ask it again
+- the host's cards are reserved for a while (`cards_held`, or a `404` from 1.4.4). No load is expected there, and the next request may ask it again.
 - the host has the model but does not switch to it for a request (`409`), for example because its model is pinned. It stays healthy. If no other host can take the request, the client gets the `409` at once. A `409` about something only this host has goes to the client as it is: when a request goes on from an answer kept there (`previous_response_id`), or asks to unload the model (`keep_alive: 0` without a prompt). It is the same with a linked Olla from 0.10.0 on: when a host there refuses and none of its own takes over, your other hosts are tried. An older one passes the `409` on as an answer, which goes to the client. To keep Olla from asking for such models, hide them with `model_filter` or set [`only_when_loaded`](#a-desktop-that-must-not-be-woken).
 - the request is too long (`400` `context_length_exceeded`) and another host is known to have room for it. Otherwise the client gets the `400`.
 

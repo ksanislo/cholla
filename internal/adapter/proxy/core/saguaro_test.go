@@ -29,14 +29,14 @@ func TestDeclined_Saguaro(t *testing.T) {
 		{name: "started", status: 503, retryAfter: "5", body: `{"error":{"started":true}}`},
 		{name: "does not say", status: 503, retryAfter: "5", body: `{"error":{}}`},
 		{name: "says it without a value", status: 503, retryAfter: "5", body: `{"error":{"code":"model_loading","started":null}}`},
-		{name: "stalled, as 1.4.4 says it", status: 503, retryAfter: "5", body: `{"error":{"message":"the engine said nothing for 600 s: it was stuck and has been ended","type":"server_error","code":"model_loading","saguaro_code":"ERR-7"}}`},
-		{name: "shut down halfway, as 1.4.4 says it", status: 503, retryAfter: "5", body: `{"error":{"message":"the server is shutting down","type":"server_error","code":"model_loading","saguaro_code":"ERR-7"}}`},
-		{name: "no memory halfway, as 1.4.4 says it", status: 503, retryAfter: "5", body: `{"error":{"message":"the engine refused this conversation's memory 3 times","type":"server_error","code":"model_loading","saguaro_code":"ERR-7"}}`},
-		{name: "a load, as 1.4.4 says it", status: 503, retryAfter: "30", body: `{"error":{"message":"loading model m: Saguaro starts again with it","type":"server_error","code":"model_loading","saguaro_code":"ERR-7","loading":"m:latest"}}`, want: ErrUnavailable},
-		{name: "still loading, as 1.4.4 says it", status: 503, retryAfter: "5", body: `{"error":{"message":"the model is loading","code":"model_loading"}}`, want: ErrUnavailable},
-		{name: "reloading, as 1.4.4 says it", status: 503, retryAfter: "60", body: `{"error":{"message":"the model is reloading with a new context size; try again in a minute"}}`, want: ErrUnavailable},
-		{name: "updating, as 1.4.4 says it", status: 503, retryAfter: "60", body: `{"error":{"message":"Saguaro is updating and starts again in a few minutes"}}`, want: ErrUnavailable},
-		{name: "a full card, as 1.4.4 says it", status: 503, body: `{"error":{"message":"card 0 has 900 MiB free and the load needs 20000 MiB of it: in use","code":"model_loading"}}`, want: ErrUnavailable},
+		{name: "stalled, as 1.4.4 says it", status: 503, retryAfter: "5", body: `{"error":{"message":"the engine said nothing for 600 s and used no CPU, disk or GPU in that time, so it was stuck and has been ended (SAGUARO_ENGINE_STALL_S sets this, 0 = off); the next request restarts it","type":"server_error","code":"model_loading","saguaro_code":"ERR-7"}}`},
+		{name: "shut down halfway, as 1.4.4 says it", status: 503, retryAfter: "5", body: `{"error":{"message":"stopped: the server is shutting down","type":"server_error","code":"model_loading","saguaro_code":"ERR-7"}}`},
+		{name: "no memory halfway, as 1.4.4 says it", status: 503, retryAfter: "5", body: `{"error":{"message":"the engine refused this conversation's memory 3 times in a row with nothing running to give memory back and its give-way exhausted","type":"server_error","code":"model_loading","saguaro_code":"ERR-7"}}`},
+		{name: "a load, as 1.4.4 says it", status: 503, retryAfter: "30", body: `{"error":{"message":"loading model m: Saguaro starts again with it (a big model takes minutes); retry this request, GET /v1/models shows when it is loaded","type":"server_error","code":"model_loading","saguaro_code":"ERR-7","loading":"m:latest"}}`, want: ErrUnavailable},
+		{name: "still loading, as 1.4.4 says it", status: 503, retryAfter: "5", body: `{"error":{"message":"the model is loading","type":"server_error","code":"model_loading","saguaro_code":"ERR-7"}}`, want: ErrUnavailable},
+		{name: "reloading, as 1.4.4 says it", status: 503, retryAfter: "30", body: `{"error":{"message":"the model is reloading with a new context size; try again in a minute","type":"server_error","code":"model_loading","saguaro_code":"ERR-7"}}`, want: ErrUnavailable},
+		{name: "updating, as 1.4.4 says it", status: 503, retryAfter: "30", body: `{"error":{"message":"Saguaro is updating and starts again in a few minutes","type":"server_error","code":"model_loading","saguaro_code":"ERR-7"}}`, want: ErrUnavailable},
+		{name: "a full card, as 1.4.4 says it", status: 503, body: `{"error":{"message":"card 0 has 900 MiB free and the load needs 20000 MiB of it: card in use by another program","type":"server_error","code":"model_loading","saguaro_code":"ERR-7"}}`, want: ErrUnavailable},
 		{name: "a full card halfway", status: 503, retryAfter: "5", body: `{"error":{"message":"card 0 has no VRAM left for a prompt read, 90 MiB free (out of memory)","code":"model_loading"}}`},
 		{name: "the text comes later", status: 503, retryAfter: "5", body: `{"error":{"message":"the engine stopped; the model is loading","code":"model_loading"}}`},
 		{name: "starting, as 1.4.4 says it", status: 503, body: `{"error": {"message": "the model is starting; try again in a moment", "type": "invalid_request_error", "saguaro_code": "ERR-2"}}`, want: ErrUnavailable},
@@ -52,6 +52,8 @@ func TestDeclined_Saguaro(t *testing.T) {
 		{name: "its cards are reserved", status: 503, retryAfter: "60", body: `{"error":{"code":"cards_held","started":false}}`, want: ErrCardsHeld},
 		{name: "the same without a word on the start", status: 503, retryAfter: "60", body: `{"error":{"code":"cards_held"}}`, want: ErrCardsHeld},
 		{name: "reserved after the start", status: 503, retryAfter: "60", body: `{"error":{"code":"cards_held","started":true}}`},
+		{name: "reserved, as 1.4.4 says it", status: 404, body: `{"error":{"message":"not now - cards held for testing by somebody until 23:45: a measurement; the model running stays as it is","type":"invalid_request_error","saguaro_code":"ERR-5"}}`, want: ErrCardsHeld},
+		{name: "a 404 as 1.4.4 says it", status: 404, body: `{"error":{"message":"not found","type":"invalid_request_error","saguaro_code":"ERR-5"}}`},
 		{name: "no such model", status: 404, body: `{"error":{"code":"model_not_found"}}`, want: ErrNoSuchModel},
 		{name: "another 404", status: 404, body: `not found`},
 		{name: "a page", status: 500, body: strings.Repeat("x", maxRefusalBody+1)},
@@ -60,6 +62,7 @@ func TestDeclined_Saguaro(t *testing.T) {
 			host := &domain.Endpoint{Name: "s", Type: domain.ProfileSaguaro, Availability: domain.NewAvailability(nil, false, 0)}
 			resp := answer(tt.status, tt.retryAfter, tt.body)
 			defer func() { _ = resp.Body.Close() }()
+			resp.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", http.NoBody)
 			err := retryHandlerWith(proxyconfig.RetryPolicy{}).Declined(resp, host)
 			if !errors.Is(err, tt.want) {
 				t.Fatalf("got %v, want %v", err, tt.want)
@@ -85,8 +88,8 @@ func TestDeclined_Saguaro(t *testing.T) {
 // A Saguaro that does not switch for a request says so with a 409. Another host may have the
 // model, and waiting for this one does not help.
 func TestSaguaroWontSwitch(t *testing.T) {
-	const pinned = `{"error":{"message":"big is installed, but this server is pinned to small","type":"invalid_request_error","saguaro_code":"ERR-6"}}`
-	const inUse = `{"error":{"message":"a request is running or waiting; unload when idle"}}`
+	const pinned = `{"error":{"message":"big.json is installed, but this server is pinned to small.json: a request cannot switch the model","type":"invalid_request_error","saguaro_code":"ERR-6"}}`
+	const inUse = `{"error":{"message":"a request is running or waiting; unload when idle","type":"invalid_request_error","saguaro_code":"ERR-6"}}`
 	host := &domain.Endpoint{Name: "s", URLString: "http://s", Type: domain.ProfileSaguaro, Availability: domain.NewAvailability(nil, false, 0)}
 	declined := func(path, sent, body string, endpoint *domain.Endpoint) error {
 		resp := answer(http.StatusConflict, "", body)
@@ -100,7 +103,8 @@ func TestSaguaroWontSwitch(t *testing.T) {
 		want                   error
 	}{
 		{"chat", "/v1/chat/completions", "{}", pinned, ErrWontSwitch},
-		{"Ollama's API, as 1.4.4 says it", "/api/chat", `{"messages":[{}]}`, `{"error":"big is installed, but this server is pinned to small"}`, ErrWontSwitch},
+		{"Ollama's API", "/api/chat", `{"messages":[{}]}`, pinned, ErrWontSwitch},
+		{"in the shape of Ollama's errors", "/api/chat", `{"messages":[{}]}`, `{"error":"x"}`, ErrWontSwitch},
 		{"a first answer", "/v1/responses", `{"previous_response_id":null}`, pinned, ErrWontSwitch},
 		{"an answer of its own to continue", "/v1/responses", `{"previous_response_id":"r1"}`, `{"error":{"message":"in any words"}}`, nil},
 		{"unloading by hand", "/models/unload", "{}", inUse, nil},
@@ -111,7 +115,7 @@ func TestSaguaroWontSwitch(t *testing.T) {
 		{"text, and unloading after it", "/api/generate", `{"model":"m","prompt":"x","keep_alive":0}`, pinned, ErrWontSwitch},
 		{"a chat, and unloading after it", "/api/chat", `{"model":"m","messages":[{}],"keep_alive":0}`, pinned, ErrWontSwitch},
 		{"the code of 1.4.5", "/v1/chat/completions", "{}", `{"error":{"code":"model_switch_refused","message":"x"}}`, ErrWontSwitch},
-		{"the code says more than the request", "/v1/responses", `{"previous_response_id":"r1"}`, `{"error":{"code":"model_switch_refused"}}`, ErrWontSwitch},
+		{"an answer to continue, with the code", "/v1/responses", `{"previous_response_id":"r1"}`, `{"error":{"code":"model_switch_refused"}}`, nil},
 		{"but not about loading", "/models/load", "{}", `{"error":{"code":"model_switch_refused"}}`, nil},
 		{"another code", "/v1/chat/completions", "{}", `{"error":{"code":"other","message":"big is installed"}}`, nil},
 		{"a body that says nothing", "/v1/responses", "?", pinned, nil},

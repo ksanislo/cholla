@@ -2426,13 +2426,14 @@ def scenario_saguaro_no_switch(f):
         got = asked("mid")
         f.check(f"another host loads the model ({form})", got[:2] == (("b", 200), 1), got[:3])
     failures = {"its cards are reserved": {"status": 503, "error": {"code": "cards_held", "message": "x", "started": False}},
-                "the same as 1.4.4 says it": {"status": 404, "error": {"code": "model_not_found", "message": "x"}}}
+                "the same as 1.4.4 says it": {"status": 404, "error": {"type": "invalid_request_error", "saguaro_code": "ERR-5",
+                    "message": "not now - cards held for testing by somebody until 23:45: a measurement; the model running stays as it is"}}}
     for name, fail in failures.items():
         nobody_has_it()
         s.set(settle=False, refuse="", fail=fail)
         got = asked("mid")
         f.check(f"{name}: another host answers", got[:2] == (("b", 200), 1), got[:3])
-        time.sleep(1.5)  # the list is read again after a 404
+        time.sleep(1.5)  # a report
         f.check(f"{name}: no load is expected there", not host().get("paused") and not host().get("coming_model"), host())
         nobody_has_it()
         s.set(settle=False, refuse="switch", fail=None)
@@ -2651,7 +2652,8 @@ def scenario_saguaro_reports(f):
     a.set(settle=False, fail={"status": 500, "error": {"message": "x", "started": True}})
     got = host_and_status(ask())
     f.check("one that was is not repeated", got == ("a", 500), got)
-    a.set(settle=False, fail={"status": 503, "error": {"message": "the engine said nothing for 600 s and has been ended", "code": "model_loading"}})
+    a.set(settle=False, fail={"status": 503, "error": {"message": "the engine said nothing for 600 s and used no CPU, disk or GPU in that time, so it was "
+          "stuck and has been ended", "type": "server_error", "code": "model_loading", "saguaro_code": "ERR-7"}})
     got = host_and_status(ask())
     f.check("nor one that may have been, as an older host does not say", got == ("a", 503), got)
     a.set(settle=False, fail={"status": 404, "error": {"code": "model_not_found", "message": "x"}})
