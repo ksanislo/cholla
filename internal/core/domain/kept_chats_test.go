@@ -26,6 +26,10 @@ func TestKeptChats(t *testing.T) {
 		}
 		time.Sleep(5 * time.Second)
 		a.ConfirmChats(time.Now())
+		if a.HasDropped([]string{"gone"}, ended) {
+			t.Error("a turn may have given a chat that is still there a new name")
+		}
+		a.SetChats(NewChatList([]KeptChat{chat, twin, filed, old}, true, time.Now()))
 		if !a.HasDropped([]string{"gone"}, ended) || a.HasDropped([]string{"gone", "3"}, ended) || a.HasDropped(nil, ended) {
 			t.Error("dropped means that no name is listed")
 		}

@@ -19,12 +19,21 @@ const (
 	chatsPath    = "/chats?limit=1000"
 
 	chatTagLength = 16
+
+	// chatsReread is how old the list may get while no chat is added or dropped. How long the
+	// chats are, when they were used and what they are called changes without notice.
+	chatsReread = 30 * time.Second
 )
 
 // chatRev names one state of a host's list. Its count begins again with the process.
 type chatRev struct {
 	started float64
 	rev     int64
+}
+
+type chatsRead struct {
+	at time.Time
+	chatRev
 }
 
 type reportedChats struct {
@@ -44,7 +53,7 @@ type reportedChat struct {
 }
 
 // pollChats reads which chats a host keeps, when its capacity report says that there is
-// something new. asOf is when that report was asked for.
+// something new, and now and then. asOf is when that report was asked for.
 func (p *LoadedModelsPoller) pollChats(ctx context.Context, endpoint *domain.Endpoint, capacity *saguaroCapacity, asOf time.Time) {
 	if capacity.ChatsRev.value == nil {
 		endpoint.Availability.SetChats(nil)
@@ -52,7 +61,8 @@ func (p *LoadedModelsPoller) pollChats(ctx context.Context, endpoint *domain.End
 		return
 	}
 	current := chatRev{started: capacity.StartedAt.or(0), rev: *capacity.ChatsRev.value}
-	if last, ok := p.chatRevs.Load(endpoint.URLString); ok && last == current {
+	known, _ := p.chatRevs.Load(endpoint.URLString)
+	if last, ok := known.(chatsRead); ok && last.chatRev == current && asOf.Sub(last.at) < chatsReread {
 		endpoint.Availability.ConfirmChats(asOf)
 		return
 	}
@@ -67,15 +77,15 @@ func (p *LoadedModelsPoller) pollChats(ctx context.Context, endpoint *domain.End
 			if rev != nil {
 				current.rev = *rev
 			}
-			p.chatRevs.Store(endpoint.URLString, current)
+			p.chatRevs.Store(endpoint.URLString, chatsRead{asked, current})
 			return
 		} else {
 			p.logger.Debug("Cannot read the list of kept chats", "endpoint", endpoint.Name, "error", parseErr)
 		}
 	}
-	// Not asked again before it changes.
+	// Not asked again at every poll.
 	endpoint.Availability.SetChats(nil)
-	p.chatRevs.Store(endpoint.URLString, current)
+	p.chatRevs.Store(endpoint.URLString, chatsRead{asked, current})
 }
 
 // parseChats also takes the bare list. An entry without a usable tag is left out.

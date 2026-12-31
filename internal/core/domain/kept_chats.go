@@ -38,8 +38,10 @@ func (c *KeptChat) Usable() int64 {
 
 // ChatList is what a backend says it keeps. It is not changed once it is set.
 type ChatList struct {
-	// AsOf is when the backend was asked, or was last known to have no newer list.
-	AsOf  time.Time
+	// AsOf is when the backend was asked, or was last known to have lost and gained no chat.
+	AsOf time.Time
+	// read is when it was asked. Its chats may have got new names since.
+	read  time.Time
 	byTag map[string]KeptChat
 	// Complete is false when a chat that is not listed may be there all the same.
 	Complete bool
@@ -47,7 +49,7 @@ type ChatList struct {
 
 // NewChatList makes a list of chats, which must have a tag each.
 func NewChatList(chats []KeptChat, complete bool, asOf time.Time) *ChatList {
-	list := &ChatList{byTag: make(map[string]KeptChat, len(chats)), Complete: complete, AsOf: asOf}
+	list := &ChatList{byTag: make(map[string]KeptChat, len(chats)), Complete: complete, AsOf: asOf, read: asOf}
 	for _, chat := range chats {
 		// A session ID may stand for several chats. The one that is worth most counts.
 		if other, twice := list.byTag[chat.Tag]; !twice || chat.inMemory() >= other.inMemory() {
@@ -80,7 +82,7 @@ func (a *Availability) SetChats(list *ChatList) {
 	}
 }
 
-// ConfirmChats says that the list has not changed until asOf.
+// ConfirmChats says that no chat was added or dropped until asOf.
 func (a *Availability) ConfirmChats(asOf time.Time) {
 	if a == nil {
 		return
@@ -128,7 +130,7 @@ func (a *Availability) HasDropped(tags []string, ended time.Time) bool {
 		state := a.backendState(backendMaxAge)
 		return state != nil && state.StartedAt.After(ended)
 	}
-	return list.Complete && len(tags) > 0 && list.AsOf.After(ended.Add(chatListed)) &&
+	return list.Complete && len(tags) > 0 && list.read.After(ended.Add(chatListed)) &&
 		!slices.ContainsFunc(tags, func(tag string) bool { _, ok := list.byTag[tag]; return ok })
 }
 
