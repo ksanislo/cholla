@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"slices"
 	"strings"
@@ -70,19 +71,31 @@ func checkDashboardLabel(label string) error {
 	return nil
 }
 
-// validateDashboard checks the section, and what it says about others.
-func (c *Config) validateDashboard() error {
-	if err := c.Dashboard.Validate(); err != nil || !c.Dashboard.Enabled {
-		return err
-	}
+// dropDeadLinks leaves out the links to hosts that are not configured. A host can be removed
+// at any time, and a link left behind is no reason to refuse the whole file.
+func (c *Config) dropDeadLinks() {
+	links := make([]DashboardLink, 0, len(c.Dashboard.Links))
 	for i, link := range c.Dashboard.Links {
 		if link.Endpoint != "" && !slices.ContainsFunc(c.Discovery.Static.Endpoints, func(e EndpointConfig) bool {
 			// A peer's hosts are not known yet, so only the peer can be checked.
 			return e.Name == link.Endpoint || e.Peer && strings.HasPrefix(link.Endpoint, e.Name+"/")
 		}) {
-			return fmt.Errorf("dashboard.links[%d]: no endpoint is named %q", i, link.Endpoint)
+			slog.Warn("Dashboard link left out, because no endpoint has the name that it gives", "setting", fmt.Sprintf("dashboard.links[%d]", i), "endpoint", link.Endpoint)
+			continue
 		}
+		links = append(links, link)
 	}
+	if len(links) < len(c.Dashboard.Links) {
+		c.Dashboard.Links = links
+	}
+}
+
+// validateDashboard checks the section, and what it says about others.
+func (c *Config) validateDashboard() error {
+	if err := c.Dashboard.Validate(); err != nil || !c.Dashboard.Enabled {
+		return err
+	}
+	c.dropDeadLinks()
 	if c.Dashboard.ViewerKeyFile != "" && len(c.Clients) == 0 {
 		return errors.New("dashboard.viewer_key_file needs clients: without them everybody who can reach Olla may read its status and use every endpoint")
 	}
