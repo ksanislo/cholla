@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { contextRange, hostState, hostText, paramCount, slotRange, speedRange } from './models';
-import type { ModelSummary } from './types';
+import { contextRange, coversText, hostNote, largestContext, markText, paramCount, settingsText, sizeBytes } from './models';
+import type { CatalogueHost, ModelSummary } from './types';
 
 const model = (hosts: ModelSummary['hosts']): ModelSummary => ({ name: 'm', last_seen: '', endpoints: [], hosts });
 
@@ -17,31 +17,54 @@ describe('paramCount', () => {
   ])('%s', (text, want) => expect(paramCount(text)).toBe(want));
 });
 
-describe('host details', () => {
+describe('numbers of a model', () => {
   it('shows a range only where hosts differ', () => {
-    const m = model([
-      { name: 'a', id: '1', context: 262144, slots: 4 },
-      { name: 'b', id: '2', context: 1048576, slots: 4 },
-      { name: 'c', id: '3' },
-    ]);
-    expect(contextRange(m)).toBe('256K–1M');
-    expect(slotRange(m)).toBe('4');
-    expect(contextRange(model(undefined))).toBe('');
-    expect(speedRange(m)).toBe('');
-    expect(speedRange(model([{ name: 'a', id: '1', read_tps: 900, write_tps: 9.5 }, { name: 'b', id: '2', write_tps: 40 }]))).toBe('900 / 9.5–40');
+    const m = model([{ name: 'a', id: '1', context: 262144 }, { name: 'b', id: '2', context: 1048576 }, { name: 'c', id: '3' }]);
+    expect([contextRange(m), largestContext(m)]).toEqual(['256K–1M', 1048576]);
+    expect(contextRange(model([{ name: 'a', id: '1', context: 131072 }]))).toBe('128K');
+    expect([contextRange(model(undefined)), largestContext(model([]))]).toEqual(['', undefined]);
   });
 
-  it('says what a host has of the model', () => {
-    const h = { name: 'a', id: '1' };
-    expect(hostState(undefined)).toBe('');
-    expect(hostState(h)).toBe('');
-    expect(hostState({ ...h, state: 'loaded', paused: 'held' })).toBe('loaded, on hold');
-    expect(hostState({ ...h, state: 'loading', paused: 'loading' })).toBe('loading');
-    expect(hostState({ ...h, state: 'installed', load_failed: true })).toBe('load failed');
-    expect(hostState({ ...h, state: 'installed', error: { message: 'no room' } })).toBe('load failed');
-    expect(hostText({ ...h, error: { message: 'no room' }, load_failed: true, tools: false, thinking: 'always', read_tps: 2400.4, write_tps: 7.25 })).toBe(
-      'last load failed: no room · no tools · always thinks · reads 2400 tokens/s · writes 7.3 tokens/s'
+  it('reads sizes, and none where there is none', () => {
+    expect([sizeBytes('1.5 KB'), sizeBytes('19 GB'), sizeBytes(''), sizeBytes(undefined), sizeBytes('big')]).toEqual([1536, 19 * 1024 ** 3, undefined, undefined, undefined]);
+  });
+});
+
+describe('what a host has', () => {
+  const on: CatalogueHost = { name: 'a', id: '1', status: 'healthy', lists: 'installed' };
+  const brief = (...args: Parameters<typeof markText>) => {
+    const { text, more } = markText(...args);
+    return [text, more].filter(Boolean).join(', ');
+  };
+
+  it('puts each mark into words', () => {
+    expect(brief({ state: 'loaded', free: 3 }, on)).toBe('loaded, 3 free');
+    expect(brief({ state: 'loaded', free: 0 }, on)).toBe('loaded, full');
+    expect(brief({ state: 'loaded' }, on)).toBe('loaded');
+    expect(brief({ state: 'loaded', free: 3 }, { ...on, paused: 'held' })).toBe('loaded, on hold');
+    expect(brief({ state: 'available' }, on)).toBe('there');
+    expect(brief({ state: 'absent' }, on)).toBe('no');
+    expect(brief({ state: 'installed', kept_away: 'only_when_loaded' }, on)).toBe('installed, not loaded for requests');
+    expect(brief({ state: 'installed', kept_away: 'load_failed' }, on)).toBe('load failed');
+    expect(markText({ state: 'loaded', kept_away: 'model_filter', rule: 'exclude: x*' }, on)).toMatchObject({ text: 'kept away', title: "The endpoint's model_filter keeps it from requests (exclude: x*)" });
+  });
+
+  it('does not take what is not known for a no', () => {
+    for (const mark of [{ state: 'unknown' } as const, undefined]) expect(markText(mark, { ...on, lists: 'loaded' })).toMatchObject({ text: '?', order: undefined });
+    expect(markText({ state: 'unknown' }, { ...on, lists: 'loaded' }).title).toContain('only what it has loaded');
+    expect(markText({ state: 'absent' }, { ...on, peer: true }).title).toBe('The linked gateway does not offer it');
+  });
+
+  it('adds the details that the host gives', () => {
+    expect(markText({ state: 'installed' }, on, { name: 'a', id: '1', quant: 'Q8_0', slots: 2, load_s: 40, error: { message: 'no room' } }).title).toBe(
+      'Installed, not loaded · last load failed: no room · 2 places · Q8_0 · loads in 40s'
     );
-    expect(hostText({ ...h, quant: 'Q8_0', slots: 2, images: false })).toBe('2 places · no images · Q8_0');
+  });
+
+  it('describes the host', () => {
+    expect([hostNote(on), hostNote({ ...on, status: 'offline' }), hostNote({ ...on, paused: 'held' }), hostNote({ ...on, status: 'offline', paused: 'loading' })]).toEqual(['', 'offline', 'on hold', 'loading']);
+    expect(coversText({ ...on, lists: undefined })).toBe('nothing so far');
+    expect(settingsText(on)).toBe('');
+    expect(settingsText({ ...on, only_when_loaded: true, model_filter: { include: ['a*', 'b'], exclude: ['*x'] } })).toBe('only a*, b · not *x · never loads for a request');
   });
 });

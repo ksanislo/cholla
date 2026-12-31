@@ -256,7 +256,40 @@ export interface ModelGroupSummary {
   model_count: number;
 }
 
+// Every model against every host, with catalogue=true.
+export interface ModelCatalogue {
+  hosts: CatalogueHost[];
+  models: CatalogueModel[];
+}
+
+export interface CatalogueHost {
+  name: string;
+  id: string;
+  status: string;
+  paused?: string;
+  // What its list of models covers: absent if it has not sent any.
+  lists?: 'installed' | 'loaded' | 'offered';
+  // Names. Absent when no keys are needed, and for a client's key.
+  clients?: string[];
+  model_filter?: { include?: string[]; exclude?: string[] };
+  peer?: boolean;
+  only_when_loaded?: boolean;
+}
+
+export interface CatalogueModel extends ModelSummary {
+  // One for each host, in the same order.
+  marks: ModelMark[];
+}
+
+export interface ModelMark {
+  state: 'loaded' | 'installed' | 'loading' | 'offline' | 'available' | 'absent' | 'unknown';
+  free?: number;
+  kept_away?: 'model_filter' | 'only_when_loaded' | 'load_failed';
+  rule?: string;
+}
+
 export interface ModelStatusResponse {
+  catalogue?: ModelCatalogue;
   timestamp: string;
   models_by_family: Record<string, string[]>;
   recent_models: ModelSummary[];

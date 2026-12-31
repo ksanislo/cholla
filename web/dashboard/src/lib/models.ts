@@ -1,7 +1,7 @@
 // Pure view logic for the Models page. Names and labels come from hosts, so they are only
 // ever rendered as text.
-import { contextText, installedText, speedText } from './fleet';
-import type { ModelHost, ModelSummary } from './types';
+import { contextText, installedText } from './fleet';
+import type { CatalogueHost, ModelHost, ModelMark, ModelSummary } from './types';
 
 /** "35B" as a number to sort by, 0 if unknown. A mixture such as "8x7B" is the product. */
 export function paramCount(params: string | undefined): number {
@@ -11,38 +11,90 @@ export function paramCount(params: string | undefined): number {
   return Number(m[1] ?? 1) * parseFloat(m[2]) * unit || 0;
 }
 
-type HostNumber = 'context' | 'slots' | 'read_tps' | 'write_tps';
+const contexts = (m: ModelSummary): number[] => (m.hosts ?? []).map((h) => h.context ?? 0).filter((n) => n > 0);
 
-/** The known values of the hosts, as one or as "least–most". */
-export function hostRange(hosts: ModelHost[] | undefined, key: HostNumber, show: (n: number) => string): string {
-  const known = (hosts ?? []).map((h) => Number(h[key]) || 0).filter((n) => n > 0);
+/** The longest chat that the hosts take, as one number or as "least–most". */
+export function contextRange(m: ModelSummary): string {
+  const known = contexts(m);
   if (!known.length) return '';
-  const [least, most] = [show(Math.min(...known)), show(Math.max(...known))];
+  const [least, most] = [contextText(Math.min(...known)), contextText(Math.max(...known))];
   return least === most ? least : `${least}–${most}`;
 }
 
-export const contextRange = (m: ModelSummary): string => hostRange(m.hosts, 'context', contextText);
-export const slotRange = (m: ModelSummary): string => hostRange(m.hosts, 'slots', String);
+export const largestContext = (m: ModelSummary): number | undefined => Math.max(0, ...contexts(m)) || undefined;
 
-/** "1500 / 42" tokens per second read and written, or "" if no host says. */
-export function speedRange(m: ModelSummary): string {
-  const read = hostRange(m.hosts, 'read_tps', speedText);
-  const write = hostRange(m.hosts, 'write_tps', speedText);
-  return read || write ? `${read || '—'} / ${write || '—'}` : '';
+/** "19.56 GB" in bytes, or undefined. */
+export function sizeBytes(size: string | undefined): number | undefined {
+  const m = String(size ?? '').match(/^([\d.]+)\s*(B|KB|MB|GB|TB|PB)$/);
+  return m ? parseFloat(m[1]) * 1024 ** ['B', 'KB', 'MB', 'GB', 'TB', 'PB'].indexOf(m[2]) : undefined;
 }
 
-export function largest(hosts: ModelHost[] | undefined, key: HostNumber): number {
-  return Math.max(0, ...(hosts ?? []).map((h) => Number(h[key]) || 0));
+export interface MarkText {
+  /** What the host has, in one or two words. */
+  text: string;
+  /** The rest, on a second line. */
+  more: string;
+  /** All that is known, for a tooltip. */
+  title: string;
+  /** For sorting: the more it can be used, the higher. undefined is not known. */
+  order: number | undefined;
 }
 
-/** What an endpoint's pill says after its name. */
-export function hostState(h: ModelHost | undefined): string {
-  if (!h) return '';
-  const parts = [h.load_failed || (h.error && h.state === 'installed') ? 'load failed' : h.state, h.paused && h.state !== 'loading' && h.state !== 'offline' ? (h.paused === 'held' ? 'on hold' : h.paused) : ''];
-  return parts.filter(Boolean).join(', ');
+const pausedText = (why: string): string => (why === 'held' ? 'on hold' : why);
+
+/** What a cell of the table says. host is what else the endpoint says about the model there. */
+export function markText(mark: ModelMark | undefined, on: CatalogueHost, host?: ModelHost): MarkText {
+  const more = host ? installedText({ ...host, model: '' }) : '';
+  const cell = (text: string, second: string, title: string, order: number | undefined): MarkText => ({
+    text, more: second, title: [title, more].filter(Boolean).join(' · '), order,
+  });
+  switch (mark?.kept_away) {
+    case 'model_filter':
+      return cell('kept away', 'model filter', `The endpoint's model_filter keeps it from requests${mark.rule ? ` (${mark.rule})` : ''}`, 1);
+    case 'only_when_loaded':
+      return cell('installed', 'not loaded for requests', 'The endpoint has only_when_loaded, so that no request makes it load this', 2);
+    case 'load_failed':
+      return cell('load failed', '', 'It could not be loaded lately', 1.5);
+  }
+  switch (mark?.state) {
+    case 'loaded': {
+      if (on.paused) return cell('loaded', pausedText(on.paused), 'Loaded, but the host takes no new requests', 5);
+      const free = mark.free === undefined ? '' : mark.free > 0 ? `${mark.free} free` : 'full';
+      return cell('loaded', free, mark.free === undefined ? 'Loaded' : `Loaded, with ${mark.free} free place${mark.free === 1 ? '' : 's'}`, 6 + (mark.free ?? 0));
+    }
+    case 'loading':
+      return cell('loading', '', 'It is being loaded', 4);
+    case 'available':
+      return cell('there', '', 'The host lists it, and does not say whether it is loaded', 3.5);
+    case 'installed':
+      return cell('installed', '', on.peer ? 'On a host of the linked gateway, not loaded' : 'Installed, not loaded', 3);
+    case 'offline':
+      return cell('offline', '', 'It was there when the host was last seen', 0.5);
+    case 'absent':
+      return cell('no', '', on.peer ? 'The linked gateway does not offer it' : 'Not on this host', 0);
+  }
+  return cell('?', '', on.lists === 'loaded' ? 'Not known: this host lists only what it has loaded' : 'Not known: the host has not listed its models', undefined);
 }
 
-/** What is known about the model on one host, for a tooltip. */
-export function hostText(h: ModelHost | undefined): string {
-  return h ? installedText({ ...h, model: '' }) : '';
+/** Why a host takes no requests at the moment, or "". */
+export function hostNote(h: CatalogueHost): string {
+  if (h.status !== 'healthy' && h.paused !== 'loading' && h.paused !== 'switching') return h.status;
+  return h.paused ? pausedText(h.paused) : '';
+}
+
+const COVERS = {
+  installed: 'all that it has',
+  loaded: 'only what is loaded, not what else is installed',
+  offered: 'what the linked gateway offers over all its hosts',
+};
+export const coversText = (h: CatalogueHost): string => (h.lists && COVERS[h.lists]) || 'nothing so far';
+
+/** The settings of a host that keep models from requests. */
+export function settingsText(h: CatalogueHost): string {
+  const { include, exclude } = h.model_filter ?? {};
+  return [
+    include?.length && `only ${include.join(', ')}`,
+    exclude?.length && `not ${exclude.join(', ')}`,
+    h.only_when_loaded && 'never loads for a request',
+  ].filter(Boolean).join(' · ');
 }
