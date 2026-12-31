@@ -114,6 +114,15 @@ With the [queue](queueing.md) enabled, a chat waits for its own host while that 
 
 The new host is chosen by the usual rules, so it may have a lower priority. It must have a suitable model loaded: a move never loads one. If no such host is free, the chat waits on and takes the first place it can get. With `max_wait_seconds: 0` it moves only at the end of the queue's `max_wait`. A request from another Olla cannot wait here, so it goes to a free host at once.
 
+## When hosts say which chats they keep {#kept-chats}
+
+A [Saguaro](../integrations/backend/saguaro.md#keeping-chats-on-one-host) can list the conversations it keeps, on the card, in RAM or in a file. Olla gives each conversation a name for that list, a hash that says nothing about its content. This works with the `conversation` and `session_header` sources.
+
+- **After a restart of Olla**, or when a pin has expired, a chat goes back to the host that has it on the card or in RAM (`X-Olla-Sticky-Session: hit`). If several do, the one with the most of it wins. Olla itself stores nothing on disk.
+- **A chat only kept in a file** decides between hosts that are otherwise equal, but does not outweigh their priority.
+- **When the host has dropped the chat**, or was restarted since, the pin no longer counts. The next turn goes wherever a new chat would (`miss`), because every host would have to read it from the start.
+- **When a host has to be emptied for another model**, Olla first looks at how long hosts have been idle and how fast they load, then takes the one that loses the fewest tokens of chats used within the last hour.
+
 ## Session lifecycle and eviction
 
 Sessions do not live forever. Three mechanisms remove them:

@@ -120,8 +120,11 @@ class Mock:
 
     def set(self, settle=True, **state):
         """settle waits for Olla's next look at it."""
+        self.post(self.control, state, settle)
+
+    def post(self, path, state, settle=True):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
-        conn.request("POST", self.control, json.dumps(state))
+        conn.request("POST", path, json.dumps(state))
         assert conn.getresponse().status == 200, state
         conn.close()
         if settle:
@@ -1586,6 +1589,65 @@ def scenario_installed_models(f):
     got = late.result(25)
     f.check("after a failed load another host takes over", got == ("a", 200), got)
     f.check("with one try each", swaps() == (1, 2), swaps())
+
+
+def scenario_saguaro_chats(f):
+    """Hosts that say which chats they keep: a restart of Olla does not scatter them."""
+    a, b, other = Saguaro(f, "a", ["m"], 4), Saguaro(f, "b", ["m"], 4), Mock(f, "other", ["x"], "x")
+    for s in (a, b):
+        s.set(settle=False, capacity=True, keeps_chats=True)
+    endpoints = [saguaro_endpoint(a, 100, 1, ["m"]), saguaro_endpoint(b, 90, 0, ["m"]), endpoint(other, 80, 2, ["x"])]
+
+    def start():
+        f.start_olla([dict(e) for e in endpoints], proxy={"queue": QUEUE})
+
+    def restart(meanwhile=lambda: None):
+        f.close_streams()
+        f.proc.send_signal(signal.SIGTERM)
+        f.proc.wait(40)
+        meanwhile()
+        start()
+
+    start()
+    hold = f.send([user("holds a")], stream=True)
+    chat, named = Chat(f, "kept chat"), {"X-Olla-Session-ID": "session-one"}
+    got = hold.endpoint, chat.say().endpoint, f.send([user("named")], headers=named).endpoint
+    f.check("chats start on b while a is full", got == ("a", "b", "b"), got)
+    tags = b.last_request()["headers"].get("X-Saguaro-Chat-Tag", [""])[0].split(",")
+    f.check("the host gets the names of the chat", len(tags) in (1, 2) and all(len(t) == 16 for t in tags), tags)
+    r = f.send([user("not a chat name")], headers={"X-Saguaro-Chat-Tag": "0123456789abcdef"})
+    sent = b.last_request()["headers"].get("X-Saguaro-Chat-Tag", [""])[0]
+    f.check("a client cannot name one itself", "0123456789abcdef" not in sent, sent)
+    f.send([user("x")], "x")
+    sent = {k for k in other.last_request()["headers"] if k.lower().startswith("x-saguaro")}
+    f.check("other backends are not told", not sent, sent)
+
+    restart()
+    r = chat.say()
+    f.check("after a restart the chat is found on its host", (r.endpoint, r.sticky) == ("b", "hit"), (r.endpoint, r.sticky))
+    r = f.send([user("named, but with another history")], headers=named)
+    f.check("so is one known by its session only", (r.endpoint, r.sticky) == ("b", "hit"), (r.endpoint, r.sticky))
+    got = f.send([user("a new one")]).endpoint
+    f.check("new chats go by priority", got == "a", got)
+
+    time.sleep(4.5)  # the end of a turn has to be in the list first
+    r = chat.say()
+    f.check("a chat that is still kept stays", (r.endpoint, r.sticky) == ("b", "hit"), (r.endpoint, r.sticky))
+    b.post("/_mock/chats", [])
+    time.sleep(2.5)
+    r = chat.say()
+    f.check("one that its host has dropped goes by priority", (r.endpoint, r.sticky) == ("a", "miss"), (r.endpoint, r.sticky))
+
+    kept = [{"tag": t, "model": "m", "tokens": 10, "at": int(time.time()), "where": "file"} for t in a.last_request()["headers"]["X-Saguaro-Chat-Tag"][0].split(",")]
+    restart(lambda: (a.post("/_mock/chats", [], False), b.post("/_mock/chats", kept, False)))
+    r = chat.say()
+    f.check("a file does not outweigh the priority", r.endpoint == "a", r.endpoint)
+    kept = [{**k, "tag": t} for k in kept[:1] for t in a.last_request()["headers"]["X-Saguaro-Chat-Tag"][0].split(",")]
+    endpoints[1]["priority"] = 100
+    endpoints[0]["max_active"] = 4
+    restart(lambda: (a.post("/_mock/chats", [], False), b.post("/_mock/chats", kept, False)))
+    r = chat.say()
+    f.check("but decides between equals", r.endpoint == "b", r.endpoint)
 
 
 def scenario_saguaro_reports(f):

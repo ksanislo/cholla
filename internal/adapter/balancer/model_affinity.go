@@ -331,17 +331,34 @@ func sharedWithoutEviction(candidates []swapCandidate) []*domain.Endpoint {
 }
 
 // leastRecentWithSlot returns the endpoints below their limit that were used longest
-// ago, because their models are the least likely to be missed.
+// ago, because their models are the least likely to be missed. Those used within the same
+// minute are told apart by what they would lose, if they say so.
 func leastRecentWithSlot(candidates []swapCandidate) []*domain.Endpoint {
 	candidates = sparingTasks(candidates)
+	var longest []*domain.Endpoint
+	var idle time.Duration
+	for i := range candidates {
+		c := &candidates[i]
+		if !c.under(0) {
+			continue
+		}
+		if len(longest) == 0 || c.idle > idle {
+			longest, idle = longest[:0], c.idle
+		}
+		if c.idle == idle {
+			longest = append(longest, c.endpoint)
+		}
+	}
+	longest = fewestLost(longest)
+
 	var picked []*domain.Endpoint
 	var oldest time.Time
 	for i := range candidates {
 		c := &candidates[i]
 		switch {
-		case !c.under(0):
+		case !slices.Contains(longest, c.endpoint):
 		case len(picked) == 0 || c.touched.Before(oldest):
-			picked, oldest = append(picked[:0], c.endpoint), c.touched
+			picked, oldest = append(picked[:0:0], c.endpoint), c.touched
 		case c.touched.Equal(oldest):
 			picked = append(picked, c.endpoint)
 		}

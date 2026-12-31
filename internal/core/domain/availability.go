@@ -122,6 +122,7 @@ type Availability struct {
 	installed      atomic.Pointer[[]InstalledModel]
 	aliases        atomic.Pointer[map[string]string] // of installed models, in lower case
 	swap           atomic.Pointer[modelSwap]
+	chats          atomic.Pointer[ChatList]
 	facts          sync.Map     // modelFacts by model name in lower case
 	failedLoads    sync.Map     // time.Time by model name in lower case
 	lastSlots      atomic.Int64 // of whatever was loaded last; 0 is unknown

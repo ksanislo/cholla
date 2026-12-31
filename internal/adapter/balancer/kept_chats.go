@@ -1,0 +1,178 @@
+package balancer
+
+import (
+	"context"
+	"slices"
+	"time"
+
+	"github.com/thushan/olla/internal/core/constants"
+	"github.com/thushan/olla/internal/core/domain"
+)
+
+// chatHome is where a request's conversation was last answered.
+type chatHome struct {
+	url string
+	// source is the key source that found it.
+	source string
+	model  string
+	// filed is an endpoint that could read the conversation back from a file, which is only
+	// worth something between endpoints that are otherwise equal.
+	filed string
+	// restored is set when the endpoint said so, and not a pin.
+	restored bool
+}
+
+// homeOf finds the conversation of a request by its pin. When there is none, as after a
+// restart, or its endpoint has dropped the conversation since, the endpoints' own lists of
+// what they keep decide.
+func (s *StickySessionWrapper) homeOf(ctx context.Context, affinity domain.StickyAffinity, endpoints []*domain.Endpoint) chatHome {
+	home := chatHome{source: affinity.Source}
+	if affinity.Key == "" {
+		return chatHome{}
+	}
+	if item := s.findPin(affinity); item != nil {
+		pinned := item.Value()
+		keepModel(ctx, pinned.model)
+		if !hasDropped(pinned, affinity, endpoints) {
+			home.url, home.model = pinned.url, pinned.model
+			if item.Key() == affinity.Also {
+				home.source = affinity.AlsoSource
+			}
+			return home
+		}
+	}
+	if len(affinity.Tags) == 0 {
+		return home
+	}
+	kept, filed := findKept(ctx, affinity, endpoints)
+	home.filed = filed
+	if kept.endpoint != nil {
+		home.url, home.model, home.restored = kept.endpoint.URLString, kept.model, true
+		keepModel(ctx, kept.model)
+	}
+	return home
+}
+
+// pinFor is homeOf for the request in ctx.
+func (s *StickySessionWrapper) pinFor(ctx context.Context, endpoints []*domain.Endpoint) chatHome {
+	return s.homeOf(ctx, constants.GetStickyAffinity(ctx), endpoints)
+}
+
+// hasDropped reports whether the pinned endpoint is certain to have nothing left of the
+// conversation, which makes any other as good.
+func hasDropped(pinned pin, affinity domain.StickyAffinity, endpoints []*domain.Endpoint) bool {
+	if pinned.ended == nil || len(affinity.Tags) == 0 {
+		return false
+	}
+	ended := pinned.ended.at.Load()
+	if ended == 0 {
+		return false
+	}
+	i := slices.IndexFunc(endpoints, func(e *domain.Endpoint) bool { return e.URLString == pinned.url })
+	if i < 0 {
+		return false
+	}
+	tags := slices.Concat(pinned.tags, tagsOf(lookupKeys(affinity)...))
+	return endpoints[i].Availability.HasDropped(tags, time.Unix(0, ended))
+}
+
+func lookupKeys(affinity domain.StickyAffinity) []string {
+	if affinity.Lookup == nil {
+		return []string{affinity.Key}
+	}
+	return affinity.Lookup
+}
+
+func tagsOf(keys ...string) []string {
+	tags := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if key != "" {
+			tags = append(tags, domain.ChatTag(key))
+		}
+	}
+	return tags
+}
+
+type keptBy struct {
+	endpoint *domain.Endpoint
+	model    string // as the request may ask for it
+	chat     domain.KeptChat
+}
+
+// findKept returns the endpoint that has most of the request's conversation in memory, and
+// one that has it in a file.
+func findKept(ctx context.Context, affinity domain.StickyAffinity, endpoints []*domain.Endpoint) (best keptBy, filed string) {
+	keeping := make([]*domain.Endpoint, 0, len(endpoints))
+	for _, endpoint := range endpoints {
+		if endpoint.Status.IsRoutable() && endpoint.Availability.KeepsChats() {
+			keeping = append(keeping, endpoint)
+		}
+	}
+	if len(keeping) == 0 {
+		return best, ""
+	}
+	// The most specific key comes first, so a later one never has more of the conversation.
+	for _, key := range lookupKeys(affinity) {
+		tag := domain.ChatTag(key)
+		for _, endpoint := range keeping {
+			chat, ok := endpoint.Availability.Chat(tag)
+			if !ok {
+				continue
+			}
+			model, usable := askableModel(ctx, endpoint, chat.Model)
+			if !usable {
+				continue
+			}
+			if chat.Where == domain.ChatOnFile {
+				if filed == "" {
+					filed = endpoint.URLString
+				}
+				continue
+			}
+			if best.endpoint == nil || chat.Tokens > best.chat.Tokens ||
+				(chat.Tokens == best.chat.Tokens && chat.LastUsed.After(best.chat.LastUsed)) {
+				best = keptBy{endpoint: endpoint, model: model, chat: chat}
+			}
+		}
+		if best.endpoint != nil {
+			break
+		}
+	}
+	return best, filed
+}
+
+// askableModel returns the name by which the request may ask endpoint for model.
+func askableModel(ctx context.Context, endpoint *domain.Endpoint, model string) (name string, ok bool) {
+	candidates := modelCandidates(ctx, endpoint)
+	i := slices.IndexFunc(candidates, func(name string) bool { return endpoint.Availability.SameModel(name, model) })
+	if i < 0 {
+		return "", false
+	}
+	return candidates[i], true
+}
+
+// recentChat is for how long after its last use a kept conversation is likely to go on.
+const recentChat = time.Hour
+
+// fewestLost keeps those endpoints on which a load pushes the least of recently used
+// conversations out of memory, or all if one of them does not say.
+func fewestLost(endpoints []*domain.Endpoint) []*domain.Endpoint {
+	if len(endpoints) < 2 {
+		return endpoints
+	}
+	var picked []*domain.Endpoint
+	var least int64
+	for _, endpoint := range endpoints {
+		lost, known := endpoint.Availability.ChatTokens(recentChat)
+		if !known {
+			return endpoints
+		}
+		if len(picked) == 0 || lost < least {
+			picked, least = picked[:0], lost
+		}
+		if lost == least {
+			picked = append(picked, endpoint)
+		}
+	}
+	return picked
+}

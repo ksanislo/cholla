@@ -45,6 +45,7 @@ const (
 	ContextStickyKeySourceKey = contextKey("sticky-key-source") // which source produced the key
 	ContextStickyLookupKey    = contextKey("sticky-lookup")     // []string of keys an existing pin may be under
 	// ContextStickyAlsoKey holds the second key a pin is recorded under, and its source.
+	ContextStickyTagsKey    = contextKey("sticky-tags")
 	ContextStickyAlsoKey    = contextKey("sticky-also")
 	ContextStickyOutcomeKey = contextKey("sticky-outcome") // *StickyOutcome written by the wrapper
 
@@ -122,6 +123,9 @@ func WithStickyAffinity(ctx context.Context, affinity domain.StickyAffinity) con
 	if affinity.Also != "" {
 		ctx = context.WithValue(ctx, ContextStickyAlsoKey, [2]string{affinity.Also, affinity.AlsoSource})
 	}
+	if len(affinity.Tags) > 0 {
+		ctx = context.WithValue(ctx, ContextStickyTagsKey, affinity.Tags)
+	}
 	return ctx
 }
 
@@ -129,12 +133,14 @@ func WithStickyAffinity(ctx context.Context, affinity domain.StickyAffinity) con
 func GetStickyAffinity(ctx context.Context) domain.StickyAffinity {
 	lookup, _ := ctx.Value(ContextStickyLookupKey).([]string)
 	also, _ := ctx.Value(ContextStickyAlsoKey).([2]string)
+	tags, _ := ctx.Value(ContextStickyTagsKey).([]string)
 	return domain.StickyAffinity{
 		Key:        GetStickyKey(ctx),
 		Source:     GetStickyKeySource(ctx),
 		Lookup:     lookup,
 		Also:       also[0],
 		AlsoSource: also[1],
+		Tags:       tags,
 	}
 }
 

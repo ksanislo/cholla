@@ -1,0 +1,108 @@
+package discovery
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/util"
+)
+
+const (
+	// maxKeptChats bounds what is remembered of a host's list, which begins with the chats
+	// used last.
+	maxKeptChats = 1000
+	chatsPath    = "/chats?limit=1000"
+
+	chatTagLength = 16
+)
+
+// chatRev names one state of a host's list. Its count begins again with the process.
+type chatRev struct {
+	started float64
+	rev     int64
+}
+
+type reportedChats struct {
+	Rev      optional[int64] `json:"chats_rev"`
+	Complete optional[bool]  `json:"complete"`
+	Chats    []reportedChat  `json:"chats"`
+}
+
+type reportedChat struct {
+	IdleS  *float64 `json:"idle_s"`
+	Tag    string   `json:"tag"`
+	Model  string   `json:"model"`
+	Where  string   `json:"where"`
+	At     float64  `json:"at"`
+	Tokens int64    `json:"tokens"`
+}
+
+// pollChats reads which chats a host keeps, when its capacity report says that there is
+// something new. asOf is when that report was asked for.
+func (p *LoadedModelsPoller) pollChats(ctx context.Context, endpoint *domain.Endpoint, capacity *saguaroCapacity, asOf time.Time) {
+	if capacity.ChatsRev.value == nil {
+		endpoint.Availability.SetChats(nil)
+		p.chatRevs.Delete(endpoint.URLString)
+		return
+	}
+	current := chatRev{started: capacity.StartedAt.or(0), rev: *capacity.ChatsRev.value}
+	if last, ok := p.chatRevs.Load(endpoint.URLString); ok && last == current {
+		endpoint.Availability.ConfirmChats(asOf)
+		return
+	}
+	asked := time.Now()
+	got, err := p.getURL(ctx, endpoint, strings.TrimSuffix(util.ResolveURLPath(endpoint.URLString, "/"), "/")+chatsPath)
+	if err != nil {
+		return // the last list ages, and the next poll asks again
+	}
+	if got.status == http.StatusOK {
+		if list, rev, parseErr := parseChats(got.body, clockOf(got.header), asked); parseErr == nil {
+			endpoint.Availability.SetChats(list)
+			if rev != nil {
+				current.rev = *rev
+			}
+			p.chatRevs.Store(endpoint.URLString, current)
+			return
+		} else {
+			p.logger.Debug("Cannot read the list of kept chats", "endpoint", endpoint.Name, "error", parseErr)
+		}
+	}
+	// Not asked again before it changes.
+	endpoint.Availability.SetChats(nil)
+	p.chatRevs.Store(endpoint.URLString, current)
+}
+
+// parseChats also takes the bare list. An entry without a usable tag is left out.
+func parseChats(body []byte, clock hostClock, asOf time.Time) (list *domain.ChatList, rev *int64, err error) {
+	var answer reportedChats
+	if bytes.HasPrefix(bytes.TrimSpace(body), []byte("[")) {
+		err = json.Unmarshal(body, &answer.Chats)
+	} else {
+		err = json.Unmarshal(body, &answer)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	complete := answer.Complete.or(false)
+	if len(answer.Chats) > maxKeptChats {
+		answer.Chats, complete = answer.Chats[:maxKeptChats], false
+	}
+	chats := make([]domain.KeptChat, 0, len(answer.Chats))
+	for _, chat := range answer.Chats {
+		tag := strings.ToLower(chat.Tag)
+		if len(tag) != chatTagLength || strings.Trim(tag, "0123456789abcdef") != "" {
+			continue
+		}
+		kept := domain.KeptChat{Tag: tag, Model: cleanNote(chat.Model), Where: chat.Where, Tokens: max(0, chat.Tokens), LastUsed: clock.time(chat.At)}
+		if chat.IdleS != nil && *chat.IdleS >= 0 {
+			kept.LastUsed = asOf.Add(-reportedDuration(*chat.IdleS))
+		}
+		chats = append(chats, kept)
+	}
+	return domain.NewChatList(chats, complete, asOf), answer.Rev.value, nil
+}

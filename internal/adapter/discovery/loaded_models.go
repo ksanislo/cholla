@@ -75,7 +75,9 @@ type LoadedModelsPoller struct {
 	slotFailures sync.Map
 	// noCapacity holds until when each backend is not asked for its capacity.
 	noCapacity sync.Map
-	stop       sync.Once
+	// chatRevs remembers which of a backend's chat lists was read last, by endpoint URL.
+	chatRevs sync.Map
+	stop     sync.Once
 }
 
 // NewLoadedModelsPoller creates a poller; call Start to run it. sink is nil when the

@@ -100,9 +100,9 @@ type waiter struct {
 	done      chan struct{}               // closed once place or err is set
 	place     *domain.Place
 	err       error
-	pinned    string
-	pinSource string
-	rank      int
+	// home is where its conversation is, if that is known.
+	home chatHome
+	rank int
 	// anywhere lets a pinned conversation leave its endpoint.
 	anywhere bool
 }
@@ -190,9 +190,9 @@ func (a *Admission) contextFits(endpoint *domain.Endpoint, tokens int64) bool {
 	return taken == 0 || taken+tokens <= use.Total
 }
 
-// occupy counts a request on endpoint until its place is released. The caller holds the
-// lock.
-func (a *Admission) occupy(load *clientLoad, endpoint *domain.Endpoint, tokens int64) *domain.Place {
+// occupy counts a request on endpoint until its place is released, and notes then that its
+// conversation's turn has ended. The caller holds the lock.
+func (a *Admission) occupy(load *clientLoad, endpoint *domain.Endpoint, tokens int64, turn *turnEnd) *domain.Place {
 	a.IncrementConnections(endpoint)
 	part := &contextPlace{since: time.Now(), tokens: tokens}
 	if tokens > 0 {
@@ -204,6 +204,7 @@ func (a *Admission) occupy(load *clientLoad, endpoint *domain.Endpoint, tokens i
 	load.total++
 	load.running[endpoint.Name]++
 	return domain.NewPlace(endpoint, func() {
+		turn.note()
 		a.mu.Lock()
 		load.total--
 		if load.running[endpoint.Name]--; load.running[endpoint.Name] == 0 {
@@ -232,7 +233,7 @@ func (a *Admission) Admit(ctx context.Context, ticket *domain.Ticket, endpoints 
 		w.rank = rank.Rank
 	}
 	if a.sticky != nil {
-		w.pinned, w.pinSource = a.sticky.pinFor(ctx)
+		w.home = a.sticky.pinFor(ctx, endpoints)
 	}
 
 	live := a.live()
@@ -320,7 +321,7 @@ func (a *Admission) timedOut(w *waiter) {
 		}
 	}
 	a.late[affinity.Key] = w.ticket.Arrived
-	if w.pinned != "" && a.sticky != nil {
+	if w.home.url != "" && a.sticky != nil {
 		a.sticky.unpin(affinity)
 	}
 }
@@ -429,10 +430,11 @@ func (a *Admission) dispatch(live []*domain.Endpoint) {
 			}
 			continue
 		}
-		w.place = a.occupy(w.load, endpoint, w.ticket.Tokens)
+		var turn *turnEnd
 		if a.sticky != nil {
-			a.sticky.settle(w.ctx, w.pinned, w.pinSource, endpoint.URLString)
+			turn = a.sticky.settle(w.ctx, w.home.url, w.home.source, endpoint.URLString)
 		}
+		w.place = a.occupy(w.load, endpoint, w.ticket.Tokens, turn)
 		a.dequeue(w)
 		close(w.done)
 	}
@@ -461,7 +463,7 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 			continue
 		}
 		candidates = append(candidates, endpoint)
-		if endpoint.URLString == w.pinned && !w.ticket.Declined(endpoint.URLString, now) && a.priority.mayStay(w.ctx, endpoint) {
+		if endpoint.URLString == w.home.url && !w.ticket.Declined(endpoint.URLString, now) && a.priority.mayStay(w.ctx, endpoint) {
 			pinned = endpoint
 		}
 	}
@@ -477,7 +479,7 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 			}
 			// Another host with the model has to be free now. A move is not worth a load,
 			// and none that suits means to go on waiting.
-			endpoint := a.priority.selectPlace(w.ctx, candidates, placeOptions{live: live, loadedOnly: true, blocked: blocked})
+			endpoint := a.priority.selectPlace(w.ctx, candidates, placeOptions{live: live, loadedOnly: true, blocked: blocked, filed: w.home.filed})
 			if endpoint != nil {
 				a.logMove(w, pinned, endpoint, now)
 			}
@@ -486,7 +488,7 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 		return pinned
 	}
 	return a.priority.selectPlace(w.ctx, candidates, placeOptions{
-		live: live, arriving: w.modelArrives(), blocked: blocked,
+		live: live, arriving: w.modelArrives(), blocked: blocked, filed: w.home.filed,
 		// Another Olla has done its own waiting before it sent this.
 		last:      w.anywhere,
 		evictBusy: w.anywhere || domain.IsViaOlla(w.ctx) || now.Sub(w.ticket.Arrived) >= busyModelPatience,
@@ -569,7 +571,7 @@ func (a *Admission) admitNow(ctx context.Context, endpoints []*domain.Endpoint) 
 	if err != nil {
 		return nil, fmt.Errorf("endpoint selection failed: %w", err)
 	}
-	return a.occupy(load, endpoint, 0), nil
+	return a.occupy(load, endpoint, 0, nil), nil
 }
 
 func (a *Admission) logWaiting(w *waiter, waiting int) {

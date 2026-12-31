@@ -13,6 +13,8 @@ import (
 type placeOptions struct {
 	// blocked endpoints are not chosen, but a model loaded on one still counts as loaded.
 	blocked func(*domain.Endpoint) bool
+	// filed is an endpoint that has the conversation in a file, or "". It wins among equals.
+	filed string
 	// live lists every endpoint that takes requests, for this one or not.
 	live []*domain.Endpoint
 	// evictBusy allows taking the place of a model that is running requests.
@@ -41,7 +43,7 @@ func (p *PrioritySelector) selectPlace(ctx context.Context, endpoints []*domain.
 		if len(free) == 0 {
 			return nil
 		}
-		return p.selectByPriority(free, wantedModel(ctx))
+		return p.selectByPriority(filedAmongEquals(free, opts.filed), wantedModel(ctx))
 	}
 
 	l := p.loadedModels
@@ -68,9 +70,18 @@ func (p *PrioritySelector) selectPlace(ctx context.Context, endpoints []*domain.
 	if len(picked) == 0 {
 		return nil
 	}
-	chosen := p.selectByPriority(preferred(ctx, candidates, picked), chosenModel(candidates))
+	chosen := p.selectByPriority(filedAmongEquals(preferred(ctx, candidates, picked), opts.filed), chosenModel(candidates))
 	p.commit(ctx, candidates, chosen, now)
 	return chosen
+}
+
+// filedAmongEquals narrows picked to the endpoint with url if none has a higher priority.
+func filedAmongEquals(picked []*domain.Endpoint, url string) []*domain.Endpoint {
+	i := slices.IndexFunc(picked, func(e *domain.Endpoint) bool { return e.URLString == url })
+	if i < 0 || slices.ContainsFunc(picked, func(e *domain.Endpoint) bool { return e.Priority > picked[i].Priority }) {
+		return picked
+	}
+	return []*domain.Endpoint{picked[i]}
 }
 
 // spares returns which models in use a request must not replace.

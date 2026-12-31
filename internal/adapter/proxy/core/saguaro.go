@@ -85,6 +85,7 @@ func roomier(ctx context.Context, endpoints []*domain.Endpoint, model string, er
 // Those of the caller never count, and nobody else gets them.
 func setSaguaroHeaders(ctx context.Context, out http.Header, endpoint *domain.Endpoint) {
 	dropHeader(out, constants.HeaderXSaguaroClient)
+	dropHeader(out, constants.HeaderXSaguaroChatTag)
 	rank, _ := constants.GetRequestRank(ctx)
 	if endpoint != nil && endpoint.Peer && rank.ByTask {
 		// The peer reads whichever of these its config names.
@@ -106,6 +107,9 @@ func setSaguaroHeaders(ctx context.Context, out http.Header, endpoint *domain.En
 			// Its rank only orders the waiting line, but this word makes others step aside.
 			out.Set(constants.HeaderXSaguaroPriority, "high")
 		}
+	}
+	if tags := constants.GetStickyAffinity(ctx).Tags; len(tags) > 0 {
+		out.Set(constants.HeaderXSaguaroChatTag, strings.Join(tags, ","))
 	}
 	if client := domain.ClientFrom(ctx); client != nil {
 		if name := saguaroClientName(client.Name); name != "" {

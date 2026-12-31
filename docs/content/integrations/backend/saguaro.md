@@ -171,6 +171,8 @@ proxy:
     session_body_fields: ["prompt_cache_key"]
 ```
 
+Olla also sends a name of its own for each conversation, `X-Saguaro-Chat-Tag`. A version that reports `chats_rev` lists the names of the chats it keeps at `/chats`, and Olla then [finds them again after a restart](../../concepts/sticky-sessions.md#kept-chats) and lets go of those that the host has dropped. A client's own header of that name is dropped, and peers and other backends never get one.
+
 Saguaro is also told the [client's](../../configuration/clients.md) configured name as `X-Saguaro-Client`, for its own overview. What a client sends under that name is dropped, and it does not go to peers.
 
 These, `X-Parent-Session-Id`, `X-Title`, `User-Agent`, `X-Saguaro-Max-Wait`, `user` and `metadata` reach the host unchanged. When Olla has to translate an Anthropic request, `metadata.user_id` becomes `user`.

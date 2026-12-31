@@ -77,6 +77,7 @@ func (p *LoadedModelsPoller) pollSaguaro(ctx context.Context, endpoint *domain.E
 	if capacity != nil {
 		capacity.describe(&state)
 		noteNewError(endpoint, state.Error)
+		p.pollChats(ctx, endpoint, capacity, asOf)
 	}
 	if state.Paused != "" {
 		// Loading, switching or failed: requests get a 503 until it is over.

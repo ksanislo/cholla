@@ -44,6 +44,17 @@ type saguaroState struct {
 	CountTokens bool `json:"count_tokens"`
 	// Waiting sends comments before the answer to a stream, as for a request in line.
 	Waiting bool `json:"waiting"`
+	// KeepsChats makes it a version that lists the chats it keeps.
+	KeepsChats bool `json:"keeps_chats"`
+}
+
+// mockChat is an entry of GET /chats.
+type mockChat struct {
+	Tag    string `json:"tag"`
+	Model  string `json:"model"`
+	Where  string `json:"where"`
+	At     int64  `json:"at"`
+	Tokens int    `json:"tokens"`
 }
 
 // mockFailure is an error answer. Error is what goes under that name in its body.
@@ -125,8 +136,10 @@ func (c *mockCapacity) write(w http.ResponseWriter, state, model string, slots, 
 type saguaro struct {
 	lastReq *recordedRequest
 	port    *mockPort // nil in unit tests
-	model   string    // the loaded one
+	chats   map[string]mockChat
+	model   string // the loaded one
 	state   saguaroState
+	rev     int // of chats
 	active  int
 	loads   int
 	swaps   int
@@ -135,13 +148,15 @@ type saguaro struct {
 }
 
 func newSaguaro(model string, slots int) *saguaro {
-	return &saguaro{model: model, state: saguaroState{Status: saguaroStatusOK, Slots: slots, Context: 131072}}
+	return &saguaro{model: model, chats: map[string]mockChat{}, state: saguaroState{Status: saguaroStatusOK, Slots: slots, Context: 131072}}
 }
 
 func (srv *mockServer) saguaroHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("GET /slots", srv.wrap(srv.handleSaguaroSlots))
 	mux.HandleFunc("GET /capacity", srv.wrap(srv.handleSaguaroCapacity))
 	mux.HandleFunc("POST /v1/messages/count_tokens", srv.wrap(srv.handleSaguaroCount))
+	mux.HandleFunc("GET /chats", srv.wrap(srv.handleSaguaroChats))
+	mux.HandleFunc("POST /_mock/chats", srv.handleSetSaguaroChats)
 	mux.HandleFunc("POST /_mock/saguaro", srv.handleSetSaguaro)
 	mux.HandleFunc("GET /_mock/last-request", srv.handleSaguaroLastRequest)
 }
@@ -194,12 +209,53 @@ func (srv *mockServer) saguaroInference(w http.ResponseWriter, r *http.Request, 
 	defer func() {
 		s.mu.Lock()
 		s.active--
+		s.keepChat(r.Header.Get("X-Saguaro-Chat-Tag"), len(body)/4)
 		s.mu.Unlock()
 	}()
 	if waiting && resolveStream(req.Stream, false) {
 		sendWaiting(w)
 	}
 	inner(w, r)
+}
+
+// keepChat records a conversation under each of its tags. The caller holds the lock.
+func (s *saguaro) keepChat(tags string, tokens int) {
+	for tag := range strings.SplitSeq(tags, ",") {
+		if tag = strings.TrimSpace(tag); tag != "" {
+			s.chats[tag] = mockChat{Tag: tag, Model: s.model, Where: "card", At: time.Now().Unix(), Tokens: tokens}
+			s.rev++
+		}
+	}
+}
+
+func (srv *mockServer) handleSaguaroChats(w http.ResponseWriter, _ *http.Request) {
+	s := srv.saguaro
+	s.mu.Lock()
+	chats, rev, able := slices.Collect(maps.Values(s.chats)), s.rev, s.state.KeepsChats
+	s.mu.Unlock()
+	if !able {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		return
+	}
+	slices.SortFunc(chats, func(x, y mockChat) int { return int(y.At - x.At) })
+	writeJSON(w, http.StatusOK, map[string]any{"complete": true, "chats_rev": rev, "chats": chats})
+}
+
+// handleSetSaguaroChats replaces the kept chats by those in the body.
+func (srv *mockServer) handleSetSaguaroChats(w http.ResponseWriter, r *http.Request) {
+	var chats []mockChat
+	if err := json.NewDecoder(r.Body).Decode(&chats); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	srv.saguaro.set(func() {
+		clear(srv.saguaro.chats)
+		for _, chat := range chats {
+			srv.saguaro.chats[chat.Tag] = chat
+		}
+		srv.saguaro.rev++
+	})
+	writeJSON(w, http.StatusOK, chats)
 }
 
 // sendWaiting begins a stream as Saguaro does for a request that has to wait.
@@ -302,6 +358,13 @@ func (s *saguaro) current() (state saguaroState, model string, busy int) {
 			state.Extra = make(map[string]any, len(own.Extra))
 		}
 		maps.Copy(state.Extra, own.Extra)
+	}
+	if state.KeepsChats {
+		state.Extra = maps.Clone(state.Extra)
+		if state.Extra == nil {
+			state.Extra = make(map[string]any, 1)
+		}
+		state.Extra["chats_rev"] = s.rev
 	}
 	return state, s.model, s.active + state.Busy
 }

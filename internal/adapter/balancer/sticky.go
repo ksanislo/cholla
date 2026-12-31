@@ -51,11 +51,24 @@ type StickySessionWrapper struct {
 
 // pin is where a conversation was last answered.
 type pin struct {
-	url string
+	// ended is when that answer was complete, 0 before that. It is nil when nobody notes it.
+	ended *turnEnd
+	url   string
 	// model is only known when the request left a choice.
 	model string
+	// tags are the names under which the backend was told to keep the conversation.
+	tags []string
 	// degraded is set when model was not good enough for the request.
 	degraded bool
+}
+
+// turnEnd is a time in Unix nanoseconds, for one goroutine to set and others to read.
+type turnEnd struct{ at atomic.Int64 }
+
+func (e *turnEnd) note() {
+	if e != nil {
+		e.at.Store(time.Now().UnixNano())
+	}
 }
 
 // pinObserver is implemented by selectors whose later choices depend on where pinned
@@ -135,23 +148,22 @@ func (s *StickySessionWrapper) Select(ctx context.Context, endpoints []*domain.E
 		return s.inner.Select(ctx, endpoints)
 	}
 
-	item := s.findPin(affinity)
-	if item != nil && item.Key() == affinity.Also {
-		source = affinity.AlsoSource
+	pinned := s.homeOf(ctx, affinity, endpoints)
+	if pinned.source != "" {
+		source = pinned.source
 	}
-	if item != nil {
-		pinnedURL := item.Value().url
-		keepModel(ctx, item.Value().model)
+	if pinned.url != "" {
+		pinnedURL := pinned.url
 		for _, ep := range endpoints {
 			if ep.Status.IsRoutable() && ep.URLString == pinnedURL && (s.observer == nil || s.observer.mayStay(ctx, ep)) {
 				// Sticky hit — backend is still alive and serving this model.
 				if s.observer != nil {
 					s.observer.ObservePinned(ctx, ep)
 				}
-				if affinity.Lookup != nil || item.Value().model != modelPicked(ctx, pinnedURL) {
+				if affinity.Lookup != nil || pinned.restored || pinned.model != modelPicked(ctx, pinnedURL) {
 					// The key grows with the history, so the next turn looks for
 					// this turn's key rather than the one just matched.
-					s.pin(ctx, affinity, pinnedURL)
+					s.pin(ctx, affinity, pinnedURL, nil)
 				}
 				if outcome != nil {
 					outcome.Result = "hit"
@@ -169,10 +181,10 @@ func (s *StickySessionWrapper) Select(ctx context.Context, endpoints []*domain.E
 	}
 
 	// Record the affinity mapping for future turns.
-	s.pin(ctx, affinity, chosen.URLString)
+	s.pin(ctx, affinity, chosen.URLString, nil)
 
 	result := "miss"
-	if item != nil {
+	if pinned.url != "" {
 		// We had a pin but the backend was no longer routable.
 		result = "repin"
 	}
@@ -185,9 +197,10 @@ func (s *StickySessionWrapper) Select(ctx context.Context, endpoints []*domain.E
 	return chosen, nil
 }
 
-// pin records url under every key the conversation may be looked for next time.
-func (s *StickySessionWrapper) pin(ctx context.Context, affinity domain.StickyAffinity, url string) {
-	to := pin{url: url, model: modelPicked(ctx, url)}
+// pin records url under every key the conversation may be looked for next time. ended is
+// nil if nobody is going to note the end of the turn.
+func (s *StickySessionWrapper) pin(ctx context.Context, affinity domain.StickyAffinity, url string, ended *turnEnd) {
+	to := pin{url: url, model: modelPicked(ctx, url), ended: ended, tags: affinity.Tags}
 	if choice := constants.GetModelChoice(ctx); choice != nil {
 		to.degraded = choice.Degraded(to.model) != ""
 	}
@@ -246,27 +259,10 @@ func (s *StickySessionWrapper) PinnedModel(ctx context.Context) string {
 	return ""
 }
 
-// pinFor returns where a request's conversation was last sent, and which source found it.
-// url is empty when it is not pinned.
-func (s *StickySessionWrapper) pinFor(ctx context.Context) (url, source string) {
-	affinity := constants.GetStickyAffinity(ctx)
-	if affinity.Key == "" {
-		return "", ""
-	}
-	item := s.findPin(affinity)
-	if item == nil {
-		return "", affinity.Source
-	}
-	keepModel(ctx, item.Value().model)
-	if item.Key() == affinity.Also {
-		return item.Value().url, affinity.AlsoSource
-	}
-	return item.Value().url, affinity.Source
-}
-
 // settle records that a request whose pin was pinned went to chosen, for requests that did
 // not go through Select.
-func (s *StickySessionWrapper) settle(ctx context.Context, pinned, source, chosen string) {
+// The caller notes the end of the turn in what it returns, which may be nil.
+func (s *StickySessionWrapper) settle(ctx context.Context, pinned, source, chosen string) *turnEnd {
 	affinity := constants.GetStickyAffinity(ctx)
 	result := "disabled"
 	switch {
@@ -279,12 +275,15 @@ func (s *StickySessionWrapper) settle(ctx context.Context, pinned, source, chose
 	default:
 		result = "repin"
 	}
+	var ended *turnEnd
 	if affinity.Key != "" {
-		s.pin(ctx, affinity, chosen)
+		ended = &turnEnd{}
+		s.pin(ctx, affinity, chosen, ended)
 	}
 	if outcome, _ := constants.GetStickyOutcome(ctx); outcome != nil {
 		outcome.Result, outcome.Source = result, source
 	}
+	return ended
 }
 
 // unpin lets the conversation's next request go anywhere.
@@ -329,6 +328,15 @@ func ComputeStickyKey(r *http.Request, modelName string, cfg config.StickySessio
 // ComputeStickyAffinity is ComputeStickyKey plus the keys an existing pin may be
 // recorded under, for sources whose key changes as the conversation grows.
 func ComputeStickyAffinity(r *http.Request, modelName string, cfg config.StickySessionConfig, body []byte) domain.StickyAffinity {
+	affinity := computeAffinity(r, modelName, cfg, body)
+	if affinity.Source == StickySourceConversation || affinity.Source == stickySourceSessionHeader {
+		// The other sources stand for a client or a prompt rather than for one chat.
+		affinity.Tags = tagsOf(affinity.Key, affinity.Also)
+	}
+	return affinity
+}
+
+func computeAffinity(r *http.Request, modelName string, cfg config.StickySessionConfig, body []byte) domain.StickyAffinity {
 	combined := combinesSession(cfg)
 	for _, src := range cfg.KeySources {
 		var k, s string

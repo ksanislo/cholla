@@ -118,6 +118,7 @@ const (
 	// Quality floor headers
 	// HeaderXSaguaroClient names the client to a Saguaro, for display only.
 	HeaderXSaguaroClient   = "X-Saguaro-Client"
+	HeaderXSaguaroChatTag  = "X-Saguaro-Chat-Tag"
 	HeaderXSaguaroRank     = "X-Saguaro-Rank"
 	HeaderXSaguaroPriority = "X-Saguaro-Priority"
 	HeaderXPriorityRank    = "X-Priority-Rank"

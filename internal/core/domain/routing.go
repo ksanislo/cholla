@@ -171,6 +171,9 @@ type StickyAffinity struct {
 	// recognised in two ways. AlsoSource is the key source it came from.
 	Also       string
 	AlsoSource string
+	// Tags are the names under which a backend may keep the conversation, those of Key and
+	// Also. Empty when the key does not stand for one conversation.
+	Tags []string
 	// Lookup lists the keys an existing pin may be recorded under, most specific
 	// first. Nil means Key itself. Only sources whose key changes every turn set it,
 	// and an empty non-nil list then means a new conversation.

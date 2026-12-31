@@ -20,7 +20,8 @@ func emptyWithSlot(candidates []swapCandidate) []*domain.Endpoint {
 }
 
 // idleWithSlot returns the endpoints whose models are not in use, for one of them to load
-// another. The one that has been idle for longest comes first, then the quickest to load.
+// another. The one that has been idle for longest comes first, then the quickest to load, then the
+// one that loses the least of the conversations it keeps.
 func idleWithSlot(candidates []swapCandidate) []*domain.Endpoint {
 	var idle []*swapCandidate
 	free := func(c *swapCandidate) bool { return c.occupied && !c.inUse && c.under(0) }
@@ -37,7 +38,7 @@ func idleWithSlot(candidates []swapCandidate) []*domain.Endpoint {
 			idle = append(idle, c)
 		}
 	}
-	return quickest(idle)
+	return fewestLost(quickest(idle))
 }
 
 // quickest keeps those that load their model fastest, or all if one does not say.

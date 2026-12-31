@@ -164,6 +164,8 @@ type reportedHost struct {
 	}] `json:"hardware"`
 	StartedAt     optional[float64] `json:"started_at"`
 	PriorityRange optional[[]int]   `json:"priority_range"`
+	// ChatsRev changes with the list of kept chats.
+	ChatsRev optional[int64] `json:"chats_rev"`
 	// UnloadsIn is null for a model that stays, and missing if that is not known.
 	UnloadsIn json.RawMessage `json:"unloads_in_s"`
 }
