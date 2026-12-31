@@ -121,11 +121,11 @@ type clientLoad struct {
 type handover struct {
 	since time.Time // when it would have begun to wait if it had never done anything else
 	w     *waiter
-	peer  string
 	// running is its place once the answer has begun. Until then it takes none of the peer's
 	// max_active, or requests that only wait there would keep a more important one of another
 	// client from getting in line.
 	running *domain.Place
+	peer    string
 	over    bool // it no longer waits
 }
 

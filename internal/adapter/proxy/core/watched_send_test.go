@@ -24,7 +24,7 @@ import (
 func hangUp(w http.ResponseWriter) {
 	conn, _, err := http.NewResponseController(w).Hijack()
 	if err == nil {
-		_ = conn.(*net.TCPConn).SetLinger(0) //nolint:forcetypeassert // a plain test server
+		_ = conn.(*net.TCPConn).SetLinger(0)
 		_ = conn.Close()
 	}
 }
