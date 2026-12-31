@@ -283,9 +283,12 @@ class Fleet:
         return reply
 
     def close_streams(self):
-        for r in self.open:
+        # Only those of now: closing them lets waiting requests begin, whose streams are added
+        # to the same list meanwhile.
+        count = len(self.open)
+        for r in self.open[:count]:
             r.close()
-        self.open.clear()
+        del self.open[:count]
 
     def shutdown(self):
         self.close_streams()
