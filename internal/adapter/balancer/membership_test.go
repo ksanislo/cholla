@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/thushan/olla/internal/core/domain"
 )
@@ -66,5 +67,34 @@ func TestMembersChanged_WhoWaits(t *testing.T) {
 			t.Error("nothing is left of a removed client")
 		}
 		g.refused(as(modelCtx(t, "m"), gone), http.StatusUnauthorized)
+	})
+}
+
+// A changed limit counts at once, not only when the client's next request comes. The requests in
+// line at a peer count for it, too.
+func TestMembersChanged_Limits(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := lineGate(t, queueConfig(), false, "b")
+		defer g.Close()
+		client := &domain.Client{Name: "k", MaxConcurrent: 1}
+		ctx := as(modelCtx(t, "m"), client)
+		account(client)
+		away := g.inLine(ctx, &domain.Ticket{})
+		g.set("a", false)
+		g.set("b", true)
+		here := g.waitAll(0, ctx)
+		time.Sleep(aMoment)
+		if len(here) > 0 {
+			t.Fatal("more than its limit")
+		}
+		client.Account().Update(&domain.Client{Name: "k", MaxConcurrent: 2, Keychain: client.Keychain})
+		away.Began() // or the place on a would be kept for it
+		g.MembersChanged()
+		synctest.Wait()
+		if len(here) != 1 {
+			t.Error("still waits by the old limit")
+		}
+		away.Release()
+		g.assertIdle()
 	})
 }

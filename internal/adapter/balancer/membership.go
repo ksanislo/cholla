@@ -19,7 +19,8 @@ const hostsRemoved = "the hosts for this request have been removed, try again"
 func (a *Admission) MembersChanged() {
 	a.mu.Lock()
 	for _, load := range a.clients {
-		if load.limits.Removed() {
+		current, valid := load.limits.Current()
+		if load.limits = current; !valid {
 			load.end(domain.ErrClientRemoved())
 		}
 	}
