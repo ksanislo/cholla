@@ -295,6 +295,23 @@ func (a *Availability) Limit(configured int64, model string) int64 {
 	return slots
 }
 
+// MostPlaces is the highest that Limit returns for any model, or 0 if some have no limit.
+func (a *Availability) MostPlaces(configured int64) int64 {
+	if a == nil || configured > 0 {
+		return configured
+	}
+	most := a.lastSlots.Load()
+	if most == 0 {
+		return 0
+	}
+	a.facts.Range(func(_, known any) bool {
+		facts, _ := known.(modelFacts)
+		most = max(most, facts.slots)
+		return true
+	})
+	return most
+}
+
 // PauseBackend records that a backend says it cannot take requests, when that is all that
 // is known about it.
 func (a *Availability) PauseBackend(why string) {

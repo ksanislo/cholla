@@ -98,11 +98,24 @@ func (p *PrioritySelector) Select(ctx context.Context, endpoints []*domain.Endpo
 // activeLimit returns the in-flight count at which endpoint counts as busy for requests
 // for model, which may be empty. Zero means it never does.
 func (p *PrioritySelector) activeLimit(endpoint *domain.Endpoint, model string) int64 {
-	configured := p.busyThreshold
+	return endpoint.Availability.Limit(p.configuredLimit(endpoint), model)
+}
+
+func (p *PrioritySelector) configuredLimit(endpoint *domain.Endpoint) int64 {
 	if endpoint.MaxActive > 0 {
-		configured = int64(endpoint.MaxActive)
+		return int64(endpoint.MaxActive)
 	}
-	return endpoint.Availability.Limit(configured, model)
+	return p.busyThreshold
+}
+
+// surelyFull reports whether endpoint has no free place for any request, whatever it asks
+// for. A peer has its own ways to say so, and is never surely full here.
+func (p *PrioritySelector) surelyFull(endpoint *domain.Endpoint) bool {
+	if endpoint.Peer {
+		return false
+	}
+	most := endpoint.Availability.MostPlaces(p.configuredLimit(endpoint))
+	return most > 0 && p.activeRequests(endpoint) >= most
 }
 
 // activeRequests counts what endpoint is running: this Olla's own requests, and those that

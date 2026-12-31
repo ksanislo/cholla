@@ -86,6 +86,9 @@ type Admission struct {
 	// waitedFor holds, by URL, the endpoints where a request waits that has its turn before
 	// the one being dispatched, and the highest rank that one of them came with.
 	waitedFor map[string]int
+	// full holds, by URL, the endpoints that were surely full when the dispatch began, or are
+	// since it gave their last place away. A place that is freed meanwhile wakes the next one.
+	full map[string]bool
 	// late remembers when requests that ran out of time first arrived.
 	late map[string]time.Time
 	// turns holds the turns of requests from other Ollas that waited here and were given back,
@@ -571,7 +574,10 @@ func (a *Admission) dispatch(live []*domain.Endpoint) {
 	slices.SortFunc(order, func(x, y *waiter) int {
 		return a.before(x, y, now)
 	})
-	a.waitedFor = make(map[string]int)
+	a.waitedFor, a.full = make(map[string]int), make(map[string]bool, len(live))
+	for _, endpoint := range live {
+		a.full[endpoint.URLString] = a.priority.surelyFull(endpoint)
+	}
 	for _, w := range order {
 		if w.ctx.Err() != nil {
 			continue
@@ -597,6 +603,7 @@ func (a *Admission) dispatch(live []*domain.Endpoint) {
 			w.place = a.handOver(w, endpoint, turn)
 		} else {
 			w.place = a.occupy(w.load, endpoint, w.ticket, sentRank(w.ctx), turn)
+			a.full[endpoint.URLString] = a.priority.surelyFull(endpoint)
 		}
 		if undo != nil {
 			w.place.OnRefusal(func() {
@@ -661,12 +668,16 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 		}
 		return endpoint
 	}
-	endpoint := a.priority.selectPlace(w.ctx, candidates, placeOptions{
-		live: live, arriving: w.modelArrives(), blocked: blocked, filed: w.home.filed,
-		// Another Olla has done its own waiting before it sent this.
-		last:      w.anywhere,
-		evictBusy: w.anywhere || w.passes || now.Sub(w.ticket.Arrived) >= busyModelPatience,
-	})
+	var endpoint *domain.Endpoint
+	// With many waiting, most find everything full. Weighing up the models takes long then.
+	if slices.ContainsFunc(candidates, func(e *domain.Endpoint) bool { return !a.full[e.URLString] }) {
+		endpoint = a.priority.selectPlace(w.ctx, candidates, placeOptions{
+			live: live, arriving: w.modelArrives(), blocked: blocked, filed: w.home.filed,
+			// Another Olla has done its own waiting before it sent this.
+			last:      w.anywhere,
+			evictBusy: w.anywhere || w.passes || now.Sub(w.ticket.Arrived) >= busyModelPatience,
+		})
+	}
 	if endpoint == nil {
 		endpoint = a.priority.overtake(w.ctx, candidates, a.notAhead(w, blocked))
 	}
@@ -799,6 +810,14 @@ func (a *Admission) leaveLine(h *handover) bool {
 // barred are the endpoints where only w itself is held back. The caller holds the lock.
 func (a *Admission) noteWaiting(w *waiter, candidates []*domain.Endpoint, barred func(*domain.Endpoint) bool) {
 	open := slices.DeleteFunc(slices.Clone(candidates), barred)
+	// Among many that wait, most come after others for the same places. Finding out which of
+	// the places suit w takes long and would change nothing then.
+	if !slices.ContainsFunc(open, func(e *domain.Endpoint) bool {
+		rank, waited := a.waitedFor[e.URLString]
+		return !waited || rank < w.rank
+	}) {
+		return
+	}
 	for _, endpoint := range a.priority.holders(w.ctx, open) {
 		a.waitedFor[endpoint.URLString] = max(w.rank, a.waitedFor[endpoint.URLString])
 	}
