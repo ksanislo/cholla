@@ -474,7 +474,7 @@ func TestLoadedModels_OvertakenLoad(t *testing.T) {
 					}
 				}
 				var offers []FleetOffer
-				for _, model := range strings.Fields(both) {
+				for model := range strings.FieldsSeq(both) {
 					offers = append(offers, FleetOffer{ID: model, Candidates: map[string][]string{a[0].URLString: {model}}})
 				}
 				var loaded []string
