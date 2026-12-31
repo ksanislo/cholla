@@ -1111,6 +1111,8 @@ def scenario_peers_wait(f):
     conn.close()
     took = wait_for(lambda: waiting() == (0, 2), 5, "both to forget it")
     f.check("a client that leaves gives up both turns at once", took < 1.5, took)
+    counts = [(s["refused"], s["given_up"]) for s in (queue_stats(f), queue_stats(y))]
+    f.check("and is counted where it came from only", counts == [(0, 1), (0, 0)], counts)
 
     gone = [r["total_s"] for r in get_json(f.port, "/internal/stats/requests")[1]["recent"] if r["wait_s"] < 0.01]
     f.check("and is not recorded, since no host had it", not gone, gone)

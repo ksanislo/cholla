@@ -747,8 +747,11 @@ func (a *Admission) handOver(w *waiter, endpoint *domain.Endpoint, turn *turnEnd
 	w.load.waiting++
 	place := domain.NewPlace(endpoint, func() {
 		a.mu.Lock()
-		a.leaveLine(h)
+		waited := a.leaveLine(h)
 		a.mu.Unlock()
+		if waited && w.ctx.Err() != nil {
+			a.countNotStarted(w.ctx, w.ticket, w.ctx.Err())
+		}
 		if h.running == nil {
 			turn.note()
 			a.wake() // there is room for another one to wait

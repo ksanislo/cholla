@@ -385,6 +385,39 @@ func TestPeerLine_LeavesWithTheClient(t *testing.T) {
 	})
 }
 
+func TestPeerLine_CountsWhoGivesUp(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := lineGate(t, queueConfig(), false, "b")
+		client := &domain.Client{Name: "k"}
+		for _, tt := range []struct {
+			name          string
+			leaves, began bool
+			want          int64
+		}{
+			{"it comes back", false, false, 0},
+			{"its client leaves", true, false, 1},
+			{"its client leaves during the answer", true, true, 1},
+		} {
+			ctx, leave := context.WithCancel(as(modelCtx(t, "m"), client))
+			defer leave()
+			place, err := g.Admit(ctx, &domain.Ticket{}, g.endpoints)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.began {
+				place.Began()
+			}
+			if tt.leaves {
+				leave()
+			}
+			place.Release()
+			if got := g.Stats(client, nil).Clients[0].NotStarted; got != (domain.NotStarted{GivenUp: tt.want}) {
+				t.Errorf("%s: %+v", tt.name, got)
+			}
+		}
+	})
+}
+
 func TestPeerLine_EndsWithTheShutdown(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		g := lineGate(t, queueConfig(), false, "b")
