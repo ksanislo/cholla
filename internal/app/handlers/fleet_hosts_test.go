@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -354,20 +355,29 @@ func TestFleetHosts_RoutedNewsEndsTheWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFleetOfHosts()
 		f.ready.Availability.SetBackend(domain.BackendState{})
+		var mu sync.Mutex
 		share := domain.FleetShare{Free: 2, Places: 3, ContextTotal: 1600}
+		later := func(change func()) {
+			time.Sleep(5 * time.Second)
+			mu.Lock()
+			defer mu.Unlock()
+			change()
+		}
 		f.SetSharesFn(func(context.Context, []*domain.Endpoint) map[string]*domain.FleetShare {
+			mu.Lock()
+			defer mu.Unlock()
 			return map[string]*domain.FleetShare{"ready": new(share)}
 		})
 		first, _, _ := f.ask(t.Context(), gateway(true), "?hosts=&states=")
 		have := "?wait=20s&hosts=x&after=" + first.Revision + "&states=" + first.Hosts[0].State + "." + first.Hosts[1].State +
 			"&details=" + first.Hosts[0].Revision + "." + first.Hosts[1].Revision
-		go func() { time.Sleep(5 * time.Second); share.ContextActive = 800 }()
+		go later(func() { share.ContextActive = 800 })
 		quiet, _, took := f.ask(t.Context(), gateway(true), have)
 		assert.Equal(t, 20*time.Second, took)
 		require.Len(t, quiet.Hosts, 1, "it comes along in the end")
 		assert.Equal(t, int64(800), quiet.Hosts[0].ForYou.ContextActive)
 
-		go func() { time.Sleep(5 * time.Second); share.Queued = 1 }()
+		go later(func() { share.Queued = 1 })
 		_, _, took = f.ask(t.Context(), gateway(true), have)
 		assert.LessOrEqual(t, took, 5*time.Second+fleetLook)
 	})
