@@ -54,18 +54,24 @@ func anyJoins(endpoints []*domain.Endpoint) bool {
 // othersReach reports whether the usable endpoints with a higher priority than joiner are in
 // use to percent, all their places taken together. Without any it is true.
 func othersReach(joiner *domain.Endpoint, views []joinView, percent int) bool {
-	var used, places int64
+	used, places, limited := filled(views, func(v *joinView) bool { return v.usable && v.endpoint.Priority > joiner.Priority })
+	return limited && used*100 >= int64(percent)*places
+}
+
+// filled adds up the places of the endpoints that count. limited is false if one of them has no
+// limit, and so is never full.
+func filled(views []joinView, counts func(*joinView) bool) (used, places int64, limited bool) {
 	for i := range views {
 		v := &views[i]
-		if !v.usable || v.endpoint.Priority <= joiner.Priority {
+		if !counts(v) {
 			continue
 		}
 		if v.fill.unlimited {
-			return false
+			return 0, 0, false
 		}
 		used, places = used+v.fill.used, places+v.fill.places
 	}
-	return used*100 >= int64(percent)*places
+	return used, places, true
 }
 
 // heldBack returns the endpoints that get no new conversation yet, because those with a
@@ -87,8 +93,8 @@ func holdBack(candidates []swapCandidate) {
 	}
 	held := heldBack(joinViews(candidates))
 	for i := range candidates {
-		if slices.Contains(held, candidates[i].endpoint) {
-			candidates[i].blocked = true
+		if c := &candidates[i]; slices.Contains(held, c.endpoint) {
+			c.blocked, c.heldBack = true, !c.blocked
 		}
 	}
 }

@@ -256,7 +256,9 @@ func (h *RetryHandler) ExecuteWithRetry(
 		h.resetRequestBodyForRetry(r, bodyBytes, iteration)
 		iteration++
 
-		place, placeErr := turn.take(ctx, availableEndpoints, stats)
+		aheadCtx, ahead := offerLoadAhead(ctx, r)
+		place, placeErr := turn.take(aheadCtx, availableEndpoints, stats)
+		h.loadAhead(ctx, r, selector, ahead, proxyFunc)
 		if placeErr != nil {
 			return turn.ended(placeErr, refusal)
 		}

@@ -247,6 +247,19 @@ func (r *RetryConfig) validate() error {
 	return nil
 }
 
+func (m *ModelAffinityConfig) validate() error {
+	if m.HotOverflow < 0 {
+		return fmt.Errorf("proxy.model_affinity.hot_overflow must be >= 0, got %d", m.HotOverflow)
+	}
+	if m.SwapProtect < 0 {
+		return fmt.Errorf("proxy.model_affinity.swap_protect must be >= 0, got %v", m.SwapProtect)
+	}
+	if m.LoadEmptyAtPercent < 0 || m.LoadEmptyAtPercent > 100 {
+		return fmt.Errorf("proxy.model_affinity.load_empty_at_percent must be 1 to 100, or 0 for off, got %d", m.LoadEmptyAtPercent)
+	}
+	return nil
+}
+
 // Validate checks for dangerous zero/empty values that would cause panics or
 // silent failures at runtime. It is called after all config sources (file, env
 // overrides) have been applied, so the final merged state is what's checked.
@@ -263,11 +276,8 @@ func (c *Config) Validate() error {
 	if c.Proxy.PriorityBusyThreshold < 0 {
 		return fmt.Errorf("proxy.priority_busy_threshold must be >= 0, got %d", c.Proxy.PriorityBusyThreshold)
 	}
-	if c.Proxy.ModelAffinity.HotOverflow < 0 {
-		return fmt.Errorf("proxy.model_affinity.hot_overflow must be >= 0, got %d", c.Proxy.ModelAffinity.HotOverflow)
-	}
-	if c.Proxy.ModelAffinity.SwapProtect < 0 {
-		return fmt.Errorf("proxy.model_affinity.swap_protect must be >= 0, got %v", c.Proxy.ModelAffinity.SwapProtect)
+	if err := c.Proxy.ModelAffinity.validate(); err != nil {
+		return err
 	}
 	if err := c.validateAdmission(); err != nil {
 		return err

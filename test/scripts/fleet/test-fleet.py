@@ -650,6 +650,7 @@ def pair(f, xs, ys, peer_priority=50, x_side=None, y_side=None, y_bin=None):
         extra = dict(extra)
         if peer_key := extra.pop("peer_key", None):
             peer["auth"] = {"type": "bearer", "token": peer_key}
+        peer.update(extra.pop("peer", {}))
         side.start_olla([*own, peer], proxy={**proxy, **extra.pop("proxy", {})}, port=port, wait=False, **extra)
     for side, own in ((f, xs), (y, ys)):
         wait_for(lambda: side.healthy() >= {"peer", *(e["name"] for e in own)}, 25, "both Ollas healthy")
@@ -2279,6 +2280,69 @@ def scenario_user_limits(f):
         f.check(f"{path} lists a usable alias", "default" in names and "nowhere" not in names, names)
     _, report = fleet_report(f, keys["user"])
     f.check("the fleet report does not", "no-such" not in report, list(report))
+
+
+LOAD_EMPTY = {"model_affinity": {"hot_overflow": 2, "swap_protect": "10m", "load_empty_at_percent": 50}}
+
+
+def scenario_load_ahead(f):
+    """An empty host loads the model once the others are half full, while nobody waits for it."""
+    a, b, c = Mock(f, "a", ["m"], "m"), Mock(f, "b", ["m"], "", load_ms=3000), Mock(f, "c", ["m"], "m")
+    f.start_olla([endpoint(a, 100, 4, ["m"]), endpoint(b, 100, 2, ["m"]), endpoint(c, 50, 2, ["m"])], proxy=LOAD_EMPTY)
+    for i in range(3):
+        f.send([user(f"single {i}")])
+    time.sleep(1)
+    f.check("single requests leave it empty", b.stats()["loads"] == 0, b.stats())
+    for i in range(2):
+        f.send([user(f"fill {i}")], stream=True)
+    began = time.monotonic()
+    r = f.send([user("the third")], stream=True)
+    f.check("at half the next request still goes where the model is loaded", (r.endpoint, time.monotonic() - began < 1.5) == ("a", True),
+            (r.endpoint, time.monotonic() - began))
+    wait_for(lambda: b.stats()["loads"] == 1, 2, "the load to begin")
+    r = f.send([user("during the load")], stream=True)
+    f.check("nobody is sent to the host while it loads", (r.endpoint, time.monotonic() - began < 2.5) == ("a", True),
+            (r.endpoint, time.monotonic() - began))
+    sent = b.last_request()["body"]
+    f.check("it is a small request of our own", (sent["model"], sent["max_tokens"]) == ("m", 1) and "third" not in json.dumps(sent), sent)
+    time.sleep(6)
+    r = f.send([user("after the load")], stream=True)
+    f.check("then it gets its share", (r.endpoint, b.stats()["loads"]) == ("b", 1), (r.endpoint, b.stats()))
+
+
+def scenario_load_ahead_peer(f):
+    """The host of a peer was restarted: it loads when the peer's turn to join has come."""
+    a, low = Mock(f, "a", ["m"], "m"), Mock(f, "low", ["m"], "m")
+    c = Mock(f, "c", ["m"], "", load_ms=2000)
+    y = pair(f, [endpoint(a, 100, 4, ["m"]), endpoint(low, 40, 4, ["m"], join_at_percent=50)], [endpoint(c, 100, 2, ["m"])], 80,
+             x_side={"peer": {"max_active": 2, "join_at_percent": 50}, "proxy": LOAD_EMPTY})
+    wait_for(lambda: "m" in listed(f) and fleet_report(y)[1].get("m", {}).get("step") == "empty", 20, "the peer to be empty")
+    time.sleep(2.2)
+    f.send([user("first")], stream=True)
+    r = f.send([user("second")], stream=True)
+    time.sleep(1)
+    f.check("below its mark it stays empty", (r.endpoint, c.stats()["loads"]) == ("a", 0), (r.endpoint, c.stats()))
+    r = f.send([user("third")], stream=True)
+    f.check("at the mark the request goes to a loaded host", r.endpoint in ("a", "low"), r.endpoint)
+    wait_for(lambda: c.stats()["loads"] == 1, 3, "the peer's host to load")
+    time.sleep(5)
+    r = f.send([user("fourth")], stream=True)
+    f.check("and then the peer comes before the lower host", (r.endpoint, c.stats()["loads"]) == ("peer", 1), (r.endpoint, c.stats()))
+
+
+def scenario_load_ahead_saguaro(f):
+    """A Saguaro refuses the request that makes it load, which must not count as a failure."""
+    a, s = Mock(f, "a", ["m"], "m"), Saguaro(f, "s", ["x"])
+    s.set(settle=False, capacity=True, unloaded=True, installed={m: {"slots": 2, "context": 131072, "load_ms": 1500} for m in ("x", "m")})
+    f.start_olla([endpoint(a, 100, 4, ["m"]), saguaro_endpoint(s, 100, 0, ["m"])], proxy={"queue": QUEUE, **LOAD_EMPTY})
+    got = [f.send([user(f"chat {i}")], stream=True).endpoint for i in range(3)]
+    f.check("everybody is answered by the loaded host", got == ["a"] * 3, got)
+    wait_for(lambda: s.stats()["swaps"] == 1, 3, "the load to begin")
+    time.sleep(5)
+    r = f.send([user("after the load")], stream=True)
+    f.check("the other one is used once it is ready", (host_and_status(r), s.stats()["swaps"]) == (("s", 200), 1), (host_and_status(r), s.stats()))
+    log = (f.dir / "olla.log").read_text()
+    f.check("no failure is logged", "did not load a model when asked" not in log)
 
 
 def scenario_context_fit(f):

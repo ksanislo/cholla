@@ -1664,6 +1664,13 @@ func TestModelAffinityConfig(t *testing.T) {
 	require.ErrorContains(t, err, "hot_overflow")
 	_, err = loadRetryYAML(t, "proxy:\n  model_affinity:\n    swap_protect: -1s\n")
 	require.ErrorContains(t, err, "swap_protect")
+
+	cfg, err = loadRetryYAML(t, "proxy:\n  model_affinity:\n    load_empty_at_percent: 50\n")
+	require.NoError(t, err)
+	assert.Equal(t, 50, cfg.Proxy.ModelAffinity.LoadEmptyAtPercent)
+	assert.Empty(t, cfg.UnknownKeys)
+	_, err = loadRetryYAML(t, "proxy:\n  model_affinity:\n    load_empty_at_percent: 101\n")
+	require.ErrorContains(t, err, "load_empty_at_percent")
 }
 
 func TestHealthTickInterval(t *testing.T) {

@@ -372,6 +372,9 @@ type ModelAffinityConfig struct {
 	// SwapProtect is how long after a pinned conversation's last turn its model still
 	// counts as in use.
 	SwapProtect time.Duration `yaml:"swap_protect"`
+	// LoadEmptyAtPercent is how full the loaded endpoints must be before Olla makes an empty
+	// one load the model, with a small request of its own. 0 never does.
+	LoadEmptyAtPercent int `yaml:"load_empty_at_percent"`
 }
 
 // RetryConfig controls failover between endpoints for a single request. Only

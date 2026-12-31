@@ -160,6 +160,7 @@ An endpoint with a lower priority normally gets work only when the others have n
 - **Chats stay.** A pinned chat goes on there below the mark as well. With the [queue](queueing.md) it [goes back](sticky-sessions.md#return) once the others are more than 10 points below the mark. A lower priority does not have to mean slower: `return_to_priority: false` on the endpoint keeps its chats there, which saves reading them again.
 - An endpoint without any limit is never filled, so nobody joins it.
 - For a [peer](peers.md), the places are those that it has free for you and those your requests have there.
+- An endpoint that has nothing loaded does not join by itself while others have a free place. [`load_empty_at_percent`](#load-empty-hosts) has it load the model at its mark.
 
 `/olla/places` and `max_active` work as before.
 
@@ -196,6 +197,26 @@ Each new request takes the first of these that exists, by priority within a step
 7. Every endpoint is at its limit: strict priority.
 
 With a [ranking file](model-ranking.md), a request may name a task instead of a model, and any loaded model that is good enough then counts.
+
+##### Load an empty host before it is needed {#load-empty-hosts}
+
+By these steps an endpoint with nothing loaded, for example after a restart or when it unloads its model after a while, gets no work as long as a loaded one has a free place, whatever its priority. With `load_empty_at_percent` Olla has it loaded in time:
+
+```yaml
+proxy:
+  model_affinity:
+    load_empty_at_percent: 50    # 0, the default: never
+```
+
+- **When it happens:** a new request comes, and the loaded endpoints with the same or a higher priority have this share of their places in use, all taken together and without that request. With 16 places on one host that is from 8 running requests on. An endpoint with [`join_at_percent`](#join-at-percent) goes by its own mark instead, and only those with a higher priority count. If all work goes to endpoints with a lower priority, those count.
+- **Nobody waits for it.** Olla sends a request of its own that asks for a single token, with the key of the client whose request came. That one and all others go to loaded endpoints until the model is there. If those have no place left, a request goes to the loading one and waits there, as without this setting. The host counts the small request like any other.
+- **With little work the endpoint stays empty.** Below the mark nothing is loaded, and nothing is kept loaded.
+- **Nothing is replaced.** An endpoint with any model loaded is left alone, and so is one that is [paused](#pausing-an-endpoint), has `only_when_loaded`, does not say what it has loaded, or could not load the model in the last 5 minutes.
+- **One load at a time** per endpoint, and the next try is 5 minutes after the last one at the earliest.
+- An endpoint with a lower priority and without `join_at_percent` gets work only when the others are full, so it is not loaded ahead.
+- A [peer](peers.md) is asked in the same way when it has the model loaded nowhere and a host with nothing loaded. An endpoint without any limit is never filled, so nothing is loaded because of it.
+
+It works for chat requests in the formats of OpenAI, Anthropic and Ollama.
 
 ##### Which host loads a model {#which-host-loads}
 

@@ -87,6 +87,9 @@ func (p *PrioritySelector) selectPlace(ctx context.Context, endpoints []*domain.
 		return nil
 	}
 	chosen := p.selectByPriority(filedAmongEquals(preferred(ctx, candidates, picked), opts.filed), chosenModel(candidates), candidateFill(candidates))
+	if !opts.arriving && !opts.loadedOnly {
+		p.loadAhead(ctx, candidates, chosen, now)
+	}
 	p.commit(ctx, candidates, chosen, now)
 	return chosen
 }

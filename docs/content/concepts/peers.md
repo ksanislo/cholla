@@ -38,6 +38,8 @@ Every 2 seconds Olla reads the peer's [fleet report](../api-reference/fleet.md),
 
 Between reports Olla subtracts what it has sent since, so a burst does not all go to the peer on old numbers. An [alias](model-aliases.md) or [quality class](quality-tiers.md) can be answered by whichever of its models is best placed on the peer.
 
+If the peer's hosts have nothing loaded, for example after a restart, it gets nothing while a loaded host has a free place. [`load_empty_at_percent`](load-balancing.md#load-empty-hosts) has the model loaded there when the peer's turn comes. Set it on the side that sends the requests.
+
 If the report cannot be read, the peer is treated like any endpoint that does not say what it has loaded.
 
 ## Names that both sides use {#names}

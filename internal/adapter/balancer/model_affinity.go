@@ -43,6 +43,8 @@ type LoadedModels struct {
 	ranking
 	hotOverflow int64
 	swapProtect time.Duration
+	// loadEmptyAt is a percentage, see LoadEmptyAt.
+	loadEmptyAt int
 	mu          sync.Mutex
 }
 
@@ -67,6 +69,8 @@ type hostModels struct {
 	// needed it, by the worst tier that would have done.
 	since map[string]time.Time
 	needs map[string]map[int]time.Time
+	// ahead is the last load that no client waited for.
+	ahead aheadLoad
 	// peer is set instead of the models above when the endpoint is another Olla.
 	peer peerState
 }
@@ -299,6 +303,8 @@ type swapCandidate struct {
 	inUse    bool  // what it holds would be missed
 	busy     bool  // what it holds is running requests right now
 	blocked  bool  // must not be chosen, but what it holds still matters
+	heldBack bool  // blocked only because its turn to join has not come
+	ahead    bool  // loading the model without a client that waits for it
 	// unfit has no model that can answer loaded, and must not load one.
 	unfit bool
 	// downgrade replaces a better model than the request needs.
@@ -483,6 +489,7 @@ func (p *PrioritySelector) selectAvoidingSwaps(ctx context.Context, routable []*
 		picked = sparingRunning(candidates, picked)
 	}
 	chosen := p.selectByPriority(preferred(ctx, candidates, picked), chosenModel(candidates), candidateFill(candidates))
+	p.loadAhead(ctx, candidates, chosen, now)
 	p.commit(ctx, candidates, chosen, now)
 	return chosen, nil
 }
@@ -557,6 +564,7 @@ func (p *PrioritySelector) swapCandidate(ctx context.Context, l *LoadedModels, e
 	if endpoint.Peer {
 		candidate = host.peer.candidate(candidate, constants.GetModelChoice(ctx), modelCandidates(ctx, endpoint), l.hotOverflow, isLowRank(ctx))
 		candidate.reported = candidate.hot
+		host.noteAhead(&candidate, now)
 		return candidate
 	}
 
@@ -575,6 +583,7 @@ func (p *PrioritySelector) swapCandidate(ctx context.Context, l *LoadedModels, e
 			candidate.inUse = true
 		}
 	}
+	host.noteAhead(&candidate, now)
 	return candidate
 }
 

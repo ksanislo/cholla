@@ -211,6 +211,7 @@ func (s *ProxyServiceWrapper) newLoadedModels(ctx context.Context) (*balancer.Lo
 	}
 	models := balancer.NewLoadedModels(s.config.ModelAffinity.HotOverflow, s.config.ModelAffinity.SwapProtect,
 		s.config.ModelAffinity.AlongsideModels...)
+	models.LoadEmptyAt(s.config.ModelAffinity.LoadEmptyAtPercent)
 	models.SetTasks(s.taskModels)
 	models.SetRanking(s.modelRanks, s.downgradeAfter)
 	s.loadedModels = models
