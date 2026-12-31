@@ -309,10 +309,7 @@ func (c *HTTPHealthChecker) checkEndpoint(ctx context.Context, endpoint *domain.
 		endpointCopy.Status = oldStatus
 		endpointCopy.ConsecutiveFailures++
 		endpointCopy.NextCheckTime = now.Add(endpoint.CheckInterval)
-		if repoErr := c.repository.UpdateEndpoint(ctx, &endpointCopy); repoErr != nil {
-			c.logger.Error("Failed to update endpoint", "error",
-				domain.NewEndpointError("update_endpoint", endpoint.GetURLString(), repoErr))
-		}
+		c.store(ctx, &endpointCopy)
 		return
 	}
 
@@ -337,9 +334,7 @@ func (c *HTTPHealthChecker) checkEndpoint(ctx context.Context, endpoint *domain.
 		return
 	}
 
-	if repoErr := c.repository.UpdateEndpoint(ctx, &endpointCopy); repoErr != nil {
-		enhancedErr := domain.NewEndpointError("update_endpoint", endpoint.GetURLString(), repoErr)
-		c.logger.Error("Failed to update endpoint", "error", enhancedErr)
+	if !c.store(ctx, &endpointCopy) {
 		return
 	}
 
@@ -391,6 +386,18 @@ func (c *HTTPHealthChecker) checkEndpoint(ctx context.Context, endpoint *domain.
 	}
 
 	c.logHealthCheckResult(endpoint, oldStatus, newStatus, statusChanged, result, nextInterval, err)
+}
+
+// store records what a check found, and reports whether it counts.
+func (c *HTTPHealthChecker) store(ctx context.Context, checked *domain.Endpoint) bool {
+	err := c.repository.UpdateEndpoint(ctx, checked)
+	switch {
+	case errors.Is(err, domain.ErrOutdatedCheck):
+		c.logger.Debug("Health check left out, something newer is known", "endpoint", checked.Name, "found", checked.Status.String())
+	case err != nil:
+		c.logger.Error("Failed to update endpoint", "error", domain.NewEndpointError("update_endpoint", checked.GetURLString(), err))
+	}
+	return err == nil
 }
 
 // noteRecovery tells those who wait for endpoint that a check begun at the given time was

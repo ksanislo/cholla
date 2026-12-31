@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"time"
@@ -175,6 +176,10 @@ func (s EndpointStatus) String() string {
 	return string(s)
 }
 
+// ErrOutdatedCheck is what UpdateEndpoint returns when something newer is known than the state
+// it was given, which it then leaves out.
+var ErrOutdatedCheck = errors.New("a newer check of the endpoint is known")
+
 type EndpointNotFoundError struct {
 	URL string
 }
@@ -187,6 +192,7 @@ type EndpointRepository interface {
 	GetAll(ctx context.Context) ([]*Endpoint, error)
 	GetRoutable(ctx context.Context) ([]*Endpoint, error)
 	GetHealthy(ctx context.Context) ([]*Endpoint, error)
+	// UpdateEndpoint returns ErrOutdatedCheck if it did not take the state.
 	UpdateEndpoint(ctx context.Context, endpoint *Endpoint) error
 	Exists(ctx context.Context, endpointURL *url.URL) bool
 }

@@ -944,18 +944,18 @@ func TestUpdateEndpoint_OlderCheckDoesNotUndoAnOutage(t *testing.T) {
 		Name: "host", URL: "http://localhost:11434", Type: "ollama", Priority: new(100),
 		CheckInterval: 4 * time.Second, CheckTimeout: 3 * time.Second,
 	}}))
-	update := func(status domain.EndpointStatus, at time.Time) domain.EndpointStatus {
+	update := func(status domain.EndpointStatus, at time.Time, want error) domain.EndpointStatus {
 		endpoints, err := repo.GetAll(t.Context())
 		require.NoError(t, err)
 		endpoints[0].Status, endpoints[0].LastChecked = status, at
-		require.NoError(t, repo.UpdateEndpoint(t.Context(), endpoints[0]))
+		require.ErrorIs(t, repo.UpdateEndpoint(t.Context(), endpoints[0]), want)
 		endpoints, err = repo.GetAll(t.Context())
 		require.NoError(t, err)
 		return endpoints[0].Status
 	}
 	start := time.Now()
-	require.Equal(t, domain.StatusHealthy, update(domain.StatusHealthy, start))
-	require.Equal(t, domain.StatusOffline, update(domain.StatusOffline, start.Add(2*time.Second)))
-	require.Equal(t, domain.StatusOffline, update(domain.StatusHealthy, start.Add(time.Second)))
-	require.Equal(t, domain.StatusHealthy, update(domain.StatusHealthy, start.Add(6*time.Second)))
+	require.Equal(t, domain.StatusHealthy, update(domain.StatusHealthy, start, nil))
+	require.Equal(t, domain.StatusOffline, update(domain.StatusOffline, start.Add(2*time.Second), nil))
+	require.Equal(t, domain.StatusOffline, update(domain.StatusHealthy, start.Add(time.Second), domain.ErrOutdatedCheck))
+	require.Equal(t, domain.StatusHealthy, update(domain.StatusHealthy, start.Add(6*time.Second), nil))
 }

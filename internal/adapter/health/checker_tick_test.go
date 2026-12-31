@@ -101,6 +101,17 @@ func (r copyingRepository) GetAll(context.Context) ([]*domain.Endpoint, error) {
 	return out, nil
 }
 
+// UpdateEndpoint leaves out what is older than what it knows, like the real repository.
+func (r copyingRepository) UpdateEndpoint(ctx context.Context, endpoint *domain.Endpoint) error {
+	r.mu.RLock()
+	known := r.endpoints[endpoint.URLString].LastChecked
+	r.mu.RUnlock()
+	if endpoint.LastChecked.Before(known) {
+		return domain.ErrOutdatedCheck
+	}
+	return r.mockRepository.UpdateEndpoint(ctx, endpoint)
+}
+
 func (r copyingRepository) status(host string) domain.EndpointStatus {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -277,5 +288,43 @@ func TestHealthTick_DemotedWhileWaitingForASlot(t *testing.T) {
 		time.Sleep(5 * time.Second)
 		synctest.Wait()
 		assert.Equal(t, domain.StatusOffline, repo.status("host"))
+	})
+}
+
+// A host answers a check, but while it did, a request has found it dead. It has not recovered
+// then, and nobody may be told so.
+func TestHealthTick_OutdatedCheckIsNoRecovery(t *testing.T) {
+	log := newHealthTestLogger(t)
+	synctest.Test(t, func(t *testing.T) {
+		fleet, repo := newFakeFleet(), copyingRepository{newMockRepository()}
+		repo.add(t, "host", 4*time.Second, 3*time.Second)
+		repo.endpoints["http://host"].Status = domain.StatusOffline
+		fleet.delay["host"] = 2 * time.Second
+		checker := NewHTTPHealthChecker(repo, log, fleet)
+		recovered := make(chan struct{}, 2)
+		checker.SetRecoveryCallback(RecoveryCallbackFunc(func(context.Context, *domain.Endpoint) error {
+			recovered <- struct{}{}
+			return nil
+		}))
+		check := func() {
+			endpoints, err := repo.GetAll(t.Context())
+			require.NoError(t, err)
+			checker.checkWithSlot(t.Context(), endpoints[0], make(chan struct{}, 1))
+		}
+
+		go check()
+		time.Sleep(time.Second)
+		found, err := repo.GetAll(t.Context())
+		require.NoError(t, err)
+		found[0].LastChecked = time.Now()
+		require.NoError(t, repo.UpdateEndpoint(t.Context(), found[0]))
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		assert.Empty(t, recovered)
+		assert.Equal(t, domain.StatusOffline, repo.status("host"))
+
+		check()
+		synctest.Wait()
+		assert.Len(t, recovered, 1)
 	})
 }

@@ -807,19 +807,22 @@ func (h *RetryHandler) markEndpointUnhealthy(ctx context.Context, endpoint *doma
 	}
 	endpointCopy.NextCheckTime = now.Add(backoffInterval)
 
-	h.logger.Warn("Marking endpoint as unhealthy due to connection failure",
+	// Persist status change via discovery service
+	if errors.Is(h.updateEndpointStatus(ctx, &endpointCopy), domain.ErrOutdatedCheck) {
+		return
+	}
+	h.logger.Warn("Marked endpoint as unhealthy due to connection failure",
 		"endpoint", endpoint.Name,
 		"consecutive_failures", endpointCopy.ConsecutiveFailures,
 		"backoff_multiplier", endpointCopy.BackoffMultiplier,
 		"next_check", endpointCopy.NextCheckTime.Format(time.RFC3339))
-
-	// Persist status change via discovery service
-	h.updateEndpointStatus(ctx, &endpointCopy)
 }
 
 // updateEndpointStatus persists endpoint state changes
-func (h *RetryHandler) updateEndpointStatus(ctx context.Context, endpoint *domain.Endpoint) {
-	if err := h.discoveryService.UpdateEndpointStatus(ctx, endpoint); err != nil {
+func (h *RetryHandler) updateEndpointStatus(ctx context.Context, endpoint *domain.Endpoint) error {
+	err := h.discoveryService.UpdateEndpointStatus(ctx, endpoint)
+	if err != nil {
 		h.logger.Debug("Failed to update endpoint status in repository", "error", err)
 	}
+	return err
 }
