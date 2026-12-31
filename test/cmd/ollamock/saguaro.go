@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"maps"
@@ -21,7 +22,18 @@ const (
 	saguaroRefuseSwitch4 = "switch_1.4.4" // the same as 1.4.4 says it, without a code
 )
 
-const saguaroStatusOK = "ok"
+const (
+	saguaroStatusOK     = "ok"
+	saguaroStatusFailed = "failed"
+
+	mockQuant = "mock-q4"
+
+	// keptTags is how many names of a chat are kept.
+	keptTags = 4
+
+	// asItIs is the RequestState that gives every request its own state.
+	asItIs = "real"
+)
 
 // saguaroState is what a test can change on /_mock/saguaro.
 type saguaroState struct {
@@ -35,7 +47,7 @@ type saguaroState struct {
 	// Refuse is one of the constants above, or empty.
 	Refuse string `json:"refuse"`
 	// RequestState makes it a version with GET /requests, which gives this state to all that
-	// run, such as "writing" or "paused".
+	// run, such as "writing" or "paused", or with "real" to each its own.
 	RequestState string `json:"request_state"`
 	mockCapacity
 	// ExpiresIn is the seconds until the idle unload that /api/ps reports, 0 for never.
@@ -51,17 +63,22 @@ type saguaroState struct {
 	CountTokens bool `json:"count_tokens"`
 	// Waiting sends comments before the answer to a stream, as for a request in line.
 	Waiting bool `json:"waiting"`
+	// StrictNames refuses a name that no installed model has.
+	StrictNames bool `json:"strict_names"`
 	// KeepsChats makes it a version that lists the chats it keeps.
 	KeepsChats bool `json:"keeps_chats"`
 }
 
-// mockChat is an entry of GET /chats.
+// mockChat is an entry of GET /chats. At is where the prompt of the tag's turn ended, in tokens.
 type mockChat struct {
-	Tag    string `json:"tag"`
-	Model  string `json:"model"`
-	Where  string `json:"where"`
-	At     int64  `json:"at"`
-	Tokens int    `json:"tokens"`
+	used   time.Time
+	Tag    string  `json:"tag"`
+	Model  string  `json:"model"`
+	Where  string  `json:"where"`
+	At     int     `json:"at"`
+	Tokens int     `json:"tokens"`
+	IdleS  float64 `json:"idle_s"`
+	id     int     // the same for all tags of one chat
 }
 
 // mockFailure is an error answer. Error is what goes under that name in its body.
@@ -103,23 +120,50 @@ type mockInstalled struct {
 	// Extra is added to the model's entry, and while it is loaded to /capacity as well.
 	Extra map[string]any `json:"extra"`
 	// Aliases are listed in the entry, and requests may use them.
-	Aliases  []string `json:"aliases"`
-	Slots    int      `json:"slots"`
-	Context  int      `json:"context"`
-	LoadMS   int      `json:"load_ms"`
-	NoImages bool     `json:"no_images"`
+	Aliases []string `json:"aliases"`
+	Slots   int      `json:"slots"`
+	Context int      `json:"context"`
+	LoadMS  int      `json:"load_ms"`
+	// AdvisedContext is listed only where it is lower than Context.
+	AdvisedContext int  `json:"advised_context"`
+	NoImages       bool `json:"no_images"`
+	// MissingFiles leaves it out of the list, and refuses requests for it.
+	MissingFiles bool `json:"missing_files"`
 	// Fails makes its load end in the state "failed".
 	Fails bool `json:"fails"`
 }
 
-func (c *mockCapacity) write(w http.ResponseWriter, state, model string, slots, busy, size int) {
+// mockLoad is what only a Saguaro 1.4.5 says about its places and its model.
+type mockLoad struct {
+	started, since       time.Time // of the process and of the load
+	state, model         string
+	busy, queued, paused int
+	slots, size          int
+	expiresIn            int
+}
+
+func (c *mockCapacity) write(w http.ResponseWriter, l *mockLoad) {
 	if !c.Capacity {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
 	}
-	slotCounts := map[string]any{"total": slots, "busy": busy}
-	memory := map[string]any{"per_chat": size}
-	body := map[string]any{"format": 1, "state": state, "model": model, "images": !c.NoImages, "queued": 0, "version": "mock", "slots": slotCounts, "context": memory}
+	slotCounts := map[string]any{"total": l.slots, "busy": l.busy, "advised": l.slots}
+	memory := map[string]any{"per_chat": l.size, "advised": l.size}
+	body := map[string]any{
+		"format": 1, "version": "1.4.5", "started_at": l.started.Unix(), "state": l.state, "queued": l.queued, "paused": l.paused,
+		"abilities": map[string]any{"images": !c.NoImages}, "priority_range": []int{0, 9}, "slots": slotCounts, "context": memory,
+	}
+	switch l.state {
+	case "ready":
+		body["model"], body["quant"], body["unloads_in_s"] = l.model, mockQuant, nil
+		if l.expiresIn > 0 {
+			body["unloads_in_s"] = l.expiresIn
+		}
+	case saguaroStatusFailed:
+		body["error"] = map[string]any{"code": "engine_crashed", "message": "the load failed", "at": l.since.Unix()}
+	case "loading", "switching":
+		body["load"] = map[string]any{"since": l.since.Unix()}
+	}
 	if c.IdleS != nil {
 		body["idle_s"] = *c.IdleS
 	}
@@ -134,10 +178,6 @@ func (c *mockCapacity) write(w http.ResponseWriter, state, model string, slots, 
 	}
 	if c.ContextTotal > 0 {
 		memory["total"], memory["active"], memory["kept"] = c.ContextTotal, c.ContextActive, 0
-	}
-	if _, pauses := c.Extra["priority_range"]; pauses {
-		// More requests than slots are taken, and those left over wait.
-		slotCounts["busy"], body["paused"] = min(busy, slots), max(0, busy-slots)
 	}
 	for name, value := range c.Extra {
 		if value == nil && name != "unloads_in_s" {
@@ -154,14 +194,19 @@ func (c *mockCapacity) write(w http.ResponseWriter, state, model string, slots, 
 type saguaro struct {
 	lastReq *recordedRequest
 	port    *mockPort // nil in unit tests
-	chats   map[string]mockChat
+	chats   []mockChat
+	// histories are the messages of each kept chat, by its id.
+	histories map[int][]json.RawMessage
 	// running and ended are the rows of GET /requests, by the number of the request.
 	runningRows map[int]map[string]any
 	endedRows   []map[string]any
-	model       string // the loaded one
+	line        waitingLine
+	began       time.Time // the process
+	loadBegan   time.Time // the last load, or its failure
+	model       string    // the loaded one
 	state       saguaroState
-	rev         int // of chats
-	rowRev      int // of endedRows
+	rev         int64 // of chats
+	rowRev      int64 // of endedRows
 	active      int
 	loads       int
 	swaps       int
@@ -174,7 +219,10 @@ func (s *saguaroState) refusesSwitch() bool {
 }
 
 func newSaguaro(model string, slots int) *saguaro {
-	return &saguaro{model: model, chats: map[string]mockChat{}, runningRows: map[int]map[string]any{}, state: saguaroState{Status: saguaroStatusOK, Slots: slots, Context: 131072}}
+	// The revisions start from the clock, so that none is ever used twice.
+	now := time.Now()
+	return &saguaro{began: now, loadBegan: now, rev: now.UnixMilli(), rowRev: now.UnixMilli(), line: newWaitingLine(), model: model,
+		histories: map[int][]json.RawMessage{}, runningRows: map[int]map[string]any{}, state: saguaroState{Status: saguaroStatusOK, Slots: slots, Context: 131072}}
 }
 
 func (srv *mockServer) saguaroHandlers(mux *http.ServeMux) {
@@ -208,6 +256,13 @@ func (srv *mockServer) saguaroInference(w http.ResponseWriter, r *http.Request, 
 		writeJSON(w, status, map[string]any{"error": detail})
 		return
 	}
+	newer := s.state.Capacity
+	refused := func(detail map[string]any) {
+		if newer {
+			detail["started"] = false
+		}
+		writeSaguaroError(w, detail)
+	}
 	if _, installed := s.state.Installed[req.Model]; installed && req.Model != s.model && s.state.refusesSwitch() {
 		detail := map[string]any{
 			"message": req.Model + " is installed, but this server does not switch models by request (load-by-name is off)", "type": "invalid_request_error", "saguaro_code": "ERR-6",
@@ -222,7 +277,7 @@ func (srv *mockServer) saguaroInference(w http.ResponseWriter, r *http.Request, 
 	if s.startSwap(req.Model) {
 		s.mu.Unlock()
 		w.Header().Set("Retry-After", "30")
-		writeSaguaroError(w, map[string]any{"message": "loading model " + req.Model + ": Saguaro starts again with it (a big model takes minutes)", "type": "server_error", "code": "model_loading", "saguaro_code": "ERR-7"})
+		refused(map[string]any{"message": "loading model " + req.Model + ": Saguaro starts again with it (a big model takes minutes)", "type": "server_error", "code": "model_loading", "saguaro_code": "ERR-7"})
 		return
 	}
 	status, refuse, waiting := s.state.Status, s.state.Refuse, s.state.Waiting
@@ -234,47 +289,104 @@ func (srv *mockServer) saguaroInference(w http.ResponseWriter, r *http.Request, 
 		}
 		s.active++
 	}
-	number, began := s.seen, time.Now()
+	number, answers := s.seen, s.model
+	turn := &mockTurn{began: time.Now(), number: number, rank: rankOf(r.Header)}
 	if status == saguaroStatusOK && takes {
-		s.runningRows[number] = map[string]any{
-			"id": r.Header.Get("X-Saguaro-Request-Id"), "client": r.Header.Get("X-Saguaro-Client"), "model": s.model,
-			"at": began.Unix(), "stream": resolveStream(req.Stream, false), "prompt_tokens": 1000, "reused": 400, "reused_from": "card", "output_tokens": 7, "tok_s": 12.5,
-		}
+		s.beginRow(turn, r.Header, resolveStream(req.Stream, false))
 	}
 	s.mu.Unlock()
 
 	switch {
 	case refuse == saguaroRefuseExpired:
-		writeSaguaroError(w, map[string]any{"message": "the inference queue wait deadline expired; retry later", "type": "server_error", "code": "wait_expired", "saguaro_code": "ERR-10"})
+		refused(expiredWait())
 		return
 	case refuse == saguaroRefuseStart:
-		writeSaguaroError(w, map[string]any{"message": "the model is starting; try again in a moment", "type": "invalid_request_error", "saguaro_code": "ERR-2"})
+		refused(map[string]any{"message": "the model is starting; try again in a moment", "type": "invalid_request_error", "saguaro_code": "ERR-2"})
 		return
 	case status != saguaroStatusOK || refuse == saguaroRefuseBusy:
 		w.Header().Set("Retry-After", "1")
-		writeSaguaroError(w, map[string]any{"message": "the model is loading", "type": "server_error", "code": "model_loading", "saguaro_code": "ERR-7"})
+		refused(map[string]any{"message": "the model is loading", "type": "server_error", "code": "model_loading", "saguaro_code": "ERR-7"})
 		return
 	}
 	defer func() {
 		s.mu.Lock()
 		s.active--
-		s.endRow(number, time.Since(began).Seconds())
-		s.keepChat(r.Header.Get("X-Saguaro-Chat-Tag"), len(body)/4)
+		s.endRow(turn, r.Context().Err() != nil)
+		if turn.begun() || !newer {
+			s.keepChat(r.Header.Get("X-Saguaro-Chat-Tag"), body)
+		}
 		s.mu.Unlock()
 	}()
 	if waiting && resolveStream(req.Stream, false) {
 		sendWaiting(w)
 	}
+	if newer {
+		held := &turnWriter{ResponseWriter: w, ctx: r.Context(), s: s, turn: turn, stream: resolveStream(req.Stream, false) && strings.HasPrefix(r.URL.Path, "/v1/")}
+		if !held.admitted(r.Header.Get("X-Saguaro-Max-Wait")) {
+			return
+		}
+		w = held
+		r.Body = io.NopCloser(bytes.NewReader(namedFor(body, answers)))
+	}
 	inner(w, r)
+}
+
+// beginRow adds a request to the waiting line and to GET /requests. The caller holds the lock.
+func (s *saguaro) beginRow(turn *mockTurn, header http.Header, stream bool) {
+	row := map[string]any{
+		"model": s.model, "rank": turn.rank, "at": turn.began.Unix(), "stream": stream, "images": 0, "prompt_tokens": 1000,
+	}
+	for name, from := range map[string]string{"id": "X-Saguaro-Request-Id", "client": "X-Saguaro-Client"} {
+		if value := header.Get(from); value != "" {
+			row[name] = value
+		}
+	}
+	s.runningRows[turn.number], s.line.turns[turn.number] = row, turn
+	s.arrange()
+}
+
+// arrange gives out the places anew. The caller holds the lock.
+func (s *saguaro) arrange() {
+	places := s.state.Slots
+	if own, ok := s.state.Installed[s.model]; ok {
+		places = own.Slots
+	}
+	if !s.state.Capacity {
+		places = len(s.line.turns) + s.state.Busy
+	}
+	s.line.arrange(places - s.state.Busy)
+}
+
+// addProgress completes a row with what is known once something of the prompt was read.
+func addProgress(row map[string]any, turn *mockTurn) {
+	row["started"] = turn.begun()
+	if !turn.begun() {
+		return
+	}
+	row["reused"], row["reused_from"], row["read"], row["output_tokens"], row["tok_s"] = 400, "card", 600, 7, 12.5
+	row["wait_s"], row["paused_s"] = turn.first.Sub(turn.began).Seconds(), turn.paused.Seconds()
 }
 
 // endRow moves a request to those that have ended. Half its time went into reading, and the
 // other half into writing. The caller holds the lock.
-func (s *saguaro) endRow(number int, seconds float64) {
-	row := s.runningRows[number]
-	delete(s.runningRows, number)
+func (s *saguaro) endRow(turn *mockTurn, cancelled bool) {
+	row, now := s.runningRows[turn.number], time.Now()
+	delete(s.runningRows, turn.number)
+	delete(s.line.turns, turn.number)
+	if turn.begun() && !turn.runs {
+		turn.paused += now.Sub(turn.pausedAt)
+	}
+	s.arrange()
+	addProgress(row, turn)
 	s.rowRev++
-	row["rev"], row["state"], row["finish"], row["read_s"], row["write_s"], row["others_running"] = s.rowRev, "ended", "stop", seconds/2, seconds/2, 0
+	row["rev"], row["state"], row["finish"], row["ended_at"] = s.rowRev, "ended", "stop", now.Unix()
+	if cancelled {
+		row["finish"] = "cancelled"
+	}
+	if turn.begun() {
+		half := (now.Sub(turn.first) - turn.paused).Seconds() / 2
+		row["read_s"], row["write_s"], row["others_running"] = half, half, 0
+	}
 	s.endedRows = append(s.endedRows, row)
 	s.endedRows = s.endedRows[max(0, len(s.endedRows)-500):]
 }
@@ -287,40 +399,98 @@ func (srv *mockServer) handleSaguaroRequests(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
 	}
-	after, _ := strconv.Atoi(r.URL.Query().Get("after"))
+	after, err := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+	complete := err != nil || after >= s.began.UnixMilli()
 	live, ended := []map[string]any{}, []map[string]any{}
-	for _, row := range s.runningRows {
-		row["state"] = s.state.RequestState
+	for number, row := range s.runningRows {
+		turn := s.line.turns[number]
+		row = maps.Clone(row)
+		addProgress(row, turn)
+		switch {
+		case s.state.RequestState != asItIs:
+			row["state"] = s.state.RequestState
+		case turn.runs:
+			row["state"] = "writing"
+		case turn.begun():
+			row["state"] = "paused"
+		default:
+			row["state"] = "queued"
+		}
 		live = append(live, row)
 	}
 	for _, row := range s.endedRows {
-		if row["rev"].(int) > after { //nolint:forcetypeassert,errcheck // set above
+		if row["rev"].(int64) > after { //nolint:forcetypeassert,errcheck // set above
+			row = maps.Clone(row)
+			delete(row, "rev")
 			ended = append(ended, row)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"rev": s.rowRev, "complete": true, "live": live, "ended": ended})
+	writeJSON(w, http.StatusOK, map[string]any{"rev": s.rowRev, "complete": complete, "live": live, "ended": ended})
 }
 
-// keepChat records a conversation under each of its tags. The caller holds the lock.
-func (s *saguaro) keepChat(tags string, tokens int) {
-	for tag := range strings.SplitSeq(tags, ",") {
+// keepChat records a conversation under each of its tags. A chat that goes on is known by its
+// messages: it gets the new names without a new revision. The caller holds the lock.
+func (s *saguaro) keepChat(header string, body []byte) {
+	var tags []string
+	for tag := range strings.SplitSeq(header, ",") {
 		if tag = strings.TrimSpace(tag); tag != "" {
-			s.chats[tag] = mockChat{Tag: tag, Model: s.model, Where: "card", At: time.Now().Unix(), Tokens: tokens}
-			s.rev++
+			tags = append(tags, tag)
 		}
 	}
+	if len(tags) == 0 {
+		return
+	}
+	var sent struct {
+		Messages []json.RawMessage `json:"messages"`
+	}
+	_ = json.Unmarshal(body, &sent)
+	id := 0
+	for known, history := range s.histories {
+		if n := len(history); n > 0 && len(sent.Messages) >= n && len(history) > len(s.histories[id]) &&
+			slices.EqualFunc(history, sent.Messages[:n], func(x, y json.RawMessage) bool { return string(x) == string(y) }) {
+			id = known
+		}
+	}
+	if !slices.ContainsFunc(s.chats, func(c mockChat) bool { return id != 0 && c.id == id }) {
+		s.rev++
+		id = s.seen
+	}
+	s.histories[id] = sent.Messages
+
+	now, tokens := time.Now(), len(body)/4
+	next := make([]mockChat, 0, len(s.chats)+len(tags))
+	for _, tag := range tags {
+		next = append(next, mockChat{Tag: tag, Model: s.model, Where: "card", At: tokens, Tokens: tokens, used: now, id: id})
+	}
+	kept := len(tags)
+	for _, chat := range s.chats {
+		if slices.Contains(tags, chat.Tag) {
+			continue
+		}
+		if chat.id == id {
+			if kept++; kept > keptTags {
+				continue
+			}
+			chat.Where, chat.Tokens, chat.used = "card", tokens, now
+		}
+		next = append(next, chat)
+	}
+	s.chats = next
 }
 
 func (srv *mockServer) handleSaguaroChats(w http.ResponseWriter, _ *http.Request) {
 	s := srv.saguaro
 	s.mu.Lock()
-	chats, rev, able := slices.Collect(maps.Values(s.chats)), s.rev, s.state.KeepsChats
+	chats, rev, able := append([]mockChat{}, s.chats...), s.rev, s.state.KeepsChats
 	s.mu.Unlock()
 	if !able {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
 	}
-	slices.SortFunc(chats, func(x, y mockChat) int { return int(y.At - x.At) })
+	for i := range chats {
+		chats[i].IdleS = time.Since(chats[i].used).Seconds()
+	}
+	slices.SortStableFunc(chats, func(x, y mockChat) int { return y.used.Compare(x.used) })
 	writeJSON(w, http.StatusOK, map[string]any{"complete": true, "chats_rev": rev, "chats": chats})
 }
 
@@ -332,10 +502,11 @@ func (srv *mockServer) handleSetSaguaroChats(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	srv.saguaro.set(func() {
-		clear(srv.saguaro.chats)
-		for _, chat := range chats {
-			srv.saguaro.chats[chat.Tag] = chat
+		clear(srv.saguaro.histories)
+		for i := range chats {
+			chats[i].used = time.Now()
 		}
+		srv.saguaro.chats = chats
 		srv.saguaro.rev++
 	})
 	writeJSON(w, http.StatusOK, chats)
@@ -352,10 +523,10 @@ func sendWaiting(w http.ResponseWriter) {
 	}
 }
 
-// realName resolves an alias. The caller holds the lock.
+// realName resolves an alias, in any case. The caller holds the lock.
 func (s *saguaro) realName(name string) string {
 	for model, about := range s.state.Installed {
-		if slices.Contains(about.Aliases, name) {
+		if strings.EqualFold(model, name) || slices.ContainsFunc(about.Aliases, func(alias string) bool { return strings.EqualFold(alias, name) }) {
 			return model
 		}
 	}
@@ -368,15 +539,24 @@ func (s *saguaro) failure(req *inferenceRequest, size int) (status int, detail m
 	if s.state.Fail != nil {
 		return s.state.Fail.Status, s.state.Fail.Error
 	}
+	if about, known := s.state.Installed[req.Model]; (known && about.MissingFiles) || (!known && len(s.state.Installed) > 0 && s.state.StrictNames) {
+		return http.StatusNotFound, map[string]any{
+			"message": "model '" + req.Model + "' not found", "type": "invalid_request_error", "code": "model_not_found", "saguaro_code": "ERR-5",
+		}
+	}
 	limit := s.state.Context
 	if own, ok := s.state.Installed[s.model]; ok {
 		limit = own.Context
 	}
 	if prompt := size / 4; s.state.StrictContext && prompt+req.MaxTokens > limit {
-		return http.StatusBadRequest, map[string]any{
-			"message": "the request is too long", "type": "invalid_request_error", "code": "context_length_exceeded",
-			"prompt_tokens": prompt, "max_tokens": req.MaxTokens, "limit": limit,
+		detail = map[string]any{
+			"message": "the request is too long", "type": "invalid_request_error", "code": "context_length_exceeded", "saguaro_code": "ERR-1",
+			"prompt_tokens": prompt, "limit": limit,
 		}
+		if req.MaxTokens > 0 {
+			detail["max_tokens"] = req.MaxTokens
+		}
+		return http.StatusBadRequest, detail
 	}
 	return 0, nil
 }
@@ -388,7 +568,7 @@ func (s *saguaro) startSwap(model string) bool {
 	if !ok || model == s.model || s.state.Status != saguaroStatusOK {
 		return false
 	}
-	s.state.Status, s.state.Target = "switching", model
+	s.state.Status, s.state.Target, s.loadBegan = "switching", model, time.Now()
 	s.swaps++
 	go s.swap(model, next)
 	return true
@@ -410,7 +590,7 @@ func (s *saguaro) swap(model string, next mockInstalled) {
 	time.Sleep(load / 2)
 	s.set(func() {
 		if next.Fails {
-			s.state.Status = "failed"
+			s.state.Status, s.state.Target, s.loadBegan = saguaroStatusFailed, "", time.Now()
 			return
 		}
 		s.state.Status, s.state.Target, s.state.Unloaded, s.model = saguaroStatusOK, "", false, model
@@ -429,13 +609,14 @@ func (s *saguaro) set(change func()) {
 	change()
 }
 
-// current returns the state with the numbers of the loaded model, and its name.
+// current returns the state with the numbers of the loaded model, and its name. busy counts the
+// requests that wait as well.
 func (s *saguaro) current() (state saguaroState, model string, busy int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	state = s.state
 	if own, ok := state.Installed[s.model]; ok {
-		state.Slots, state.Context, state.AdvisedContext, state.NoImages = own.Slots, own.Context, own.Context, own.NoImages
+		state.Slots, state.Context, state.AdvisedContext, state.NoImages = own.Slots, own.Context, own.AdvisedContext, own.NoImages
 		state.Extra = maps.Clone(state.Extra)
 		if state.Extra == nil {
 			state.Extra = make(map[string]any, len(own.Extra))
@@ -452,6 +633,24 @@ func (s *saguaro) current() (state saguaroState, model string, busy int) {
 	return state, s.model, s.active + state.Busy
 }
 
+func expiredWait() map[string]any {
+	return map[string]any{"message": "the inference queue wait deadline expired; retry later", "type": "server_error", "code": "wait_expired", "saguaro_code": "ERR-10"}
+}
+
+// namedFor puts the real name of the model into a request, so that the answer has it.
+func namedFor(body []byte, model string) []byte {
+	var fields map[string]any
+	if json.Unmarshal(body, &fields) != nil {
+		return body
+	}
+	fields["model"] = model
+	named, err := json.Marshal(fields)
+	if err != nil {
+		return body
+	}
+	return named
+}
+
 func writeSaguaroError(w http.ResponseWriter, detail map[string]any) {
 	writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": detail})
 }
@@ -459,10 +658,10 @@ func writeSaguaroError(w http.ResponseWriter, detail map[string]any) {
 func (srv *mockServer) handleSaguaroHealth(w http.ResponseWriter, _ *http.Request) {
 	state, model, _ := srv.saguaro.current()
 	code := http.StatusOK
-	if state.Status == "loading" || state.Status == "failed" {
+	if state.Status == "loading" || state.Status == saguaroStatusFailed {
 		code = http.StatusServiceUnavailable
 	}
-	writeJSON(w, code, map[string]any{"status": state.Status, "model": model, "unloaded": state.Unloaded, "model_quant": "mock-q4"})
+	writeJSON(w, code, map[string]any{"status": state.Status, "model": model, "unloaded": state.Unloaded, "model_quant": mockQuant})
 }
 
 // handleSaguaroModels lists the aliases as models that name the one they stand for.
@@ -497,11 +696,17 @@ func (srv *mockServer) handleSaguaroModels(w http.ResponseWriter, r *http.Reques
 func installedList(state *saguaroState, loaded string, all bool) []map[string]any {
 	data := make([]map[string]any, 0, len(state.Installed))
 	for name, model := range state.Installed {
+		if model.MissingFiles {
+			continue
+		}
 		entry := map[string]any{"id": name, "object": objectModel, "owned_by": "saguaro"}
 		if all {
-			entry["loaded"], entry["context_length"], entry["context_advised"] = name == loaded && !state.Unloaded, model.Context, model.Context
-			entry["slots"], entry["images"], entry["quant"], entry["load_s"] = model.Slots, !model.NoImages, "mock-q4", float64(model.LoadMS)/1000
-			entry["params"], entry["size_bytes"] = 35_000_000_000, 21_000_000_000
+			entry["loaded"], entry["context_length"] = name == loaded && !state.Unloaded, model.Context
+			entry["slots"], entry["images"], entry["quant"], entry["load_s"] = model.Slots, !model.NoImages, mockQuant, float64(model.LoadMS)/1000
+			entry["params"], entry["size_bytes"] = "35B", 21_000_000_000
+			if advised := model.AdvisedContext; advised > 0 && advised < model.Context {
+				entry["context_advised"] = advised
+			}
 			if len(model.Aliases) > 0 {
 				entry["aliases"] = model.Aliases
 			}
@@ -527,13 +732,13 @@ func (srv *mockServer) handleSaguaroSlots(w http.ResponseWriter, _ *http.Request
 	state, _, busy := srv.saguaro.current()
 	slots := []map[string]any{}
 	if !state.Unloaded {
-		slots = slotList(state.Slots, busy, state.Context)
+		slots = slotList(state.Slots, min(busy, state.Slots), state.Context)
 	}
 	writeJSON(w, http.StatusOK, slots)
 }
 
 func (srv *mockServer) handleSaguaroCapacity(w http.ResponseWriter, _ *http.Request) {
-	state, model, busy := srv.saguaro.current()
+	state, model, _ := srv.saguaro.current()
 	status := state.Status
 	switch {
 	case status == saguaroStatusOK && state.Unloaded:
@@ -541,7 +746,15 @@ func (srv *mockServer) handleSaguaroCapacity(w http.ResponseWriter, _ *http.Requ
 	case status == saguaroStatusOK:
 		status = "ready"
 	}
-	state.write(w, status, model, state.Slots, busy, state.Context)
+	s := srv.saguaro
+	s.mu.Lock()
+	running, queued, paused := s.line.counts()
+	load := mockLoad{
+		state: status, model: model, started: s.began, since: s.loadBegan, slots: state.Slots, size: state.Context, expiresIn: state.ExpiresIn,
+		busy: min(state.Slots, running+state.Busy), queued: queued, paused: paused,
+	}
+	s.mu.Unlock()
+	state.write(w, &load)
 }
 
 // handleSaguaroCount counts a token for every four bytes.
@@ -587,7 +800,11 @@ func (srv *mockServer) handleSetSaguaro(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown status or refuse"})
 		return
 	}
+	if next.Status != srv.saguaro.state.Status {
+		srv.saguaro.loadBegan = time.Now()
+	}
 	srv.saguaro.state = next
+	srv.saguaro.arrange()
 	writeJSON(w, http.StatusOK, next)
 }
 

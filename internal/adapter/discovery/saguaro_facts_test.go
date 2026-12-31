@@ -99,7 +99,7 @@ func TestPollSaguaro_ExpiryFromCapacity(t *testing.T) {
 		loaded bool
 		asksPS int
 	}{{`,"unloads_in_s":null`, true, 0}, {`,"unloads_in_s":900`, true, 0}, {`,"unloads_in_s":20`, false, 0}, {``, true, 1}} {
-		endpoint, fake := polledSaguaro(t, `{"format":1,"state":"ready","model":"M","slots":{"total":1,"busy":1}`+tt.field+`}`,
+		endpoint, fake := polledSaguaro(t, `{"format":1,"state":"ready","model":"M","slots":{"total":1,"busy":0}`+tt.field+`}`,
 			config.EndpointConfig{OnlyWhenLoaded: true})
 		assert.Equal(t, tt.loaded, len(endpoint.Availability.Loaded([]string{"M"})) > 0, tt.field)
 		assert.Equal(t, tt.asksPS, fake.asked["GET /api/ps"], tt.field)

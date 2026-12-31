@@ -1122,6 +1122,38 @@ def scenario_overtake(f):
     f.check("nobody goes ahead where a slot is left that is not advised", got == [200, 503, 503], got)
 
 
+def scenario_saguaro_line(f):
+    """A host that takes more requests than it has places says which of them waits."""
+    s = Saguaro(f, "s", ["m"], 1)
+    s.set(settle=False, capacity=True, request_state="real")
+    f.start_olla([saguaro_endpoint(s, 100, 0, ["m"])], proxy={"queue": {**QUEUE, "max_wait": "1s"}})
+
+    def live():
+        return sorted(r["state"] for r in get_json(f.port, "/internal/stats/requests")[1]["live"])
+
+    def becomes(label, want):
+        try:
+            wait_for(lambda: live() == want, 8, label)
+        except TimeoutError:  # the check says what it was
+            pass
+        f.check(label, live() == want, live())
+
+    low = f.send([user("low")], "m", stream=True, headers={"X-Saguaro-Rank": "2"})
+    high = f.send([user("high")], "m", stream=True, headers={"X-Saguaro-Rank": "8"})
+    f.check("both are taken", (low.status, high.status) == (200, 200), (low.status, high.status))
+    becomes("the lower one is paused", ["paused", "writing"])
+    high.close()
+    becomes("and goes on when the other has ended", ["writing"])
+    f.check("the host has one left", get_json(s.port, "/capacity")[1]["paused"] == 0)
+    low.close()
+    # Taken by somebody else before the gateway's next look at the host.
+    s.set(settle=False, busy=1)
+    late = Later(f, [user("in the host's line")], model="m")
+    becomes("one that found the place taken waits at the host", ["waiting"])
+    s.set(settle=False, busy=0)
+    f.check("and is answered there", late.result() == ("s", 200), late.result(0))
+
+
 def scenario_peers_overtake(f):
     a, s = Mock(f, "a", ["m"], "m"), Saguaro(f, "s", ["far"], 1)
     s.set(settle=False, capacity=True, extra={"priority_range": [0, 9]})
@@ -2575,12 +2607,12 @@ def scenario_saguaro_chats(f):
     time.sleep(4.5)  # the end of a turn has to be in the list first
     r = chat.say()
     f.check("a chat that is still kept stays", (r.endpoint, r.sticky) == ("b", "hit"), (r.endpoint, r.sticky))
+    time.sleep(2.5)  # a list from just after a turn proves nothing about it
     b.post("/_mock/chats", [])
-    time.sleep(2.5)
     r = chat.say()
     f.check("one that its host has dropped goes by priority", (r.endpoint, r.sticky) == ("a", "miss"), (r.endpoint, r.sticky))
 
-    kept = [{"tag": t, "model": "m", "tokens": 10, "at": int(time.time()), "where": "file"} for t in a.last_request()["headers"]["X-Saguaro-Chat-Tag"][0].split(",")]
+    kept = [{"tag": t, "model": "m", "tokens": 10, "at": 10, "where": "file"} for t in a.last_request()["headers"]["X-Saguaro-Chat-Tag"][0].split(",")]
     restart(lambda: (a.post("/_mock/chats", [], False), b.post("/_mock/chats", kept, False)))
     r = chat.say()
     f.check("a file does not outweigh the priority", r.endpoint == "a", r.endpoint)

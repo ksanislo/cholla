@@ -28,6 +28,7 @@ const (
 // it: one resident model at a time, requests for another model queue until the
 // resident one is idle, and loading takes time.
 type llamaSwap struct {
+	began time.Time
 	// changed is closed and replaced on every state change, waking all waiters.
 	changed chan struct{}
 	lastReq *recordedRequest
@@ -69,7 +70,7 @@ type recordedRequest struct {
 }
 
 func newLlamaSwap(loadDelay time.Duration, preloaded string) *llamaSwap {
-	s := &llamaSwap{changed: make(chan struct{}), loadDelay: loadDelay, slots: swapSlots{Slots: 4, Context: 131072}}
+	s := &llamaSwap{began: time.Now(), changed: make(chan struct{}), loadDelay: loadDelay, slots: swapSlots{Slots: 4, Context: 131072}}
 	if preloaded != "" {
 		s.loaded, s.state = preloaded, swapStateReady
 	}
@@ -224,7 +225,10 @@ func (srv *mockServer) handleModelSlots(w http.ResponseWriter, r *http.Request) 
 		state.AdvisedContext = own.Context
 	}
 	if strings.HasSuffix(r.URL.Path, "/capacity") {
-		state.write(w, "ready", model, state.Slots, busy, state.Context)
+		state.write(w, &mockLoad{
+			state: "ready", model: model, started: srv.swap.began, slots: state.Slots, size: state.Context,
+			busy: min(busy, state.Slots), queued: max(0, busy-state.Slots),
+		})
 		return
 	}
 	writeJSON(w, http.StatusOK, slotList(state.Slots, busy, state.Context))

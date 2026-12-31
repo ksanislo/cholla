@@ -180,8 +180,8 @@ func findKept(ctx context.Context, affinity domain.StickyAffinity, endpoints []*
 				}
 				continue
 			}
-			if best.endpoint == nil || chat.Tokens > best.chat.Tokens ||
-				(chat.Tokens == best.chat.Tokens && chat.LastUsed.After(best.chat.LastUsed)) {
+			if best.endpoint == nil || chat.Usable() > best.chat.Usable() ||
+				(chat.Usable() == best.chat.Usable() && chat.LastUsed.After(best.chat.LastUsed)) {
 				best = keptBy{endpoint: endpoint, model: model, chat: chat}
 			}
 		}
