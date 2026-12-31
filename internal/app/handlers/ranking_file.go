@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"hash"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -52,6 +53,8 @@ type rankingWatch struct {
 	onChange func(*config.ModelRanking)
 	ranking  *config.ModelRanking
 	warned   map[string]struct{} // models already warned about
+	file     string              // with its path, which the status leaves out
+	problem  string              // as in the log
 	previous string
 	status   RankingStatus
 }
@@ -59,7 +62,8 @@ type rankingWatch struct {
 // WatchRanking applies changes to the ranking file until ctx ends. onChange hears of each new
 // ranking. Requests that are already being handled keep the one they started with.
 func (a *Application) WatchRanking(ctx context.Context, onChange func(*config.ModelRanking)) {
-	w := &rankingWatch{app: a, onChange: onChange, status: RankingStatus{File: a.Config.RankingPath()}}
+	w := &rankingWatch{app: a, onChange: onChange, file: a.Config.RankingPath()}
+	w.status.File = filepath.Base(w.file)
 	w.use(a.Config.Ranking())
 	ticker := time.NewTicker(rankingPollInterval)
 	defer ticker.Stop()
@@ -83,7 +87,7 @@ func (a *Application) RankingInForce() *config.ModelRanking {
 
 func (w *rankingWatch) use(ranking *config.ModelRanking) {
 	w.ranking, w.warned = ranking, make(map[string]struct{})
-	w.status.LoadedAt, w.status.Error = time.Now(), ""
+	w.status.LoadedAt, w.status.Error, w.problem = time.Now(), "", ""
 	w.status.Tasks = make(map[string]string, len(ranking.Tasks))
 	w.status.TaskContexts, w.status.TaskAliases = make(map[string]int64), make(map[string][]string)
 	for name, task := range ranking.Tasks {
@@ -102,7 +106,7 @@ func (w *rankingWatch) use(ranking *config.ModelRanking) {
 }
 
 func (w *rankingWatch) poll(ctx context.Context) {
-	data, err := os.ReadFile(w.status.File)
+	data, err := os.ReadFile(w.file)
 	content := string(data)
 	if err != nil {
 		content = "unreadable: " + err.Error()
@@ -132,7 +136,7 @@ func (w *rankingWatch) change(ctx context.Context, data []byte) error {
 		}
 	}
 	w.use(ranking)
-	w.app.logger.Info("Model ranking changed", "file", w.status.File, "levels", len(ranking.Tiers), "tasks", len(ranking.Tasks))
+	w.app.logger.Info("Model ranking changed", "file", w.file, "levels", len(ranking.Tiers), "tasks", len(ranking.Tasks))
 	named := newModelNaming(w.app.Config, ranking, w.app.logger)
 	w.app.liveNaming.Store(named)
 	if w.app.ownNamesFn != nil {
@@ -147,10 +151,10 @@ func (w *rankingWatch) report(err error) {
 	if err != nil {
 		problem = err.Error()
 	}
-	if problem != "" && problem != w.status.Error {
-		w.app.logger.Warn("Model ranking file cannot be used, keeping the last good one", "file", w.status.File, "error", problem)
+	if problem != "" && problem != w.problem {
+		w.app.logger.Warn("Model ranking file cannot be used, keeping the last good one", "file", w.file, "error", problem)
 	}
-	w.status.Error = problem
+	w.problem, w.status.Error = problem, WithoutDirectories(problem, w.file)
 }
 
 // checkHosts compares the names in force with what the hosts have. That can only be a
@@ -194,7 +198,7 @@ func (w *rankingWatch) warnOnce(message, kind string, names []string) {
 	for _, name := range names {
 		if _, done := w.warned[kind+name]; !done {
 			w.warned[kind+name] = struct{}{}
-			w.app.logger.Warn(message, kind, name, "file", w.status.File)
+			w.app.logger.Warn(message, kind, name, "file", w.file)
 		}
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -36,6 +37,8 @@ type configWatch struct {
 	// started is the configuration of the start, which all that needs a restart still has.
 	started  *config.Config
 	status   handlers.ConfigStatus
+	file     string // with its path, which the status leaves out
+	problem  string // as in the log
 	secrets  []string
 	previous fingerprint
 	// done is what was last dealt with, applied or not.
@@ -49,7 +52,7 @@ type fingerprint [sha256.Size]byte
 func newConfigWatch(cfg *config.Config, members *Members, app *handlers.Application, log logger.StyledLogger) *configWatch {
 	w := &configWatch{
 		logger: log, members: members, app: app, started: cfg, secrets: cfg.SecretFiles(),
-		status: handlers.ConfigStatus{File: cfg.Filename, LoadedAt: time.Now()},
+		file: cfg.Filename, status: handlers.ConfigStatus{File: filepath.Base(cfg.Filename), LoadedAt: time.Now()},
 	}
 	app.SetConfigStatus(w.status)
 	return w
@@ -70,9 +73,9 @@ func (w *configWatch) run(ctx context.Context) {
 			return
 		case <-ticker.C:
 		case <-hangup:
-			w.logger.Info("Reading the config again, as asked by SIGHUP", "file", w.status.File)
+			w.logger.Info("Reading the config again, as asked by SIGHUP", "file", w.file)
 			// Forgotten, so that what is wrong is logged again even if it is the same.
-			w.previous, w.done, w.status.Error = fingerprint{}, fingerprint{}, ""
+			w.previous, w.done, w.problem = fingerprint{}, fingerprint{}, ""
 			w.poll(ctx)
 			select {
 			case <-ctx.Done():
@@ -116,7 +119,7 @@ func (w *configWatch) read() (data []byte, now fingerprint, err error) {
 		_, _ = hash.Write(content) // never fails
 		return content, nil
 	}
-	if data, err = add(w.status.File); err != nil {
+	if data, err = add(w.file); err != nil {
 		err = fmt.Errorf("cannot read the config file: %w", err)
 	}
 	for _, name := range w.secrets {
@@ -137,7 +140,7 @@ func (w *configWatch) apply(ctx context.Context, data []byte, seen fingerprint) 
 		// Valid YAML that means the defaults, but nobody wants those by emptying the file.
 		return false, errors.New("the config file is empty")
 	}
-	next, err := config.ParseLive(data, w.status.File)
+	next, err := config.ParseLive(data, w.file)
 	if err != nil {
 		return false, err
 	}
@@ -174,7 +177,7 @@ func (w *configWatch) apply(ctx context.Context, data []byte, seen fingerprint) 
 	w.status.LoadedAt = time.Now()
 	w.warnUnknownKeys(next)
 	if len(pending) > 0 && !slices.Equal(pending, w.status.NeedsRestart) {
-		w.logger.Warn("Some changes in the config file need a restart, the rest is in force", "file", w.status.File, "settings", strings.Join(pending, ", "))
+		w.logger.Warn("Some changes in the config file need a restart, the rest is in force", "file", w.file, "settings", strings.Join(pending, ", "))
 	}
 	w.status.NeedsRestart = pending
 	return false, nil
@@ -185,7 +188,7 @@ var errChangedMeanwhile = errors.New("the files are being changed")
 func (w *configWatch) warnUnknownKeys(next *config.Config) {
 	for _, key := range next.UnknownKeys {
 		if !slices.Contains(w.started.UnknownKeys, key) {
-			w.logger.Warn("Unknown key in the config file is ignored", "file", w.status.File, "key", key.String())
+			w.logger.Warn("Unknown key in the config file is ignored", "file", w.file, "key", key.String())
 		}
 	}
 }
@@ -195,9 +198,11 @@ func (w *configWatch) report(err error) {
 	if err != nil {
 		problem = err.Error()
 	}
-	if problem != "" && problem != w.status.Error {
-		w.logger.Error("Config file cannot be used, everything stays as it was", "file", w.status.File, "error", problem)
+	if problem != "" && problem != w.problem {
+		w.logger.Error("Config file cannot be used, everything stays as it was", "file", w.file, "error", problem)
 	}
-	w.status.Error = problem
+	w.problem = problem
+	paths := append(slices.Clone(w.secrets), w.file, w.started.RankingPath(), w.started.Dashboard.ViewerKeyFile)
+	w.status.Error = handlers.WithoutDirectories(problem, paths...)
 	w.app.SetConfigStatus(w.status)
 }

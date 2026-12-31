@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"hash"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/thushan/olla/internal/adapter/security"
@@ -25,7 +27,8 @@ type Members struct {
 type ConfigStatus struct {
 	// LoadedAt is when the clients and endpoints in force were read.
 	LoadedAt time.Time `json:"loaded_at"`
-	File     string    `json:"file"`
+	// File is only the name, since visitors of the dashboard see this. The log has the path.
+	File string `json:"file"`
 	// Error is why the file as it is now is not used. The last good one stays in force.
 	Error string `json:"error,omitempty"`
 	// NeedsRestart names the settings that have changed in the file and that only a restart
@@ -49,6 +52,18 @@ func (a *Application) SetMembers(members *Members) {
 		a.logger.Warn("Requests from these networks need NO KEY. Do not run a proxy, tunnel or port forward on them that lets others reach this port",
 			"networks", networks)
 	}
+}
+
+// WithoutDirectories replaces each of paths in text by the name of the file, for a text that
+// is shown to visitors of the dashboard.
+func WithoutDirectories(text string, paths ...string) string {
+	paths = slices.DeleteFunc(slices.Clone(paths), func(path string) bool { return path == "" })
+	// The longest first, since one may be the beginning of another.
+	slices.SortFunc(paths, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
+	for _, path := range paths {
+		text = strings.ReplaceAll(text, path, filepath.Base(path))
+	}
+	return text
 }
 
 // SetConfigStatus says how the config file is doing.
