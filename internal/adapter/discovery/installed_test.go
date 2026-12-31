@@ -1,12 +1,17 @@
 package discovery
 
 import (
+	"cmp"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/thushan/olla/internal/adapter/registry/profile"
+	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/domain"
 )
 
@@ -28,6 +33,53 @@ func TestAskInstalled(t *testing.T) {
 	saguaro := &domain.Endpoint{LoadedModelsFormat: domain.LoadedModelsSaguaro}
 	assert.Equal(t, "http://h/v1/models?installed=1&x=y", askInstalled(saguaro, "http://h/v1/models?x=y"))
 	assert.Equal(t, "http://h/v1/models", askInstalled(&domain.Endpoint{}, "http://h/v1/models"))
+}
+
+// A Saguaro that has unloaded its model must still get the request that loads it again.
+func TestDiscoverEndpoint_KeepsModelsOfAnUnloadedSaguaro(t *testing.T) {
+	factory, err := profile.NewFactory("../../../config/profiles")
+	require.NoError(t, err)
+	const m = `{"id":"m"},{"id":"alias","alias_of":"m"}`
+	loaded, unloaded := domain.BackendState{Loaded: []string{"m"}}, domain.BackendState{}
+	for name, tt := range map[string]struct {
+		then    string // what it lists after m
+		state   domain.BackendState
+		backend string
+		want    []string
+	}{
+		"unloaded":                         {state: unloaded, want: []string{"m", "alias"}},
+		"loading":                          {state: domain.BackendState{Paused: "loading"}, want: []string{"m", "alias"}},
+		"not yet known to be unloaded":     {state: loaded, want: []string{"m", "alias"}},
+		"loading another":                  {then: `{"id":"n"}`, state: domain.BackendState{Paused: "loading"}, want: []string{"n", "m", "alias"}},
+		"running another":                  {then: `{"id":"n"}`, state: domain.BackendState{Loaded: []string{"n"}}, want: []string{"n"}},
+		"running it under other names":     {then: `{"id":"M"}`, state: loaded, want: []string{"M"}},
+		"unloaded, lists what it has":      {then: `{"id":"n","loaded":false}`, state: unloaded, want: []string{"n"}},
+		"another backend that lists none":  {backend: "openai-compatible", state: unloaded, want: []string{}},
+		"another backend that lists fewer": {backend: "openai-compatible", then: `{"id":"m"}`, state: unloaded, want: []string{"m"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			list := m
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"object":"list","data":[` + list + `]}`))
+			}))
+			defer srv.Close()
+			repo := newRealProfileRepo(t)
+			require.NoError(t, repo.LoadFromConfig(t.Context(), []config.EndpointConfig{{Name: "s", URL: srv.URL, Type: cmp.Or(tt.backend, "saguaro")}}))
+			all, err := repo.GetAll(t.Context())
+			require.NoError(t, err)
+			registry := &listRegistry{mockModelRegistry: &mockModelRegistry{}, names: map[string][]string{}}
+			service := NewModelDiscoveryService(NewHTTPModelDiscoveryClient(factory, createTestLogger(), http.DefaultClient), repo, registry, DiscoveryConfig{Timeout: DefaultTimeout}, createTestLogger())
+			require.NoError(t, service.DiscoverEndpoint(t.Context(), all[0]))
+			require.Equal(t, []string{"m", "alias"}, registry.names[all[0].URLString])
+
+			list, tt.state.At = tt.then, time.Now()
+			all[0].Availability.SetBackend(tt.state)
+			for range 2 {
+				require.NoError(t, service.DiscoverEndpoint(t.Context(), all[0]))
+				assert.Equal(t, tt.want, registry.names[all[0].URLString])
+			}
+		})
+	}
 }
 
 func TestCapacityReport_Additions(t *testing.T) {

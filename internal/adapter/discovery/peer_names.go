@@ -83,6 +83,16 @@ func (s *ModelDiscoveryService) register(ctx context.Context, endpoint *domain.E
 	return nil
 }
 
+// lastListed returns what endpoint listed before.
+func (s *ModelDiscoveryService) lastListed(endpoint *domain.Endpoint) []*domain.ModelInfo {
+	s.listings.mu.Lock()
+	defer s.listings.mu.Unlock()
+	if l := s.listings.byURL[endpoint.URLString]; l != nil {
+		return l.models
+	}
+	return nil
+}
+
 // settlePeers decides again about the names of all peers but the one at except.
 func (s *ModelDiscoveryService) settlePeers(ctx context.Context, owners map[string]owner, except string) {
 	for url, l := range s.listings.byURL {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -41,6 +42,25 @@ func learnInstalled(endpoint *domain.Endpoint, models []*domain.ModelInfo, body 
 	installed := parseInstalled(body, clock)
 	endpoint.Availability.SetInstalled(installed)
 	return withAliases(models, installed)
+}
+
+// keepWhileAway returns models with those of last that they lack, if endpoint is a Saguaro that
+// does not list what it has installed. One before 1.4.5 lists nothing while its model is
+// unloaded or loading, and only a request loads it again, so its models must stay known. One is
+// gone only once the endpoint works as usual and lists others.
+func keepWhileAway(endpoint *domain.Endpoint, last, models []*domain.ModelInfo) []*domain.ModelInfo {
+	said := endpoint.Availability
+	if endpoint.LoadedModelsFormat != domain.LoadedModelsSaguaro || said.ListsInstalled() ||
+		(len(models) > 0 && said.Paused() == "" && !said.Unloaded()) {
+		return models
+	}
+	kept := slices.Clone(models)
+	for _, model := range last {
+		if !slices.ContainsFunc(models, func(m *domain.ModelInfo) bool { return strings.EqualFold(m.Name, model.Name) }) {
+			kept = append(kept, model)
+		}
+	}
+	return kept
 }
 
 // paramCount is a number of parameters, sent as a count or as text such as "35B". Anything

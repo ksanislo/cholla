@@ -1559,6 +1559,26 @@ def scenario_saguaro_starting(f):
             f.close_streams()
 
 
+def scenario_saguaro_idle(f):
+    """An older Saguaro lists nothing while its model is unloaded. A request loads it again."""
+    s, b = Saguaro(f, "s", ["m", "m-alias"]), Mock(f, "b", ["small"], "small")
+    ranking = "ranking: [m, small]\ntasks: {rest: {at_least: small, exclude: [m], aliases: ['m*']}}\n"
+    f.start_olla([saguaro_endpoint(s, 100, 2, ["m", "m-alias"]), endpoint(b, 50, 2, ["small"])],
+                 listing="1s", model_ranking_file=ranking_file(f, ranking))
+    for loads, name in enumerate(("m", "m-alias"), 1):
+        s.set(settle=False, unloaded=True)
+        f.check("the host lists nothing", get_json(s.port, "/v1/models")[1]["data"] == [], name)
+        time.sleep(4)  # several listings
+        f.check(f"its models are still known, {name}", {"m", "m-alias"} <= listed(f), listed(f))
+        r = f.send([user("wake up")], name)
+        f.check(f"a request loads it again, {name}", (host_and_status(r), s.stats()["loads"]) == (("s", 200), loads),
+                (host_and_status(r), r.model, s.stats()["loads"]))
+    s.set(settle=False, status="loading")
+    time.sleep(4)
+    r = f.send([user("too early")], "m")
+    f.check("while it loads the name still means its model", r.status == 503, (host_and_status(r), r.model))
+
+
 def scenario_saguaro_loaded_only(f):
     s, b = Saguaro(f, "s", ["m"]), Mock(f, "b", ["m", "other"], "other")
     s.set(settle=False, unloaded=True)

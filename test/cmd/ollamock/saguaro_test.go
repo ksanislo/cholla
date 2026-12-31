@@ -34,6 +34,7 @@ func TestSaguaroMode(t *testing.T) {
 	do("POST", "/_mock/saguaro", `{"unloaded":true,"busy":1}`)
 	want(do("GET", "/slots", ""), http.StatusOK, `[]`)
 	want(do("GET", "/api/ps", ""), http.StatusOK, `"models":[]`)
+	want(do("GET", "/v1/models?installed=1", ""), http.StatusOK, `"data":[]`)
 	want(do("POST", "/v1/chat/completions", chat), http.StatusOK)
 	want(do("GET", "/_mock/stats", ""), http.StatusOK, `"loads":1`)
 	want(do("GET", "/slots", ""), http.StatusOK, `"is_processing":true`, `"is_processing":false`)

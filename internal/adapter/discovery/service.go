@@ -212,6 +212,8 @@ func (s *ModelDiscoveryService) DiscoverEndpoint(ctx context.Context, endpoint *
 		return contextErr
 	}
 
+	models = keepWhileAway(endpoint, s.lastListed(endpoint), models)
+
 	// Apply model filtering if configured for this endpoint
 	filteredModels := models
 	if filterConfig := s.getEndpointFilterConfig(endpoint); filterConfig != nil {

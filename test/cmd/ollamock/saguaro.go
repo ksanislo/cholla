@@ -448,9 +448,15 @@ func (srv *mockServer) handleSaguaroHealth(w http.ResponseWriter, _ *http.Reques
 }
 
 // handleSaguaroModels lists the aliases as models that name the one they stand for.
-// With Installed it lists the loaded model, or on request everything it could load.
+// With Installed it lists the loaded model, or on request everything it could load. Versions
+// without GET /capacity list nothing while the model is not loaded.
 func (srv *mockServer) handleSaguaroModels(w http.ResponseWriter, r *http.Request) {
-	if state, model, _ := srv.saguaro.current(); len(state.Installed) > 0 {
+	state, model, _ := srv.saguaro.current()
+	if !state.Capacity && len(state.Installed) == 0 && (state.Unloaded || state.Status != saguaroStatusOK) {
+		writeJSON(w, http.StatusOK, map[string]any{"object": objectList, "data": []any{}})
+		return
+	}
+	if len(state.Installed) > 0 {
 		writeJSON(w, http.StatusOK, map[string]any{"object": objectList, "data": installedList(&state, model, r.URL.Query().Get("installed") == "1")})
 		return
 	}
