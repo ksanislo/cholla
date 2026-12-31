@@ -17,11 +17,16 @@ const goBackMargin = 10
 type fill struct {
 	used, places int64
 	unlimited    bool
+	// loads is set when the endpoint would first have to load the model.
+	loads bool
 }
 
-// emptierThan compares shares without rounding.
+// emptierThan compares shares without rounding. They say nothing about which endpoint
+// should load a model, so then none is emptier.
 func (f fill) emptierThan(other fill) bool {
 	switch {
+	case f.loads || other.loads:
+		return false
 	case f.unlimited || other.unlimited:
 		return f.unlimited && !other.unlimited
 	default:
@@ -124,7 +129,9 @@ func candidateFill(candidates []swapCandidate) func(*domain.Endpoint) fill {
 	return func(endpoint *domain.Endpoint) fill {
 		for i := range candidates {
 			if candidates[i].endpoint == endpoint {
-				return candidates[i].fill
+				f := candidates[i].fill
+				f.loads = !candidates[i].holds
+				return f
 			}
 		}
 		return fill{unlimited: true}
@@ -133,7 +140,8 @@ func candidateFill(candidates []swapCandidate) func(*domain.Endpoint) fill {
 
 // selectJoined picks among endpoints of which some have joined those with a higher priority:
 // such a one is taken when it is emptier than the choice without it. Among several of them
-// the priority decides, as it does everywhere else. sorted has the highest priority first.
+// the priority decides, as it does everywhere else, and also when the model has to be loaded.
+// sorted has the highest priority first.
 func (p *PrioritySelector) selectJoined(sorted []*domain.Endpoint, model func(*domain.Endpoint) string, fillOf func(*domain.Endpoint) fill) *domain.Endpoint {
 	var chosen *domain.Endpoint
 	for len(sorted) > 0 {

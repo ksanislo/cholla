@@ -307,3 +307,14 @@ func TestJoin_NeverBelowTheMark(t *testing.T) {
 		g.assertIdle()
 	})
 }
+
+func TestJoin_ALoadGoesByPriority(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := joinGate(t, []int{16, 2}, []int{0, 50})
+		g.report("", "", "")
+		g.running("a", 1) // something that is not in its list
+		if got := g.next(modelCtx(t, "m")); got != "a" {
+			t.Errorf("%s loads the model, want a", got)
+		}
+	})
+}
