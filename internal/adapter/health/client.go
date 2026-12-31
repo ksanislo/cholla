@@ -139,6 +139,11 @@ func peerWithoutHosts(endpoint *domain.Endpoint, result *domain.HealthCheckResul
 	return endpoint.Peer && result.StatusCode == http.StatusServiceUnavailable
 }
 
+// keepsPace reports whether the next check comes after the usual interval.
+func keepsPace(endpoint *domain.Endpoint, result *domain.HealthCheckResult) bool {
+	return result.Status == domain.StatusHealthy || peerWithoutHosts(endpoint, result)
+}
+
 func (hc *HealthClient) performSingleCheck(ctx context.Context, endpoint *domain.Endpoint, healthCheckURL string) (domain.HealthCheckResult, error) {
 	start := time.Now()
 	result := domain.HealthCheckResult{
