@@ -107,7 +107,8 @@ func rankBand(rank int, cfg *config.RankRoutingConfig) domain.RankBand {
 func (a *Application) injectRankFromBody(ctx context.Context, w http.ResponseWriter, r *http.Request, pr *proxyRequest) (_ context.Context, _ *http.Request, ok bool) {
 	var body []byte
 	cfg := a.Config.RankSources()
-	if (a.passesRank() || rankCap(ctx) != nil) && (cfg.BodyField != "" || cfg.RankField != "") {
+	reads := a.passesRank() && (cfg.BodyField != "" || cfg.RankField != "")
+	if reads || (rankCap(ctx) != nil && len(a.Config.RankFields()) > 0) {
 		body = a.bufferBody(r)
 	}
 	capped, err := a.capRank(ctx, r, body)

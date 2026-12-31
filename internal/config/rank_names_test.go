@@ -17,6 +17,14 @@ func TestRankNames(t *testing.T) {
 	if got := cfg.RankFields(); len(got) != 0 {
 		t.Errorf("fields without a body_field: %v", got)
 	}
+	cfg.Proxy.RankRouting.RankHeader = "X-Mine"
+	for _, ep := range []EndpointConfig{{Peer: true}, {Type: "saguaro"}} {
+		cfg.Discovery.Static.Endpoints = []EndpointConfig{ep}
+		if got := cfg.RankFields(); !slices.Equal(got, []string{"rank", "priority"}) {
+			t.Errorf("%+v reads the usual fields, got %v", ep, got)
+		}
+	}
+	cfg.Proxy.RankRouting.RankHeader = ""
 
 	cfg.Proxy.RankRouting.Headers = []string{"X-Mine"}
 	for header, want := range map[string]bool{"x_saguaro_priority": true, "X-Mine": true, "X-Team": false, "": false} {

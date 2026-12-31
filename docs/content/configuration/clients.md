@@ -132,12 +132,12 @@ An allowed request can still make a backend load a model or evict another, and w
 
 - A claim above the cap is rewritten, in the form it was sent: a digit stays a digit, a word stays a word. So is any value Olla does not know, such as `10`, `"9.0"` or `urgent`, because a backend might. The field counts in any capitalisation. The rest of the body is untouched.
 - A request that claims nothing would get the backend's default priority. If `default_rank` is above the cap, Olla adds the configured headers with the matching word (`low`, `normal` or `high`), or the body field when no headers are configured.
-- **Every name counts.** Besides the configured ones, `X-Saguaro-Rank`, `X-Saguaro-Priority` and `X-Priority-Rank` are always held to the cap, and so are the body fields `rank` and `priority` while `body_field` is set. They are only lowered, never added. A backend that reads yet another name needs it in `headers` or `body_field`.
+- **Every name counts.** Besides the configured ones, `X-Saguaro-Rank`, `X-Saguaro-Priority` and `X-Priority-Rank` are always held to the cap, and so are the body fields `rank` and `priority` while `body_field` is set or a Saguaro or a peer is configured. They are only lowered, never added. A value that is no rank, such as an object or another number, is replaced by the cap, even if your backend gives the field another meaning. A backend that reads yet another name needs it in `headers` or `body_field`.
 - With a Saguaro or a [peer](../concepts/peers.md) among the endpoints, or with `rank_header` set, the cap is also sent as a number in that header. Words are held to the cap as well, because a host may know only those: `max_rank: 2` arrives as `low`. Some backends run `low` only while they are otherwise idle. Use a cap of 5 or more if clients must not wait behind everyone there.
 - **An endpoint's own [`headers`](reference.md#custom-outbound-headers-headers) win over all of this**, even if they say more than the cap. If one of them is a rank, the endpoint is told no other.
 - **A [Saguaro](../integrations/backend/saguaro.md#priority) only gets the capped rank**, as a number. Its other ways to name a priority are taken out of the request.
 - `low` counts as rank 1, so a cap of 0 still forwards a claim of `low` in word form to other backends.
-- While `body_field` is set, a capped client's body must be a plain JSON object, whatever its `Content-Type`. Anything else gets a `400`, and a compressed body a `415`. Uploads are therefore not possible with `max_rank`, even with `allow_all_paths`.
+- While `body_field` is set, or a Saguaro or a peer is configured, a capped client's body must be a plain JSON object, whatever its `Content-Type`. Anything else gets a `400`, and a compressed body a `415`. Uploads are therefore not possible with `max_rank`, even with `allow_all_paths`.
 
 ## Which Routes Need a Key
 

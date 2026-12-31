@@ -58,10 +58,11 @@ func (c *Config) RankHeaders() []string {
 }
 
 // RankFields is RankHeaders for the fields of a body. Without a body_field the config says
-// that a "priority" means something else, so only the field for numbers counts, if any.
+// that a "priority" means something else, so only the field for numbers counts, if any. A
+// Saguaro or a peer reads them whatever the config here says.
 func (c *Config) RankFields() []string {
 	sources := c.RankSources()
-	if sources.BodyField == "" {
+	if sources.BodyField == "" && !c.SendsRank() {
 		return distinct([]string{sources.RankField})
 	}
 	return distinct(append([]string{sources.RankField, sources.BodyField}, constants.RankFields...))

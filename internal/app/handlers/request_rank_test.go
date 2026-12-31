@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -329,6 +330,52 @@ func TestCapRank_EveryKnownName(t *testing.T) {
 	got, err := (&Application{Config: cfg}).capRank(ctx, httptest.NewRequest(http.MethodPost, "/", http.NoBody), []byte("--form"))
 	require.NoError(t, err)
 	assert.Equal(t, "--form", string(got))
+}
+
+// A Saguaro and a peer read the body whatever body_field says, so a capped client's is checked.
+func TestInjectRank_ChecksBodyWithoutBodyField(t *testing.T) {
+	limit := 2
+	const claim = `{"rank":9,"priority":"high"}`
+	for how, change := range map[string]func(*config.RankRoutingConfig){
+		"own rank_header":      func(c *config.RankRoutingConfig) { c.RankHeader = "X-Mine" },
+		"listed under headers": func(c *config.RankRoutingConfig) { c.Headers = []string{"X-Saguaro-Rank"} },
+	} {
+		for host, ep := range map[string]config.EndpointConfig{"saguaro": {Type: "saguaro"}, "peer": {Peer: true}, "plain": {Type: "vllm"}} {
+			for _, tt := range []struct {
+				body, encoding, want string
+				status               int
+			}{
+				{claim, "", `{"rank":2,"priority":"low"}`, http.StatusOK},
+				{`{"rank":9,"x":NaN}`, "", "", http.StatusBadRequest},
+				{"\ufeff" + claim, "", "", http.StatusBadRequest},
+				{claim, "gzip", "", http.StatusUnsupportedMediaType},
+			} {
+				cfg := config.DefaultConfig()
+				cfg.Proxy.RankRouting.BodyField = ""
+				change(&cfg.Proxy.RankRouting)
+				cfg.Discovery.Static.Endpoints = []config.EndpointConfig{ep}
+				a := &Application{Config: cfg, logger: &mockStyledLogger{}}
+				r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tt.body))
+				if tt.encoding != "" {
+					r.Header.Set("Content-Encoding", tt.encoding)
+				}
+				r = r.WithContext(domain.WithClient(r.Context(), &domain.Client{Name: "c", MaxRank: &limit}))
+				w := httptest.NewRecorder()
+				pr := &proxyRequest{profile: domain.NewRequestProfile("/"), requestLogger: &mockStyledLogger{}, stats: &ports.RequestStats{StartTime: time.Now()}}
+				_, r, ok := a.injectRankFromBody(r.Context(), w, r, pr)
+				want, status := tt.want, tt.status
+				if host == "plain" {
+					want, status = tt.body, http.StatusOK
+				}
+				assert.Equal(t, status, w.Code, "%s, %s: %s", how, host, tt.body)
+				if assert.Equal(t, status == http.StatusOK, ok) && ok {
+					got, err := io.ReadAll(r.Body)
+					require.NoError(t, err)
+					assert.Equal(t, want, string(got), "%s, %s", how, host)
+				}
+			}
+		}
+	}
 }
 
 func TestResolveRank_RankHeader(t *testing.T) {
