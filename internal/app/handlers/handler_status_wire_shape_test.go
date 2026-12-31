@@ -101,6 +101,7 @@ func TestWireShape_StatusResponse(t *testing.T) {
 		"uptime":              "string",
 		"version":             "string",
 		"commit":              "string",
+		"based_on":            "string",
 		"active_connections":  "number",
 		"security_violations": "number",
 		"total_requests":      "number",

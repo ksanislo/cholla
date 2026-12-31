@@ -22,7 +22,7 @@ var (
 )
 
 func init() {
-	proxiedByHeader = version.Name + "/" + version.Version
+	proxiedByHeader = version.WireName + "/" + version.Version
 	viaHeader = "1.1 " + version.ShortName + "/" + version.Version
 }
 

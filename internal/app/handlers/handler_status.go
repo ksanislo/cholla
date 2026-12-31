@@ -49,6 +49,7 @@ type SystemSummary struct {
 	UptimeHuman        string    `json:"uptime"`
 	Version            string    `json:"version"`
 	Commit             string    `json:"commit"`
+	BasedOn            string    `json:"based_on"`
 	ActiveConnections  int64     `json:"active_connections"`
 	SecurityViolations int64     `json:"security_violations"`
 	TotalRequests      int64     `json:"total_requests"`
@@ -272,6 +273,7 @@ func (a *Application) buildSystemSummary(all, healthy []*domain.Endpoint, proxy 
 	return SystemSummary{
 		Version:            version.Version,
 		Commit:             version.Commit,
+		BasedOn:            version.BasedOn,
 		Status:             status,
 		EndpointsUp:        format.EndpointsUp(len(healthy), len(all)),
 		SuccessRate:        successRateStr,

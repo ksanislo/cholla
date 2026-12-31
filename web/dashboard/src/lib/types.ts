@@ -42,6 +42,8 @@ export interface SystemSummary {
   uptime: string;
   version: string;
   commit: string;
+  // The program this one is a fork of, with its version. Absent on older builds.
+  based_on?: string;
   active_connections: number;
   security_violations: number;
   total_requests: number;
