@@ -63,6 +63,12 @@
   --red: #b3221f;
   --red-bg: #f8dcd6;
   --neutral: #8d8269;
+  /* Parts of a turn's time, tested for colour blindness next to each other in this order. */
+  --part-line: #257de0;
+  --part-queue: #f47230;
+  --part-read: #00b894;
+  --part-write: #f2a600;
+  --part-pause: #ee7fac;
 
   --sunset: linear-gradient(90deg, #f59e0b, #f2643c 55%, #e8508a);
 
@@ -108,6 +114,11 @@
     --red: #f37a70;
     --red-bg: #431b17;
     --neutral: #7c725c;
+    --part-line: #338ced;
+    --part-queue: #e76624;
+    --part-read: #00a888;
+    --part-write: #d28e05;
+    --part-pause: #e24d8b;
   }
 }
 
@@ -133,6 +144,11 @@
   --red: #b3221f;
   --red-bg: #f8dcd6;
   --neutral: #8d8269;
+  --part-line: #257de0;
+  --part-queue: #f47230;
+  --part-read: #00b894;
+  --part-write: #f2a600;
+  --part-pause: #ee7fac;
 }
 
 :root[data-theme='dark'] {
@@ -157,6 +173,11 @@
   --red: #f37a70;
   --red-bg: #431b17;
   --neutral: #7c725c;
+  --part-line: #338ced;
+  --part-queue: #e76624;
+  --part-read: #00a888;
+  --part-write: #d28e05;
+  --part-pause: #e24d8b;
 }
 
 /* ============================================================

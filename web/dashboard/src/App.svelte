@@ -5,6 +5,7 @@
   import EndpointsPanel from './panels/EndpointsPanel.svelte';
   import ModelsPanel from './panels/ModelsPanel.svelte';
   import RequestsPanel from './panels/RequestsPanel.svelte';
+  import HistoryPanel from './panels/HistoryPanel.svelte';
   import { pollScheduler } from './lib/poll-scheduler';
   import { startClock } from './lib/clock.svelte';
   import { theme } from './lib/stores/theme.svelte';
@@ -72,5 +73,7 @@
     <ModelsPanel />
   {:else if navigation.current === 'requests'}
     <RequestsPanel />
+  {:else if navigation.current === 'history'}
+    <HistoryPanel />
   {/if}
 </DashboardLayout>

@@ -4,11 +4,11 @@ import type { EndedRequest, LiveRequest, QueueStats, RequestMeasures, RequestSta
 import { fmtDuration, fmtInt } from './format';
 import { guarded, isObj, num, str } from './runtime';
 
-type Raw = Record<string, unknown>;
+export type Raw = Record<string, unknown>;
 
-const list = (v: unknown): Raw[] => (Array.isArray(v) ? v.filter(isObj) : []);
-const maybe = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
-const spread = (v: unknown): Spread | undefined =>
+export const list = (v: unknown): Raw[] => (Array.isArray(v) ? v.filter(isObj) : []);
+export const maybe = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+export const spread = (v: unknown): Spread | undefined =>
   isObj(v) ? { mean: num(v.mean), median: num(v.median), p90: num(v.p90), samples: num(v.samples) } : undefined;
 
 const common = (r: Raw) => ({
@@ -119,6 +119,7 @@ const END_NAMES: Record<string, string> = {
   tool_call: 'tool call',
   token_limit: 'token limit',
   error: 'error',
+  refused: 'refused',
   client_gone: 'client gone',
   unknown: 'of unknown end',
 };

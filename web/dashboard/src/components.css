@@ -221,6 +221,24 @@ main {
   font-size: 0.95rem;
   margin-bottom: var(--space-3);
 }
+.part-line {
+  background: var(--part-line);
+}
+.part-queue {
+  background: var(--part-queue);
+}
+.part-read {
+  background: var(--part-read);
+}
+.part-write {
+  background: var(--part-write);
+}
+.part-pause {
+  background: var(--part-pause);
+}
+.part-unknown {
+  background: var(--border-strong);
+}
 .panel-intro {
   margin: 0 0 var(--space-4);
   max-width: 68ch;

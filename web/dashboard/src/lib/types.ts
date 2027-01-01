@@ -525,3 +525,60 @@ export interface DashboardSettings {
   title: string;
   links: SiteLink[];
 }
+
+/** What groups of requests are made of, as /internal/stats/history names it. */
+export type GroupName = 'task' | 'client' | 'rank' | 'host' | 'model';
+export type GroupNames = Partial<Record<GroupName, string>>;
+
+/** Where the time of a mean turn went, in seconds. */
+export type Split = Record<'line' | 'queue' | 'read' | 'write' | 'pause' | 'unknown', number>;
+
+export interface HistoryPoint {
+  t: string;
+  count: number;
+  turns: number;
+  lost: number;
+  median: number;
+  p90: number;
+  split?: Split;
+}
+
+export interface HistoryGroup {
+  names: GroupNames;
+  count: number;
+  ends: Record<string, number>;
+  refused: Record<string, number>;
+  retried: number;
+  went_ahead: number;
+  paused: number;
+  read_may_wait: number;
+  turn_s?: Spread;
+  split?: Split;
+  uncached_tokens?: number;
+  output_tokens?: number;
+  read_tps?: number;
+  write_tps?: number;
+  points: HistoryPoint[];
+}
+
+export interface HistoryChange {
+  names: GroupNames;
+  kind: string;
+  since: string;
+  text: string;
+  now_samples: number;
+  before_samples: number;
+}
+
+export interface RequestHistory {
+  from: string;
+  to: string;
+  since: string;
+  step_s: number;
+  by: GroupName[];
+  groups: HistoryGroup[];
+  more_groups: number;
+  changes: HistoryChange[];
+  on_disk: boolean;
+  problem: string;
+}

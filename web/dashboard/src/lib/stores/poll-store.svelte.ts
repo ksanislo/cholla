@@ -10,8 +10,8 @@ import { pollScheduler, STALE_MULTIPLIER } from '../poll-scheduler';
 export interface PollStoreOptions<T> {
   /** scheduler job name */
   name: string;
-  /** absolute URL to fetch */
-  url: string;
+  /** absolute URL to fetch, or what gives it at each poll. Call refresh() when it has changed. */
+  url: string | (() => string);
   /** foreground poll interval */
   intervalMs: number;
   /** Fires on every completed tick, success or failure. ok=true for 200/304
@@ -52,14 +52,18 @@ export function createPollStore<T>(opts: PollStoreOptions<T>): PollStore<T> {
   let lastUpdated: Date | null = $state(null);
   let lastSuccessAt: number = $state(0); // epoch ms, for stale detection
   let etag: string | null = $state(null); // for If-None-Match / 304 handling
+  let etagOf = ''; // the URL that the tag belongs to
 
   async function tick(signal: AbortSignal): Promise<void> {
     const headers: Record<string, string> = { Accept: 'application/json' };
+    const target = typeof url === 'string' ? url : url();
+    if (target !== etagOf) etag = null;
+    etagOf = target;
     if (etag) headers['If-None-Match'] = etag;
 
     let resp: Response;
     try {
-      resp = await fetch(url, { headers, signal, cache: 'no-store' });
+      resp = await fetch(target, { headers, signal, cache: 'no-store' });
     } catch (e) {
       if (e instanceof Error && e.name === 'AbortError') return; // superseded by a newer tick
       onFailure(e instanceof Error ? e : new Error(String(e || 'network error')));
@@ -95,10 +99,12 @@ export function createPollStore<T>(opts: PollStoreOptions<T>): PollStore<T> {
         body = raw as T;
       }
     } catch {
+      if (signal.aborted) return;
       onFailure(new Error('invalid JSON from status API'));
       return;
     }
 
+    if (signal.aborted) return; // another question has been asked meanwhile
     const newEtag = resp.headers.get('ETag');
     if (newEtag) etag = newEtag;
 
