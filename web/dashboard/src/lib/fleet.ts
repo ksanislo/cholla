@@ -60,7 +60,7 @@ export const parseSettings = guarded((raw: unknown): DashboardSettings | null =>
 
 export interface HostCard {
   // A host behind a linked gateway says the same as an own one, but for holds and issues.
-  endpoint: PeerHost & Partial<Pick<EndpointSummary, 'issues' | 'holds' | 'host_paused' | 'url' | 'join_at_percent' | 'hosts' | 'peer'>>;
+  endpoint: PeerHost & Partial<Pick<EndpointSummary, 'issues' | 'holds' | 'host_paused' | 'url' | 'join_at_percent' | 'models_from' | 'hosts' | 'peer'>>;
   load: EndpointLoad | null;
   links: SiteLink[];
   // The linked gateway that the host is behind.
