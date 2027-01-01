@@ -331,6 +331,25 @@ func TestHistory_Limits(t *testing.T) {
 	})
 }
 
+// However long it was off and whatever the clock says, there are never many more than keptDays.
+func TestHistory_KeepsNoMoreFilesThanDays(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Now()
+		b := newBook(Place{Folder: t.TempDir()})
+		require.NoError(t, b.folder.open())
+		for day := 1; day <= keptDays+20; day++ {
+			require.NoError(t, os.WriteFile(b.folder.fileOf(dayOf(now).AddDate(0, 0, -day)), []byte("{}"), 0o600))
+		}
+		for range 30 {
+			require.NoError(t, b.folder.prune(now))
+		}
+		files, err := b.folder.days()
+		require.NoError(t, err)
+		assert.Len(t, files, keptDays)
+	})
+}
+
 func TestHistory_MemoryIsBounded(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -397,13 +416,22 @@ func TestHistory_WrongClock(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, files, 31, "all, and one of next year")
 
-		// On its second wrong day it cannot be told from a long break, but they go one by one.
+		// On its second wrong day it cannot be told from a long break, but one file a day goes.
+		for range 30 {
+			b.note(turn(now.AddDate(1, 0, 1), "voice", "a", 2))
+			b.save(now.AddDate(1, 0, 1))
+			time.Sleep(saveEvery)
+		}
+		files, err = b.folder.days()
+		require.NoError(t, err)
+		assert.Len(t, files, 31, "one went, and one of the second wrong day came")
+		time.Sleep(24 * time.Hour)
 		b.save(now.AddDate(1, 0, 1))
 		files, err = b.folder.days()
 		require.NoError(t, err)
-		assert.GreaterOrEqual(t, len(files), 30)
+		assert.Len(t, files, 30, "what is too old does go in the end")
 
-		answer := ask(t, b.History, Query{})
+		answer := ask(t, b.History, Query{From: now})
 		require.Len(t, answer.Groups, 1)
 		assert.EqualValues(t, 1, answer.Groups[0].Count, "nothing from a time to come")
 	})

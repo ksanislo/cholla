@@ -40,6 +40,8 @@ var errInUse = errors.New("another Olla uses this folder")
 // folder is where the files are. The lock is held from open on.
 type folder struct {
 	lock *os.File
+	// aged is when a file last went because of its age, on a clock that nobody sets.
+	aged time.Time
 	path string
 }
 
@@ -170,8 +172,9 @@ func writeFile(name string, text []byte) error {
 // prune deletes the oldest file if it is too old, or if all together are too large. That of
 // today stays.
 //
-// The age counts from the newest file before today's, and one file goes at a time, so that a
-// clock that is wrong for a while does not cost everything.
+// The age counts from the newest file before today's, and only one file a day goes because of
+// it while there are no more than keptDays, so that a clock that is wrong for a while costs
+// next to nothing.
 func (f *folder) prune(now time.Time) error {
 	days, err := f.days()
 	if err != nil {
@@ -188,8 +191,15 @@ func (f *folder) prune(now time.Time) error {
 			newest = file.day
 		}
 	}
-	if newest.IsZero() || size <= maxFolderSize && newest.Sub(days[0].day) < (keptDays-1)*24*time.Hour {
+	if newest.IsZero() {
 		return nil
+	}
+	if size <= maxFolderSize {
+		tooOld := newest.Sub(days[0].day) >= (keptDays-1)*24*time.Hour
+		if !tooOld || len(days) <= keptDays && !f.aged.IsZero() && time.Since(f.aged) < 24*time.Hour {
+			return nil
+		}
+		f.aged = time.Now()
 	}
 	return os.Remove(f.fileOf(days[0].day))
 }
