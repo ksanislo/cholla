@@ -2,6 +2,17 @@
 
 What is new in each version of Cholla. The numbers are explained in [Versions and releases](docs/content/about/versions.md). For Olla, which Cholla is based on, see its [release notes](docs/content/about/release-notes.md).
 
+## 0.16.1 - 2026-12-31
+
+- **Waiting raises a request to rank 6 at most.** It went up to 9 before, so that a request of rank 2 that had waited for long stood before a new 8, and kept it from going ahead on a full host. Now [7, 8 and 9](docs/content/concepts/ranks.md) are only ever given on purpose, and those sent with them do not rise either. If enough of them come to keep every host busy, the others wait until `max_wait` and then get a `503`.
+- History: a busy time that comes every day is no longer named slower every day, and "since" is right for small slowdowns too.
+- History: several tabs that show the same are answered together. If the gateway is busy, the page asks again when it was told to, instead of showing an error for a minute.
+- History: a model that was asked for in upper and lower case is one group also after a restart.
+- History: a clock that stays wrong for days no longer deletes a file every two minutes, but one a day at most.
+- A link from another site to `/internal/ui`, without the slash, no longer gets a `403` with a viewer key.
+
+Nothing has to be set. A linked gateway that is older still raises up to 9 in its own line.
+
 ## 0.16.0 - 2026-12-31
 
 - **What got slower, since when, and on which host.** A new page, History, shows the time per turn of any group of requests over 24 hours, 7 or 30 days, and where it went: waiting here, waiting at the host, reading, writing, paused. Groups are made of task, client, rank, host and model, such as voice on one host against voice on the other. It counts refused requests with the reason, those tried again, and those that went ahead or were paused. Clear changes against the week before are named in words, if there are enough requests. The same is at `GET /internal/stats/history`. See [History](docs/content/concepts/request-statistics.md#history).
