@@ -1,0 +1,264 @@
+package trial
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/thushan/olla/internal/config"
+	"github.com/thushan/olla/internal/core/constants"
+	"github.com/thushan/olla/internal/core/domain"
+)
+
+const (
+	agentsKey = "agents-key-0000000000000000"
+	viewerKey = "viewer-key-0000000000000000"
+)
+
+// gateway answers like a Cholla, as far as the trial looks.
+type gateway struct {
+	refuses func(r *http.Request) int // a status for a fault
+	models  int
+	places  int
+	peer    bool
+	loaded  string // "-" for none
+	rank    string
+}
+
+func (g gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if g.refuses != nil {
+		if status := g.refuses(r); status != 0 {
+			w.WriteHeader(status)
+			return
+		}
+	}
+	key := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	viewer := r.Header.Get(constants.HeaderXOllaViewerKey)
+	if key != agentsKey && viewer != viewerKey {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	switch r.URL.Path {
+	case endpointsPath:
+		fmt.Fprintf(w, `{"endpoints":[{"name":"host-1","status":"healthy","peer":%t,"model_count":%d,"loaded_models":[%s]}]}`, g.peer, g.models, map[bool]string{false: `{"model":"small-chat"}`}[g.loaded == "-"])
+	case modelsPath:
+		fmt.Fprint(w, `{"data":[{"id":"small-chat"}]}`)
+	case domain.FleetPath:
+		_ = json.NewEncoder(w).Encode(domain.FleetReport{Models: []domain.FleetModel{{ID: "small-chat", Kind: domain.FleetKindModel, Places: g.places, Context: 1000}}})
+	case chatPath, messagesPath:
+		var body struct{ Model string }
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body.Model != "small-chat" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set(constants.HeaderXOllaEndpoint, "host-1")
+		if g.rank != "" {
+			w.Header().Set(constants.HeaderXOllaRank, g.rank)
+		}
+		fmt.Fprint(w, `{"content":"OK"} message_stop [DONE]`)
+	}
+}
+
+func serve(t *testing.T, g gateway) string {
+	t.Helper()
+	s := httptest.NewServer(g)
+	t.Cleanup(s.Close)
+	return s.URL
+}
+
+func prepared(t *testing.T, stage, live gateway) (*Trial, *strings.Builder) {
+	t.Helper()
+	keys := t.TempDir()
+	for name, key := range map[string]string{"agents": agentsKey, "viewer": viewerKey} {
+		require.NoError(t, os.WriteFile(filepath.Join(keys, name), []byte(key+"\n"), 0o600))
+	}
+	cfg := &config.Config{Clients: []config.ClientConfig{
+		{Name: "agents", KeyFile: filepath.Join(keys, "agents")},
+		{Name: "hashed", KeyHash: "sha256:00"},
+	}}
+	cfg.Dashboard.ViewerKeyFile = filepath.Join(keys, "viewer")
+	out := &strings.Builder{}
+	trial := &Trial{Config: cfg, Out: out, Stage: serve(t, stage), Live: serve(t, live), settling: time.Millisecond}
+	trial.Prepare()
+	return trial, out
+}
+
+func TestTrial_Passes(t *testing.T) {
+	t.Parallel()
+	same := gateway{models: 1, places: 2}
+	trial, out := prepared(t, same, same)
+	assert.Zero(t, trial.Run(t.Context()), out.String())
+	assert.Contains(t, out.String(), "not tried: hashed", "what was not tried is said")
+	assert.NotContains(t, out.String(), agentsKey)
+	assert.NotContains(t, out.String(), viewerKey)
+	require.NoError(t, trial.One(t.Context()))
+	trial.Config.Discovery.Static.Endpoints = []config.EndpointConfig{{Name: "host-1"}}
+	require.NoError(t, trial.One(t.Context()))
+}
+
+func TestTrial_AnswerOfALinkedGatewayIsNotEnough(t *testing.T) {
+	t.Parallel()
+	g := gateway{models: 1, peer: true}
+	trial, _ := prepared(t, g, g)
+	require.NoError(t, trial.One(t.Context()), "it has no hosts of its own")
+	trial.Config.Discovery.Static.Endpoints = []config.EndpointConfig{{Name: "host-2"}, {Name: "host-1", Peer: true}}
+	require.ErrorContains(t, trial.One(t.Context()), "none of its own hosts")
+}
+
+func TestTrial_LoadsNothing(t *testing.T) {
+	t.Parallel()
+	asked := false
+	g := gateway{models: 1, places: 2, loaded: "-", refuses: func(r *http.Request) int {
+		asked = asked || r.Method == http.MethodPost
+		return 0
+	}}
+	trial, out := prepared(t, g, gateway{models: 1, places: 2})
+	require.ErrorContains(t, trial.One(t.Context()), "must not make one load it")
+	assert.NotZero(t, trial.Run(t.Context()), out.String())
+	trial.Config.Clients[0].AnyModel = "default"
+	assert.False(t, asked && strings.Contains(out.String(), "the model "), out.String())
+}
+
+func TestTrial_Ranks(t *testing.T) {
+	t.Parallel()
+	trial, out := prepared(t, gateway{models: 1, rank: "5"}, gateway{models: 1, rank: "9"})
+	trial.Config.Proxy.Queue.Enabled = true
+	trial.Local.Accept = []string{"the rank of somebody"}
+	require.NoError(t, trial.findLoaded(t.Context()))
+	trial.ranks(t.Context())
+	assert.Equal(t, 1, trial.faults)
+	assert.Contains(t, out.String(), "the rank of agents: a 9 counts as 5, live as 9")
+	trial.Local.Accept = []string{"the rank of agents: a 9 counts as 5"}
+	trial.ranks(t.Context())
+	assert.Equal(t, 1, trial.faults, "a difference that is wanted")
+}
+
+func TestTrial_Finds(t *testing.T) {
+	t.Parallel()
+	good := gateway{models: 1, places: 2}
+	refuse := func(status int, when func(*http.Request) bool) func(*http.Request) int {
+		return func(r *http.Request) int {
+			if when(r) {
+				return status
+			}
+			return 0
+		}
+	}
+	for name, tt := range map[string]struct {
+		stage gateway
+		want  string
+	}{
+		"fewer models": {gateway{models: 0, places: 2}, "host-1 has 0 models, live 1"},
+		"fewer places": {gateway{models: 1, places: 1}, "1 places"},
+		"open to all": {gateway{models: 1, places: 2, refuses: refuse(http.StatusNoContent, func(r *http.Request) bool {
+			return r.Header.Get("Authorization") == "" && r.URL.Path == modelsPath
+		})}, "no key: 204, live 401"},
+		"a key is not accepted": {gateway{models: 1, places: 2, refuses: refuse(http.StatusUnauthorized, func(r *http.Request) bool {
+			return r.Header.Get("Authorization") == "Bearer "+agentsKey && r.URL.Path == modelsPath
+		})}, "agents gets 401"},
+		"no Anthropic": {gateway{models: 1, places: 2, refuses: refuse(http.StatusBadGateway, func(r *http.Request) bool {
+			return r.URL.Path == messagesPath
+		})}, "the Anthropic API: answered with 502"},
+		"the dashboard is open": {gateway{models: 1, places: 2, refuses: refuse(http.StatusOK, func(r *http.Request) bool {
+			return r.URL.Path == "/internal/stats/history"
+		})}, "/internal/stats/history without a right: 200, live 401"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			trial, out := prepared(t, tt.stage, good)
+			assert.NotZero(t, trial.Run(t.Context()))
+			assert.Contains(t, out.String(), tt.want)
+		})
+	}
+}
+
+func TestTrial_ExtraRequests(t *testing.T) {
+	t.Parallel()
+	same := gateway{models: 1, places: 2}
+	trial, out := prepared(t, same, same)
+	trial.Local.Requests = []Extra{
+		{Client: "agents", Model: "small-chat", Endpoint: "host-1"},
+		{Client: "agents", Model: "small-chat", Endpoint: "host-2"},
+		{Client: "agents", Model: "unknown", Status: http.StatusNotFound},
+		{Client: "hashed", Model: "small-chat"},
+	}
+	trial.extras(t.Context())
+	assert.Equal(t, 2, trial.faults, out.String())
+	assert.Contains(t, out.String(), `wanted 200 from "host-2"`)
+	assert.Contains(t, out.String(), "no key of client hashed")
+}
+
+func TestTrial_Peers(t *testing.T) {
+	t.Parallel()
+	report := domain.FleetReport{}
+	status := http.StatusOK
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer peer-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(report)
+	}))
+	defer peer.Close()
+	trial, _ := prepared(t, gateway{}, gateway{})
+	trial.Config.Discovery.Static.Endpoints = []config.EndpointConfig{
+		{Name: "host-1", URL: "http://127.0.0.1:9"}, // no gateway, so not asked
+		{Name: "other-site", URL: peer.URL + "/", Peer: true, Auth: &config.AuthConfig{Type: "bearer", Token: "peer-token"}},
+	}
+	require.NoError(t, trial.Peers(t.Context()))
+	report.Changing = true
+	require.ErrorContains(t, trial.Peers(t.Context()), "being changed itself")
+	report.Changing, status = false, http.StatusServiceUnavailable
+	require.ErrorContains(t, trial.Peers(t.Context()), "not well")
+	peer.Close()
+	require.ErrorContains(t, trial.Peers(t.Context()), "not well")
+}
+
+func TestTrial_NewWarnings(t *testing.T) {
+	t.Parallel()
+	const live = `{"timestamp":"2027-01-01 07:38:37","level":"WARN","msg":"Endpoint slow","ms":1200}
+2027/01/01 07:00:00 WARN  no viewer key for 10 minutes`
+	for name, tt := range map[string]struct {
+		stage string
+		want  int
+	}{
+		"the same with other numbers": {`{"timestamp":"2027-01-02 09:00:00","level":"INFO","msg":"ok"}
+2027/01/02 08:00:01 WARN  no viewer key for 2 minutes`, 0},
+		"a new error, twice":     {"2027/01/02 08:00:01 ERROR lost\n2027/01/02 08:00:02 ERROR lost", 1},
+		"with colours":           {"08:00 \x1b[33mWARN\x1b[0m something else", 1},
+		"accepted":               {"08:00 WARN all right, really", 0},
+		"by the trial's own key": {"08:00 WARN Client rejected", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			trial := &Trial{Out: &strings.Builder{}, Local: Local{Accept: []string{"all right", ""}}}
+			assert.Equal(t, tt.want, trial.NewWarnings(strings.NewReader(tt.stage), strings.NewReader(live)))
+		})
+	}
+}
+
+func TestReadLocal(t *testing.T) {
+	t.Parallel()
+	file := filepath.Join(t.TempDir(), "trial.yaml")
+	local, err := ReadLocal(file)
+	require.NoError(t, err)
+	assert.Empty(t, local.Requests)
+	require.NoError(t, os.WriteFile(file, []byte("requests: [{model: a, status: 404}]"), 0o600))
+	local, err = ReadLocal(file)
+	require.NoError(t, err)
+	assert.Equal(t, []Extra{{Model: "a", Status: 404}}, local.Requests)
+	require.NoError(t, os.WriteFile(file, []byte("request: []"), 0o600))
+	_, err = ReadLocal(file)
+	require.Error(t, err, "a check that is not made must not look like one that passed")
+}

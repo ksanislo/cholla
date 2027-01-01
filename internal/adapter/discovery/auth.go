@@ -23,6 +23,22 @@ type resolvedAuth struct {
 	authType string
 }
 
+// AuthHeader returns the header that an endpoint's auth stands for. Both are empty without auth.
+func AuthHeader(endpoint string, cfg *config.AuthConfig) (name, value string, err error) {
+	if cfg == nil {
+		return "", "", nil
+	}
+	if err = validateAuth(endpoint, cfg); err != nil {
+		return "", "", err
+	}
+	resolved, err := resolveAuth(endpoint, cfg)
+	if err != nil {
+		return "", "", err
+	}
+	name, value = precomputeAuthHeaders(resolved)
+	return name, value, nil
+}
+
 // resolveAuth expands env placeholders and reads _file siblings for all
 // credential fields in cfg. It must be called after validateAuth succeeds.
 func resolveAuth(name string, cfg *config.AuthConfig) (resolvedAuth, error) {

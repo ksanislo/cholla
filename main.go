@@ -60,6 +60,7 @@ var (
 	validateConfigFlag bool
 	newKeyFlag         bool
 	healthFlag         bool
+	trialFlag          string
 )
 
 func init() {
@@ -69,6 +70,7 @@ func init() {
 	flag.StringVar(&configFile, "config", "", "Config file path")
 	flag.BoolVar(&newKeyFlag, "new-key", false, "Print a new random key for a client and its key_hash, then exit")
 	flag.BoolVar(&healthFlag, "health", false, "Ask the Cholla that runs with this config whether it answers, then exit with 0 or 1")
+	flag.StringVar(&trialFlag, "trial", "", "For the deploy tool: "+trialUsage)
 	flag.BoolVar(&validateConfigFlag, "validate-config", false, "Validate config.yaml, models.yaml and profiles, then exit without starting the server")
 }
 func main() {
@@ -90,6 +92,14 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("healthy")
+		return
+	}
+
+	if trialFlag != "" {
+		if err := runTrial(trialFlag, configFile, flag.Args()); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		return
 	}
 

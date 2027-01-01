@@ -1,10 +1,9 @@
 package main
 
 import (
+	"context"
 	"fmt"
-	"net"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/thushan/olla/internal/config"
@@ -18,11 +17,14 @@ func askHealth(file string) error {
 	if err != nil {
 		return err
 	}
-	// An address for "everywhere", such as 0.0.0.0, reaches this machine when it is dialled.
-	url := "http://" + net.JoinHostPort(cfg.Server.Host, strconv.Itoa(cfg.Server.Port)) + constants.DefaultHealthCheckEndpoint
+	url := ownAddress(cfg) + constants.DefaultHealthCheckEndpoint
 	// A transport of its own, because a proxy from the environment has no place in between.
 	client := http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{}}
-	resp, err := client.Get(url)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, http.NoBody)
+	if err != nil {
+		return err
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
