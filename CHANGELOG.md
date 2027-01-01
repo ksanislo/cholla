@@ -12,6 +12,8 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 
 - **Networks that need no key may open the dashboard too.** Until now `trusted_networks` of a client and `dashboard.access_policy.allowed_cidrs` had to hold the same networks. Now the first is enough. **The hosts' own pages come along with it**; `dashboard.machine_pages.addresses: none` leaves them out. Nothing changes for a config with an `access_policy`, which counts alone, or with a `viewer_key_file`. The default config no longer has an `access_policy`. See [Networks that need no key](docs/content/configuration/dashboard.md#networks).
 
+- **Every task can be asked for with a context size: `-256`, `-512` or `-1024` after its name**, such as `coding-512`, also after an alias. It then only goes where that many thousand tokens fit, and gets a `404` if that is nowhere. Tasks with a `context` that were only written for this can go. Such a name used to be unknown, so a default model may have answered it; names that are written in your config keep their meaning. See [Context size](docs/content/concepts/model-ranking.md#context-size).
+
 - **A network in `trusted_networks` may lie inside one of another client.** The smaller one counts there. Until now that was an error, and the wider network had to be cut up around a single address. See [A client without a key](docs/content/configuration/clients.md#a-client-without-a-key).
 
 - **A Saguaro's names for "whatever is loaded" are no longer listed as models.** These are `default` and aliases with a `*`, such as `*/*`. A `model_filter` that only hid them can go. If programs ask for `default`, set a [`default_model`](docs/content/configuration/reference.md#default-model), or they get a `404`.

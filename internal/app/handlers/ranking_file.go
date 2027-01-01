@@ -135,7 +135,7 @@ func (w *rankingWatch) change(ctx context.Context, data []byte) error {
 	}
 	for _, name := range ranking.TaskNames() {
 		// Only a model of an own host. A peer's names must not decide what is valid here.
-		if w.onOwnHost(ctx, name) {
+		if w.app.onOwnHost(ctx, name) {
 			return fmt.Errorf("tasks: %q is the name of a model", name)
 		}
 	}
@@ -169,7 +169,7 @@ func (w *rankingWatch) checkHosts(ctx context.Context) {
 		}
 	}
 	for _, name := range w.ranking.TaskNames() {
-		if w.onOwnHost(ctx, name) {
+		if w.app.onOwnHost(ctx, name) {
 			w.status.ShadowedModels = append(w.status.ShadowedModels, name)
 		}
 	}
@@ -214,13 +214,16 @@ func (w *rankingWatch) onHost(ctx context.Context, model string) bool {
 	return err == nil && len(endpoints) > 0
 }
 
-// onOwnHost is onHost without the peers.
-func (w *rankingWatch) onOwnHost(ctx context.Context, model string) bool {
-	urls, err := w.app.modelRegistry.GetEndpointsForModel(ctx, model)
-	if err != nil || len(urls) == 0 || w.app.repository == nil {
+// onOwnHost reports whether an endpoint other than a peer has model.
+func (a *Application) onOwnHost(ctx context.Context, model string) bool {
+	if a.modelRegistry == nil {
+		return false
+	}
+	urls, err := a.modelRegistry.GetEndpointsForModel(ctx, model)
+	if err != nil || len(urls) == 0 || a.repository == nil {
 		return err == nil && len(urls) > 0
 	}
-	endpoints, err := w.app.repository.GetAll(ctx)
+	endpoints, err := a.repository.GetAll(ctx)
 	if err != nil {
 		return false // no more than a warning is lost, and the file must load
 	}

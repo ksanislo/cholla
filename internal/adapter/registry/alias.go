@@ -16,7 +16,19 @@ type AliasResolver struct {
 	// aliases maps a virtual model name to a list of actual model names
 	aliases   map[string][]string
 	nameIndex map[string]string
-	logger    logger.StyledLogger
+	// yielding are aliases that nobody has written, which mean nothing while isModel says that
+	// a model has the name.
+	yielding map[string]struct{}
+	isModel  func(name string) bool
+	logger   logger.StyledLogger
+}
+
+// YieldTo has the aliases in names give way to models of the same name. It is for before the first
+// use of r.
+func (r *AliasResolver) YieldTo(isModel func(name string) bool, names map[string]struct{}) {
+	if r != nil {
+		r.isModel, r.yielding = isModel, names
+	}
 }
 
 // NewAliasResolver creates a new AliasResolver from the configured alias map.
@@ -61,11 +73,14 @@ func (r *AliasResolver) PreserveModelNameCase(name string) bool {
 
 // CanonicalAliasName returns the configured spelling of an unambiguous alias.
 func (r *AliasResolver) CanonicalAliasName(name string) (string, bool) {
-	if _, exists := r.aliases[name]; exists {
-		return name, true
+	original := name
+	if _, exists := r.aliases[name]; !exists {
+		original = r.nameIndex[strings.ToLower(name)]
 	}
-	original := r.nameIndex[strings.ToLower(name)]
-	return original, original != ""
+	if _, yields := r.yielding[original]; original == "" || yields && r.isModel(name) {
+		return "", false
+	}
+	return original, true
 }
 
 // aliasModels uses the canonical alias so lookup and endpoint resolution agree.

@@ -435,6 +435,31 @@ func (r *ModelRanking) Rule(task ModelTask) *LevelRule {
 	return rule
 }
 
+// ContextEndings are what may follow the name of any task for a context of at least that many
+// tokens. They need not be written anywhere.
+var ContextEndings = []struct {
+	Ending string
+	Tokens int64
+}{{"-256", 256 << 10}, {"-512", 512 << 10}, {"-1024", 1024 << 10}}
+
+// HasContextEnding reports whether name ends like that already.
+func HasContextEnding(name string) bool {
+	for _, size := range ContextEndings {
+		if strings.HasSuffix(name, size.Ending) {
+			return true
+		}
+	}
+	return false
+}
+
+// WithContext returns the rule for the same task called name, where a request may have tokens.
+func (l *LevelRule) WithContext(name string, tokens int64) *LevelRule {
+	rule, task := *l, *l.Task
+	task.Name, task.Context = name, tokens
+	rule.Task, rule.Context = &task, tokens
+	return &rule
+}
+
 func containsFold(names []string, name string) bool {
 	return slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, name) })
 }

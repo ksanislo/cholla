@@ -40,6 +40,9 @@ func (a *Application) listedAliases(ctx context.Context, provider string, taken 
 		if slices.ContainsFunc(taken, func(name string) bool { return strings.EqualFold(name, alias) }) {
 			continue
 		}
+		if _, generated := named.generated[alias]; generated && !named.resolver.IsAlias(alias) {
+			continue // it is the name of a model
+		}
 		candidates := a.candidatesWithRoom(ctx, endpoints, models, &contextRoom{tokens: named.contextOf(alias)})
 		if len(endpointsWithModels(endpoints, candidates)) > 0 {
 			names = append(names, alias)

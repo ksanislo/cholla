@@ -32,6 +32,8 @@ type modelNaming struct {
 	resolver *registry.AliasResolver
 	quality  *qualityRanking // nil without a ranking
 	aliases  map[string][]string
+	// generated are those of aliases that nobody has written: tasks with a config.ContextEndings.
+	generated map[string]struct{}
 	// fallback is the name that stands in for those that nothing here knows, or empty.
 	fallback string
 	// orBetter is whether a better model may answer for one that is named where no client says so.
@@ -74,9 +76,48 @@ func newModelNaming(cfg *config.Config, ranking *config.ModelRanking, log logger
 			named.aliases[name] = rule.Models
 		}
 	}
+	named.addContextEndings()
 	named.setDefault(cfg.DefaultModel)
+	named.addContextEndings() // of default
 	named.resolver = registry.NewAliasResolverWithUnification(named.aliases, log, cfg.ModelRegistry.EnableUnifier)
 	return named
+}
+
+// addContextEndings gives every task and its aliases the names for a longer context, unless such a
+// name means something else already.
+func (n *modelNaming) addContextEndings() {
+	if n.quality == nil {
+		return
+	}
+	taken := make(map[string]struct{}, len(n.aliases))
+	for name := range n.aliases {
+		taken[strings.ToLower(name)] = struct{}{}
+	}
+	if n.generated == nil {
+		n.generated = make(map[string]struct{})
+	}
+	for name, rule := range maps.Clone(n.quality.rules) {
+		if config.HasContextEnding(name) {
+			continue
+		}
+		for _, size := range config.ContextEndings {
+			long := name + size.Ending
+			_, used := taken[strings.ToLower(long)]
+			_, ranked := n.quality.modelRank[config.QualityModelKey(long)]
+			if used || ranked || n.quality.patternTask(long) != "" {
+				continue
+			}
+			sized := rule.WithContext(rule.Task.Name+size.Ending, size.Tokens)
+			n.quality.rules[long], n.aliases[long] = sized, sized.Models
+			n.generated[long] = struct{}{}
+		}
+	}
+}
+
+// yieldToModels has the generated names of named mean nothing where a host has a model that is
+// called so.
+func (a *Application) yieldToModels(named *modelNaming) {
+	named.resolver.YieldTo(func(name string) bool { return a.onOwnHost(context.Background(), name) }, named.generated)
 }
 
 // setDefault makes target, or the task called default, what answers for unknown names, and gives
@@ -131,6 +172,7 @@ func (a *Application) renameModels(ranking *config.ModelRanking) {
 		ranking = a.RankingInForce()
 	}
 	named := newModelNaming(a.config(context.Background()), ranking, a.logger)
+	a.yieldToModels(named)
 	a.liveNaming.Store(named)
 	if a.ownNamesFn != nil {
 		a.ownNamesFn(named.useOf)

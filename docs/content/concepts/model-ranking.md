@@ -64,15 +64,24 @@ lacks:                        # models that cannot do something
 
 ### Context Size {#context-size}
 
-A chat that outgrows its host has to move or be cut short. With `context`, a task is only answered where a request of that length surely fits, so a client can rely on it from the first message:
+A chat that outgrows its host has to move or be cut short. Add one of these endings to the name of any task, or of one of its aliases, and it is only answered where a request of that length surely fits. A client can then rely on it from the first message:
+
+| Ending | Tokens | For example |
+|--------|--------|-------------|
+| `-256` | 262144 | `coding-256` |
+| `-512` | 524288 | `coding-512` |
+| `-1024` | 1048576 | `coding-1024` |
+
+Nothing has to be written for them. A name that means something by itself comes first: a task, an alias (also one with a `*`), a model of the ranking, or one that a host here has. They are only listed where a host has the room.
+
+For another length, or as the normal case, a task can say it itself:
 
 ```yaml
 tasks:
-  coding-256:  {at_least: medium-coder, context: 262144}
-  coding-1024: {at_least: medium-coder, context: 1048576}
+  reading: {at_least: medium-chat, context: 2097152}
 ```
 
-The names are free, the number is what counts. `/olla/proxy/v1/models` gives it as `context_length`.
+The name is free there, the number is what counts. `/olla/proxy/v1/models` gives it as `context_length`.
 
 A host qualifies with a model if the context it [reports](load-balancing.md#limits-from-the-host) for that model is large enough, or else its `context_size`. When both are known the smaller one counts. What a Saguaro declares counts at once, also for a model that it has never loaded: if less turns out to fit, the host says so after the first load and no longer qualifies. Set `context_size` on
 

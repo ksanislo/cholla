@@ -1434,7 +1434,7 @@ def scenario_peers_context(f):
         # None says what it advises, as before a model has been loaded for the first time.
         host.set(settle=False, capacity=True, context=size)
     hold = f.dir / "large.hold"
-    tasks = "".join(f"  coding-{k}: {{at_least: m, context: {k * 1024}}}\n" for k in (256, 512, 1024))
+    tasks = "  coding: m\n"  # the sizes need no line of their own
     y = pair(f, [saguaro_endpoint(near, 100, 0, ["m"])],
              [saguaro_endpoint(small, 100, 0, ["m"]), saguaro_endpoint(large, 50, 0, ["m"], hold_files=[str(hold)])],
              x_side={"model_ranking_file": ranking_file(f, "ranking: [m]\ntasks:\n" + tasks)})
@@ -3070,7 +3070,7 @@ def scenario_capacity_report(f):
     a.set(settle=False, capacity=True, models={"big": {"slots": 3, "context": 1048576}, "small": {"slots": 1, "context": 262144}})
     c.set(settle=False, capacity=True, advised_slots=2, context=1048576, advised_context=262144, context_total=300000)
     hold = f.dir / "a.hold"
-    tasks = "".join(f"  coding-{k}: {{at_least: big, context: {k * 1024}}}\n" for k in (256, 1024, 4096))
+    tasks = "  coding: big\n  coding-4096: {at_least: big, context: 4194304}\n"  # the usual sizes need no line
     f.start_olla([endpoint(a, 100, 0, ["big", "small"], model_slots=True, reserved_slots=1, hold_files=[str(hold)]),
                   saguaro_endpoint(c, 90, 0, ["big"]), saguaro_endpoint(old, 80, 0, ["big"])],
                  proxy={"queue": QUEUE, "context_fit": {"enabled": True},
