@@ -189,47 +189,57 @@ func TestChatTurns_ByHistory(t *testing.T) {
 }
 
 // The keys of one chat are put together once, so that weighing each recent chat against them is a
-// single look-up. These check that look-up still says which recent chats are the chat's.
+// single look-up. These check that look-up still says which recent chats are the chat's, in both
+// shapes it can take: the keys as they were given, for the few recent chats a set would not pay
+// for, and a set of them for the many.
 func TestChatKeys_Has(t *testing.T) {
 	t.Parallel()
 	const client = "alice\x00"
-	t.Run("no lookup means only the chat's own key", func(t *testing.T) {
-		keys := newChatKeys(domain.StickyAffinity{Key: "cur", Tags: []string{"cur"}}, client)
-		assert.True(t, keys.has("alice\x00cur", chatTurn{}))
-		assert.False(t, keys.has("alice\x00other", chatTurn{}))
-		assert.False(t, keys.has("bob\x00cur", chatTurn{}))
-	})
-	t.Run("an empty lookup means no key", func(t *testing.T) {
-		keys := newChatKeys(domain.StickyAffinity{Key: "cur", Lookup: []string{}, Tags: []string{"cur"}}, client)
-		assert.False(t, keys.has("alice\x00cur", chatTurn{}))
-		assert.False(t, keys.has("alice\x00h1", chatTurn{}))
-	})
-	t.Run("a lookup counts its keys and not the own", func(t *testing.T) {
-		keys := newChatKeys(domain.StickyAffinity{Key: "cur", Lookup: []string{"h1", "h2"}, Tags: []string{"cur"}}, client)
-		assert.True(t, keys.has("alice\x00h1", chatTurn{}))
-		assert.True(t, keys.has("alice\x00h2", chatTurn{}))
-		assert.False(t, keys.has("alice\x00cur", chatTurn{}), "the own key does not count once there is a lookup")
-		assert.False(t, keys.has("bob\x00h1", chatTurn{}))
-	})
-	t.Run("the also key is the chat whatever the filed key", func(t *testing.T) {
-		keys := newChatKeys(domain.StickyAffinity{Key: "cur", Also: "sess", Lookup: []string{}, Tags: []string{"cur"}}, client)
-		turn := chatTurn{also: "alice\x00sess"}
-		assert.True(t, keys.has("whatever", turn))
-		assert.True(t, keys.has("alice\x00cur", turn))
-	})
-	t.Run("an empty also never counts", func(t *testing.T) {
-		keys := newChatKeys(domain.StickyAffinity{Key: "cur", Lookup: []string{"h1"}, Tags: []string{"cur"}}, client)
-		assert.False(t, keys.has("alice\x00zzz", chatTurn{also: "alice\x00sess"}), "the request has no also, so the turn's does not count")
-	})
-	t.Run("the same words in another client are another chat", func(t *testing.T) {
-		affinity := domain.StickyAffinity{Key: "cur", Lookup: []string{"h1"}, Tags: []string{"cur"}}
-		alice := newChatKeys(affinity, "alice\x00")
-		bob := newChatKeys(affinity, "bob\x00")
-		assert.True(t, alice.has("alice\x00h1", chatTurn{}))
-		assert.False(t, bob.has("alice\x00h1", chatTurn{}))
-		assert.True(t, bob.has("bob\x00h1", chatTurn{}))
-		assert.False(t, alice.has("bob\x00h1", chatTurn{}))
-	})
+	shapes := map[string]int{
+		"the keys as they were given": 1,
+		"a set of the keys":           turnsForSet,
+	}
+	for name, turns := range shapes {
+		t.Run(name, func(t *testing.T) {
+			t.Run("no lookup means only the chat's own key", func(t *testing.T) {
+				keys := newChatKeys(domain.StickyAffinity{Key: "cur", Tags: []string{"cur"}}, client, turns)
+				assert.True(t, keys.has("alice\x00cur", chatTurn{}))
+				assert.False(t, keys.has("alice\x00other", chatTurn{}))
+				assert.False(t, keys.has("bob\x00cur", chatTurn{}))
+			})
+			t.Run("an empty lookup means no key", func(t *testing.T) {
+				keys := newChatKeys(domain.StickyAffinity{Key: "cur", Lookup: []string{}, Tags: []string{"cur"}}, client, turns)
+				assert.False(t, keys.has("alice\x00cur", chatTurn{}))
+				assert.False(t, keys.has("alice\x00h1", chatTurn{}))
+			})
+			t.Run("a lookup counts its keys and not the own", func(t *testing.T) {
+				keys := newChatKeys(domain.StickyAffinity{Key: "cur", Lookup: []string{"h1", "h2"}, Tags: []string{"cur"}}, client, turns)
+				assert.True(t, keys.has("alice\x00h1", chatTurn{}))
+				assert.True(t, keys.has("alice\x00h2", chatTurn{}))
+				assert.False(t, keys.has("alice\x00cur", chatTurn{}), "the own key does not count once there is a lookup")
+				assert.False(t, keys.has("bob\x00h1", chatTurn{}))
+			})
+			t.Run("the also key is the chat whatever the filed key", func(t *testing.T) {
+				keys := newChatKeys(domain.StickyAffinity{Key: "cur", Also: "sess", Lookup: []string{}, Tags: []string{"cur"}}, client, turns)
+				turn := chatTurn{also: "alice\x00sess"}
+				assert.True(t, keys.has("whatever", turn))
+				assert.True(t, keys.has("alice\x00cur", turn))
+			})
+			t.Run("an empty also never counts", func(t *testing.T) {
+				keys := newChatKeys(domain.StickyAffinity{Key: "cur", Lookup: []string{"h1"}, Tags: []string{"cur"}}, client, turns)
+				assert.False(t, keys.has("alice\x00zzz", chatTurn{also: "alice\x00sess"}), "the request has no also, so the turn's does not count")
+			})
+			t.Run("the same words in another client are another chat", func(t *testing.T) {
+				affinity := domain.StickyAffinity{Key: "cur", Lookup: []string{"h1"}, Tags: []string{"cur"}}
+				alice := newChatKeys(affinity, "alice\x00", turns)
+				bob := newChatKeys(affinity, "bob\x00", turns)
+				assert.True(t, alice.has("alice\x00h1", chatTurn{}))
+				assert.False(t, bob.has("alice\x00h1", chatTurn{}))
+				assert.True(t, bob.has("bob\x00h1", chatTurn{}))
+				assert.False(t, alice.has("bob\x00h1", chatTurn{}))
+			})
+		})
+	}
 }
 
 // note drops what is over, also what belongs to another chat, and files the request's own.
@@ -320,9 +330,13 @@ func TestChatKeys_AreAsTheOldComparison(t *testing.T) {
 		default:
 			key = pick(wordPool) // no client in front at all
 		}
-		look := newChatKeys(affinity, client)
-		old, now := oldIsOf(turn, key, affinity, client), look.has(key, turn)
-		assert.Equalf(t, old, now, "client=%q key=%q lookup=%v also=%q turn.also=%q filed=%q",
+		// Both shapes of the keys are checked, since which of them is built depends on how
+		// many recent chats are being weighed.
+		walked, set := newChatKeys(affinity, client, 1), newChatKeys(affinity, client, turnsForSet)
+		old := oldIsOf(turn, key, affinity, client)
+		assert.Equalf(t, old, walked.has(key, turn), "client=%q key=%q lookup=%v also=%q turn.also=%q filed=%q",
+			client, affinity.Key, affinity.Lookup, affinity.Also, turn.also, key)
+		assert.Equalf(t, old, set.has(key, turn), "client=%q key=%q lookup=%v also=%q turn.also=%q filed=%q",
 			client, affinity.Key, affinity.Lookup, affinity.Also, turn.also, key)
 		if old {
 			hits++

@@ -2,6 +2,7 @@ package balancer
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -38,8 +39,8 @@ func chatOf(ctx context.Context) (affinity domain.StickyAffinity, client string,
 // keys are kept as they were given, without the client glued on: a recent chat is this
 // chat's when its key carries the client's prefix and what follows is one of them.
 type chatKeys struct {
-	// lookup holds the history keys as they were given. nil means the affinity carried no
-	// Lookup, so only own stands for the chat; an empty set means no key does.
+	// lookup holds the history keys as they were given, for the turns weighing that are many
+	// enough for a set to pay for itself.
 	lookup map[string]struct{}
 	// prefix is the client, which every key of the chat begins with.
 	prefix string
@@ -47,14 +48,29 @@ type chatKeys struct {
 	own string
 	// also is prefix+Also, empty when the request has no second key.
 	also string
+	// walk holds the history keys as they were given too, for the few turns weighing where a
+	// set would cost more to build than the walk it saves. lookup and walk both being nil
+	// means the affinity carried no Lookup, so only own stands for the chat.
+	walk []string
 }
 
-// newChatKeys puts together the keys that affinity and client stand for.
-func newChatKeys(affinity domain.StickyAffinity, client string) chatKeys {
+// turnsForSet is how many recent chats have to be weighed for a set of the history keys to be
+// worth building. A set costs one insert per history key and then one look-up per recent chat; a
+// walk costs a comparison per pair of the two, so from the second recent chat up the walk is the
+// dearer of them. Weighing a single recent chat keeps the walk, and so costs no more than the
+// one-by-one comparison this replaced, however long the history is.
+const turnsForSet = 2
+
+// newChatKeys puts together the keys that affinity and client stand for, turns being how many
+// recent chats are to be weighed against them.
+func newChatKeys(affinity domain.StickyAffinity, client string, turns int) chatKeys {
 	keys := chatKeys{prefix: client}
-	if affinity.Lookup == nil {
+	switch {
+	case affinity.Lookup == nil:
 		keys.own = client + affinity.Key
-	} else {
+	case turns < turnsForSet:
+		keys.walk = affinity.Lookup
+	default:
 		keys.lookup = make(map[string]struct{}, len(affinity.Lookup))
 		for _, key := range affinity.Lookup {
 			keys.lookup[key] = struct{}{}
@@ -71,15 +87,18 @@ func (keys chatKeys) has(key string, turn chatTurn) bool {
 	if keys.also != "" && turn.also == keys.also {
 		return true
 	}
-	if keys.lookup == nil {
+	if keys.lookup == nil && keys.walk == nil {
 		return key == keys.own
 	}
 	rest, ok := strings.CutPrefix(key, keys.prefix)
 	if !ok {
 		return false
 	}
-	_, found := keys.lookup[rest]
-	return found
+	if keys.lookup != nil {
+		_, found := keys.lookup[rest]
+		return found
+	}
+	return slices.Contains(keys.walk, rest)
 }
 
 // note counts the model as in use until then, for the chat of ctx.
@@ -94,7 +113,7 @@ func (t *chatTurns) note(ctx context.Context, until, now time.Time) {
 		t.named = make(map[string]chatTurn, 1)
 	}
 	if len(t.named) > 0 {
-		keys := newChatKeys(affinity, client)
+		keys := newChatKeys(affinity, client, len(t.named))
 		for key, turn := range t.named {
 			own := keys.has(key, turn)
 			if own {
@@ -124,7 +143,7 @@ func (t *chatTurns) drop(ctx context.Context) {
 	if len(t.named) == 0 {
 		return
 	}
-	keys := newChatKeys(affinity, client)
+	keys := newChatKeys(affinity, client, len(t.named))
 	for key, turn := range t.named {
 		if keys.has(key, turn) {
 			delete(t.named, key)
@@ -144,7 +163,7 @@ func (t *chatTurns) byOthers(ctx context.Context) time.Time {
 	if len(t.named) == 0 {
 		return until
 	}
-	keys := newChatKeys(affinity, client)
+	keys := newChatKeys(affinity, client, len(t.named))
 	for key, turn := range t.named {
 		if !keys.has(key, turn) {
 			until = later(until, turn.until)
