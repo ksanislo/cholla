@@ -245,7 +245,7 @@ func (s *DiscoveryService) recallModels(ctx context.Context, endpoints []*domain
 	}
 	switch err := s.remembered.Restore(ctx, s.modelDiscovery, endpoints); {
 	case errors.Is(err, statefolder.ErrInUse):
-		s.logger.Warn("Another Olla uses the folder of the history, so until the next start this one only reads there which models the hosts had, and saves nothing. Give each a history_folder of its own")
+		s.logger.Warn("Another Olla uses the folder of the history, so this one only reads there which models the hosts had, and saves nothing until the other one has ended. Give each a history_folder of its own")
 	case err != nil:
 		s.logger.Warn("Cannot read which models the hosts had, so those of hosts that are off are not known", "error", err)
 	}

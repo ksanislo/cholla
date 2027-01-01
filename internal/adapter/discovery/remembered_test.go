@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -87,18 +88,39 @@ func TestRemembered(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(text), "big")
 
-	// Another Olla in the same folder reads what is there and writes nothing, also later on.
-	s, endpoints = began(nil, "host")
+	// Another Olla in the same folder reads what is there and writes nothing until this one ends.
+	s, endpoints = began(nil, "host", "off", "peer")
 	other := NewRemembered(statefolder.New(folder))
 	require.ErrorIs(t, other.Restore(t.Context(), s, endpoints), statefolder.ErrInUse)
 	assert.Equal(t, []string{"big"}, listed(s, endpoints[0]))
 	require.NoError(t, s.register(t.Context(), endpoints[0], []*domain.ModelInfo{{Name: "others"}}))
 	require.NoError(t, other.Save(s, endpoints))
-	kept.Close()
-	require.NoError(t, other.Save(s, endpoints))
 	still, err := os.ReadFile(kept.path)
 	require.NoError(t, err)
 	assert.Equal(t, string(text), string(still))
+
+	// Then it takes over what that one has found out meanwhile about hosts that say nothing here.
+	s2, endpoints2 := began(nil, "host", "off", "peer", "gone")
+	require.NoError(t, s2.register(t.Context(), endpoints2[1], []*domain.ModelInfo{{Name: "meanwhile"}}))
+	require.NoError(t, s2.register(t.Context(), endpoints2[3], []*domain.ModelInfo{{Name: "not-here"}}))
+	require.NoError(t, kept.Save(s2, endpoints2))
+	kept.Close()
+	endpoints[0].Availability.Recalled()
+	for range 2 {
+		require.NoError(t, other.Save(s, endpoints))
+		text, err = os.ReadFile(kept.path)
+		require.NoError(t, err)
+		for want, is := range map[string]bool{"others": true, "meanwhile": true, `"big"`: false, "not-here": false} {
+			assert.Equal(t, is, strings.Contains(string(text), want), want)
+		}
+	}
+	require.NoError(t, s.register(t.Context(), endpoints[1], []*domain.ModelInfo{{Name: "itself"}}))
+	require.NoError(t, other.Save(s, endpoints))
+	text, err = os.ReadFile(kept.path)
+	require.NoError(t, err)
+	assert.Contains(t, string(text), "itself")
+	assert.NotContains(t, string(text), "meanwhile")
+	other.Close()
 
 	// A host at another address may be another machine.
 	s, endpoints = began(nil, "host")
@@ -108,6 +130,23 @@ func TestRemembered(t *testing.T) {
 	assert.Empty(t, listed(s, endpoints[0]))
 	assert.True(t, endpoints[0].Availability.RememberedFrom().IsZero())
 	kept.Close()
+}
+
+func TestAddressMark(t *testing.T) {
+	t.Parallel()
+	mark := func(address string) string { return addressMark(&domain.Endpoint{Name: "a", URLString: address}) }
+	for address, same := range map[string][]string{
+		"http://a.invalid":       {"http://a.invalid/", "HTTP://A.invalid:80", "http://a.invalid:80/"},
+		"https://a.invalid/base": {"https://a.invalid:443/base/"},
+		"http://[::1]":           {"http://[::1]:80/"},
+	} {
+		for _, other := range same {
+			assert.Equal(t, mark(address), mark(other), other)
+		}
+	}
+	for _, other := range []string{"http://a.invalid:443", "https://a.invalid", "http://a.invalid:8080", "http://a.invalid/base", "http://b.invalid"} {
+		assert.NotEqual(t, mark("http://a.invalid"), mark(other), other)
+	}
 }
 
 func TestRemembered_UnreadableStays(t *testing.T) {
