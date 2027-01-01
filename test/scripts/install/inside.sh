@@ -7,6 +7,7 @@ export CHOLLA_TEST_RELEASES=http://127.0.0.1:8000 SUDO_USER=alice
 ok() { [[ ! -e /tmp/out ]] || mv /tmp/out /tmp/prev; if "${@:2}" >/tmp/out 2>&1; then echo "ok    $1"; else echo "BAD   $1"; { grep '^BAD' /tmp/out; tail -6 /tmp/out; } | sed 's/^/        /'; bad=$((bad + 1)); fi; }
 # no WHAT TEXT COMMAND...: it must be refused, and for that reason
 no() { [[ ! -e /tmp/out ]] || mv /tmp/out /tmp/prev; if "${@:3}" >/tmp/out 2>&1; then echo "BAD   $1 (was accepted)"; bad=$((bad + 1)); elif grep -q -- "$2" /tmp/out; then echo "ok    $1: $(grep -- "$2" /tmp/out | tail -1 | cut -c1-170)"; else echo "BAD   $1, but not because of '$2'"; tail -25 /tmp/out; bad=$((bad + 1)); fi; }
+fails() { ! "$@"; }
 latest() { echo "$1" >/var/tmp/latest; }
 piped() { bash -s -- "$@" </www/deploy.sh; }
 tool() { "$D/deploy.sh" "$@"; }
@@ -406,6 +407,28 @@ part_hand() { # somebody replaces files and renames folders by hand, and the gat
   rm -rf $D-staging; was=$(pid); mv $D $D-old; cp -a $D-old $D
   ok "a call" tool release-old; ok "says where it runs" grep "runs from $D-old and not from $D" /tmp/prev; ok "nothing was restarted" as_before "$was"
   kill -STOP "$was"; ok "if it does not answer" tool release-old; ok "the next call puts it right" runs 1.0.1; nothing_open
+}
+
+fill() { head -c 4G /dev/zero >/opt/filler 2>/dev/null; df -k --output=avail /opt | tail -1 | xargs echo "      KB free:"; }
+part_full() { # a disk without any room
+  mount -t tmpfs -o size=700m,mode=755 none /opt
+  ok "1.0.0 goes live" bring_up; ok "stage" tool stage 1.0.1
+  echo "# an hour of work" >>$D-staging/settings/cholla.yaml; : >$D-staging/cholla; fill
+  no "what is staged is not thrown away if the next has no room" "the disk of /opt is full" tool stage 1.0.1-rc.1 --replace
+  ok "the edit is still there" grep -q "an hour of work" $D-staging/settings/cholla.yaml; rm /opt/filler
+  echo "- with everything that deploy.sh writes on it"
+  for f in var/lib var/log etc/systemd/system; do mkdir -p /opt/.all/$f; cp -a /$f/. /opt/.all/$f/; mount --bind /opt/.all/$f /$f; done
+  ok "1.0.1 is ready" ready 1.0.1; was=$(pid); fill
+  no "an activation says so first" "is full, or almost" tool activate; ok "nothing was restarted" as_before "$was"; ok "the folders" folders 1.0.1 1.0.0 -; nothing_open
+  no "a test says so" "is full, or almost" tool test
+  rm /opt/filler; ok "test" tool test; ok "with room" tool activate; ok "1.0.1 runs" runs 1.0.1
+  echo "- it fills up in the middle"
+  ok "1.0.1-rc.1 is ready" ready 1.0.1-rc.1; ok "restarted" until_paused 4 tool activate; job=$!; fill; rm -f /run/cholla-deploy.pause-*
+  ok "the activation says that it went well" wait "$job"; grep ^cholla: /tmp/paused.out | sed 's/^/      /'; ok "1.0.1-rc.1 runs" runs 1.0.1-rc.1; nothing_open
+  ok "a revert goes on" tool revert; grep -v "^[^c]" /tmp/out | sed 's/^/      /'; ok "1.0.1 runs" runs 1.0.1; ok "the folders" folders 1.0.1-rc.1 1.0.1 -; nothing_open
+  rm /opt/filler; ok "1.0.2 is ready" ready 1.0.2; ok "renamed" until_paused 3 tool activate; job=$!; fill; rm -f /run/cholla-deploy.pause-*
+  ok "one that crashes is an error" fails wait "$job"; ok "says so" grep "1.0.2 did not work, 1.0.1 is live again" /tmp/paused.out; ok "1.0.1 runs" runs 1.0.1; nothing_open
+  rm /opt/filler
 }
 
 part_down() { # a way to a release that works, whatever is broken

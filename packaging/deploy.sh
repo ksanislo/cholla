@@ -59,7 +59,7 @@ notes=(release program.sums staged unfinished tested activated activating revert
 say() { echo "cholla: $*"; }
 fail() { note_failure "$*"; echo "cholla: $*" >&2; exit 1; }
 note_failure() { [[ -z ${action:-} || $action == status ]] || record "FAILED: $*"; }
-record() { printf '%s  %s  %s  %s\n' "$(date +%FT%T%z)" "${who:-root}" "$action" "$*" >>"$log"; }
+record() { { printf '%s  %s  %s  %s\n' "$(date +%FT%T%z)" "${who:-root}" "$action" "$*" >>"$log"; } 2>/dev/null || true; } # no room for it is no reason to stop
 field() { sed -n "s/^$2=//p" "$1/release" 2>/dev/null; }
 name_of() { [[ ! -d $1 ]] && echo nothing || { local v; v=$(field "$1" version); echo "${v:-something not from this tool}"; }; }
 ours() { [[ -f $unit ]] && grep -qF "$mark" "$unit"; }
@@ -88,6 +88,19 @@ port_taken() {
   local run
   run=$(property InvocationID)
   [[ -n $run ]] && grep -q 'address already in use' < <(journalctl "_SYSTEMD_INVOCATION_ID=$run" -n 50 --no-pager -o cat 2>/dev/null)
+}
+# need_room KILOBYTES FOLDER...: a full disk has to be found before anything is changed. What goes
+# away for it may be counted in $freed.
+need_room() {
+  local need=$1 at free files all
+  shift
+  for at; do
+    while [[ ! -d $at ]]; do at=$(dirname "$at"); done
+    read -r free files all < <(df -k --output=avail,iavail,itotal "$at" | tail -1) || continue
+    ((free + ${freed:-0} >= need)) ||
+      fail "the disk of $at is full, or almost: $((free / 1024)) MB are free, and $(((need + 1023) / 1024)) MB are needed. Nothing was changed"
+    [[ ! $all =~ ^[1-9][0-9]*$ ]] || ((files >= 100)) || fail "the disk of $at has no room for more files. Nothing was changed"
+  done
 }
 in_container() { systemd-detect-virt --container --quiet; }
 
@@ -233,7 +246,7 @@ download() {
   sum=$(awk -v name="$name.tar.gz" '$2 == name || $2 == "*" name { print $1 }' "$to/sums")
   [[ $sum =~ ^[0-9a-f]{64}$ ]] || fail "$name.tar.gz has no published checksum"
   echo "$sum  $to/archive" | sha256sum -c --status || fail "the checksum of $name.tar.gz is not the published one"
-  tar -xzf "$to/archive" -C "$to" --no-same-owner --no-same-permissions
+  tar -xzf "$to/archive" -C "$to" --no-same-owner --no-same-permissions || fail "cannot unpack $name.tar.gz in $to. Is the disk full?"
   [[ -x $to/$name/cholla && -f $to/$name/deploy.sh && -f $to/$name/cholla.service ]] || fail "$version is from before this tool, which cannot deploy it"
   rm "$to/archive" "$to/sums"
   (cd "$to/$name" && find . -type f -print0 | sort -z | xargs -0 sha256sum --) >"$to/program.sums"
@@ -255,7 +268,7 @@ unpack() {
 }
 
 stage() {
-  local part settled= base names checksum
+  local part settled= base names checksum sources need freed=0
   one_disk
   if [[ -e $dir-staging ]]; then
     [[ -n $replace ]] || fail "$dir-staging holds $(name_of "$dir-staging") already. Go on with it, or throw it away with --replace"
@@ -273,8 +286,14 @@ stage() {
     find_version
     download
   fi
-  rm -rf "${dir:?}-staging"
   mkdir -p "$(dirname "$dir")"
+  sources=("$dir/settings" "$dir/keys")
+  if [[ -n $only_settings ]]; then sources=("$dir")
+  elif [[ $(stat -c %d "$keep") != $(stat -c %d "$(dirname "$dir")") ]]; then sources+=("$keep/download/release"); fi
+  need=$({ du -skc "${sources[@]}" 2>/dev/null || true; } | tail -1 | cut -f1)
+  [[ ! -d $dir-staging ]] || freed=$(du -sk "$dir-staging" | cut -f1)
+  need_room $((need + 10240)) "$(dirname "$dir")"
+  rm -rf "${dir:?}-staging"
   trap 'rm -rf "${dir:?}-staging" "${keep:?}/download"' EXIT # until it is complete
   mkdir "$dir-staging"
   touch "$dir-staging/unfinished"
@@ -337,6 +356,7 @@ test_staged() {
   complete "$dir-staging" || fail "$dir-staging holds nothing complete. Begin with: stage"
   genuine "$dir-staging" || fail "the program in $dir-staging is not the one that was released"
   one_disk
+  need_room 10240 "$dir-staging" /var/lib
   rm -f "$dir-staging/tested"
   print=$(fingerprint "$dir-staging") || fail "$dir-staging cannot be tested"
   rights "$dir-staging" "$who"
@@ -455,7 +475,7 @@ put_unit() { # FILE NAME, in one step
 # place_units: the service files that belong to the live folder. The new ones are there before old ones
 # go, and it can be done again after it was broken off anywhere.
 place_units() {
-  local name names
+  local name names want_unit
   if [[ -d $dir/before-cholla ]]; then
     names=$(before "$dir")
     for name in $names; do
@@ -475,8 +495,16 @@ place_units() {
     return
   fi
   complete "$dir" || return 0
-  unit_of "$dir" "$dir" >"$unit.new"
-  mv -T "$unit.new" "$unit"
+  want_unit=$(unit_of "$dir" "$dir")
+  if [[ $(cat "$unit" 2>/dev/null) != "$want_unit" ]]; then
+    { echo "$want_unit" >"$unit.new"; } 2>/dev/null || true
+    if [[ $(cat "$unit.new" 2>/dev/null) == "$want_unit" ]]; then mv -T "$unit.new" "$unit"
+    else
+      rm -f "$unit.new"
+      ours || fail "$unit cannot be written. Is the disk full?"
+      say "NOTE: $unit cannot be written, is the disk full? The service file of the other release stays, which is for the same folder"
+    fi
+  fi
   [[ ! -d $dir-old/before-cholla || ! -e $dir/activating ]] || rm -rf "$unit.d" # it was for the old service
   systemctl daemon-reload
   systemctl enable --quiet cholla
@@ -562,6 +590,7 @@ runs_another() {
   exe=$(readlink "/proc/$pid/exe" 2>/dev/null) || return 1
   exe=${exe% (deleted)}
   [[ $exe == */cholla && $exe != "$(readlink -f "$dir")/cholla" && ! /proc/$pid/exe -ef $dir/cholla ]] || return 1
+  [[ -z $was_open ]] || return 0
   for folder in "$dir" "${exe%/cholla}"; do
     address=$(program "$folder" --trial address 2>/dev/null) || continue
     if answers_at "$address"; then
@@ -661,26 +690,32 @@ stop_probe() {
 begin_changing() {
   local name after=cholla.service
   for name in "${take_over[@]}" $(before "$dir-old"); do after+=" $name.service"; done
-  install -d -m 0700 "$keep"
-  cat "$self" >"$keep/deploy.sh"
-  cat >"$units/$at_boot.new" <<EOF
+  # Half of it would be worse than nothing: the next boot runs it.
+  if ! { install -d -m 0700 "$keep" && cat "$self" >"$keep/deploy.sh" && boot_unit "$after" >"$units/$at_boot.new" &&
+    mkdir -p "$units/multi-user.target.wants" && mv -T "$units/$at_boot.new" "$units/$at_boot" &&
+    ln -sfn "$units/$at_boot" "$units/multi-user.target.wants/$at_boot"; } 2>/dev/null; then
+    rm -f "$units/$at_boot.new"
+    done_changing
+    [[ $action == revert ]] || fail "cannot write to $keep and $units. Is the disk full? Nothing was changed"
+    say "NOTE: cannot write to $keep and $units, is the disk full? The revert goes on. Only a power cut in the middle of it would not be put right by itself"
+  fi
+  mark_changing
+  open=1
+  sync
+}
+boot_unit() { # AFTER
+  cat <<EOF
 $mark, only while something is being changed
 [Unit]
 Description=Undoes or finishes a deployment of Cholla that a power cut has broken off
 DefaultDependencies=yes
-Before=$after
+Before=$1
 [Service]
 Type=oneshot
 ExecStart=/bin/bash $keep/deploy.sh run boot --dir $dir
 [Install]
 WantedBy=multi-user.target
 EOF
-  mv -T "$units/$at_boot.new" "$units/$at_boot"
-  mkdir -p "$units/multi-user.target.wants"
-  ln -sfn "$units/$at_boot" "$units/multi-user.target.wants/$at_boot"
-  mark_changing
-  open=1
-  sync
 }
 # mark_changing also keeps the service from taking DIR-old for itself, which it does if it is started
 # without a live folder.
@@ -715,11 +750,14 @@ settle() { # the live one is proven
     for name in $(before "$dir-old"); do [[ $name == cholla ]] || rm -rf "$units/$name.service" "$units/$name.service.d"; done
   fi
   # One that only came back keeps its own, so that an edit by hand is still seen.
-  if [[ -e $dir/activating || ! -e $dir/activated ]] && complete "$dir" && print=$(fingerprint "$dir"); then echo "$print" >"$dir/activated"; fi
+  if [[ -e $dir/activating || ! -e $dir/activated ]] && complete "$dir" && print=$(fingerprint "$dir"); then
+    { echo "$print" >"$dir/activated"; } 2>/dev/null ||
+      say "NOTE: $dir/activated cannot be written, is the disk full? The release is live all the same, but status will take it for changed by hand"
+  fi
   rm -f "$dir/activating" "$dir/reverting" "$dir/tested" "$dir/deploy-released" "$dir-staging/reverting" "$dir-staging/activating"
   rm -rf --one-file-system "$dir/older"
   if [[ -d $dir/before-cholla ]]; then rm -rf "$dir/before-cholla" "$dir/activated"; rmdir "$dir" 2>/dev/null || true; fi
-  [[ -e $command || -L $command ]] || ! complete "$dir" || ln -s "$dir/cholla" "$command"
+  [[ -e $command || -L $command ]] || ! complete "$dir" || ln -s "$dir/cholla" "$command" || true
   sync
   done_changing
 }
@@ -774,6 +812,8 @@ place_folders() {
 
 # repair: finishes or undoes what was broken off. Sets $repaired.
 repair() {
+  local was_open=
+  [[ ! -e $changing ]] || was_open=1
   [[ ! -e $units/$at_boot ]] || mark_changing # something is open, and after a power cut the mark is gone
   place_folders
   if [[ -d $dir/before-cholla && ! -e $dir/activating ]]; then
@@ -963,6 +1003,7 @@ ready_to_activate() {
     lost_program || say "NOTE: the live release is not complete. $version replaces it, but afterwards there is no way back to it"
   fi
   valid "$dir-staging" || fail "$version does not accept its settings, see above"
+  need_room 10240 "$(dirname "$dir")" "$keep" "$units" "$log"
   [[ -z $fresh ]] || return 0
   if [[ -n $up ]]; then address=$(of_live --trial address); else address=$live_at; fi
   if [[ -n $address ]]; then program "$dir-staging" --trial loaded "$address" || fail "once it is live, $version could not show that it works. Nothing was changed"; fi
@@ -1049,6 +1090,8 @@ revert() {
   one_disk
   why=$(no_way_back "$dir-old")
   [[ -z $why ]] || fail "$dir-old is no way back: $why. Nothing was changed. Another release can be staged, tested and activated"
+  # A release finds all it needs. The services from before need their files in /etc again.
+  [[ ! -d $dir-old/before-cholla ]] || need_room 1024 "$units"
   from=$(name_of "$dir") to=$(name_of "$dir-old") was_down=
   if [[ -d $dir ]] && runs_live; then address=$(of_live --trial address); fi
   if is_up; then up=up; fi
@@ -1056,7 +1099,7 @@ revert() {
   [[ ! -d $dir-staging ]] || draft=", what was there before is in $dir-staging/replaced"
   begin_changing
   keep_program
-  [[ ! -d $dir ]] || echo "$up" >"$dir/reverting"
+  [[ ! -d $dir ]] || { echo "$up" >"$dir/reverting"; } 2>/dev/null || true # empty it still says what goes on
   sync
   start_probe "$address"
   go_back
