@@ -4433,6 +4433,25 @@ def scenario_go_back_others(f):
     f.check("and then each goes back once", True)
 
 
+def scenario_go_back_unseen(f):
+    """Others take a host back at once and it says nothing about them: that is one try, which does not go on."""
+    a = Saguaro(f, "a", ["big"])
+    a.set(settle=False, capacity=True, installed={n: {"slots": 2, "context": 131072, "load_ms": 1000} for n in ("big", "small")})
+    f.start_olla([saguaro_endpoint(a, 100, 0, ["big", "small"])], proxy={"queue": {**QUEUE, "max_wait": "4s"}}, quality={"downgrade_after": "5s"}, default_model="any",
+                 model_ranking_file=ranking_file(f, "ranking: [big, small]\ntasks: {any: small}\n"))
+    log = lambda: (f.dir / "olla.log").read_text()
+    end = time.monotonic() + 30
+    while time.monotonic() < end:
+        with contextlib.suppress(OSError):
+            conn = http.client.HTTPConnection("127.0.0.1", a.port, timeout=30)
+            conn.request("POST", "/v1/chat/completions", json.dumps({"model": "big", "messages": [user("x")], "stream": False}), {"Content-Type": "application/json"})
+            conn.getresponse().read()
+        time.sleep(0.5)
+    f.check("its turn comes once, not each time the host is free", log().count("for long enough no request has needed the better one") == 1)
+    f.check("that costs the load of the other and the one back", a.stats()["swaps"] == 2, a.stats())
+    f.check("the log says that it has given up, and waits longer", len(re.findall("somebody has had it loaded again at once|could not go back to the default model", log())) == 1 and log().count("How long an endpoint keeps a better model") == 1)
+
+
 def scenario_named_later(f):
     """A model that is named while a better one is busy is loaded once its host is free, without another request."""
     a = Saguaro(f, "a", ["big"])

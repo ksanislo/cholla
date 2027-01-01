@@ -71,6 +71,7 @@ func (c *countedGoBack) GoBackFailed(*domain.Endpoint)  {}
 func (c *countedGoBack) NamedToLoad([]*domain.Endpoint) (*domain.Endpoint, string) {
 	return nil, ""
 }
+func (c *countedGoBack) NamedFailed(*domain.Endpoint, string)   {}
 func (c *countedGoBack) IsComing(*domain.Endpoint, string) bool { return true }
 
 func TestGoBack_NothingWithoutADefaultModel(t *testing.T) {

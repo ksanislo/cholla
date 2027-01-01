@@ -245,7 +245,9 @@ func TestGoBack_OneAfterTheOther(t *testing.T) {
 
 		f.selector.GoBackFailed(f.endpoint("a"))
 		assert.Equal(t, "none", f.look())
-		f.after(domain.FailedLoadPause+time.Second, "big", "small", "")
+		f.after(29*time.Minute, "big", "small", "")
+		assert.Equal(t, "none", f.look(), "it still has the better one, which counts as just loaded")
+		f.after(2*time.Minute, "big", "small", "")
 		assert.Equal(t, "a:small ready", f.look())
 	})
 }
@@ -406,7 +408,17 @@ func TestGoBack_WaitsLongerAfterAReturn(t *testing.T) {
 		f.after(time.Minute, "", "small", "small")
 		f.selector.GoBackFailed(f.endpoint("a"))
 		f.after(domain.FailedLoadPause, "", "small", "small")
-		assert.Equal(t, 30, untilTurn(), "nor does a load that failed")
+		assert.Equal(t, 60, untilTurn(), "a load that failed has cost a load as well, if the better one is wanted again")
+
+		// Somebody has had the better one loaded again before the host was seen with the other.
+		assert.Equal(t, "a:small", f.askFor("a", wantSmall...))
+		f.selector.GoBackFailed(f.endpoint("a"))
+		f.look()
+		minutes := 0
+		for ; f.look() != "a:small ready"; minutes++ {
+			f.after(time.Minute, "big", "small", "small")
+		}
+		assert.Equal(t, 120, minutes)
 	})
 }
 

@@ -66,8 +66,15 @@ type insteadFor struct {
 	since, last time.Time
 	// hosts are those that the requests could have asked for it, by URL, and name is how they
 	// spelled it.
-	hosts map[string]struct{}
+	hosts map[string]namedTry
 	name  string
+}
+
+// namedTry is when a host that could not load the model, or lost it again at once, may try again.
+// The pause doubles each time, so that there are few tries until the name is forgotten.
+type namedTry struct {
+	next  time.Time
+	pause time.Duration
 }
 
 const (
@@ -92,17 +99,19 @@ func (l *LoadedModels) noteInstead(name string, hosts []string, now time.Time) {
 	}
 	known.last, known.name = now, name
 	if known.hosts == nil {
-		known.hosts = make(map[string]struct{}, len(hosts))
+		known.hosts = make(map[string]namedTry, len(hosts))
 	}
 	for _, url := range hosts {
-		known.hosts[url] = struct{}{}
+		if _, ok := known.hosts[url]; !ok {
+			known.hosts[url] = namedTry{}
+		}
 	}
 	l.instead[named] = known
 }
 
 // NamedToLoad finds a model that somebody has asked for by its name and that a better one has
-// answered for, and a free endpoint to load it, or returns nil. Requests for it may always come when the better one is busy,
-// and would never have it loaded otherwise.
+// answered for, and a free endpoint to load it, or returns nil. Requests for it may always come when
+// the better one is busy, and would never have it loaded otherwise.
 func (p *PrioritySelector) NamedToLoad(endpoints []*domain.Endpoint) (endpoint *domain.Endpoint, model string) {
 	l := p.loadedModels
 	if l == nil {
@@ -121,7 +130,7 @@ func (p *PrioritySelector) NamedToLoad(endpoints []*domain.Endpoint) (endpoint *
 			host := l.host(e.URLString)
 			_, has := host.models()[named]
 			loaded = loaded || has
-			if _, ok := known.hosts[e.URLString]; !ok || !p.isFree(e, host, known.name, now) {
+			if try, ok := known.hosts[e.URLString]; !ok || now.Before(try.next) || !p.isFree(e, host, known.name, now) {
 				continue
 			}
 			if last := later(host.touched, e.Availability.IdleSince()); free == nil || last.Before(touched) {
@@ -133,6 +142,20 @@ func (p *PrioritySelector) NamedToLoad(endpoints []*domain.Endpoint) (endpoint *
 		}
 	}
 	return nil, ""
+}
+
+// NamedFailed says that endpoint does not have the model of NamedToLoad after all.
+func (p *PrioritySelector) NamedFailed(endpoint *domain.Endpoint, model string) {
+	l := p.loadedModels
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if known, ok := l.instead[normaliseModelName(model)]; ok {
+		pause := max(domain.FailedLoadPause, 2*known.hosts[endpoint.URLString].pause)
+		known.hosts[endpoint.URLString] = namedTry{next: time.Now().Add(pause), pause: pause}
+	}
 }
 
 // isFree reports whether endpoint may load model without taking anything from anybody: nothing

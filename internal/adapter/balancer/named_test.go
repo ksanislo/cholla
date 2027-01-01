@@ -214,3 +214,23 @@ func TestNamed_IsLoadedOnceAHostIsFree(t *testing.T) {
 		})
 	}
 }
+
+// A host that loses the model again at once, or cannot load it, is not asked over and over.
+func TestNamed_TriesAreFarBetween(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := newGate(t, queueConfig(), false, 3, 3, 3)
+		g.models.SetRanking(testTiers, time.Hour)
+		g.report("big", "big", "big")
+		g.models.noteInstead("small", []string{g.endpoint("a").URLString}, time.Now())
+		var tries []int
+		for minute := range 5 * 60 {
+			g.report("big", "big", "big")
+			if endpoint, model := g.selector.NamedToLoad(g.endpoints); endpoint != nil {
+				tries = append(tries, minute)
+				g.selector.NamedFailed(endpoint, model)
+			}
+			time.Sleep(time.Minute)
+		}
+		assert.Equal(t, []int{0, 5, 15, 35, 75, 155}, tries)
+	})
+}

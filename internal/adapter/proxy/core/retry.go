@@ -557,6 +557,10 @@ func (h *RetryHandler) executeProxyAttempt(ctx context.Context, w *ResponseStart
 		place.Refused()
 		return err
 	}
+	if !domain.MayLoad(ctx, place.Endpoint, ResolvedModelName(ctx, place.Endpoint, requestedModel(stats))) {
+		place.Refused()
+		return h.checkContextCancellation(ctx)
+	}
 	if place.Line != nil {
 		ctx = domain.WithPeerWait(ctx, *place.Line)
 		r = r.WithContext(domain.WithPeerWait(r.Context(), *place.Line))

@@ -16,9 +16,9 @@ import (
 type ranking struct {
 	rankedAt time.Time      // needs from before then went by other tiers
 	tiers    map[string]int // by config.QualityModelKey, 0 for the best
-	worst    int            // the last of these
 	// tasks holds the models that may answer each task, by config.QualityModelKey.
 	tasks          []map[string]struct{}
+	worst          int // the last of these
 	downgradeAfter time.Duration
 }
 

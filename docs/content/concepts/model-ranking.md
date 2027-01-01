@@ -180,7 +180,7 @@ A chat that names a ranked model gets that one first. Olla looks for, in this or
 So a name always gets its model loaded, and nobody waits while a better one is free. `X-Olla-Model` says which one has answered. A task is different: it takes a better model that is loaded before it loads anything.
 
 - If a better model is in use all the time, it does not keep the named one away for ever. When the name is asked for again after 30 seconds, its model is loaded even so, as soon as the host allows it.
-- A name that is asked for only now and then is remembered as well. Once one of its hosts is free, with nothing running and no chat within `swap_protect`, Olla loads the model there by itself, with a request for one token. It forgets the name when the model has been loaded anywhere, or when nobody has asked for it for 4 hours. While the better model is busy without a pause, that one goes on answering.
+- A name that is asked for only now and then is remembered as well. Once one of its hosts is free, with nothing running and no chat within `swap_protect`, Olla loads the model there by itself, with a request for one token. It forgets the name when the model has been loaded anywhere, or when nobody has asked for it for 4 hours. If the load fails, or somebody else takes the host back at once, it tries there again after 5 minutes, then 10, and so on. While the better model is busy without a pause, that one goes on answering.
 - A conversation that a better model has answered gets the named one as soon as that is possible.
 - If all hosts with the model are off, a better one that is loaded answers. Otherwise the client gets a `503`.
 - A name that no host has is [unknown](../configuration/reference.md#default-model), even if it is in the ranking.
@@ -219,7 +219,7 @@ If the better model is loaded again soon after it was replaced, within the time 
 2. What is running there goes on to its end.
 3. Olla sends a request for one token, which loads the default model. That one is in no statistics.
 
-Anything that needs the better model before the load has begun puts it off for the whole time again. Olla also gives up if the host has loaded something for somebody else meanwhile. One host goes back at a time. After a failed load a host is left alone for 5 minutes, as after any other. `swap_protect` does not count here: a chat goes on with the default model, which reads it anew once.
+Anything that needs the better model before the load has begun puts it off for the whole time again. Olla also gives up if the host has loaded something for somebody else meanwhile. One host goes back at a time. After a failed load a host is left alone for 5 minutes, as after any other, and if it has the better model again by then, for the whole time. The request is not repeated when somebody else has taken the host back. `swap_protect` does not count here: a chat goes on with the default model, which reads it anew once.
 
 These never go back: hosts with nothing loaded, held ones, those with `only_when_loaded`, models in `alongside_models`, models that are not in the ranking, and hosts behind a linked gateway, which has its own rule. The dashboard says when a host goes back and to what, and the log why.
 

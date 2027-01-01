@@ -15,15 +15,15 @@ import (
 type goingBack struct {
 	// rest is until when the endpoint is left alone, since the last try has failed.
 	rest time.Time
+	left time.Time
+	had  map[string]struct{}
 	// model is the default one there, name as the endpoint spells it, or "" if it cannot have it.
 	model, name string
+	guard       returnGuard
 	tier        int
 	// leaving is set from when the turn of the endpoint has come, which was at left. It had the
 	// models of had then.
 	leaving bool
-	left    time.Time
-	had     map[string]struct{}
-	guard   returnGuard
 }
 
 // returnGuard makes an endpoint keep its better model for longer if that came back soon after it
@@ -32,11 +32,11 @@ type goingBack struct {
 type returnGuard struct {
 	// replaced is when a worse one of tier took its place, until it is known what came of that.
 	replaced time.Time
+	name     string // of the endpoint, for the log
 	// wait replaces downgradeAfter if it is longer.
 	wait time.Duration
 	tier int
-	name string // of the endpoint, for the log
-	news bool   // wait has changed since the last line in the log
+	news bool // wait has changed since the last line in the log
 }
 
 // maxReturnWait is as long as an endpoint keeps its better model at most, unless more is configured.
@@ -197,13 +197,20 @@ func (p *PrioritySelector) IsNeeded(endpoint *domain.Endpoint) bool {
 	return false
 }
 
-// GoBackFailed leaves endpoint alone for a while.
+// GoBackFailed leaves endpoint alone for a while. If it has a better model all the same, that was
+// loaded for somebody at once, or has never gone, and is kept as if it had just come.
 func (p *PrioritySelector) GoBackFailed(endpoint *domain.Endpoint) {
 	if l := p.loadedModels; l != nil {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		back := &l.host(endpoint.URLString).back
-		back.rest, back.leaving, back.guard.replaced = time.Now().Add(domain.FailedLoadPause), false, time.Time{}
+		host, now := l.host(endpoint.URLString), time.Now()
+		host.back.rest, host.back.leaving = now.Add(domain.FailedLoadPause), false
+		for model := range host.loaded {
+			if tier, ranked := l.tierOf(plainName(endpoint, model)); ranked && tier < host.back.tier {
+				l.noteReturn(host, model, now)
+				host.since[model] = now
+			}
+		}
 	}
 }
 

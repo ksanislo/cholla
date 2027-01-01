@@ -46,6 +46,7 @@ to rejoin. The exit code is non-zero if any check fails, and logs are kept in th
 | `go_back` | A host goes back to the default model by itself once nothing has needed its better one: not under a running answer, not after a call by name, not where nothing is loaded, and a failed load is not tried again at once |
 | `go_back_needs` | What the default model cannot do on a host keeps the better one there: pictures, tools, the context of a task or of a name's ending, a long chat, each from a client and through a link, one request a second for three periods without a load |
 | `go_back_others` | So does what others do with the host, seen in its list of requests or in `idle_s`, while general requests of our own do not |
+| `go_back_unseen` | Others who take the host back at once, and of whom it says nothing, cost one try, which does not go on |
 | `named_later` | A model that is named while a better one is busy is loaded by itself once the host is free, and only once |
 | `default_name` | Unknown and missing names are answered by `default_model` or the task `default` in all three APIs, changed while running; two places for it are an error; without one they get a 404 or 400 |
 | `peers_names` | Both sides use the same names: a peer's tasks and aliases neither stop the ranking file from loading nor answer for a task, pattern or model here, at the start and after a change; other names and shared models still go through the peer; one warning for each name |

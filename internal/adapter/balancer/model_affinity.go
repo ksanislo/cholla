@@ -58,15 +58,15 @@ type hostModels struct {
 	// touched is when a request was last sent here, for picking the endpoint whose
 	// model is least likely to be missed.
 	touched time.Time
-	loaded  map[string]struct{}
+	// ended is when a request here last ended.
+	ended  time.Time
+	loaded map[string]struct{}
 	// alongside holds loaded models that take no room from the others.
 	alongside map[string]struct{}
 	// starting holds those of the above that are still loading, by the endpoint's own report.
 	starting map[string]struct{}
 	// pending holds models a selected request will load.
 	pending map[string]*pendingLoad
-	// ended is when a request here last ended.
-	ended time.Time
 	// turns holds until when each model counts as in use after a pinned conversation's turn.
 	turns map[string]time.Time
 	// since holds when each loaded model was first seen, needs what requests have needed it for,
@@ -75,12 +75,12 @@ type hostModels struct {
 	since  map[string]time.Time
 	needs  map[string]map[string]*need
 	others map[string]time.Time
-	// back is about its return to the default model.
-	back goingBack
 	// ahead is the last load that no client waited for.
 	ahead aheadLoad
 	// peer is set instead of the models above when the endpoint is another Olla.
 	peer peerState
+	// back is about its return to the default model.
+	back goingBack
 }
 
 // pendingLoad is a load that a selected request will cause. It may have come and gone

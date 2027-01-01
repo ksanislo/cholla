@@ -29,6 +29,7 @@ type ModelsToLoad interface {
 	IsNeeded(endpoint *domain.Endpoint) bool
 	GoBackFailed(endpoint *domain.Endpoint)
 	NamedToLoad(endpoints []*domain.Endpoint) (endpoint *domain.Endpoint, model string)
+	NamedFailed(endpoint *domain.Endpoint, model string)
 	IsComing(endpoint *domain.Endpoint, model string) bool
 }
 
@@ -82,16 +83,20 @@ func (a *Application) loadNamed(ctx context.Context, models ModelsToLoad) {
 	}
 	a.logger.Info("Endpoint is free and will load a model that was asked for by its name while only better ones had a place",
 		"endpoint", endpoint.Name, "model", model)
-	ask, cancel := context.WithCancel(ctx)
-	defer cancel()
+	ask, once := domain.WithLoadOnce(ctx)
+	defer once.End()
 	done := make(chan *core.DiscardedAnswer, 1)
 	go func() { done <- a.askForOne(ask, endpoint, model) }()
 	given := false
 	for {
 		select {
 		case answer := <-done:
-			if !given && ctx.Err() == nil && answer.Failed() {
-				a.logger.Warn("An endpoint could not load a model that was asked for by its name",
+			if ctx.Err() != nil || !given && !once.GaveUp() && !answer.Failed() {
+				return
+			}
+			models.NamedFailed(endpoint, model)
+			if !given {
+				a.logger.Warn("An endpoint could not load a model that was asked for by its name, or has lost it to another at once",
 					"endpoint", endpoint.Name, "model", model, "status", answer.Status())
 			}
 			return
@@ -99,7 +104,7 @@ func (a *Application) loadNamed(ctx context.Context, models ModelsToLoad) {
 			if !given && !models.IsComing(endpoint, model) {
 				given = true
 				// Somebody was quicker, and nobody is to wait for this or make room for it.
-				cancel()
+				once.End()
 			}
 		}
 	}
@@ -131,8 +136,8 @@ func (a *Application) goBack(ctx context.Context, models ModelsToLoad) {
 	if next.State != balancer.GoingBackReady {
 		return
 	}
-	ask, cancel := context.WithCancel(ctx)
-	defer cancel()
+	ask, once := domain.WithLoadOnce(ctx)
+	defer once.End()
 	done := make(chan *core.DiscardedAnswer, 1)
 	go func() { done <- a.askForOne(ask, next.Endpoint, config.DefaultModelName) }()
 	// Looking goes on, as somebody may call the better model by its name just now.
@@ -141,6 +146,11 @@ func (a *Application) goBack(ctx context.Context, models ModelsToLoad) {
 		select {
 		case answer := <-done:
 			if given || ctx.Err() != nil {
+				return
+			}
+			if once.GaveUp() {
+				a.logger.Info("Endpoint keeps its better model, somebody has had it loaded again at once", "endpoint", next.Endpoint.Name)
+				models.GoBackFailed(next.Endpoint)
 				return
 			}
 			if answer.Failed() {
@@ -155,7 +165,7 @@ func (a *Application) goBack(ctx context.Context, models ModelsToLoad) {
 			if !given && models.IsNeeded(next.Endpoint) {
 				given = true
 				a.logger.Info("Endpoint keeps its better model, somebody has just asked for it or used it", "endpoint", next.Endpoint.Name)
-				cancel()
+				once.End()
 			}
 		}
 	}

@@ -273,6 +273,13 @@ func (s *ProxyServiceWrapper) NamedToLoad(endpoints []*domain.Endpoint) (endpoin
 	return nil, ""
 }
 
+// NamedFailed notes that the endpoint did not load it.
+func (s *ProxyServiceWrapper) NamedFailed(endpoint *domain.Endpoint, model string) {
+	if priority, ok := s.innerBalancer.(*balancer.PrioritySelector); ok {
+		priority.NamedFailed(endpoint, model)
+	}
+}
+
 // IsComing reports whether the endpoint has the model or is about to load it.
 func (s *ProxyServiceWrapper) IsComing(endpoint *domain.Endpoint, model string) bool {
 	priority, ok := s.innerBalancer.(*balancer.PrioritySelector)
