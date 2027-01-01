@@ -4433,6 +4433,29 @@ def scenario_go_back_others(f):
     f.check("and then each goes back once", True)
 
 
+def scenario_named_later(f):
+    """A model that is named while a better one is busy is loaded once its host is free, without another request."""
+    a = Saguaro(f, "a", ["big"])
+    a.set(settle=False, capacity=True, installed={n: {"slots": 2, "context": 131072, "load_ms": 1000} for n in ("big", "small")}, request_state="real")
+    f.start_olla([saguaro_endpoint(a, 100, 0, ["big", "small"])], proxy={"queue": QUEUE, "model_affinity": {"swap_protect": "2s"}},
+                 quality={"downgrade_after": "20s"}, model_ranking_file=ranking_file(f, "ranking: [big, small]\ntasks: {any: small}\n"))
+    log = lambda: (f.dir / "olla.log").read_text()
+    f.send([user("a long one")], "big", stream=True)
+    r = f.send([user("hi")], "small")
+    f.check("the better one answers while it is busy", (r.status, r.model) == (200, "big"), (r.status, r.model))
+    time.sleep(8)
+    f.check("it is left alone as long as that runs", a.stats()["swaps"] == 0, a.stats())
+    f.close_streams()
+    wait_for(lambda: a.stats()["swaps"] == 1, 15, "small to be loaded")
+    wait_for(lambda: log().count("Endpoint is free and will load a model that was asked for by its name") == 1, 5, "the log")
+    r = f.send([user("hi again")], "small")
+    f.check("nobody had to ask for it again", (r.status, r.model, a.stats()["swaps"]) == (200, "small", 1), (r.status, r.model, a.stats()))
+    f.check("and big is loaded when it is named", f.send([user("x")], "big").model == "big")
+    time.sleep(8)
+    f.check("it is loaded once and not each time", a.stats()["swaps"] == 2, a.stats())
+    f.check("the program's own request is in no statistics", len(get_json(f.port, "/internal/stats/requests?recent=10")[1]["recent"]) == 4)
+
+
 def scenario_live_keys(f):
     a = Mock(f, "a", ["m"], "m")
     alice, bob, on_a = "alice-old-key-0123456789", "bob-old-key-0123456789", "token-on-a-0123456789"

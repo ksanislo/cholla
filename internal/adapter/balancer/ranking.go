@@ -149,6 +149,7 @@ func (l *LoadedModels) noteLoaded(h *hostModels, now time.Time) {
 		if _, ok := h.since[model]; !ok {
 			h.since[model] = now
 			l.noteReturn(h, model, now)
+			delete(l.instead, model)
 		}
 	}
 	gone := func(model string) bool {

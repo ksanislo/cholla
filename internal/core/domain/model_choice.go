@@ -117,6 +117,21 @@ func (c *ModelChoice) Enough(endpointURL string) []string {
 	return c.Candidates(endpointURL)
 }
 
+// HostsWith returns the URLs of the endpoints that the request, whichever part of its choice c is,
+// could ask for model.
+func (c *ModelChoice) HostsWith(model string) []string {
+	if c.whole != nil {
+		c = c.whole
+	}
+	var urls []string
+	for url := range c.candidates {
+		if slices.Contains(c.Candidates(url), model) {
+			urls = append(urls, url)
+		}
+	}
+	return urls
+}
+
 // Better returns what may answer instead of the named model, where it is loaded already. It is
 // nil if nothing may.
 func (c *ModelChoice) Better() *ModelChoice {

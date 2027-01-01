@@ -265,6 +265,20 @@ func (s *ProxyServiceWrapper) IsNeeded(endpoint *domain.Endpoint) bool {
 	return ok && priority.IsNeeded(endpoint)
 }
 
+// NamedToLoad returns a free endpoint and the model that somebody has asked for by its name.
+func (s *ProxyServiceWrapper) NamedToLoad(endpoints []*domain.Endpoint) (endpoint *domain.Endpoint, model string) {
+	if priority, ok := s.innerBalancer.(*balancer.PrioritySelector); ok {
+		return priority.NamedToLoad(endpoints)
+	}
+	return nil, ""
+}
+
+// IsComing reports whether the endpoint has the model or is about to load it.
+func (s *ProxyServiceWrapper) IsComing(endpoint *domain.Endpoint, model string) bool {
+	priority, ok := s.innerBalancer.(*balancer.PrioritySelector)
+	return ok && priority.IsComing(endpoint, model)
+}
+
 // GoBackFailed notes that the endpoint could not.
 func (s *ProxyServiceWrapper) GoBackFailed(endpoint *domain.Endpoint) {
 	if priority, ok := s.innerBalancer.(*balancer.PrioritySelector); ok {

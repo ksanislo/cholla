@@ -161,3 +161,56 @@ func TestNamed_NeedsOnlyWhatItNames(t *testing.T) {
 	f.ask(t, t.Context(), nil, wantBig...)
 	assert.NotNil(t, f.selector.ModelsOn(endpoint)[0].LastNeeded)
 }
+
+// A name that is asked for now and then may always come while the better model is busy. It is
+// loaded once a host is free, without anybody asking again.
+func TestNamed_IsLoadedOnceAHostIsFree(t *testing.T) {
+	for name, tt := range map[string]struct {
+		then func(f *swapFleet) // after a better model has answered
+		want string
+	}{
+		"free":                     {want: "a:small"},
+		"still running":            {then: func(f *swapFleet) { f.running("a", 1) }, want: "none"},
+		"a chat was there":         {then: func(f *swapFleet) { f.models.NoteUse(f.endpoint("a").URLString, []string{"big"}) }, want: "none"},
+		"others were there":        {then: func(f *swapFleet) { f.models.NoteOthers(f.endpoint("a").URLString, "big", time.Now()) }, want: "none"},
+		"after a while":            {then: func(f *swapFleet) { time.Sleep(insteadForgotten - time.Minute) }, want: "a:small"},
+		"forgotten":                {then: func(f *swapFleet) { time.Sleep(insteadForgotten + time.Minute) }, want: "none"},
+		"loaded elsewhere":         {then: func(f *swapFleet) { f.report("big", "small", "big"); f.report("big", "big", "big") }, want: "none"},
+		"loaded elsewhere and now": {then: func(f *swapFleet) { f.models.SetLoaded(f.endpoint("b").URLString, []string{"small"}, time.Now()) }, want: "none"},
+		"only used when loaded": {then: func(f *swapFleet) {
+			f.endpoint("a").Availability = domain.NewAvailability(nil, true, 0)
+		}, want: "none"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				g := newGate(t, queueConfig(), false, 3, 3, 3)
+				g.models.SetRanking(testTiers, time.Hour)
+				g.report("big", "big", "big")
+				for _, host := range []string{"a", "b", "c"} {
+					g.running(host, 1)
+				}
+				// b could load it too, but not for this client.
+				ctx, choice := g.byName(t.Context(), map[string]string{"a": "small big", "b": "big", "c": "big"}, wantSmall...)
+				place, err := g.Admit(ctx, &domain.Ticket{NoWait: true}, g.endpoints)
+				require.NoError(t, err)
+				place.Release()
+				model, _ := choice.Model(place.Endpoint.URLString)
+				assert.Equal(t, "big", model)
+				for _, endpoint := range g.endpoints {
+					g.selector.DecrementConnections(endpoint)
+				}
+				if tt.then != nil {
+					tt.then(g.swapFleet)
+				}
+				if tt.want != "none" || name == "forgotten" {
+					g.report("big", "big", "big")
+				}
+				got := "none"
+				if endpoint, model := g.selector.NamedToLoad(g.endpoints); endpoint != nil {
+					got = endpoint.Name + ":" + model
+				}
+				assert.Equal(t, tt.want, got)
+			})
+		})
+	}
+}

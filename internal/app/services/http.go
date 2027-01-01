@@ -184,7 +184,7 @@ func (s *HTTPService) Start(ctx context.Context) error {
 		s.application.WatchOwnNames(func(useOf func(name string) domain.NameUse) { s.discoverySvc.SetOwnNames(ctx, useOf) })
 	}
 	s.watchRanking(ctx)
-	s.watchDefaultModel(ctx)
+	s.watchModels(ctx)
 
 	// Before the first request, which would be refused without them.
 	if s.members, err = newMembers(s.fullConfig, s.application, s.discoverySvc, s.proxySvc, s.logger); err != nil {
@@ -282,10 +282,10 @@ func (s *HTTPService) watchRanking(ctx context.Context) {
 	})
 }
 
-// watchDefaultModel has hosts go back to the default model, unless that is switched off.
-func (s *HTTPService) watchDefaultModel(ctx context.Context) {
-	if after := s.fullConfig.Quality.DowngradeAfter; s.proxySvc != nil && after > 0 {
-		go s.application.WatchDefaultModel(ctx, s.proxySvc, after)
+// watchModels has hosts go back to the default model, and load what was asked for by its name.
+func (s *HTTPService) watchModels(ctx context.Context) {
+	if s.proxySvc != nil {
+		go s.application.WatchModels(ctx, s.proxySvc, s.fullConfig.Quality.DowngradeAfter)
 	}
 }
 

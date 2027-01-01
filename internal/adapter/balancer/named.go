@@ -3,6 +3,7 @@ package balancer
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"time"
 
@@ -53,22 +54,35 @@ func (p *PrioritySelector) withBetter(better context.Context, endpoints []*domai
 	opts.loadedOnly, opts.filed = true, home
 	endpoint := p.selectPlace(better, withoutLacking(better, endpoints), opts)
 	if endpoint != nil && !opts.look {
-		p.loadedModels.noteInstead(constants.GetModelChoice(better).Levels().Named, time.Now())
+		choice := constants.GetModelChoice(better)
+		named := choice.Levels().Named
+		p.loadedModels.noteInstead(named, choice.HostsWith(named), time.Now())
 	}
 	return endpoint
 }
 
 // insteadFor is for how long a better model has answered for one that requests name.
-type insteadFor struct{ since, last time.Time }
+type insteadFor struct {
+	since, last time.Time
+	// hosts are those that the requests could have asked for it, by URL, and name is how they
+	// spelled it.
+	hosts map[string]struct{}
+	name  string
+}
 
-// insteadEnds is when a name that nobody has used any more starts anew. A person takes less than
-// this from one message to the next.
-const insteadEnds = 10 * time.Minute
+const (
+	// insteadEnds is when a name that nobody has used any more starts anew. A person takes less
+	// than this from one message to the next.
+	insteadEnds = 10 * time.Minute
+	// insteadForgotten is when a name that has not been loaded since is not loaded without being
+	// asked for again. Whoever has not come back within half a working day is not about to.
+	insteadForgotten = 4 * time.Hour
+)
 
-func (l *LoadedModels) noteInstead(named string, now time.Time) {
+func (l *LoadedModels) noteInstead(name string, hosts []string, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	named = normaliseModelName(named)
+	named := normaliseModelName(name)
 	if l.instead == nil {
 		l.instead = make(map[string]insteadFor, 1)
 	}
@@ -76,8 +90,80 @@ func (l *LoadedModels) noteInstead(named string, now time.Time) {
 	if now.Sub(known.last) > insteadEnds {
 		known.since = now
 	}
-	known.last = now
+	known.last, known.name = now, name
+	if known.hosts == nil {
+		known.hosts = make(map[string]struct{}, len(hosts))
+	}
+	for _, url := range hosts {
+		known.hosts[url] = struct{}{}
+	}
 	l.instead[named] = known
+}
+
+// NamedToLoad finds a model that somebody has asked for by its name and that a better one has
+// answered for, and a free endpoint to load it, or returns nil. Requests for it may always come when the better one is busy,
+// and would never have it loaded otherwise.
+func (p *PrioritySelector) NamedToLoad(endpoints []*domain.Endpoint) (endpoint *domain.Endpoint, model string) {
+	l := p.loadedModels
+	if l == nil {
+		return nil, ""
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	maps.DeleteFunc(l.instead, func(_ string, known insteadFor) bool { return now.Sub(known.last) > insteadForgotten })
+	for _, named := range slices.SortedFunc(maps.Keys(l.instead), func(x, y string) int { return l.instead[x].since.Compare(l.instead[y].since) }) {
+		known := l.instead[named]
+		var free *domain.Endpoint
+		var touched time.Time
+		loaded := false
+		for _, e := range endpoints {
+			host := l.host(e.URLString)
+			_, has := host.models()[named]
+			loaded = loaded || has
+			if _, ok := known.hosts[e.URLString]; !ok || !p.isFree(e, host, known.name, now) {
+				continue
+			}
+			if last := later(host.touched, e.Availability.IdleSince()); free == nil || last.Before(touched) {
+				free, touched = e, last
+			}
+		}
+		if free != nil && !loaded {
+			return free, known.name
+		}
+	}
+	return nil, ""
+}
+
+// isFree reports whether endpoint may load model without taking anything from anybody: nothing
+// runs or waits there, and no chat has used what it has within swap_protect. The caller holds the
+// lock.
+func (p *PrioritySelector) isFree(endpoint *domain.Endpoint, host *hostModels, model string, now time.Time) bool {
+	l, said := p.loadedModels, endpoint.Availability
+	active := p.activeRequests(endpoint)
+	host.expire(now, active, said)
+	if endpoint.Peer || active > 0 || said.Queued() > 0 || len(host.turns) > 0 || len(host.pending) > 0 || len(host.starting) > 0 || !host.known(now) ||
+		said.Paused() != "" || said.OnlyWhenLoaded() || !said.MayLoad(model) || said.DeclinedLoadSince(model, now.Add(-domain.FailedLoadPause)) {
+		return false
+	}
+	for _, at := range host.others {
+		if now.Sub(at) < l.swapProtect {
+			return false
+		}
+	}
+	return true
+}
+
+// IsComing reports whether endpoint has model or is about to load it.
+func (p *PrioritySelector) IsComing(endpoint *domain.Endpoint, model string) bool {
+	l := p.loadedModels
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_, ok := l.host(endpoint.URLString).models()[normaliseModelName(model)]
+	return ok
 }
 
 // overdue reports whether the model that the request names has been asked for again and again and
