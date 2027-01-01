@@ -743,9 +743,10 @@ part_fallback() { # the old service has a stand-in, which would push something e
   no "but it is beside another one" "has not passed" staged test --live $P; ok "says so" grep "BAD   new in the log: .*the lamp" /tmp/prev
   rm $D-staging/settings/service.conf; ok "test" staged test --live $P
   echo "- a take-over that has to kill the old one, which has an answer under way"
-  hosts '{"mode":"slow","latency_ms":60000}'
-  curl -s -o /dev/null -m 60 -H "Authorization: Bearer $(cat /var/tmp/keys/agents.key)" -H 'Content-Type: application/json' -d '{"model":"small-chat","messages":[{"role":"user","content":"hi"}]}' http://127.0.0.1:40116/olla/proxy/v1/chat/completions &
-  sleep 1; hosts '{"mode":"ok"}'; sleep 3 # the answer under way stays slow, and the linked gateway needs hosts that are well
+  hosts '{"mode":"slow","latency_ms":120000}'
+  curl -s -o /dev/null -m 130 -H "Authorization: Bearer $(cat /var/tmp/keys/agents.key)" -H 'Content-Type: application/json' -d '{"model":"small-chat","messages":[{"role":"user","content":"hi"}]}' http://127.0.0.1:40116/olla/proxy/v1/chat/completions &
+  sleep 1; hosts '{"mode":"ok"}' # the answer under way stays slow, and the linked gateway has to find its hosts well again
+  for _ in $(seq 60); do curl -fs -o /dev/null -H "Authorization: Bearer $(cat /var/tmp/keys/peer.token)" 127.0.0.1:40115/olla/fleet && break; sleep 1; done
   ok "renamed" until_paused 2 staged activate --live $P --take-over cholla cholla-house; job=$!; rm -f /run/cholla-deploy.pause-*
   ok "the take-over" wait "$job"; grep ^cholla: /tmp/paused.out | sed 's/^/      /'
   ok "it had to be killed" bash -c "journalctl -u cholla-house --no-pager -o cat | grep -i 'status=9\|SIGKILL'"
