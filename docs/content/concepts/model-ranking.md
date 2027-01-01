@@ -159,9 +159,24 @@ If only better models would do and none of them is loaded, the request waits in 
 
 **Chats keep their model** while it is loaded, even if a nearer one appears. Afterwards they get another that is good enough, never a worse one. The exception is `degrade`.
 
-### Clients That Name Real Models
+### Naming a Model {#names}
 
-[`clients[].or_better: true`](../configuration/clients.md) treats every ranked model that a client names as a task of that model. This helps with programs whose model name cannot be changed.
+A chat that names a ranked model gets that one first. Olla looks for, in this order:
+
+1. a free place where the model is loaded
+2. a host that can load it, because it is empty or nobody is using what it has
+3. a free place with a better model that is loaded
+4. otherwise the request waits
+
+So a name always gets its model loaded, and nobody waits while a better one is free. `X-Olla-Model` says which one has answered. A task is different: it takes a better model that is loaded before it loads anything.
+
+- If a better model is in use all the time, it does not keep the named one away for ever. When the name is asked for again after 30 seconds, its model is loaded even so, as soon as the host allows it.
+- A conversation that a better model has answered gets the named one as soon as that is possible.
+- If all hosts with the model are off, a better one that is loaded answers. Otherwise the client gets a `503`.
+- A name that no host has is [unknown](../configuration/reference.md#default-model), even if it is in the ranking.
+- Embeddings, requests with [`X-Olla-Min-Quality`](quality-tiers.md) and those from a [linked gateway](peers.md) get what they name.
+
+To give a client exactly what it names, set [`or_better: false`](../configuration/clients.md) for it.
 
 ### Asking for a Level
 

@@ -236,7 +236,7 @@ func newAuthenticatedClient(c *config.ClientConfig, endpoints map[string]*config
 		MaxConcurrent: c.MaxConcurrent,
 		LeaveFree:     c.LeaveFree,
 		SwapProtect:   c.SwapProtect,
-		OrBetter:      c.OrBetter,
+		OrBetter:      c.TakesBetter(),
 		AnyModel:      c.AnyModel,
 		AllowAllPaths: c.AllowAllPaths,
 		ShowHosts:     c.ShowHosts,

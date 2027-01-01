@@ -45,14 +45,23 @@ type ClientConfig struct {
 	// AcceptWrongKey lets requests from TrustedNetworks in with an unknown key too, for
 	// programs that must be given one and send a made-up one.
 	AcceptWrongKey bool `yaml:"accept_wrong_key,omitempty"`
-	// OrBetter lets a better ranked model answer when the client names a ranked one.
-	OrBetter bool `yaml:"or_better,omitempty"`
+	// OrBetter lets a better ranked model answer when the client names a ranked one that has no
+	// free place and cannot be loaded. Without it Config.TakesBetter counts.
+	OrBetter *bool `yaml:"or_better,omitempty"`
 	// AllowAllPaths lets the client use every path of the endpoints in its keychain, such
 	// as unloading models. Otherwise only inference and model information.
 	AllowAllPaths bool `yaml:"allow_all_paths,omitempty"`
 	// ShowHosts lets the client see the hosts in its keychain behind this Olla, for the
 	// dashboard of a linked one: names, models, hardware and errors.
 	ShowHosts bool `yaml:"show_hosts,omitempty"`
+}
+
+// TakesBetter reports whether a better ranked model may answer for the one that the client names.
+func (c *ClientConfig) TakesBetter() bool { return c.OrBetter != nil && *c.OrBetter }
+
+// TakesBetter is the same for clients that do not say.
+func (c *Config) TakesBetter() bool {
+	return c.ModelRankingFile != "" && c.Proxy.LoadBalancer == queueLoadBalancer
 }
 
 const clientsKey = "clients"

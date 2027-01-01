@@ -174,6 +174,7 @@ func (s *StickySessionWrapper) DecrementConnections(endpoint *domain.Endpoint) {
 // and the backend is still routable. On a miss or dead-backend, it delegates to
 // the inner selector and pins the newly chosen backend for next time.
 func (s *StickySessionWrapper) Select(ctx context.Context, endpoints []*domain.Endpoint) (*domain.Endpoint, error) {
+	ctx = namedFirst(ctx)
 	outcome, _ := constants.GetStickyOutcome(ctx)
 
 	affinity := constants.GetStickyAffinity(ctx)

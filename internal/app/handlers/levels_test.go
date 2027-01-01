@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -59,7 +60,8 @@ func TestTasksOnEveryRoute(t *testing.T) {
 		{name: "text does not", model: "coding", fleet: choiceFleet{hosts: everything, loaded: loaded("Big", "Huge")}, want: "a:Big"},
 		{name: "a required ability", model: "seeing", fleet: choiceFleet{hosts: everything, loaded: loaded("Big", "Small")}, want: "a:Big-B"},
 		{name: "a real name means itself", model: "Big", fleet: choiceFleet{hosts: everything, loaded: loaded("Small", "Huge")}, want: "a:Big"},
-		{name: "unless the client takes better ones", model: "Big", fleet: choiceFleet{hosts: everything, loaded: loaded("Small", "Huge"), client: orBetter}, want: "b:Huge"},
+		{name: "also if better ones may answer, as it can be loaded", model: "Big", fleet: choiceFleet{hosts: everything, loaded: loaded("Small", "Huge"), client: orBetter}, want: "a:Big"},
+		{name: "a name that no host has", model: "Big", fleet: choiceFleet{hosts: both("Huge"), loaded: loaded("Huge", ""), client: orBetter}, status: 404},
 		{name: "unranked models still answer", model: "Embed", fleet: choiceFleet{hosts: everything, loaded: loaded("Small", "Huge"), client: orBetter}, want: "a:Embed"},
 	} {
 		tt.fleet.ranking = taskRanking
@@ -72,7 +74,8 @@ func TestTasksOnEveryRoute(t *testing.T) {
 				}
 				got := send(t, route, tt.model, headers)
 				if tt.status != 0 {
-					assert.GreaterOrEqual(t, got.status, 500, got.body)
+					assert.Equal(t, tt.status == http.StatusNotFound, got.status == http.StatusNotFound, got.body)
+					assert.GreaterOrEqual(t, got.status, 400, got.body)
 					assert.Empty(t, got.endpoint)
 					return
 				}

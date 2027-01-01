@@ -523,8 +523,8 @@ func (c *Config) loadRanking() error {
 		if c.Clients[i].AnyModel != "" && c.ModelRankingFile == "" {
 			return fmt.Errorf("client %q: any_model names a task, which needs a model_ranking_file", c.Clients[i].Name)
 		}
-		needsPriority = needsPriority || c.Clients[i].OrBetter
-		needsRanking = needsRanking || c.Clients[i].OrBetter
+		asked := c.Clients[i].TakesBetter()
+		needsPriority, needsRanking = needsPriority || asked, needsRanking || asked
 	}
 	switch {
 	case c.Quality.DowngradeAfter < 0:

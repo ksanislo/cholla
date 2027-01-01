@@ -21,6 +21,7 @@ to rejoin. The exit code is non-zero if any check fails, and logs are kept in th
 | `dial_timeout` | A host that silently drops connections is skipped. Reported as `SKIP` if the network answers for unroutable addresses |
 | `swaps` | Interleaved chats on two models cause no swaps after the first loads |
 | `burst` | A burst for an unloaded model loads it on one host |
+| `or_better` | A name gets its model loaded; a better one that is in use answers at once, but not for ever; `or_better: false` waits for the name |
 | `default_model` | A model group is answered by whichever member is loaded, on both API styles; its chats stay; an empty host loads the first member |
 | `quality` | A minimum-quality request is answered by a loaded model of that tier or better, by name or header; below-floor answers carry `X-Olla-Degraded`; unknown tiers get a 400 |
 | `ranking` | A task is answered by the nearest loaded model that is good enough, else the named level is loaded; an image skips a model that cannot see; chats keep their model; a changed ranking file takes effect, a bad one is reported and not used |
@@ -42,7 +43,7 @@ to rejoin. The exit code is non-zero if any check fails, and logs are kept in th
 | `peers_sticky` | OpenAI and Anthropic chats stay on one host behind the peer |
 | `peers_clients` | The same with client keys: every host sees the right user's key, caps hold across both, visitors are never sent back, and a limit or refused key at the peer sends work elsewhere |
 | `defaults` | A config with only addresses and a ranking file: requests share out as designed, `/v1` works without a prefix, what the config switches off stays off, and the log says which. All other scenarios start with the queue, the fit of contexts, loading ahead and the way back to a lesser model off, unless they are about them |
-| `default_model` | Unknown and missing names are answered by `default_model` or the task `default` in all three APIs, changed while running; two places for it are an error; without one they get a 404 or 400 |
+| `default_name` | Unknown and missing names are answered by `default_model` or the task `default` in all three APIs, changed while running; two places for it are an error; without one they get a 404 or 400 |
 | `peers_names` | Both sides use the same names: a peer's tasks and aliases neither stop the ranking file from loading nor answer for a task, pattern or model here, at the start and after a change; other names and shared models still go through the peer; one warning for each name |
 | `peers_other_name` | A peer has our model under another name: the log says what to write, and with that the peer helps when our host is full, for the name and for a task. `peers_other_name_old` does the same with an older peer, given with `--old-peer`, and is a `SKIP` without one |
 | `peers_rank_hosts` | With a peer configured, a client's `max_rank` holds at hosts that read only the older rank headers or body fields, and an endpoint's own rank header is the only one it gets |

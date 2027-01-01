@@ -54,7 +54,7 @@ Clients send their key as `Authorization: Bearer <key>` or `X-Api-Key: <key>`, s
 | `keychain.<endpoint>.max_concurrent` | The same on one endpoint |
 | `leave_free` | How many places [`/olla/places`](../api-reference/places.md) advises the client to leave to others. It limits nothing. Default: 0 |
 | `requests_per_minute` | Limit on inference requests. Default: no limit |
-| `or_better` | `true` lets a better model answer when the client names one from the [ranking](../concepts/model-ranking.md). Default: `false` |
+| `or_better` | `false` gives the client exactly the [ranked](../concepts/model-ranking.md#names) model that it names, or lets it wait. Default: a better one may answer while that cannot be had |
 | `any_model` | The task that answers [unknown and missing model names](#any-model). Default: they get a `404` |
 | `swap_protect` | Replaces [`proxy.model_affinity.swap_protect`](../concepts/load-balancing.md#avoid-swapping-models-that-are-in-use) for this client's chats, for example longer for agents that pause between turns |
 | `show_hosts` | `true` lets a linked gateway that uses this key [show the hosts that this client may use](../concepts/peers.md#hosts), with their models, hardware and errors, and ask for one of them by name. Needs a key. Default: `false` |

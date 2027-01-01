@@ -710,7 +710,7 @@ func (a *Application) firstLooksPending(ctx context.Context) (pending int) {
 func (a *Application) acceptingNow(ctx context.Context, pr *proxyRequest, choose func(context.Context) ([]*domain.Endpoint, error)) ([]*domain.Endpoint, error) {
 	pr.oldLists = false
 	choose = a.withNeededContext(ctx, pr, choose)
-	if floor := qualityFloorOf(pr.profile); floor != nil && floor.rule != nil && a.pinnedModelFn != nil {
+	if floor := qualityFloorOf(pr.profile); floor != nil && floor.rule != nil && !floor.named && a.pinnedModelFn != nil {
 		floor.kept = a.pinnedModelFn(ctx)
 	}
 	if endpoints := a.endpointsToWaitFor(ctx, pr, choose); len(endpoints) > 0 {
@@ -1288,7 +1288,11 @@ func (a *Application) filterEndpointsByProfile(endpoints []*domain.Endpoint, pro
 		ctx := profileContext(profile)
 
 		// a minimum quality widens or replaces the named model, alias or not
-		if floor := qualityFloorOf(profile); floor != nil {
+		if floor := qualityFloorOf(profile); floor != nil && floor.named {
+			return a.resolveNamed(ctx, profile, floor, profileFiltered, func() []*domain.Endpoint {
+				return a.routeExactly(ctx, profile, profileFiltered, logger)
+			})
+		} else if floor != nil {
 			return a.resolveQualityEndpoints(ctx, profile, floor, profileFiltered, logger)
 		}
 
@@ -1298,40 +1302,45 @@ func (a *Application) filterEndpointsByProfile(endpoints []*domain.Endpoint, pro
 			return a.resolveAliasEndpoints(ctx, profile, profileFiltered, logger)
 		}
 
-		// use new routing strategy method
-		routableEndpoints, decision, err := a.routeModel(ctx, profile.ModelName, profileFiltered)
-
-		// store routing decision for headers and metrics
-		if decision != nil {
-			profile.RoutingDecision = decision
-		}
-
-		if err != nil {
-			// handle routing errors based on decision
-			if decision != nil && decision.StatusCode > 0 {
-				// no per-request WARN here: the final "Request rejected" line carries the
-				// decision (routing_* fields) and is sampled per client
-				// return empty to trigger appropriate error response
-				return []*domain.Endpoint{}
-			}
-
-			logger.Warn("Model routing failed, using all compatible endpoints",
-				"model", profile.ModelName,
-				"error", err)
-			return profileFiltered
-		}
-
-		logger.Debug("Model routing decision",
-			"model", profile.ModelName,
-			"strategy", decision.Strategy,
-			"action", decision.Action,
-			"routable", len(routableEndpoints),
-			"compatible", len(profileFiltered))
-
-		return routableEndpoints
+		return a.routeExactly(ctx, profile, profileFiltered, logger)
 	}
 
 	return profileFiltered
+}
+
+// routeExactly returns the endpoints for the model that the request names.
+func (a *Application) routeExactly(ctx context.Context, profile *domain.RequestProfile, profileFiltered []*domain.Endpoint, logger logger.StyledLogger) []*domain.Endpoint {
+	// use new routing strategy method
+	routableEndpoints, decision, err := a.routeModel(ctx, profile.ModelName, profileFiltered)
+
+	// store routing decision for headers and metrics
+	if decision != nil {
+		profile.RoutingDecision = decision
+	}
+
+	if err != nil {
+		// handle routing errors based on decision
+		if decision != nil && decision.StatusCode > 0 {
+			// no per-request WARN here: the final "Request rejected" line carries the
+			// decision (routing_* fields) and is sampled per client
+			// return empty to trigger appropriate error response
+			return []*domain.Endpoint{}
+		}
+
+		logger.Warn("Model routing failed, using all compatible endpoints",
+			"model", profile.ModelName,
+			"error", err)
+		return profileFiltered
+	}
+
+	logger.Debug("Model routing decision",
+		"model", profile.ModelName,
+		"strategy", decision.Strategy,
+		"action", decision.Action,
+		"routable", len(routableEndpoints),
+		"compatible", len(profileFiltered))
+
+	return routableEndpoints
 }
 
 // resolveAliasEndpoints handles model alias resolution. When a request uses an alias
@@ -1398,6 +1407,12 @@ func (a *Application) resolveAliasEndpoints(ctx context.Context, profile *domain
 func storeModelChoice(profile *domain.RequestProfile, choice *domain.ModelChoice) {
 	profile.SetInspectionMeta(constants.InspectionMetaModelChoiceKey, choice)
 	profile.SetInspectionMeta(constants.InspectionMetaModelAliasMapKey, choice.Primaries())
+}
+
+// dropModelChoice takes back storeModelChoice.
+func dropModelChoice(profile *domain.RequestProfile) {
+	profile.InspectionMeta.Delete(constants.InspectionMetaModelChoiceKey)
+	profile.InspectionMeta.Delete(constants.InspectionMetaModelAliasMapKey)
 }
 
 // endpointsWithModels keeps the endpoints that have an entry in models, by URL.

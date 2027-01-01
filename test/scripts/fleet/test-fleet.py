@@ -583,6 +583,61 @@ def scenario_burst(f):
     f.check("the whole burst succeeds", all(r.status == 200 for r in got), [r.status for r in got])
 
 
+def scenario_or_better(f):
+    """A name gets its model loaded, and a better one only answers while that is not possible. Nothing is set for it."""
+    a, b = Mock(f, "a", ["big", "small"], "big"), Mock(f, "b", ["big"], "big")
+    plain, exact = "alice-key-0123456789", "bob-key-0123456789"
+    clients = [{"name": "alice", "key": plain, "hosts": "all"}, {"name": "bob", "key": exact, "hosts": "all", "or_better": False}]
+    f.start_olla([endpoint(a, 100, 2, ["big", "small"]), endpoint(b, 90, 2, ["big"])], key=plain, clients=clients, proxy={"queue": QUEUE},
+                 model_ranking_file=ranking_file(f, "ranking: [big, small]\n"))
+
+    def ask(model="small", key=plain, **extra):
+        r = f.send([user("hello")], model, headers=bearer(key), **extra)
+        return r.status, r.endpoint, r.model
+
+    def holds(mock, model):
+        wait_for(lambda: mock.stats()["loaded"] == model, 10, f"{mock.name} to have {model}")
+        time.sleep(1.5)  # the gateway looks every second
+
+    f.check("an idle host with a better model loads the one that is named", ask() == (200, "a", "small"), ask())
+    f.check("and a better one is left alone where it is", b.stats()["swaps"] == 0, b.stats())
+    holds(a, "small")
+    b.stop()
+    wait_for(lambda: "b" not in f.healthy(), 15, "b to be off")
+    ask("big", stream=True)
+    holds(a, "big")
+    began = time.monotonic()
+    f.check("while that is in use it answers itself, at once", ask() == (200, "a", "big") and time.monotonic() - began < 2, time.monotonic() - began)
+    with ThreadPoolExecutor(1) as pool:
+        waits = pool.submit(ask, key=exact)
+        time.sleep(3)
+        f.check("one that wants nothing else waits", not waits.done())
+        f.close_streams()
+        f.check("and gets it", waits.result(20) == (200, "a", "small"), waits.result())
+
+    holds(a, "small")
+    ask("big", stream=True)
+    holds(a, "big")
+    got = [ask()]
+    time.sleep(31)
+    got.append(ask())
+    f.check("somebody who always uses the better one cannot keep the other away", got == [(200, "a", "big"), (200, "a", "small")], got)
+    f.close_streams()
+
+    b = Mock(f, "b", ["big"], "big", port=b.port)
+    wait_for(lambda: "b" in f.healthy(), 30, "b to be back")
+    a.stop()
+    wait_for(lambda: "a" not in f.healthy(), 15, "a to be off")
+    f.check("with its host off, a better one that is loaded answers", ask() == (200, "b", "big"), ask())
+    b.stop()
+    wait_for(lambda: "b" not in f.healthy(), 15, "b to be off")
+    Mock(f, "b", ["big"], port=b.port)
+    wait_for(lambda: "b" in f.healthy(), 30, "b to be back with nothing loaded")
+    time.sleep(1.5)
+    began, got = time.monotonic(), ask()
+    f.check("and if none is, the client hears it at once", got[0] == 503 and time.monotonic() - began < 2, got)
+
+
 def scenario_default_model(f):
     # A group any member of which may answer; "Main" is preferred, so it is the primary.
     models = ["Main", "Spare", "other"]
@@ -1215,7 +1270,7 @@ def scenario_defaults(f):
     f.check("without the queue nobody waits", queue_stats(f)["enabled"] is False)
 
 
-def scenario_default_model(f):
+def scenario_default_name(f):
     """What answers names that nothing knows: a line in the config, changed while it runs, or the ranking's own task."""
     a, b = Mock(f, "a", ["big", "small"], "big"), Mock(f, "b", ["far"], "far")
     chat, messages, ollama = "/v1/chat/completions", "/v1/messages", "/olla/proxy/api/chat"

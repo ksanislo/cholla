@@ -53,6 +53,6 @@ discovery:
         join_at_percent: 50
         max_active: 8
 clients:
-  - {name: alice, key: alice-key-0123456789, max_rank: 7, keychain: {one: {shared: true}, two: {shared: true}}}
+  - {name: alice, key: alice-key-0123456789, max_rank: 7, or_better: false, keychain: {one: {shared: true}, two: {shared: true}}}
   - {name: bob, key: bob-key-0123456789, or_better: false, max_rank: 2}
 logging: {level: "warn", format: "text"}

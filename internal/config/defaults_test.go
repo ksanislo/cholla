@@ -20,6 +20,13 @@ func effective(t *testing.T, cfg *Config) map[string]any {
 	require.NoError(t, err)
 	values := map[string]any{}
 	require.NoError(t, yaml.Unmarshal(text, &values))
+	clients, _ := values["clients"].([]any)
+	for _, entry := range clients {
+		// 0.16.2 left out what is false.
+		if client, ok := entry.(map[string]any); ok && client["or_better"] == false {
+			delete(client, "or_better")
+		}
+	}
 	return values
 }
 
@@ -70,6 +77,7 @@ func TestDefaultsThatDependOnOthers(t *testing.T) {
 		body                   int64
 		percent, global, perIP int
 		queue, context, sticky bool
+		better                 []bool // of each client
 	}
 	usual := inForce{maxWait: 20 * time.Minute, body: 100 << 20, percent: 50, global: 1000, perIP: 100, queue: true, context: true, sticky: true}
 	but := func(change func(*inForce)) inForce {
@@ -77,7 +85,7 @@ func TestDefaultsThatDependOnOthers(t *testing.T) {
 		change(&changed)
 		return changed
 	}
-	keyed := func(f *inForce) { f.body, f.global, f.perIP = 512<<20, 0, 0 }
+	keyed := func(f *inForce) { f.body, f.global, f.perIP, f.better = 512<<20, 0, 0, []bool{false} }
 	off := func(f *inForce) { f.queue, f.context, f.sticky, f.percent = false, false, false, 0 }
 
 	for name, tc := range map[string]struct {
@@ -100,9 +108,11 @@ func TestDefaultsThatDependOnOthers(t *testing.T) {
 		"clients":    {text: client, want: but(keyed)},
 		"no clients": {text: "clients: []\n", want: usual},
 		"clients and limits": {text: client + "server: {request_limits: {max_body_size: 1000}, rate_limits: {global_requests_per_minute: 7, per_ip_requests_per_minute: 3}}\n",
-			want: but(func(f *inForce) { f.body, f.global, f.perIP = 1000, 7, 3 })},
+			want: but(func(f *inForce) { f.body, f.global, f.perIP, f.better = 1000, 7, 3, []bool{false} })},
 		"clients and limits from env": {text: client, env: map[string]string{"OLLA_SERVER_MAX_BODY_SIZE": "1KB", "OLLA_SERVER_GLOBAL_RATE_LIMIT": "7", "OLLA_SERVER_PER_IP_RATE_LIMIT": "3"},
-			want: but(func(f *inForce) { f.body, f.global, f.perIP = 1024, 7, 3 })},
+			want: but(func(f *inForce) { f.body, f.global, f.perIP, f.better = 1024, 7, 3, []bool{false} })},
+		"clients and a ranking": {text: ranked + "clients: [{name: alice, key: alice-key-0123456789}, {name: bob, key: bob-key-0123456789, or_better: false}]\n",
+			want: but(func(f *inForce) { keyed(f); f.downgrade, f.better = 30*time.Minute, []bool{true, false} })},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for name, value := range tc.env {
@@ -112,10 +122,14 @@ func TestDefaultsThatDependOnOthers(t *testing.T) {
 				cfg, err := parse([]byte(tc.text), "olla.yaml")
 				require.NoError(t, err, way)
 				proxy, limits := &cfg.Proxy, &cfg.Server.RateLimits
+				var better []bool
+				for i := range cfg.Clients {
+					better = append(better, cfg.Clients[i].TakesBetter())
+				}
 				assert.Equal(t, tc.want, inForce{
 					downgrade: cfg.Quality.DowngradeAfter, maxWait: proxy.Queue.MaxWait, body: cfg.Server.RequestLimits.MaxBodySize,
 					percent: proxy.ModelAffinity.LoadEmptyAtPercent, global: limits.GlobalRequestsPerMinute, perIP: limits.PerIPRequestsPerMinute,
-					queue: proxy.Queue.Enabled, context: proxy.ContextFit.Enabled, sticky: proxy.StickySessions.Enabled,
+					queue: proxy.Queue.Enabled, context: proxy.ContextFit.Enabled, sticky: proxy.StickySessions.Enabled, better: better,
 				}, way)
 			}
 		})

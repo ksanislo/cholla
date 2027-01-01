@@ -129,6 +129,9 @@ func (a *Application) modelsFor(ctx context.Context, name string) []string {
 	if rule := named.levelRuleFor(ctx, name); rule != nil {
 		return rule.Models
 	}
+	if rule := named.betterRuleFor(ctx, name); rule != nil && a.knowsName(ctx, named, name) {
+		return rule.Models
+	}
 	return named.modelsNamed(name)
 }
 

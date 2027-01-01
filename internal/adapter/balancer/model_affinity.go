@@ -35,6 +35,8 @@ const (
 // balancer can avoid evicting one that is being used. The endpoints report the
 // state through SetLoaded; selections add what is about to change.
 type LoadedModels struct {
+	// instead says since when better models have answered for one that is named, by its name.
+	instead map[string]insteadFor
 	// onFleet is called after a peer has reported, unless it is nil.
 	onFleet func()
 	hosts   map[string]*hostModels
@@ -565,6 +567,10 @@ func (p *PrioritySelector) swapCandidate(ctx context.Context, l *LoadedModels, e
 		endpoint: endpoint,
 		active:   p.activeRequests(endpoint),
 	}
+	if lacks(ctx, endpoint) {
+		candidate.unfit = true
+		return candidate
+	}
 	p.setLimit(ctx, &candidate, requestedModel(ctx, endpoint))
 	candidate.busy = candidate.active > 0 || endpoint.Availability.Queued() > 0
 	host := l.host(endpoint.URLString)
@@ -630,6 +636,7 @@ func unfit(ctx context.Context, model string) bool {
 // record notes that a request for name is on its way to endpoint. The caller holds the lock.
 func (l *LoadedModels) record(ctx context.Context, endpoint *domain.Endpoint, name string, now time.Time) {
 	host := l.host(endpoint.URLString)
+	delete(l.instead, normaliseModelName(name))
 	if endpoint.Peer {
 		l.recordPeer(ctx, endpoint, host, now)
 		return
@@ -735,6 +742,9 @@ func requestedModel(ctx context.Context, endpoint *domain.Endpoint) string {
 // among those held. Without levels that is the most preferred one held, else the most
 // preferred. The model is empty if the request must not load any it could ask for.
 func pickModel(ctx context.Context, endpoint *domain.Endpoint, held map[string]struct{}) (model string, hot bool, cost int) {
+	if lacks(ctx, endpoint) {
+		return "", false, 0
+	}
 	loaded := func(name string) bool {
 		_, ok := held[normaliseModelName(name)]
 		return ok
@@ -764,8 +774,11 @@ func (p *PrioritySelector) stillLoaded(ctx context.Context, endpoint *domain.End
 }
 
 // modelCandidates returns the models that may answer the request on endpoint, most
-// preferred first. There is always at least one.
+// preferred first. There is always at least one, except for an endpoint that lacks them.
 func modelCandidates(ctx context.Context, endpoint *domain.Endpoint) []string {
+	if lacks(ctx, endpoint) {
+		return nil
+	}
 	if choice := constants.GetModelChoice(ctx); choice != nil {
 		if candidates := choice.Candidates(endpoint.URLString); len(candidates) > 0 {
 			return candidates

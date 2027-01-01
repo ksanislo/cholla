@@ -154,9 +154,15 @@ func (p *PrioritySelector) considerDowngrade(ctx context.Context, c *swapCandida
 //
 // A task that prefers some hosts is one that must be quick, so it does not wait for its own.
 func (p *PrioritySelector) mayStay(ctx context.Context, endpoint *domain.Endpoint) bool {
+	if lacks(ctx, endpoint) {
+		return false
+	}
 	quick := len(domain.RequestTaskFrom(ctx).PreferHosts) > 0
 	oneModel := constants.GetModelChoice(ctx).Levels() == nil && !endpoint.Availability.ListsInstalled()
-	if p.loadedModels == nil || oneModel && !quick {
+	// It may be here only because a better model has answered it, which is no reason to end
+	// what others are running on that.
+	guest := orBetter(ctx) != nil
+	if p.loadedModels == nil || oneModel && !quick && !guest {
 		return true
 	}
 	l := p.loadedModels
@@ -168,7 +174,7 @@ func (p *PrioritySelector) mayStay(ctx context.Context, endpoint *domain.Endpoin
 		return false
 	}
 	if oneModel {
-		return true
+		return !guest || c.hot || !c.busy || !l.host(endpoint.URLString).known(now)
 	}
 	if c.unfit || endpoint.Peer || !l.host(endpoint.URLString).known(now) {
 		return !c.unfit

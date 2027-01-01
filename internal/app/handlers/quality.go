@@ -49,6 +49,8 @@ type qualityFloor struct {
 	ranking *qualityRanking
 	// rule is set for a name that means "this model or a better one".
 	rule *config.LevelRule
+	// named is set if the rule is for a model that the request names itself, which comes first.
+	named bool
 	// noThinking reports whether the request asks model not to think; nil if that makes no
 	// difference.
 	noThinking func(model string) bool
@@ -170,11 +172,16 @@ func (a *Application) readQualityFloor(r *http.Request, pr *proxyRequest) error 
 	if !isClass {
 		rule = named.levelRuleFor(r.Context(), pr.model)
 	}
+	floor := &qualityFloor{ranking: quality}
+	// A header says itself how good the answer has to be.
+	if rule == nil && len(wanted) == 0 && isChatPath(pr.targetPath) {
+		rule = named.betterRuleFor(r.Context(), pr.model)
+		floor.named = rule != nil
+	}
 	if len(wanted) == 0 && rule == nil {
 		return nil
 	}
 
-	floor := &qualityFloor{ranking: quality}
 	for i, tier := range wanted {
 		rank, ok := quality.rankOf(tier)
 		if !ok {

@@ -78,6 +78,11 @@ func (c *Config) settleDefaults(w written) {
 	if len(c.Clients) == 0 {
 		return
 	}
+	for i := range c.Clients {
+		if c.Clients[i].OrBetter == nil {
+			c.Clients[i].OrBetter = new(c.TakesBetter())
+		}
+	}
 	if !w.has("server.request_limits.max_body_size", "OLLA_SERVER_MAX_BODY_SIZE") {
 		c.Server.RequestLimits.MaxBodySize = keyedMaxBodySize
 	}
