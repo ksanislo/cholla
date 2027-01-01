@@ -50,7 +50,7 @@ tasks:
     context: 262144           # only where a request may be this long, in tokens
     aliases: ["old-model:7b"] # more names for this task
     prefer_hosts: [gpu-2]     # use these first
-    rank: 8                   # how important its requests are, 0 to 9, whatever they claim
+    rank: 8                   # how important its requests are, 0 to 9, whatever they claim, up to the client's max_rank
     set: {temperature: 0.2}   # request fields, see below
 
 lacks:                        # models that cannot do something
