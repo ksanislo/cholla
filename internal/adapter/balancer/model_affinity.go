@@ -157,7 +157,7 @@ func (l *LoadedModels) SetLoaded(endpointURL string, models []string, asOf time.
 		}
 	}
 	host.ahead.noteReport(host.reports(host.ahead.model), host.reportedAt)
-	host.noteLoaded(host.reportedAt)
+	l.noteLoaded(host, host.reportedAt)
 }
 
 // overtakenBy reports whether a report asked for at asOf shows a model that was selected after
@@ -201,6 +201,7 @@ func (l *LoadedModels) Forget(endpointURL string) {
 		clear(host.since)
 		clear(host.needs)
 		clear(host.others)
+		host.back.guard.replaced = time.Time{} // what it loads next is no return
 	}
 }
 
@@ -552,6 +553,7 @@ func (p *PrioritySelector) commit(ctx context.Context, candidates []swapCandidat
 	for i := range candidates {
 		if c := &candidates[i]; c.endpoint == chosen {
 			p.logLoad(c)
+			p.loadedModels.noteReplaced(c, now)
 			p.loadedModels.record(ctx, chosen, c.model, now)
 			return
 		}

@@ -34,7 +34,7 @@ func (l *LoadedModels) SetRanking(tiers map[string]int, downgradeAfter time.Dura
 	}
 	for _, host := range l.hosts {
 		clear(host.needs)
-		host.back = goingBack{rest: host.back.rest}
+		host.back = goingBack{rest: host.back.rest, guard: host.back.guard}
 	}
 }
 
@@ -112,7 +112,7 @@ func (l *LoadedModels) noteNeed(h *hostModels, model string, enough []string, no
 	key := strings.Join(slices.Sorted(maps.Keys(set)), "\n")
 	known := needs[key]
 	if known == nil && len(needs) >= maxNeeds {
-		maps.DeleteFunc(needs, func(_ string, n *need) bool { return n.running == 0 && now.Sub(n.at) > l.downgradeAfter })
+		maps.DeleteFunc(needs, func(_ string, n *need) bool { return n.running == 0 && now.Sub(n.at) > l.waitOf(h) })
 		if len(needs) >= maxNeeds {
 			// As if nothing else would have done, which at worst keeps the model for longer.
 			key, set, floor = "", nil, 0
@@ -144,10 +144,11 @@ func (l *LoadedModels) noteRun(ctx context.Context, h *hostModels, model string,
 }
 
 // noteLoaded starts the clock for models that have just been loaded and forgets the others.
-func (h *hostModels) noteLoaded(now time.Time) {
+func (l *LoadedModels) noteLoaded(h *hostModels, now time.Time) {
 	for model := range h.loaded {
 		if _, ok := h.since[model]; !ok {
 			h.since[model] = now
+			l.noteReturn(h, model, now)
 		}
 	}
 	gone := func(model string) bool {
@@ -273,7 +274,7 @@ func (p *PrioritySelector) considerDowngrade(ctx context.Context, c *swapCandida
 		return
 	}
 	for model := range host.loaded {
-		if last, known := host.lastNeeded(model, wanted, now); !known || now.Sub(later(last, l.rankedAt)) < l.downgradeAfter {
+		if last, known := host.lastNeeded(model, wanted, now); !known || now.Sub(later(last, l.rankedAt)) < l.waitOf(host) {
 			return
 		}
 	}
@@ -353,7 +354,7 @@ func (p *PrioritySelector) ModelsOn(endpoint *domain.Endpoint) []ModelStatus {
 	}
 	var goesBackAt *time.Time
 	if last, goes := l.goesBack(host, endpoint, now); goes && endpoint.Availability.Paused() == "" {
-		at := last.Add(l.downgradeAfter)
+		at := last.Add(l.waitOf(host))
 		goesBackAt = &at
 	}
 	models := make([]ModelStatus, 0, len(host.loaded))
@@ -374,7 +375,7 @@ func (p *PrioritySelector) ModelsOn(endpoint *domain.Endpoint) []ModelStatus {
 				status.LastNeeded = &needed
 			}
 			since, known := host.since[model]
-			status.Downgradable = known && l.downgradeAfter > 0 && !status.InUse && now.Sub(later(later(since, needed), l.rankedAt)) >= l.downgradeAfter
+			status.Downgradable = known && l.downgradeAfter > 0 && !status.InUse && now.Sub(later(later(since, needed), l.rankedAt)) >= l.waitOf(host)
 		}
 		models = append(models, status)
 	}

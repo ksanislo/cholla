@@ -368,3 +368,59 @@ func TestGoBack_GivesUpForOthers(t *testing.T) {
 		})
 	}
 }
+
+// Should a need ever be overlooked, the host does not go back and forth every half hour.
+func TestGoBack_WaitsLongerAfterAReturn(t *testing.T) {
+	inGoBackFleet(t, func(t *testing.T, f *goBackFleet) {
+		// How long until its turn comes, to the minute.
+		untilTurn := func() int {
+			f.report("big", "small", "small")
+			for minutes := range 600 {
+				if f.look() == "a:small ready" {
+					return minutes
+				}
+				f.after(time.Minute, "big", "small", "small")
+			}
+			return -1
+		}
+		goBack := func() {
+			assert.Equal(t, "a:small", f.askFor("a", wantSmall...))
+			f.after(time.Minute, "small", "small", "small")
+			f.look()
+		}
+		for _, want := range []int{30, 60, 120, 240, 240} {
+			assert.Equal(t, want, untilTurn())
+			goBack()
+			f.after(20*time.Minute, "small", "small", "small")
+		}
+		assert.Equal(t, 240, untilTurn())
+		goBack()
+		f.after(4*time.Hour+time.Minute, "small", "small", "small").look()
+		assert.Equal(t, 30, untilTurn(), "it has stayed, so all is well again")
+
+		goBack()
+		f.models.Forget(f.endpoint("a").URLString)
+		assert.Equal(t, 30, untilTurn(), "it was away, which proves nothing")
+
+		assert.Equal(t, "a:small", f.askFor("a", wantSmall...))
+		f.after(time.Minute, "", "small", "small")
+		f.selector.GoBackFailed(f.endpoint("a"))
+		f.after(domain.FailedLoadPause, "", "small", "small")
+		assert.Equal(t, 30, untilTurn(), "nor does a load that failed")
+	})
+}
+
+// It counts for the other way to get there as well, when a request for less takes the host.
+func TestLevels_DowngradeWaitsLongerAfterAReturn(t *testing.T) {
+	inGoBackFleet(t, func(t *testing.T, f *goBackFleet) {
+		for _, want := range []string{"a:small", "a:big", "a:small", "a:big", "a:big", "a:big", "a:small"} {
+			f.report("big", "", "")
+			f.after(31*time.Minute, "big", "", "")
+			got := f.askFor("a", wantSmall...)
+			assert.Equal(t, want, got)
+			if got == "a:small" {
+				f.after(time.Minute, "small", "", "")
+			}
+		}
+	})
+}

@@ -23,6 +23,70 @@ type goingBack struct {
 	leaving bool
 	left    time.Time
 	had     map[string]struct{}
+	guard   returnGuard
+}
+
+// returnGuard makes an endpoint keep its better model for longer if that came back soon after it
+// had been replaced. Whatever the reason is that nobody has thought of, it then costs a few loads
+// and not one each time.
+type returnGuard struct {
+	// replaced is when a worse one of tier took its place, until it is known what came of that.
+	replaced time.Time
+	// wait replaces downgradeAfter if it is longer.
+	wait time.Duration
+	tier int
+	name string // of the endpoint, for the log
+	news bool   // wait has changed since the last line in the log
+}
+
+// maxReturnWait is as long as an endpoint keeps its better model at most, unless more is configured.
+const maxReturnWait = 4 * time.Hour
+
+// waitOf is for how long nothing must have needed the better model of a host.
+func (l *LoadedModels) waitOf(h *hostModels) time.Duration {
+	return max(l.downgradeAfter, h.back.guard.wait)
+}
+
+// noteReplaced records that a better model is about to make room only because nothing has needed it.
+// The caller holds the lock.
+func (l *LoadedModels) noteReplaced(c *swapCandidate, now time.Time) {
+	host := l.host(c.endpoint.URLString)
+	tier, ranked := l.tierOf(c.model)
+	if c.occupied && ranked && (c.downgrade || host.back.leaving && normaliseModelName(c.model) == host.back.model) {
+		host.back.guard.replaced, host.back.guard.tier, host.back.guard.name = now, tier, c.endpoint.Name
+	}
+}
+
+// noteReturn doubles the wait if model, which the host has just loaded, shows that it has given up
+// a better one too early. The caller holds the lock.
+func (l *LoadedModels) noteReturn(h *hostModels, model string, now time.Time) {
+	guard := &h.back.guard
+	tier, ranked := l.tierOf(model)
+	if guard.replaced.IsZero() || !ranked || tier >= guard.tier {
+		return
+	}
+	if wait := l.waitOf(h); now.Sub(guard.replaced) <= wait {
+		guard.wait, guard.news = max(wait, min(2*wait, maxReturnWait)), true
+	}
+	guard.replaced = time.Time{}
+}
+
+// settleReturns ends the longer wait of hosts that have stayed with the worse model, and says what
+// has changed. The caller holds the lock.
+func (p *PrioritySelector) settleReturns(now time.Time) {
+	l := p.loadedModels
+	for _, host := range l.hosts {
+		guard := &host.back.guard
+		if !guard.replaced.IsZero() && now.Sub(guard.replaced) > l.waitOf(host) {
+			guard.news = guard.wait > l.downgradeAfter
+			guard.replaced, guard.wait = time.Time{}, 0
+		}
+		if guard.news && p.logger != nil {
+			p.logger.Info("How long an endpoint keeps a better model that nothing needs has changed: it is doubled if that model is loaded again soon after it was replaced, and back to normal if not",
+				"endpoint", guard.name, "now", l.waitOf(host).String(), "normally", l.downgradeAfter.String())
+		}
+		guard.news = false
+	}
 }
 
 // GoingBackState is how far the endpoint is whose turn it is.
@@ -60,6 +124,7 @@ func (p *PrioritySelector) GoBack(ctx context.Context, endpoints []*domain.Endpo
 	defer l.mu.Unlock()
 	now := time.Now()
 	l.setTargets(ctx, endpoints)
+	p.settleReturns(now)
 
 	var next GoingBack
 	for _, endpoint := range endpoints {
@@ -73,7 +138,7 @@ func (p *PrioritySelector) GoBack(ctx context.Context, endpoints []*domain.Endpo
 			return GoingBack{Endpoint: endpoint, Model: host.back.name, State: GoingBackLoading}
 		}
 		last, ok := l.goesBack(host, endpoint, now)
-		if !ok || now.Sub(last) < l.downgradeAfter || endpoint.Availability.Paused() != "" {
+		if !ok || now.Sub(last) < l.waitOf(host) || endpoint.Availability.Paused() != "" {
 			host.back.leaving = false
 			continue
 		}
@@ -95,7 +160,7 @@ func (p *PrioritySelector) GoBack(ctx context.Context, endpoints []*domain.Endpo
 		if p.logger != nil {
 			p.logger.Info("Endpoint will go back to the default model: for long enough no request has needed the better one",
 				"endpoint", next.Endpoint.Name, "model", next.Model, "replaces", slices.Sorted(maps.Keys(host.loaded)),
-				"last_needed", next.LastNeeded.Format(time.RFC3339), "after", l.downgradeAfter.String())
+				"last_needed", next.LastNeeded.Format(time.RFC3339), "after", l.waitOf(host).String())
 		}
 	}
 	return next
@@ -125,7 +190,7 @@ func (p *PrioritySelector) IsNeeded(endpoint *domain.Endpoint) bool {
 			continue
 		}
 		tier, ranked := l.tierOf(plainName(endpoint, model))
-		if last, known := host.lastNeeded(model, host.back.model, now); ranked && known && tier < host.back.tier && now.Sub(last) < l.downgradeAfter {
+		if last, known := host.lastNeeded(model, host.back.model, now); ranked && known && tier < host.back.tier && now.Sub(last) < l.waitOf(host) {
 			return true
 		}
 	}
@@ -138,7 +203,7 @@ func (p *PrioritySelector) GoBackFailed(endpoint *domain.Endpoint) {
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		back := &l.host(endpoint.URLString).back
-		back.rest, back.leaving = time.Now().Add(domain.FailedLoadPause), false
+		back.rest, back.leaving, back.guard.replaced = time.Now().Add(domain.FailedLoadPause), false, time.Time{}
 	}
 }
 
@@ -198,7 +263,7 @@ func (l *LoadedModels) leaves(host *hostModels, endpoint *domain.Endpoint, now t
 		return false
 	}
 	last, ok := l.goesBack(host, endpoint, now)
-	return ok && now.Sub(last) >= l.downgradeAfter
+	return ok && now.Sub(last) >= l.waitOf(host)
 }
 
 // makeRoom has c load what it asks for, once the better model there has stopped, if it needs no
