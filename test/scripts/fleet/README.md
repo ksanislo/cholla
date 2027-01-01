@@ -61,6 +61,8 @@ to rejoin. The exit code is non-zero if any check fails, and logs are kept in th
 | `saguaro_clients` | The same with client keys, rank caps, token counting, a llama-swap in front, and what a client may see of a hold |
 | `request_stats` | `/internal/stats/requests` has the state and times that a Saguaro reports, works with one that reports none, shows a client its own requests only, needs a key, and holds no text |
 | `session_ids` | Chats are found by a client's session ID in a header or the body, or by their history |
+| `old_lists` | A model that a host no longer has after a start is asked of another host, with and without the queue, also when the host comes back later; nobody gets its 404 |
+| `shared_state_folder` | A second gateway with the same `history_folder` reads the remembered models, says once that it saves none, and takes nothing away |
 | `history` | The hourly summaries at `/internal/stats/history` are on without a setting, outlive a restart and a kill, half a line included, hold no text, address or unknown model name, are not for a client's key, and are never shared by two gateways; a read-only folder costs one warning and no request. `history_questions` asks for months many times over and leaves: other questions, the files and a stop are not held up. `history_full_disk` does the last with a full disk, where mount namespaces are allowed |
 | `rank` | With rank routing on, low-rank requests skip overflow and, when all hosts are full, go to the lowest-priority one with the model loaded; others go to the top. Body and header, OpenAI and Anthropic; forwarded unchanged; pins win |
 | `headers` | Priority headers and body fields reach the backend; endpoint headers override the client's |

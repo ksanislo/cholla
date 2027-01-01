@@ -20,6 +20,7 @@ import (
 
 	"github.com/thushan/olla/internal/core/domain"
 	"github.com/thushan/olla/internal/logger"
+	"github.com/thushan/olla/internal/util/statefolder"
 )
 
 // source has the records that a test gives it.
@@ -210,10 +211,10 @@ func TestHistory_TwoInOneFolder(t *testing.T) {
 			second.note(turn(now, "voice", "b", 2))
 			second.save(now)
 		}
-		assert.Equal(t, 1, strings.Count(second.log.String(), errInUse.Error()), "said once")
+		assert.Equal(t, 1, strings.Count(second.log.String(), statefolder.ErrInUse.Error()), "said once")
 		answer := ask(t, second.History, Query{})
 		assert.False(t, answer.OnDisk)
-		assert.Equal(t, errInUse.Error(), answer.Problem)
+		assert.Equal(t, statefolder.ErrInUse.Error(), answer.Problem)
 		require.Len(t, answer.Groups, 1, "nothing of the other one")
 		assert.EqualValues(t, 3, answer.Groups[0].Count)
 

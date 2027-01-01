@@ -3,6 +3,7 @@ package discovery
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/util/statefolder"
 )
 
 func TestRemembered(t *testing.T) {
@@ -36,7 +38,7 @@ func TestRemembered(t *testing.T) {
 		{Name: "secret"}, {Name: "big", Details: &domain.ModelDetails{ParameterSize: &size}, LastSeen: time.Now()},
 	}))
 	require.NoError(t, s.register(t.Context(), endpoints[1], []*domain.ModelInfo{{Name: "far"}, {Name: "coding", NameOnly: true}}))
-	kept := NewRemembered(folder)
+	kept := NewRemembered(statefolder.New(folder))
 	require.NoError(t, kept.Save(s, endpoints))
 	first, err := os.Stat(kept.path)
 	require.NoError(t, err)
@@ -48,7 +50,8 @@ func TestRemembered(t *testing.T) {
 
 	// The filter of now counts.
 	s, endpoints = began(&domain.FilterConfig{Exclude: []string{"secret"}}, "host", "peer", "new")
-	kept = NewRemembered(folder)
+	kept.Close()
+	kept = NewRemembered(statefolder.New(folder))
 	require.NoError(t, kept.Restore(t.Context(), s, endpoints))
 	host, peer := endpoints[0].Availability, endpoints[1].Availability
 	assert.Equal(t, []string{"big"}, listed(s, endpoints[0]))
@@ -63,14 +66,69 @@ func TestRemembered(t *testing.T) {
 	// What a filter keeps away is not lost, and a host that is gone is.
 	require.NoError(t, kept.Save(s, endpoints[:1]))
 	s, endpoints = began(nil, "host", "peer")
-	kept = NewRemembered(folder)
+	kept.Close()
+	kept = NewRemembered(statefolder.New(folder))
 	require.NoError(t, kept.Restore(t.Context(), s, endpoints))
 	assert.ElementsMatch(t, []string{"big", "secret"}, listed(s, endpoints[0]))
 	assert.True(t, endpoints[1].Availability.RememberedFrom().IsZero())
 
 	require.NoError(t, os.WriteFile(kept.path, []byte("[{"), 0o600))
 	s, endpoints = began(nil, "host")
-	kept = NewRemembered(folder)
+	kept.Close()
+	kept = NewRemembered(statefolder.New(folder))
 	require.Error(t, kept.Restore(t.Context(), s, endpoints))
 	require.NoError(t, kept.Save(s, endpoints), "a damaged file is no reason to stop")
+	require.NoError(t, s.register(t.Context(), endpoints[0], []*domain.ModelInfo{{Name: "big"}}))
+	require.NoError(t, kept.Save(s, endpoints))
+	aside, err := os.ReadFile(filepath.Join(folder, damagedFile))
+	require.NoError(t, err)
+	assert.Equal(t, "[{", string(aside))
+	text, err := os.ReadFile(kept.path)
+	require.NoError(t, err)
+	assert.Contains(t, string(text), "big")
+
+	// Another Olla in the same folder reads what is there and writes nothing, also later on.
+	s, endpoints = began(nil, "host")
+	other := NewRemembered(statefolder.New(folder))
+	require.ErrorIs(t, other.Restore(t.Context(), s, endpoints), statefolder.ErrInUse)
+	assert.Equal(t, []string{"big"}, listed(s, endpoints[0]))
+	require.NoError(t, s.register(t.Context(), endpoints[0], []*domain.ModelInfo{{Name: "others"}}))
+	require.NoError(t, other.Save(s, endpoints))
+	kept.Close()
+	require.NoError(t, other.Save(s, endpoints))
+	still, err := os.ReadFile(kept.path)
+	require.NoError(t, err)
+	assert.Equal(t, string(text), string(still))
+
+	// A host at another address may be another machine.
+	s, endpoints = began(nil, "host")
+	endpoints[0].URLString = "http://new.invalid"
+	kept = NewRemembered(statefolder.New(folder))
+	require.NoError(t, kept.Restore(t.Context(), s, endpoints))
+	assert.Empty(t, listed(s, endpoints[0]))
+	assert.True(t, endpoints[0].Availability.RememberedFrom().IsZero())
+	kept.Close()
+}
+
+func TestRemembered_UnreadableStays(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("everybody may read here")
+	}
+	folder := t.TempDir()
+	path := filepath.Join(folder, rememberedFile)
+	require.NoError(t, os.WriteFile(path, []byte(`[{"name":"off"}]`), 0o600))
+	require.NoError(t, os.Chmod(path, 0))
+	endpoint := &domain.Endpoint{Name: "host", URLString: "http://host.invalid", Availability: domain.NewAvailability(nil, false, 0)}
+	s := NewModelDiscoveryService(nil, &mockEndpointRepository{healthyEndpoints: []*domain.Endpoint{endpoint}},
+		&listRegistry{mockModelRegistry: &mockModelRegistry{}, names: map[string][]string{}}, DiscoveryConfig{}, createTestLogger())
+	kept := NewRemembered(statefolder.New(folder))
+	t.Cleanup(kept.Close)
+	require.Error(t, kept.Restore(t.Context(), s, []*domain.Endpoint{endpoint}))
+	require.NoError(t, s.register(t.Context(), endpoint, []*domain.ModelInfo{{Name: "m"}}))
+	require.NoError(t, kept.Save(s, []*domain.Endpoint{endpoint}))
+	require.NoError(t, os.Chmod(path, 0o600))
+	text, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.JSONEq(t, `[{"name":"off"}]`, string(text))
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/thushan/olla/internal/core/domain"
 	"github.com/thushan/olla/internal/core/ports"
 	"github.com/thushan/olla/internal/logger"
+	"github.com/thushan/olla/internal/util/statefolder"
 )
 
 // firstCheckPause is how long to wait for a health check that is being done already.
@@ -230,10 +231,8 @@ func (s *DiscoveryService) Start(ctx context.Context) error {
 }
 
 // SetStateFolder says where to remember which models each endpoint has. Call it before Start.
-func (s *DiscoveryService) SetStateFolder(folder string) {
-	if folder != "" {
-		s.remembered = discovery.NewRemembered(folder)
-	}
+func (s *DiscoveryService) SetStateFolder(folder *statefolder.Lock) {
+	s.remembered = discovery.NewRemembered(folder)
 }
 
 // rememberEvery is between two looks whether what the endpoints list has changed.
@@ -244,7 +243,10 @@ func (s *DiscoveryService) recallModels(ctx context.Context, endpoints []*domain
 	if s.remembered == nil {
 		return
 	}
-	if err := s.remembered.Restore(ctx, s.modelDiscovery, endpoints); err != nil {
+	switch err := s.remembered.Restore(ctx, s.modelDiscovery, endpoints); {
+	case errors.Is(err, statefolder.ErrInUse):
+		s.logger.Warn("Another Olla uses the folder of the history, so until the next start this one only reads there which models the hosts had, and saves nothing. Give each a history_folder of its own")
+	case err != nil:
 		s.logger.Warn("Cannot read which models the hosts had, so those of hosts that are off are not known", "error", err)
 	}
 	go func() {
@@ -439,6 +441,9 @@ func (s *DiscoveryService) Stop(ctx context.Context) error {
 		s.logger.InfoWithStatus("Stopping discovery service", "OK")
 	}()
 	s.saveModels(ctx)
+	if s.remembered != nil {
+		s.remembered.Close()
+	}
 	if s.healthChecker != nil {
 		if err := s.healthChecker.StopChecking(ctx); err != nil {
 			s.logger.Warn("  Failed to stop health checker", "error", err)

@@ -13,18 +13,18 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/thushan/olla/internal/util/statefolder"
 )
 
 const (
-	folderPermissions = 0o700
-	filePermissions   = 0o600
+	filePermissions = 0o600
 
 	// filePrefix has the version of the format, so that an Olla with another one neither reads
 	// nor changes these files.
 	filePrefix = "history-v1-"
 	fileSuffix = ".jsonl"
 	tempName   = "writing.tmp"
-	lockName   = "lock"
 
 	keptDays = 90
 	// maxFileSize and maxFolderSize are far more than the entries of a usual day and of all
@@ -34,40 +34,29 @@ const (
 	maxLineSize   = 64 << 10
 )
 
-// errInUse means that another Olla writes to the folder.
-var errInUse = errors.New("another Olla uses this folder")
-
 // folder is where the files are. The lock is held from open on.
 type folder struct {
-	lock *os.File
+	lock *statefolder.Lock
 	// aged is when a file last went because of its age, on a clock that nobody sets.
 	aged time.Time
 	path string
+	held bool
 }
 
 func (f *folder) open() error {
-	if f.lock != nil {
+	if f.held {
 		return nil
 	}
-	if err := os.MkdirAll(f.path, folderPermissions); err != nil {
+	if err := f.lock.Hold(f); err != nil {
 		return err
 	}
-	lock, busy, err := lockFile(filepath.Join(f.path, lockName))
-	switch {
-	case busy:
-		return errInUse
-	case err != nil:
-		return err
-	}
-	f.lock = lock
+	f.held = true
 	return nil
 }
 
 func (f *folder) close() {
-	if f.lock != nil {
-		_ = f.lock.Close()
-		f.lock = nil
-	}
+	f.lock.Release(f)
+	f.held = false
 }
 
 func (f *folder) fileOf(day time.Time) string {
@@ -151,7 +140,7 @@ func (f *folder) write(day time.Time, text []byte) error {
 		_ = os.Remove(temp)
 		return err
 	}
-	syncFolder(f.path)
+	statefolder.Sync(f.path)
 	return nil
 }
 

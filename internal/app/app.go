@@ -8,6 +8,7 @@ import (
 	"github.com/thushan/olla/internal/app/services"
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/logger"
+	"github.com/thushan/olla/internal/util/statefolder"
 )
 
 // CreateAndStartServiceManager initialises the service orchestration layer, establishing
@@ -62,8 +63,12 @@ func registerServices(manager *services.ServiceManager, cfg *config.Config, logg
 		nil,
 		logger,
 	)
-	stateFolder, _, _ := cfg.HistoryPlace()
-	discoveryService.SetStateFolder(stateFolder)
+	// One lock for both who write there.
+	var stateFolder *statefolder.Lock
+	if folder, _, _ := cfg.HistoryPlace(); folder != "" {
+		stateFolder = statefolder.New(folder)
+		discoveryService.SetStateFolder(stateFolder)
+	}
 	if err := manager.Register(discoveryService); err != nil {
 		return fmt.Errorf("failed to register discovery service: %w", err)
 	}
@@ -83,6 +88,7 @@ func registerServices(manager *services.ServiceManager, cfg *config.Config, logg
 		cfg,
 		logger,
 	)
+	httpService.SetStateFolder(stateFolder)
 	if err := manager.Register(httpService); err != nil {
 		return fmt.Errorf("failed to register HTTP service: %w", err)
 	}

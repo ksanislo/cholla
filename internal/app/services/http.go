@@ -20,6 +20,7 @@ import (
 	"github.com/thushan/olla/internal/core/domain"
 	"github.com/thushan/olla/internal/core/ports"
 	"github.com/thushan/olla/internal/logger"
+	"github.com/thushan/olla/internal/util/statefolder"
 )
 
 const (
@@ -51,6 +52,7 @@ type HTTPService struct {
 	logger           logger.StyledLogger
 	application      *handlers.Application
 	history          *history.History
+	stateFolder      *statefolder.Lock
 	discoveryService ports.DiscoveryService
 	repository       domain.EndpointRepository
 	statsService     *StatsService
@@ -255,7 +257,7 @@ func (s *HTTPService) startHistory(ctx context.Context, log *stats.RequestLog) {
 	knows := func(model string) bool {
 		return s.modelRegistry != nil && s.modelRegistry.IsModelAvailable(context.WithoutCancel(ctx), model)
 	}
-	s.history = history.New(log, history.Place{Folder: folder, Chosen: chosen, Off: off}, knows, s.logger)
+	s.history = history.New(log, history.Place{Folder: folder, Lock: s.stateFolder, Chosen: chosen, Off: off}, knows, s.logger)
 	s.history.Start()
 	s.application.SetHistory(s.history)
 }
@@ -449,6 +451,9 @@ func (s *HTTPService) Dependencies() []string {
 func (s *HTTPService) SetStatsService(statsService *StatsService) {
 	s.statsService = statsService
 }
+
+// SetStateFolder gives the lock of the folder of the history, which others write to as well.
+func (s *HTTPService) SetStateFolder(folder *statefolder.Lock) { s.stateFolder = folder }
 
 // SetProxyService sets the proxy service dependency
 func (s *HTTPService) SetProxyService(proxyService *ProxyServiceWrapper) {

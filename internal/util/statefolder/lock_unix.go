@@ -1,6 +1,6 @@
 //go:build unix
 
-package history
+package statefolder
 
 import (
 	"os"
@@ -10,7 +10,7 @@ import (
 // lockFile takes the lock of a folder, which ends with the process at the latest. busy is set
 // if another process has it.
 func lockFile(name string) (held *os.File, busy bool, err error) {
-	file, err := os.OpenFile(name, os.O_CREATE|os.O_RDWR, filePermissions)
+	file, err := os.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, false, err
 	}
@@ -21,8 +21,8 @@ func lockFile(name string) (held *os.File, busy bool, err error) {
 	return file, false, nil
 }
 
-// syncFolder makes a rename in folder last through a power cut, if the file system can.
-func syncFolder(folder string) {
+// Sync makes a rename in folder last through a power cut, if the file system can.
+func Sync(folder string) {
 	if dir, err := os.Open(folder); err == nil {
 		_ = dir.Sync()
 		_ = dir.Close()
