@@ -4512,6 +4512,38 @@ def scenario_go_back_held(f):
     f.check("the hold is no failure", "could not go back to the default model" not in log() and log().count("Endpoint is held, so its turn to load a model has to come again") == 1)
 
 
+def scenario_go_back_restart(f):
+    """An instance that is only tried beside the live one never has a host go back. A stop during the load is quick, and the next start goes on from there."""
+    a = Saguaro(f, "a", ["big"])
+    a.set(settle=False, capacity=True, installed={n: {"slots": 2, "context": 131072, "load_ms": 3000} for n in ("big", "small")})
+    f.start_olla([saguaro_endpoint(a, 100, 0, ["big", "small"])], proxy={"queue": {"enabled": True}}, quality={"downgrade_after": "5s"}, default_model="any",
+                 model_ranking_file=ranking_file(f, "ranking: [big, small]\ntasks: {any: small}\n"), wait=False)
+    f.proc.kill()  # only for its config
+    f.proc.wait()
+    config = str(f.dir / "olla.yaml")
+    tried = f.spawn([f.olla_bin, "-c", config], "tried", env={"OLLA_TRIAL": "true"})
+    wait_for(lambda: f.healthy() == {"a"}, 20, "the host to be healthy")
+    time.sleep(12)
+    r = f.send([user("hi")], "any")
+    f.check("a trial leaves the host as it is, and uses what is there", (r.status, r.model, a.stats()["swaps"]) == (200, "big", 0), (r.status, r.model, a.stats()))
+    tried.terminate()
+    tried.wait(10)
+
+    live = f.spawn([f.olla_bin, "-c", config], "live")
+    wait_for(lambda: a.stats()["swaps"] == 1, 30, "small to be loaded")
+    began = time.monotonic()
+    live.terminate()
+    live.wait(15)
+    took = time.monotonic() - began
+    f.check("a stop during the load does not wait for it", took < 4, took)
+    f.check("and is no fault in the log", '"level":"ERROR"' not in (f.dir / "live.log").read_text())
+    f.spawn([f.olla_bin, "-c", config], "next")
+    wait_for(lambda: f.healthy() == {"a"}, 30, "the host to be healthy again")
+    r = f.send([user("hi")], "any")
+    time.sleep(10)
+    f.check("the next start uses what was loaded", (r.status, r.model, a.stats()["swaps"]) == (200, "small", 1), (r.status, r.model, a.stats()))
+
+
 def scenario_go_back_taken(f):
     """Others take the host back during its load, while requests wait here that either model would do for."""
     waits = {"queue": {"enabled": True}, "context_fit": {"enabled": True}}  # as by default

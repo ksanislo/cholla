@@ -49,6 +49,7 @@ to rejoin. The exit code is non-zero if any check fails, and logs are kept in th
 | `go_back_unseen` | Others who take the host back at once, and of whom it says nothing, cost one try, which does not go on |
 | `go_back_chat` | A chat whose picture or length the default model cannot take gets the better one at once; only other recent chats make it wait, which the statistics and the log say |
 | `go_back_held` | A host that is held while it goes back does not keep the next one from it |
+| `go_back_restart` | A trial beside the live instance never has a host go back; a stop during such a load is quick, and the next start uses what was loaded |
 | `go_back_taken` | Others who take the host back during its load cost a few loads, not one after the other |
 | `named_later` | A model that is named while a better one is busy is loaded by itself once the host is free, and only once |
 | `default_name` | Unknown and missing names are answered by `default_model` or the task `default` in all three APIs, changed while running; two places for it are an error; without one they get a 404 or 400 |
