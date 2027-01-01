@@ -100,8 +100,7 @@ func TestOvertake_PreferredHostWithWorseModel(t *testing.T) {
 	})
 }
 
-// One whose turn is first at the preferred host, because it has waited for long, is not passed
-// there, except by the highest rank.
+// One that has waited for long at the preferred host does not keep an urgent request from it.
 func TestOvertake_PreferredHostWaitedFor(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		g := newGate(t, queueConfig(), false, 1, 1)
@@ -117,8 +116,7 @@ func TestOvertake_PreferredHostWaitedFor(t *testing.T) {
 			time.Sleep(time.Second)
 			says()
 		}
-		g.take(voice(t, 8, "a"), "b")
-		g.take(voice(t, 9, "a"), "a")
+		g.take(voice(t, 8, "a"), "a")
 	})
 }
 

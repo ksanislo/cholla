@@ -14,7 +14,7 @@ A rank says how important a request is, from 0 to 9. A higher number goes first.
 | 8 | Somebody is waiting right now, but a second or two does not matter | A chat on the phone |
 | 7 | Important, but nobody sits and waits | A job that should be done before the normal ones |
 | 5 | The default | Everything that says nothing |
-| 1 to 6 | Normal work | Agents at 5, a long job over night at 2 |
+| 1 to 6 | Normal work. Whoever waits rises here, up to 6 | Agents at 5, a long job over night at 2 |
 | 0 | Only in idle time | See [below](#zero) |
 
 Without any setting every request counts as 5, so all are equal and the first one comes first.
@@ -28,10 +28,10 @@ Most of this needs the [queue](queueing.md). Without it nobody waits in Olla or 
 | In the line | Ahead of everything lower | The same, and 9 is ahead of 8 |
 | The first of the task's `prefer_hosts` is full, another host has a free place | Takes the free place, and nobody is paused | [Go ahead](queueing.md#preferred-first) of a less important answer on the preferred host. Without `prefer_hosts` they take the free place too |
 | Everything is full | [Goes ahead](queueing.md#overtake) of an answer with a lower rank, which is paused and goes on later | The same. 9 also pauses an 8, and nobody pauses a 9 |
-| Others have waited for a host for long | Stays behind one whose rank has risen to 7 or more | 8 does too. 9 [goes ahead](queueing.md#overtake) of all that did not come with 9 |
+| Others have waited for a host for long | Comes before all that were sent with 6 or less, however long they have waited | The same. Nobody rises to 7, 8 or 9 by waiting |
 | An older Saguaro, without `priority_range` | Pauses nobody | Pause answers up to 7. 9 does not pause an 8 |
 
-Waiting raises a request by one rank a minute ([`age_step`](queueing.md#the-queue)), so everybody gets their turn. For the next place that becomes free, one of rank 5 that has waited for four minutes is therefore equal to a new 9 and comes first.
+Waiting raises a request by one rank a minute ([`age_step`](queueing.md#the-queue)), but only up to 6. One of rank 2 that has waited for four minutes is therefore equal to a new 6 and comes first, while a new 7 comes before both. One that was sent with 7, 8 or 9 keeps its rank, so those three are only ever given on purpose. If enough requests of rank 7 to 9 come to keep every host busy, the others wait until `max_wait` is over and then get a `503`.
 
 Pausing needs a [Saguaro](../integrations/backend/saguaro.md#priority), where the key that Olla uses may reach that rank, and an answer that is streamed. Which answer pauses, and how soon after it has last gone on, is up to the host.
 

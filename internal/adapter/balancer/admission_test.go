@@ -214,6 +214,28 @@ func TestAdmission_AgeRaisesRank(t *testing.T) {
 	})
 }
 
+func TestAdmission_WaitingRaisesToSixAtMost(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := newGate(t, queueConfig(), false, 1)
+		ctx := modelCtx(t, "m")
+		first := g.take(ctx, "a")
+		old := g.waitAll(time.Second, ranked(ctx, 0), ranked(ctx, 2), ranked(ctx, 7), ranked(ctx, 8))
+		time.Sleep(9 * time.Minute)
+		young := g.waitAll(time.Second, ranked(ctx, 6), ranked(ctx, 7), ranked(ctx, 8), ranked(ctx, 9))
+		first.Release()
+		if got := order(young, 3); !slices.Equal(got, []int{3, 2, 1}) {
+			t.Errorf("of those that came now %v, want 9, 8 and 7", got)
+		}
+		if got := order(old, 4); !slices.Equal(got, []int{3, 2, 0, 1}) {
+			t.Errorf("of those that waited for long %v, want 8, 7, and then as equals by arrival", got)
+		}
+		if got := <-young; got != 0 {
+			t.Errorf("got %d, want the new 6 last", got)
+		}
+		time.Sleep(2 * time.Second)
+	})
+}
+
 func TestAdmission_ReservedSlots(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		g := newGate(t, queueConfig(), false, 2, 2)
@@ -661,7 +683,7 @@ func TestAdmission_NextTryKeepsItsAge(t *testing.T) {
 		first := g.take(ctx, "a")
 		g.refused(ranked(session(ctx, "chat"), 2), 503)
 		time.Sleep(time.Minute)
-		got := g.waitAll(time.Second, ranked(session(ctx, "new"), 8), ranked(session(ctx, "chat"), 2))
+		got := g.waitAll(time.Second, ranked(session(ctx, "new"), 5), ranked(session(ctx, "chat"), 2))
 		first.Release()
 		if all := order(got, 2); !slices.Equal(all, []int{1, 0}) {
 			t.Errorf("order %v", all)

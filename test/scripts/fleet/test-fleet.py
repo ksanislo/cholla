@@ -1424,6 +1424,32 @@ def scenario_overtake(f):
     f.check("nobody goes ahead where a slot is left that is not advised", got == [200, 503, 503], got)
 
 
+def scenario_overtake_waited(f):
+    """Waiting raises a rank up to 6. Whoever has waited for long keeps no 7 to 9 from going ahead on a full host."""
+    a = Saguaro(f, "a", ["m"], 2)
+    a.set(settle=False, capacity=True, extra={"priority_range": [0, 9]})
+    f.start_olla([saguaro_endpoint(a, 100, 0, ["m"])], proxy={"queue": {**QUEUE, "age_step": "200ms", "max_wait": "40s"}})
+
+    def ask(rank):
+        return Later(f, [user(f"waited {time.monotonic()}")], headers={"X-Saguaro-Rank": str(rank)}, timeout=60)
+
+    got = [ask(5).result() for _ in range(2)]
+    f.check("normal work fills the host", got == [("a", 200)] * 2, got)
+    aged = ask(2)
+    f.check("one of rank 2 waits", aged.waits(3))  # for long enough to rise by 15 ranks
+    six = ask(6)
+    f.check("a new 6 stays behind it", six.waits(1))
+    eight = ask(8)
+    got = eight.result(3), eight.reply and eight.reply.headers.get("X-Olla-Queue-Time")
+    f.check("a new 8 goes ahead at once", got == (("a", 200), None), got)
+    got = ask(7).result(3)
+    f.check("and a new 7 as well", got == ("a", 200), got)
+    f.check("the others still wait", aged.waits(0.3) and six.waits(0.3))
+    f.close_streams()
+    got = aged.result(15), six.result(15)
+    f.check("they have their turn when places become free", got == (("a", 200), ("a", 200)), got)
+
+
 def scenario_overtake_others(f):
     """A host is full with what another gateway and its users sent there. More important requests go ahead all the same."""
     s, low = Saguaro(f, "s", ["m"], 2), Saguaro(f, "low", ["m"], 1)

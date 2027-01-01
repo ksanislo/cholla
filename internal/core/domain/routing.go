@@ -155,6 +155,10 @@ const (
 	UrgentRank = 8
 )
 
+// MaxWaitedRank is as far as waiting raises a rank. Those above it are only given on purpose,
+// so nobody who has waited for long stands before or among them.
+const MaxWaitedRank = 6
+
 // Sent is the rank as a backend is told it.
 func (r RequestRank) Sent() int { return max(MinSentRank, r.Rank) }
 

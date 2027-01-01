@@ -69,3 +69,30 @@ func TestRanks_LineAsDocumented(t *testing.T) {
 		time.Sleep(2 * time.Second)
 	})
 }
+
+// "Others have waited for a host for long": who has its turn first when a place becomes free.
+func TestRanks_WaitAsDocumented(t *testing.T) {
+	for _, tt := range []struct {
+		waited   int
+		passedBy []int // of those that come nine minutes later
+	}{
+		{0, []int{7, 8, 9}}, {5, []int{7, 8, 9}}, {6, []int{7, 8, 9}}, {7, []int{8, 9}}, {8, []int{9}}, {9, nil},
+	} {
+		for comes := range domain.MaxRank + 1 {
+			inBubble(t, func(t *testing.T) {
+				g := newGate(t, queueConfig(), false, 1)
+				ctx := modelCtx(t, "m")
+				first := g.take(ctx, "a")
+				old := g.waitAll(time.Second, ranked(ctx, tt.waited))
+				time.Sleep(9 * time.Minute)
+				young := g.waitAll(time.Second, ranked(ctx, comes))
+				first.Release()
+				time.Sleep(500 * time.Millisecond)
+				if passed := len(young) == 1 && len(old) == 0; passed != slices.Contains(tt.passedBy, comes) {
+					t.Errorf("a new %d came before a %d that had waited for nine minutes: %t", comes, tt.waited, passed)
+				}
+				time.Sleep(3 * time.Second)
+			})
+		}
+	}
+}

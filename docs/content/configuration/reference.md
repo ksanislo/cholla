@@ -278,7 +278,7 @@ See [Queueing and Limits](../concepts/queueing.md) and [context fit](../concepts
 | `queue.enabled` | bool | `false` | Let requests wait for a free place. Needs `load_balancer: priority` |
 | `queue.max_wait` | duration | `10m` | Longest wait before a `503` |
 | `queue.retry_after` | duration | `1m` | `Retry-After` sent with it |
-| `queue.age_step` | duration | `1m` | Waiting time that raises a request by one rank. `0` turns it off |
+| `queue.age_step` | duration | `1m` | Waiting time that raises a request by one rank, up to 6. `0` turns it off |
 | `queue.max_queued` | int | `200` | Requests that may wait. `0`: no limit |
 | `queue.max_queued_per_client` | int | `50` | The same for each client. `0`: no limit |
 | `queue.max_queued_bytes` | int | `268435456` | Memory for the bodies of waiting requests |

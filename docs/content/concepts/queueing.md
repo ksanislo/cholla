@@ -78,7 +78,7 @@ Without the queue, a request over the limit gets `429` with `Retry-After: 5`. Wi
 
 A request that finds no free place waits until there is one. This makes `max_active` a real limit for requests that produce text.
 
-- **Order:** highest [rank](ranks.md) first, then first come, first served. Each `age_step` of waiting raises a request by one rank, so low ones get their turn in the end. `0` turns that off.
+- **Order:** highest [rank](ranks.md) first, then first come, first served. Each `age_step` of waiting raises a request by one rank, up to 6, so low ones get their turn among normal work. One sent with 7 or more keeps its rank. `0` turns that off.
 - **Nobody holds up others.** A request that can only use a busy host does not delay one that can use another.
 - **It reacts at once** when a request ends, and within a quarter of a second to a hold that ended, a host that came back or a report of free slots.
 - **[Chats](sticky-sessions.md) wait for their own host** while it is only full, because it has their history in memory. If it is held, down or declines, the chat moves at once. If it stays full, the chat moves [after a limited wait](sticky-sessions.md#full-host) to a host that is free. It does not move back.
@@ -93,7 +93,7 @@ When a host is full, a request does not have to wait if a [Saguaro](../integrati
 - **Never more than can wait:** each request over the limit needs a less important one that makes way. Those sent there a moment ago count at once, so several that come together do not all count on the same one.
 - **Requests from elsewhere** are read from the host's own list (`GET /requests`), every two seconds while there are any. None is expected to make way if the host has no such list, has not given it for five seconds, or does not say what rank the request has. Two gateways that send at the same moment do not know of each other yet: both can go ahead of the same ones, and up to as many requests too many as the host runs at once wait there until others end.
 - **Only streamed answers are made to pause.** The client of an answer in one piece hears nothing meanwhile, and the wait for its headers (`response_header_timeout`) could run out. A host pauses the least important answer first, so nobody goes ahead of one that is not streamed, nor of those that rank higher than it.
-- **Not past who waits here.** Nobody goes ahead on a host that a request of the same or a higher rank already waits for. Because waiting raises the rank, a steady stream of important requests cannot keep a less important one waiting for ever. Rank 9 is the exception: waiting raises no request that far here, so one that comes with rank 9 only stays behind others that came with it. Keep that rank for the few requests somebody is waiting for, such as a voice assistant's, and cap the rest with `max_rank`.
+- **Not past who waits here.** Nobody goes ahead on a host that a request of the same or a higher rank already waits for. Because waiting raises the rank up to 6, a steady stream of requests up to that rank cannot keep a less important one waiting for ever. Ranks 7 to 9 only stay behind others that were sent with as much, and a steady stream of them can keep the rest waiting until `max_wait`. Keep them for the few requests that need it, such as a voice assistant's, and cap the rest with `max_rank`.
 - **Only when nothing is free**, except for [urgent requests with preferred hosts](#preferred-first). The order is: a free place, then going ahead, then waiting.
     - A free place on any allowed host comes first, even on one of lower priority. Both requests are answered then, while going ahead only changes which one waits. A request that is not to go to a slow host needs a client or a task without it.
     - A chat goes ahead on its own host, which has its history in memory.
@@ -115,7 +115,7 @@ Olla goes through the list from the start and takes the first host where the req
 | The running answers are as important, or not streamed | The next host | They would not pause, so the request would only wait there |
 | The preferred host is full, but a place will soon be free | It goes ahead if it can, else to the next host | Nobody can tell when an answer ends. Olla does not wait for it |
 | The preferred host is still loading the model | The next host | A load can take minutes |
-| One that waits for the preferred host has its turn first | Rank 8 goes to the next host, and rank 9 only if the other came with rank 9 too | As [above](#overtake) |
+| One that waits for the preferred host has its turn first | The next host. Only one sent with the same rank or a higher one has | As [above](#overtake) |
 | Several at once | Each needs an answer of its own that makes way, then the next host | Those sent a moment ago count at once |
 | A free host has a model that suits the task better | That host | The list decides between hosts that do equally well |
 | A host that is not in the list | Only after every free place | Nothing says that it is faster |

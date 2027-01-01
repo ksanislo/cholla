@@ -347,8 +347,9 @@ type QueueConfig struct {
 	MaxWait time.Duration `yaml:"max_wait"`
 	// RetryAfter is what that answer tells the client to wait before it tries again.
 	RetryAfter time.Duration `yaml:"retry_after"`
-	// AgeStep raises a waiting request by one rank each time it passes, so that a stream of
-	// more important ones cannot keep it waiting for ever. 0 never raises it.
+	// AgeStep raises a waiting request by one rank each time it passes, up to
+	// domain.MaxWaitedRank, so that a stream of others up to that rank cannot keep it waiting
+	// for ever. 0 never raises it.
 	AgeStep time.Duration `yaml:"age_step"`
 	// MaxQueuedBytes bounds the memory held by the bodies of waiting requests.
 	MaxQueuedBytes int64 `yaml:"max_queued_bytes"`
