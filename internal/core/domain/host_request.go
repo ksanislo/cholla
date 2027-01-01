@@ -23,10 +23,25 @@ type HostRequest struct {
 	PausedS    Maybe[float64] `json:"paused_s"`
 	ReadS      Maybe[float64] `json:"read_s"`  // without the queue and the pauses
 	WriteS     Maybe[float64] `json:"write_s"` // as well
+	// WaitS is the time in the host's queue, and FirstTokenS the time from its arrival there to
+	// the first token.
+	WaitS       Maybe[float64] `json:"wait_s"`
+	FirstTokenS Maybe[float64] `json:"first_token_s"`
 	// Others is how many requests ran beside it on average.
 	Others Maybe[float64] `json:"others_running"`
 	Rank   Maybe[int64]   `json:"rank"`
 	Stream bool           `json:"stream"`
+}
+
+// maxUnexplained is how much of the time until the first token may be missing in the other times.
+const maxUnexplained = 5
+
+// SteppedAside reports whether the numbers for reading are wrong, as they are from a Saguaro
+// whose request made way for another while it was read: what had been read by then counts as
+// reused, and the time for it is missing.
+func (r *HostRequest) SteppedAside() bool {
+	return r.Prompt.Known && r.Reused.Known && r.Reused.Value >= r.Prompt.Value &&
+		r.FirstTokenS.Value-r.WaitS.Value-r.ReadS.Value-max(0, r.PausedS.Value) > maxUnexplained
 }
 
 // HostRequests is one report of a host.

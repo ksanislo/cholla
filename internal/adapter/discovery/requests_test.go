@@ -53,12 +53,12 @@ func TestPollRequests_Contract(t *testing.T) {
 	number, seconds := domain.Known[int64], domain.Known[float64]
 	assert.Equal(t, []domain.HostRequest{{
 		ID: "a.1", Model: "M", State: domain.HostPaused, ReusedFrom: "ram", Prompt: number(90), Reused: number(30), Output: number(4),
-		TPS: seconds(21.5), PausedS: seconds(2), ReadS: seconds(2), Others: seconds(1.5), Rank: number(5), Stream: true,
+		TPS: seconds(21.5), PausedS: seconds(2), ReadS: seconds(2), Others: seconds(1.5), Rank: number(5), Stream: true, WaitS: seconds(1.5), FirstTokenS: seconds(3.5),
 	}}, report.Live, "write_s was left out, so it is unknown")
 	require.Len(t, report.Ended, 2)
 	assert.Equal(t, domain.HostRequest{
 		ID: "b.1", Model: "M", State: "ended", Finish: "length", Prompt: number(100), Reused: number(0), Output: number(40),
-		TPS: seconds(20), PausedS: seconds(0.5), ReadS: seconds(2), WriteS: seconds(2.5), Others: seconds(0),
+		TPS: seconds(20), PausedS: seconds(0.5), ReadS: seconds(2), WriteS: seconds(2.5), Others: seconds(0), WaitS: seconds(1), FirstTokenS: seconds(3),
 	}, report.Ended[0])
 	assert.Equal(t, domain.HostRequest{ID: "c.1", Model: "M", State: "ended", Finish: "error"}, report.Ended[1])
 }

@@ -144,17 +144,24 @@ func withHostReport(record *domain.RequestRecord, row *domain.HostRequest) *doma
 	fill(&better.OutputTokens, row.Output)
 	better.CachedFrom, better.OthersRunning = recordedName(row.ReusedFrom), row.Others
 
+	read, write := row.ReadS, row.WriteS
+	stepped := row.SteppedAside()
+	if stepped {
+		better.CachedTokens = domain.Maybe[int64]{}
+		read = domain.Known(row.FirstTokenS.Value - row.WaitS.Value - max(0, row.PausedS.Value))
+		better.ReadMayWait = true
+	}
+
 	paused := max(0, row.PausedS.Value)
 	if paused > 0 {
 		// The host's times are without its pauses. Those measured here are not, and nobody
 		// says which of them was longer for it, so they cannot stand in for the host's.
 		better.ReadS, better.WriteS, better.WriteTPS = domain.Maybe[float64]{}, domain.Maybe[float64]{}, domain.Maybe[float64]{}
-		better.PausedS, better.ReadMayWait = row.PausedS, false
+		better.PausedS, better.ReadMayWait = row.PausedS, stepped
 	}
 	if row.PausedS.Known {
 		better.WriteMayPause = false
 	}
-	read, write := row.ReadS, row.WriteS
 	if !read.Known {
 		read = better.ReadS
 	}
@@ -164,7 +171,7 @@ func withHostReport(record *domain.RequestRecord, row *domain.HostRequest) *doma
 	if rest := better.TotalS - read.Value - write.Value - paused; read.Known && write.Known && read.Value >= 0 && write.Value >= 0 && rest >= 0 {
 		// Whatever is left was spent waiting, here or there.
 		better.WaitS, better.ReadS, better.WriteS, better.PausedS = domain.Known(rest), read, write, row.PausedS
-		better.ReadMayWait = better.ReadMayWait && !row.ReadS.Known
+		better.ReadMayWait = better.ReadMayWait && (stepped || !row.ReadS.Known)
 		better.WriteMayPause = better.WriteMayPause && !row.WriteS.Known
 	}
 	if row.TPS.Known && row.TPS.Value > 0 {

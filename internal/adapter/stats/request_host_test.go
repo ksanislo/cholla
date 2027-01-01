@@ -197,3 +197,26 @@ func TestOwnRequests(t *testing.T) {
 	want := map[string]struct{}{running.HostID(): {}, ended.HostID(): {}}
 	assert.Equal(t, want, log.OwnRequests("s"), "the host may list one that has just ended")
 }
+
+// An older Saguaro counts what it read before a request made way as reused, and not the time.
+func TestWithHostReport_SteppedAside(t *testing.T) {
+	t.Parallel()
+	seconds, count := domain.Known[float64], domain.Known[int64]
+	record := turnRecord("m", "s", 40_000, 40_000, 40, 10)
+	row := domain.HostRequest{
+		Prompt: count(40_000), Reused: count(40_000), ReadS: seconds(0.1), WriteS: seconds(10),
+		WaitS: seconds(5), FirstTokenS: seconds(35), PausedS: seconds(0),
+	}
+	record.TotalS, record.PromptTokens = 50, count(40_000)
+	got := withHostReport(&record, &row)
+	assert.False(t, got.UncachedTokens().Known)
+	assert.Equal(t, classUnknown, classOf(got))
+	assert.Equal(t, seconds(30), got.ReadS)
+	assert.Equal(t, seconds(10), got.WaitS)
+	assert.True(t, got.ReadMayWait, "others ran in that time as well")
+
+	row.FirstTokenS = seconds(6)
+	got = withHostReport(&record, &row)
+	assert.Equal(t, count(0), got.UncachedTokens(), "it really had all of it")
+	assert.Equal(t, seconds(0.1), got.ReadS)
+}
