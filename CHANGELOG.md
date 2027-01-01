@@ -2,6 +2,14 @@
 
 What is new in each version of Cholla. The numbers are explained in [Versions and releases](docs/content/about/versions.md). For Olla, which Cholla is based on, see its [release notes](docs/content/about/release-notes.md).
 
+## 0.16.2 - 2026-12-31
+
+- **A host or linked gateway that is away no longer holds up the start.** Cholla listened only after every endpoint had answered or failed, which took 8 seconds when a linked gateway was just being restarted, and nobody was served meanwhile. Now it starts after [half a second at most](docs/content/concepts/health-checking.md#at-the-start) and goes on asking the others in the background. A model that one of them may have gets a short wait and then a `503` with `Retry-After`, no `404`. A host added while Cholla runs is waited for in the same way.
+- **With `load_empty_at_percent` nobody waits for the load any more on a llama-swap host.** Such a host lists a model as soon as it begins to load it. Cholla took it for ready, sent chats there although another host had a free place, and they sat through the load.
+- The dashboard asks a busy gateway again early only three times, then as often as usual, and not at all early while its tab is hidden.
+
+Nothing has to be set.
+
 ## 0.16.1 - 2026-12-31
 
 - **Waiting raises a request to rank 6 at most.** It went up to 9 before, so that a request of rank 2 that had waited for long stood before a new 8, and kept it from going ahead on a full host. Now [7, 8 and 9](docs/content/concepts/ranks.md) are only ever given on purpose, and those sent with them do not rise either. If enough of them come to keep every host busy, the others wait until `max_wait` and then get a `503`.
