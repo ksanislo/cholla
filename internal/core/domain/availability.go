@@ -130,6 +130,7 @@ type Availability struct {
 	leftOut       atomic.Pointer[[]*ModelInfo]
 	taskNames     atomic.Pointer[map[string]struct{}] // in lower case
 	swap          atomic.Pointer[modelSwap]
+	otherRanks    atomic.Pointer[OtherRanks]
 	chats         atomic.Pointer[ChatList]
 	version       atomic.Pointer[string]
 	look          atomic.Pointer[firstLook]

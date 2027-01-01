@@ -24,10 +24,13 @@ const contractRequests = `{"rev": 1798680005, "complete": true,
 
 type recordingRequests struct {
 	reports []domain.HostRequests
+	own     map[string]struct{}
 	quiet   bool
 }
 
 func (r *recordingRequests) ExpectsNews(string) bool { return !r.quiet }
+
+func (r *recordingRequests) OwnRequests(string) map[string]struct{} { return r.own }
 
 func (r *recordingRequests) NoteHostRequests(_ string, report domain.HostRequests) {
 	r.reports = append(r.reports, report)
@@ -49,7 +52,7 @@ func TestPollRequests_Contract(t *testing.T) {
 	number, seconds := domain.Known[int64], domain.Known[float64]
 	assert.Equal(t, []domain.HostRequest{{
 		ID: "a.1", Model: "M", State: domain.HostPaused, ReusedFrom: "ram", Prompt: number(90), Reused: number(30), Output: number(4),
-		TPS: seconds(21.5), PausedS: seconds(2), ReadS: seconds(2), Others: seconds(1.5),
+		TPS: seconds(21.5), PausedS: seconds(2), ReadS: seconds(2), Others: seconds(1.5), Rank: number(5), Stream: true,
 	}}, report.Live, "write_s was left out, so it is unknown")
 	require.Len(t, report.Ended, 2)
 	assert.Equal(t, domain.HostRequest{
@@ -105,4 +108,35 @@ func TestPollRequests_OldSaguaro(t *testing.T) {
 			assert.Empty(t, endpoint.Availability.Paused())
 		})
 	}
+}
+
+// A host that others fill says what their requests are worth, without one of ours there.
+func TestPollRequests_RanksOfOthers(t *testing.T) {
+	t.Parallel()
+	capacity := func(extra string) string {
+		return `{"format":1,"version":"1.4.5","model":"M","state":"ready","slots":{"total":2,"busy":2,"advised":2},"context":{"advised":100000},"queued":1,"paused":0` + extra + `}`
+	}
+	const live = `{"rev":1,"live":[{"id":"ours","rank":1,"stream":true},{"id":"x","rank":2,"stream":true},{"rank":5,"stream":false}],"ended":[]}`
+	fake := &fakeSaguaro{bodies: map[string]string{"/capacity": capacity(`,"priority_range":[0,9]`), "/requests": live}}
+	poller, _, endpoint := saguaroPoller(t, fake, config.EndpointConfig{})
+	sink := &recordingRequests{quiet: true, own: map[string]struct{}{"ours": {}}}
+	poller.ReportRequests(sink)
+	poller.CountOwnRequests(func(string) int64 { return 1 })
+	poller.pollAll(t.Context())
+	require.EqualValues(t, 2, endpoint.Availability.Others())
+	streamed, whole := endpoint.Availability.OtherRanks()
+	assert.Equal(t, domain.RankCounts{2: 1}, streamed)
+	assert.Equal(t, domain.RankCounts{5: 1}, whole)
+
+	asked := fake.asked["GET /requests"]
+	poller.CountOwnRequests(func(string) int64 { return 3 })
+	poller.pollAll(t.Context())
+	assert.Equal(t, asked, fake.asked["GET /requests"], "nobody else is there")
+	streamed, _ = endpoint.Availability.OtherRanks()
+	assert.Zero(t, streamed)
+
+	fake.bodies["/capacity"] = capacity("")
+	poller.CountOwnRequests(func(string) int64 { return 1 })
+	poller.pollAll(t.Context())
+	assert.Equal(t, asked, fake.asked["GET /requests"], "an older one lets no running answer wait")
 }

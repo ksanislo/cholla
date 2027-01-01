@@ -25,6 +25,8 @@ type HostRequest struct {
 	WriteS     Maybe[float64] `json:"write_s"` // as well
 	// Others is how many requests ran beside it on average.
 	Others Maybe[float64] `json:"others_running"`
+	Rank   Maybe[int64]   `json:"rank"`
+	Stream bool           `json:"stream"`
 }
 
 // HostRequests is one report of a host.

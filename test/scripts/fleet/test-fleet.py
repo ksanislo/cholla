@@ -1332,6 +1332,38 @@ def scenario_overtake(f):
     f.check("nobody goes ahead where a slot is left that is not advised", got == [200, 503, 503], got)
 
 
+def scenario_overtake_others(f):
+    """A host is full with what another gateway and its users sent there. More important requests go ahead all the same."""
+    s, low = Saguaro(f, "s", ["m"], 2), Saguaro(f, "low", ["m"], 1)
+    for host in (s, low):
+        host.set(settle=False, capacity=True, request_state="real", extra={"priority_range": [0, 9]})
+    queue = {"queue": {**QUEUE, "max_wait": "1s"}}
+    other = f.sibling("other")
+    other.start_olla([saguaro_endpoint(s, 100, 0, ["m"])], proxy=queue)
+    f.start_olla([saguaro_endpoint(s, 100, 0, ["m"]), saguaro_endpoint(low, 50, 0, ["m"])], proxy=queue)
+
+    def ask(side, rank):
+        return side.send([user(f"others {time.monotonic()}")], "m", stream=True, headers={"X-Saguaro-Rank": str(rank)})
+
+    def told():
+        return fleet_report(f)[1]["m"].get("overtake")
+
+    agents = [ask(other, 2) for _ in range(2)]
+    f.check("the other gateway has filled the host", [r.status for r in agents] == [200, 200], [r.status for r in agents])
+    wait_for(lambda: get_json(f.port, "/internal/stats/queue")[1]["endpoints"][1].get("others") == 2, 10, "the other gateway's requests to be seen")
+    time.sleep(0.5)
+    r = ask(f, 9)
+    f.check("a free place comes first, on a host of lower priority too", (r.endpoint, r.status) == ("low", 200), host_and_status(r))
+    f.check("a linked gateway is told that two may go ahead", told() == [0, 0, 0] + [2] * 7, told())
+    got = [host_and_status(ask(f, rank)) for rank in (2, 5, 9, 5)]
+    f.check("then as many go ahead as make way, and no more", [g[1] for g in got] == [503, 200, 200, 503] and {g[0] for g in got[1:3]} == {"s"}, got)
+    capacity = get_json(s.port, "/capacity")[1]
+    f.check("the other's wait in the host", (capacity["slots"]["busy"], capacity["paused"]) == (2, 2), capacity)
+    time.sleep(2.5)
+    got = ask(f, 5).status, told()
+    f.check("the host's next report changes nothing about that", got == (503, [0] * 6 + [1] * 4), got)
+
+
 def scenario_saguaro_line(f):
     """A host that takes more requests than it has places says which of them waits."""
     s = Saguaro(f, "s", ["m"], 1)

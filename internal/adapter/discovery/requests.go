@@ -19,6 +19,8 @@ type RequestSink interface {
 	// ExpectsNews reports whether there is a request of ours that endpoint may know more of.
 	ExpectsNews(endpoint string) bool
 	NoteHostRequests(endpoint string, report domain.HostRequests)
+	// OwnRequests returns the IDs under which endpoint may list requests of ours.
+	OwnRequests(endpoint string) map[string]struct{}
 }
 
 // ReportRequests sets who wants to know about running and ended requests. Call it before
@@ -27,13 +29,19 @@ func (p *LoadedModelsPoller) ReportRequests(sink RequestSink) {
 	p.requests = sink
 }
 
-// pollRequests reads what a Saguaro says about its requests, as long as some are ours. An
-// older one has no such list and is left alone for a while. Whatever goes wrong here, only
-// the statistics know less.
+// pollRequests reads what a Saguaro says about its requests, as long as some are ours, or
+// others have places there that they would leave to a more important one. An older one has no
+// such list and is left alone for a while. Without the list the statistics know less, and
+// nobody goes ahead of the others.
 func (p *LoadedModelsPoller) pollRequests(ctx context.Context, endpoint *domain.Endpoint) {
-	if p.requests == nil || !p.requests.ExpectsNews(endpoint.Name) {
+	others := endpoint.Availability.Others() > 0 && endpoint.Availability.RanksRunning()
+	if !others {
+		endpoint.Availability.SetOtherRanks(nil)
+	}
+	if p.requests == nil || !others && !p.requests.ExpectsNews(endpoint.Name) {
 		return
 	}
+	asOf := time.Now()
 	key := endpoint.URLString
 	if until, ok := p.noRequests.Load(key); ok {
 		if again, isTime := until.(time.Time); isTime && time.Now().Before(again) {
@@ -67,6 +75,11 @@ func (p *LoadedModelsPoller) pollRequests(ctx context.Context, endpoint *domain.
 		p.requestRevs.Store(key, *answer.Rev.value)
 	} else {
 		p.requestRevs.Delete(key)
+	}
+	if others {
+		// Ours are looked up after the answer, so that none that began in between is missing.
+		own := p.requests.OwnRequests(endpoint.Name)
+		endpoint.Availability.SetOtherRanks(domain.OthersIn(answer.Live, func(id string) bool { _, ok := own[id]; return ok }, asOf))
 	}
 	p.requests.NoteHostRequests(endpoint.Name, answer.HostRequests)
 }

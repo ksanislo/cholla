@@ -183,3 +183,17 @@ func TestAwaited_IsBounded(t *testing.T) {
 		assert.False(t, record.PromptTokens.Known, "those reported had given up their place long before")
 	}
 }
+
+func TestOwnRequests(t *testing.T) {
+	t.Parallel()
+	assert.Empty(t, (*RequestLog)(nil).OwnRequests("s"))
+	log := NewRequestLog()
+	running, ended, elsewhere := beginAt(log, time.Second, "a"), beginAt(log, time.Second, "b"), beginAt(log, time.Second, "c")
+	beginAt(log, time.Second, "waits here")
+	running.Attempt(saguaro("s"), "m")
+	ended.Attempt(saguaro("s"), "m")
+	elsewhere.Attempt(saguaro("t"), "m")
+	log.Finish(ended, answered)
+	want := map[string]struct{}{running.HostID(): {}, ended.HostID(): {}}
+	assert.Equal(t, want, log.OwnRequests("s"), "the host may list one that has just ended")
+}

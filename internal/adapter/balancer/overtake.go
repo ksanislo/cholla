@@ -12,31 +12,22 @@ import (
 
 // rankCounts is how many requests run with each rank, as backends are told it.
 type rankCounts struct {
-	streamed perRank
-	whole    perRank // answered in one piece, which must not be paused
+	streamed domain.RankCounts
+	whole    domain.RankCounts // answered in one piece, which must not be paused
 }
-
-type perRank [domain.MaxRank + 1]int
 
 // below returns how many can be paused for a request of rank. A backend begins with the
 // lowest, so none from the lowest rank up that must not be paused.
 func (c *rankCounts) below(rank int) int64 {
 	var n int
-	for _, count := range c.streamed[:min(max(rank, 0), c.whole.lowest())] {
+	for _, count := range c.streamed[:min(max(rank, 0), c.whole.Lowest())] {
 		n += count
 	}
 	return int64(n)
 }
 
 // lowest returns the lowest rank that is running.
-func (c *rankCounts) lowest() int { return min(c.streamed.lowest(), c.whole.lowest()) }
-
-func (r *perRank) lowest() int {
-	if i := slices.IndexFunc(r[:], func(count int) bool { return count > 0 }); i >= 0 {
-		return i
-	}
-	return len(r)
-}
+func (c *rankCounts) lowest() int { return min(c.streamed.Lowest(), c.whole.Lowest()) }
 
 // runningRanks counts this Olla's own running requests by endpoint URL and rank.
 type runningRanks struct {
@@ -71,6 +62,21 @@ func (r *runningRanks) on(url string) rankCounts {
 	return rankCounts{}
 }
 
+// runningOn returns the ranks of all requests on a host, as far as they are known: ours, which
+// count from the moment they are sent there, and those of others that it last reported.
+func (p *PrioritySelector) runningOn(endpoint *domain.Endpoint) rankCounts {
+	running := p.ranks.on(endpoint.URLString)
+	if !endpoint.Availability.RanksRunning() {
+		return running
+	}
+	streamed, whole := endpoint.Availability.OtherRanks()
+	for rank := range streamed {
+		running.streamed[rank] += streamed[rank]
+		running.whole[rank] += whole[rank]
+	}
+	return running
+}
+
 // sentRank is the rank that a backend goes by for the request.
 func sentRank(ctx context.Context) int {
 	if rank, _ := constants.GetRequestRank(ctx); rank.Claimed {
@@ -95,16 +101,17 @@ func displaceable(endpoint *domain.Endpoint, running *rankCounts, rank int) int6
 
 // beyond returns how many more requests of rank an endpoint takes although active of limit
 // places are in use. Each one over the limit needs a running request that makes way, and the
-// lowest have done so already for those that are over it now. Requests that did not come
-// through here have an unknown rank, so they are never expected to.
+// lowest have done so already for those that are over it now. In other words, at most limit
+// requests of this rank or a higher one are there at once. One whose rank is not known is
+// never expected to make way.
 //
-// A backend with more places than the limit would pause nobody and run them all, so there
-// the limit is kept.
+// While a backend has a place left, which the limit may keep free, it would pause nobody and
+// run one more, so the limit is kept then.
 func beyond(endpoint *domain.Endpoint, running *rankCounts, rank int, active, limit int64) int64 {
 	if limit <= 0 || active < limit {
 		return 0 // there is a place, or one that is kept from this request
 	}
-	if all := endpoint.Availability.AllSlots(); all == 0 || limit < all {
+	if all := endpoint.Availability.AllSlots(); all == 0 || active < all {
 		return 0
 	}
 	return max(0, displaceable(endpoint, running, rank)-(active-limit))
@@ -192,7 +199,7 @@ func (p *PrioritySelector) overtakingOn(ctx context.Context, l *LoadedModels, en
 	if !c.hot || c.unfit {
 		return o, false
 	}
-	running := p.ranks.on(endpoint.URLString)
+	running := p.runningOn(endpoint)
 	if beyond(endpoint, &running, rank, c.active, c.limit) == 0 {
 		return o, false
 	}
@@ -257,7 +264,7 @@ func (p *PrioritySelector) overtakers(ctx context.Context, endpoint *domain.Endp
 	if client := domain.ClientFrom(ctx); client != nil && client.MaxRank != nil {
 		highest = *client.MaxRank
 	}
-	running := p.ranks.on(endpoint.URLString)
+	running := p.runningOn(endpoint)
 	for rank := range domain.MaxRank + 1 {
 		more := beyond(endpoint, &running, max(domain.MinSentRank, min(rank, highest)), active, limit)
 		if more == 0 {

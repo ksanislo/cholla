@@ -5,6 +5,7 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 ## 0.15.0 - unreleased
 
 - **The dashboard is at the address itself**, such as `http://localhost:40114/`. `/internal/ui/` stays as it was, for reverse proxies that pass on to it. The same visitors may see it, and everybody else gets the same answer at `/` as before: `404`, or `401` with clients. Requests that come through a proxy without the viewer key count among those, so a proxy that passes on everything does not make the page public. See [Getting there](docs/content/configuration/dashboard.md#getting-there).
+- **Important requests go ahead of less important ones from elsewhere too.** A Saguaro lets a running answer pause for a more important request. Until now Cholla only counted on that for answers that it had sent there itself. A host that another gateway or its direct users had filled was full for requests of every rank. Now Cholla reads from the host which ranks are running there, and tells linked gateways as well. A second entry for the same host is no longer needed for this, nor is any setting. It needs `proxy.queue` and a Saguaro that lists its requests. A free place on another host still comes first. See [Ahead of a running request](docs/content/concepts/queueing.md#overtake).
 
 ## 0.14.0 - 2026-12-31
 

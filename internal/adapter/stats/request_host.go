@@ -37,6 +37,28 @@ func (l *RequestLog) ExpectsNews(endpoint string) bool {
 	return false
 }
 
+// OwnRequests returns the IDs under which endpoint may list requests of ours: those that run
+// there, and those that ended while it has not said so yet.
+func (l *RequestLog) OwnRequests(endpoint string) map[string]struct{} {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	own := make(map[string]struct{}, len(l.live))
+	for id, awaited := range l.awaited {
+		if awaited.record.Host == endpoint {
+			own[id] = struct{}{}
+		}
+	}
+	for progress := range l.live {
+		if at := progress.Snapshot(); at.HostID != "" && at.Host == endpoint {
+			own[at.HostID] = struct{}{}
+		}
+	}
+	return own
+}
+
 // NoteHostRequests takes in what endpoint says about its requests. Those that are not ours,
 // or were sent to another host in the meantime, are ignored.
 func (l *RequestLog) NoteHostRequests(endpoint string, report domain.HostRequests) {

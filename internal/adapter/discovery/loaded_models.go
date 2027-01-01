@@ -264,7 +264,7 @@ func (p *LoadedModelsPoller) poll(ctx context.Context, endpoint *domain.Endpoint
 		if err := p.pollSaguaro(limited, endpoint, asOf); err != nil {
 			return err
 		}
-		p.pollRequests(limited, endpoint) // last, because routing does not need it
+		p.pollRequests(limited, endpoint) // last, because most of routing does not need it
 		return nil
 	}
 	running, err := p.fetch(ctx, endpoint)
