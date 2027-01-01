@@ -86,6 +86,46 @@ func TestTasksOnEveryRoute(t *testing.T) {
 	}
 }
 
+// Who may be given a better model than the one that the request names.
+func TestBetterRuleFor(t *testing.T) {
+	t.Parallel()
+	app := rankedApp(t, "ranking: [Big, Small]\ntasks: {any: Small}\n")
+	named := app.naming(t.Context())
+	allowed := func(ctx context.Context, name string) bool { return named.betterRuleFor(ctx, name) != nil }
+	assert.True(t, allowed(t.Context(), "small"), "everybody, where there are no clients")
+	assert.False(t, allowed(t.Context(), "any"), "a task has its own rule")
+	assert.False(t, allowed(t.Context(), "Embed"), "nothing is better than an unranked model")
+	assert.False(t, allowed(domain.WithViaOlla(t.Context()), "Small"), "the other one has settled it")
+	assert.True(t, allowed(domain.WithClient(t.Context(), &domain.Client{OrBetter: true}), "Small"))
+	assert.False(t, allowed(domain.WithClient(t.Context(), &domain.Client{}), "Small"))
+	named.orBetter = false
+	assert.False(t, allowed(t.Context(), "Small"))
+}
+
+// While the host with the named model is down, only a better one that is loaded already answers.
+func TestResolveNamed_HostDown(t *testing.T) {
+	t.Parallel()
+	app := rankedApp(t, "ranking: [Big, Small]\ntasks: {any: Small}\n")
+	other := &domain.Endpoint{Name: "b", URLString: "http://b", Status: domain.StatusHealthy}
+	app.modelRegistry = &fleetRegistry{models: map[string][]string{"http://a": {"Small"}, "http://b": {"Big"}}}
+	running := "Big"
+	app.modelsOnFn = func(e *domain.Endpoint) []balancer.ModelStatus {
+		if e == other && running != "" {
+			return []balancer.ModelStatus{{Model: running}}
+		}
+		return nil
+	}
+	named := app.naming(t.Context())
+	ask := func() []*domain.Endpoint {
+		profile := domain.NewRequestProfile("/v1/chat/completions")
+		floor := &qualityFloor{ranking: named.quality, rule: named.betterRuleFor(t.Context(), "Small"), rank: 1, asked: 2, named: true}
+		return app.resolveNamed(t.Context(), profile, floor, []*domain.Endpoint{other}, func() []*domain.Endpoint { return []*domain.Endpoint{} })
+	}
+	assert.Equal(t, []*domain.Endpoint{other}, ask())
+	running = ""
+	assert.Empty(t, ask(), "no load is caused for it, and the client hears that at once")
+}
+
 func TestWatchRanking(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "ranking.yaml")
