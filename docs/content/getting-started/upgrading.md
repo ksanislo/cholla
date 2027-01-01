@@ -59,6 +59,8 @@ sudo /opt/cholla/deploy.sh revert             # back, if you do not like it
 
 `activate` needs a test that passed within the last 4 hours and since the last start of the machine. It does not go ahead while a linked gateway is down or is being changed itself. After the change the new one has to become healthy and to pass on an answer. If only the hosts are busy, it gets up to a minute and then stays all the same.
 
+New requests wait during a change, and none is refused. Answers that are under way get up to 5 seconds to finish. What takes longer is cut off, and the client has to ask again.
+
 After a power cut in the middle of a change, the release that worked before runs again. `status` shows what is where.
 
 !!! warning "Never replace files of the live release by hand"
