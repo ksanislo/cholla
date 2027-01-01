@@ -1,6 +1,10 @@
 package domain
 
-import "testing"
+import (
+	"testing"
+	"testing/synctest"
+	"time"
+)
 
 func TestRankLimit(t *testing.T) {
 	t.Parallel()
@@ -46,4 +50,51 @@ func TestRankLimit(t *testing.T) {
 	if NewSentRank(e, nil, 9) != nil {
 		t.Error("every request may have another key")
 	}
+}
+
+func TestRankLimit_OlderRequestSaysNothingNew(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := &Endpoint{Name: "a", Availability: NewAvailability(nil, false, 0)}
+		old := NewSentRank(e, nil, 9)
+		if !old.Note(Known[int64](5)) {
+			t.Fatal("the limit is news")
+		}
+		time.Sleep(time.Minute)
+		NewSentRank(e, nil, 9).Note(Known[int64](9)) // it has been raised, and old still runs
+		for range 3 {
+			if old.Note(Known[int64](5)) {
+				t.Error("warned about a limit that is gone")
+			}
+		}
+		if got := e.RankLimit(nil); got != MaxRank {
+			t.Errorf("limit %d from before it was raised", got)
+		}
+		time.Sleep(time.Minute)
+		if !NewSentRank(e, nil, 9).Note(Known[int64](4)) || e.RankLimit(nil) != 4 {
+			t.Error("a new limit is news")
+		}
+	})
+}
+
+func TestRankLimit_IsForgotten(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := &Endpoint{Name: "a", Availability: NewAvailability(nil, false, 0)}
+		NewSentRank(e, nil, 9).Note(Known[int64](5))
+		time.Sleep(rankLimitAge - time.Second)
+		if got := e.RankLimit(nil); got != 5 {
+			t.Errorf("limit %d, and nothing says that it is gone", got)
+		}
+		time.Sleep(time.Second)
+		if got := e.RankLimit(nil); got != MaxRank {
+			t.Errorf("limit %d, so nobody will find out that it has been raised", got)
+		}
+		if NewSentRank(e, nil, 9).Note(Known[int64](5)) {
+			t.Error("warned again about the same limit")
+		}
+		if got := e.RankLimit(nil); got != 5 {
+			t.Errorf("limit %d after it was met again", got)
+		}
+	})
 }
