@@ -130,6 +130,10 @@ const (
 	// itself sets it, and only for a peer.
 	HeaderXOllaPeerWait = "X-Olla-Peer-Wait"
 
+	// HeaderXOllaMinContext tells a peer how long requests for the task may be, in tokens. Only
+	// Olla itself sets it, and only for a peer.
+	HeaderXOllaMinContext = "X-Olla-Min-Context"
+
 	// HeaderXOllaHost names the hosts that a request from another Olla is for, one or a list.
 	// It is only taken from a client with show_hosts, and never passed on.
 	HeaderXOllaHost = "X-Olla-Host"

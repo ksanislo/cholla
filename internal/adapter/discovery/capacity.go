@@ -79,7 +79,12 @@ func (c *saguaroCapacity) report(asOf time.Time) slotReport {
 		report.total = advised
 	}
 	if report.context == 0 && c.Context.PerChat > 0 {
-		report.context, report.unproven = c.Context.PerChat, true
+		// It has not run the model yet, or it would say what fits. Nothing it knows speaks
+		// against the whole length, unless its memory for all chats is smaller.
+		report.context = c.Context.PerChat
+		if c.Context.Total > 0 {
+			report.context = min(report.context, c.Context.Total)
+		}
 	}
 	report.queued, report.traits = max(0, c.Queued), c.traits()
 	if c.Paused != nil {

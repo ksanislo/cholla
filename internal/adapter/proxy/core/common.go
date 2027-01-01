@@ -64,9 +64,10 @@ func CopyHeaders(proxyReq, originalReq *http.Request, endpoint *domain.Endpoint)
 
 		// The floor is settled here. A second Olla behind this one would apply its own
 		// ranking to the model already chosen. Whether to wait at a peer is not for a client to say,
-		// nor which of its hosts is meant.
+		// nor which of its hosts is meant or good enough.
 		if normalisedHeader == constants.HeaderXOllaMinQuality || normalisedHeader == constants.HeaderXOllaTask ||
-			normalisedHeader == constants.HeaderXOllaPeerWait || normalisedHeader == constants.HeaderXOllaHost {
+			normalisedHeader == constants.HeaderXOllaPeerWait || normalisedHeader == constants.HeaderXOllaHost ||
+			normalisedHeader == constants.HeaderXOllaMinContext {
 			continue
 		}
 
@@ -106,9 +107,14 @@ func CopyHeaders(proxyReq, originalReq *http.Request, endpoint *domain.Endpoint)
 	// Auth is applied after these so the auth: section always wins on conflict. If the
 	// user accidentally puts Authorization in headers: and auth:, auth: takes precedence.
 	if endpoint != nil {
-		if task := domain.RequestTaskFrom(originalReq.Context()).Name; endpoint.Peer && isHeaderText(task) {
+		if task := domain.RequestTaskFrom(originalReq.Context()); endpoint.Peer {
 			// The model says nothing about the task, for which the peer may prefer some hosts.
-			proxyReq.Header.Set(constants.HeaderXOllaTask, task)
+			if isHeaderText(task.Name) {
+				proxyReq.Header.Set(constants.HeaderXOllaTask, task.Name)
+			}
+			if task.Context > 0 {
+				proxyReq.Header.Set(constants.HeaderXOllaMinContext, strconv.FormatInt(task.Context, 10))
+			}
 		}
 		if wait, ok := domain.PeerWaitFrom(originalReq.Context()); ok && endpoint.Peer {
 			proxyReq.Header.Set(constants.HeaderXOllaPeerWait, wait.String())

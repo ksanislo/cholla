@@ -58,6 +58,7 @@ With `?after=<revision>&wait=20s` the answer comes as soon as the report differs
 | `data[].step` | The cheapest step the next request could take, see below |
 | `data[].free` | Slots at that step; `-1` for no limit |
 | `data[].places` | How many requests can run at once, free or not, on the hosts that have it loaded, or on all that could load it if none has; `-1` for no limit. Absent before 0.11.1 |
+| `data[].context` | How long a request may surely be, in tokens, on the host that takes the longest. Hosts that are held or down for now count, and so does `context_size`. Absent when none says, and before 0.15.0 |
 | `data[].slots` | Slots at each step |
 | `data[].overtake` | How many requests of each rank, 0 to 9, a full host would take by letting [less important ones wait](../concepts/queueing.md#overtake), up to the caller's `max_rank`. Absent when none |
 
@@ -80,6 +81,10 @@ Models on different hosts share those hosts' slots, so do not add up the slots o
 `POST /olla/fleet?recall=<id>`
 
 Ends the wait of a request that the caller sent with `X-Olla-Peer-Wait: <longest>; id=<id>`, using the same key. The answer is `{"given_back": true}` if it was waiting. The request itself then gets a `503` with `X-Olla-Unserved: waiting`, which is what says that no host was given it. With `{"given_back": false}` it does not wait: it has begun, has ended or has not arrived yet, and nothing changes. It does not count for the client's `requests_per_minute`.
+
+## How long a request may be {#min-context}
+
+A request for a [task with a `context`](../concepts/model-ranking.md#context-size) comes here with the name of the model and `X-Olla-Min-Context: <tokens>`. Only hosts whose context is known to be that large answer it. If they are full, held or down, it waits or gets a `503`, and goes to no other meanwhile. If no host here is known to be large enough, those that do not say how much they have may answer, as somebody has set a `context_size` for this Olla on the other side. Otherwise it gets a `404` with the code `context_unavailable`. All of these have `X-Olla-Unserved`, so the other Olla may try elsewhere. The header is only read from another Olla, and never passed on.
 
 ## Hosts
 

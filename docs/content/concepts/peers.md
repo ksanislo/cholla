@@ -164,7 +164,7 @@ Each Olla applies its own `max_rank` to the user behind a request, so the lower 
 - **With the [queue](queueing.md)**, enable it on both sides. A request that has no place at the Olla its client uses [waits at the peer](queueing.md#with-peers), by its rank there.
 - **`X-Olla-Endpoint` names the peer,** not the host behind it. The same goes for the other `X-Olla-*` headers, which always describe your own Olla.
 - **New models on a running peer** can take up to `model_discovery.interval` to become routable. Models that disappear stop being chosen within seconds.
-- **[Tasks](model-ranking.md#through-a-peer) are settled by the first Olla**, with their request fields. The peer only applies its own `prefer_hosts` for a task of the same name.
+- **[Tasks](model-ranking.md#through-a-peer) are settled by the first Olla**, with their request fields. The peer only applies its own `prefer_hosts` for a task of the same name, and keeps to the [length](model-ranking.md#context-size) that the task promises.
 - **`X-Olla-Min-Quality` is settled by the first Olla** and not forwarded.
 - **A peer that is too old to have `/olla/fleet`** needs explicit `health_check_url`, `model_url` and `loaded_models_url` values. It then counts as an endpoint that does not report, and can loop: do not let it point back.
 - **Use HTTPS between sites.** Prompts and keys cross the link.

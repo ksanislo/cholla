@@ -106,6 +106,9 @@ type FleetModel struct {
 	// model loaded, or on all that could load it if none has. It is FleetNoLimit without a
 	// limit, and absent in the reports of older versions.
 	Places int `json:"places,omitempty"`
+	// Context is how long a request may surely be on the host that takes the longest, in
+	// tokens, held ones included. It is absent if none says, and in reports of older versions.
+	Context int64 `json:"context,omitempty"`
 }
 
 // FleetSlots counts the requests each step can take. FleetStepShared has no bound and

@@ -77,7 +77,7 @@ func FuzzAddRequestFields(f *testing.F) {
 
 // Each attempt starts from what the client sent, so values for one model do not reach another.
 func TestRequestFieldsPerAttempt(t *testing.T) {
-	task := &domain.RequestTask{Name: "house", Fields: &domain.RequestFields{SetFor: map[string]map[string]json.RawMessage{
+	task := &domain.RequestTask{Name: "house", Context: 500, Fields: &domain.RequestFields{SetFor: map[string]map[string]json.RawMessage{
 		"one": rawFields(t, `{"top_k":1}`), "two": rawFields(t, `{"top_p":2}`),
 	}}}
 	a, b := &domain.Endpoint{URLString: "http://a"}, &domain.Endpoint{URLString: "http://b", Peer: true}
@@ -86,6 +86,7 @@ func TestRequestFieldsPerAttempt(t *testing.T) {
 	for endpoint, want := range map[*domain.Endpoint]string{a: `{"top_k":1,"model":"one"}`, b: `{"top_p":2,"model":"two"}`} {
 		r := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"house"}`)).WithContext(ctx)
 		r.Header.Set(constants.HeaderXOllaTask, "made up")
+		r.Header.Set(constants.HeaderXOllaMinContext, "1")
 		RewriteModelForAlias(ctx, r, endpoint)
 		body := make([]byte, 100)
 		n, _ := r.Body.Read(body)
@@ -95,5 +96,6 @@ func TestRequestFieldsPerAttempt(t *testing.T) {
 		out := httptest.NewRequest("POST", "/", nil)
 		CopyHeaders(out, r, endpoint)
 		assert.Equal(t, map[bool]string{true: "house"}[endpoint.Peer], out.Header.Get(constants.HeaderXOllaTask), "only a peer learns the task")
+		assert.Equal(t, map[bool]string{true: "500"}[endpoint.Peer], out.Header.Get(constants.HeaderXOllaMinContext), "or how long its requests may be")
 	}
 }

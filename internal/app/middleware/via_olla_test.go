@@ -32,3 +32,15 @@ func TestMarkViaOlla_PeerWait(t *testing.T) {
 		})).ServeHTTP(httptest.NewRecorder(), r)
 	}
 }
+
+func TestMarkViaOlla_NeededContext(t *testing.T) {
+	t.Parallel()
+	for via, want := range map[string]int64{"1.1 olla/v1": 500, "": 0} {
+		r := httptest.NewRequest(http.MethodPost, "/", http.NoBody)
+		r.Header.Set(constants.HeaderVia, via)
+		r.Header.Set(constants.HeaderXOllaMinContext, "500")
+		MarkViaOlla(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, want, domain.NeededContext(r.Context()), "only another Olla may ask for it")
+		})).ServeHTTP(httptest.NewRecorder(), r)
+	}
+}

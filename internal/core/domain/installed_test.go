@@ -65,7 +65,7 @@ func TestSetInstalled_FactsBeforeALoad(t *testing.T) {
 	assert.Nil(t, a.NotLoaded())
 	a.SetBackend(BackendState{At: time.Now(), Loaded: []string{"run"}, Slots: map[string]int64{"run": 2}, Contexts: map[string]int64{"run": 500}})
 	a.SetInstalled([]InstalledModel{
-		{Name: "Run", Loaded: true, Slots: 4, Context: 900, Unproven: true},
+		{Name: "Run", Loaded: true, Slots: 4, Context: 900, Untried: true},
 		{Name: "Rest", Slots: 8, Context: 700, Images: new(false), LoadTime: time.Minute},
 	})
 	assert.EqualValues(t, 2, a.Limit(0, "Run"), "the running model's own report counts")

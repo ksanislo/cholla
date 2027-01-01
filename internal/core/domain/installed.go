@@ -35,8 +35,9 @@ type InstalledModel struct {
 	Context  int64
 	Slots    int64
 	Loaded   bool
-	// Unproven is set when the backend does not vouch that Context fits in its memory.
-	Unproven bool
+	// Untried is set when Context is what the backend would allow, and it does not say that it
+	// found less to fit.
+	Untried bool
 	// LoadFailed is set for a while after the backend could not load it.
 	LoadFailed bool
 }
@@ -71,10 +72,10 @@ func (a *Availability) SetInstalled(models []InstalledModel) {
 			if model.Slots > 0 && (facts.slots == 0 || !running) {
 				facts.slots = model.Slots
 			}
-			// A number without a promise says less than one that came with it.
-			promised := facts.context > 0 && !facts.unproven
-			if model.Context > 0 && (facts.context == 0 || (!running && (!model.Unproven || !promised))) {
-				facts.context, facts.unproven = model.Context, model.Unproven
+			// What was found out by running the model says more than what it could be.
+			promised := facts.context > 0 && !facts.unproven && !facts.untried
+			if model.Context > 0 && (facts.context == 0 || (!running && (!model.Untried || !promised))) {
+				facts.context, facts.unproven, facts.untried = model.Context, false, model.Untried
 			}
 			facts.learnTraits(model.ModelTraits)
 			facts.Error = model.Error
@@ -119,7 +120,7 @@ func (a *Availability) NotLoaded() []InstalledModel {
 		}
 		facts := a.factsOf(key)
 		model.ModelTraits = facts.ModelTraits
-		model.Context, model.Unproven, model.Slots = facts.context, facts.unproven, facts.slots
+		model.Context, model.Untried, model.Slots = facts.context, facts.untried, facts.slots
 		model.Loaded, model.LoadFailed = false, a.loadFailed(key)
 		rest = append(rest, model)
 	}
@@ -134,7 +135,7 @@ func (a *Availability) About(model string) InstalledModel {
 	}
 	facts := a.factsOf(model)
 	about.ModelTraits = facts.ModelTraits
-	about.Context, about.Unproven, about.Slots, about.LoadTime = facts.context, facts.unproven, facts.slots, facts.loadTime
+	about.Context, about.Untried, about.Slots, about.LoadTime = facts.context, facts.untried, facts.slots, facts.loadTime
 	about.LoadFailed = a.loadFailed(model)
 	return about
 }

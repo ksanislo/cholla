@@ -115,7 +115,12 @@ type modelFacts struct {
 	loadTime time.Duration
 	context  int64
 	slots    int64
+	// promised is what a peer's hosts surely take. Its own rules decide about longer requests.
+	promised int64
+	// unproven is set when the backend says that context may be too much for its memory.
 	unproven bool
+	// untried is set when context comes from a list and the model may never have run there.
+	untried bool
 }
 
 // Availability is whether an endpoint may be given new requests right now, apart from
@@ -265,7 +270,9 @@ func (a *Availability) SetBackend(state BackendState) {
 func (a *Availability) learn(state *BackendState) {
 	for model, size := range state.Contexts {
 		if size > 0 {
-			a.updateFacts(model, func(facts *modelFacts) { facts.context, facts.unproven = size, state.ContextsUnproven })
+			a.updateFacts(model, func(facts *modelFacts) {
+				facts.context, facts.unproven, facts.untried = size, state.ContextsUnproven, false
+			})
 		}
 	}
 	var most int64
@@ -422,6 +429,26 @@ func (a *Availability) Reported() bool {
 // ContextProven reports whether the backend vouches for the size that ContextOf returns.
 func (a *Availability) ContextProven(model string) bool {
 	return a != nil && !a.factsOf(model).unproven
+}
+
+// SetPromised records how long a request to a peer may surely be, by model. One without a
+// number promises nothing.
+func (a *Availability) SetPromised(contexts map[string]int64) {
+	if a == nil {
+		return
+	}
+	for model, tokens := range contexts {
+		if model = strings.ToLower(model); a.factsOf(model).promised != tokens {
+			a.updateFacts(model, func(facts *modelFacts) { facts.promised = tokens })
+		}
+	}
+}
+
+func (a *Availability) promisedContext(model string) int64 {
+	if a == nil {
+		return 0
+	}
+	return a.factsOf(model).promised
 }
 
 // ContextUse returns how full the backend's context memory is, or nil if it does not say.

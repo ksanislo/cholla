@@ -77,10 +77,12 @@ tasks:
 
 The names are free, the number is what counts. `/olla/proxy/v1/models` gives it as `context_length`.
 
-A host qualifies with a model if the context it [reports](load-balancing.md#limits-from-the-host) for that model is large enough, or else its `context_size`. When both are known the smaller one counts. Set `context_size` on
+A host qualifies with a model if the context it [reports](load-balancing.md#limits-from-the-host) for that model is large enough, or else its `context_size`. When both are known the smaller one counts. What a Saguaro declares counts at once, also for a model that it has never loaded: if less turns out to fit, the host says so after the first load and no longer qualifies. Set `context_size` on
 
 - a host that promises more than works in practice
-- a host that cannot say, such as another Olla, or a llama-swap whose models have not all been loaded since Olla started. Until a model has been loaded once, `context_size` stands for it. For models that are never reported, make it the smallest that applies
+- a host that cannot say, such as a llama-swap whose models have not all been loaded since Olla started. Until a model has been loaded once, `context_size` stands for it. For models that are never reported, make it the smallest that applies
+
+A [linked gateway](peers.md) needs no `context_size`. It says how long a request may be on the best of its hosts, and is told the length with each request for such a task, so that only a host with that much answers there. One before 0.15.0 does neither: set `context_size` to what all of its hosts have.
 
 If every host that qualifies is full, held or down, the request waits or gets a `503` as usual. If none qualifies at all it gets a `404` with the code `context_unavailable` at once, and the task is not listed.
 

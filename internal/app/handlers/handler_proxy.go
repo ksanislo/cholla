@@ -545,6 +545,7 @@ func (a *Application) getCompatibleEndpoints(ctx context.Context, pr *proxyReque
 // the model first and must not. If that leaves none, it notes whether the reason is a pause,
 // so that the client is told to come back rather than that there is no such model.
 func (a *Application) acceptingEndpoints(ctx context.Context, pr *proxyRequest, choose func(context.Context) ([]*domain.Endpoint, error)) ([]*domain.Endpoint, error) {
+	choose = a.withNeededContext(ctx, pr, choose)
 	if floor := qualityFloorOf(pr.profile); floor != nil && floor.rule != nil && a.pinnedModelFn != nil {
 		floor.kept = a.pinnedModelFn(ctx)
 	}
@@ -609,14 +610,20 @@ func (a *Application) anyRestricted(ctx context.Context) bool {
 	})
 }
 
+// modelChoice returns the choice of models that the routing has left, or nil if it is settled.
+func (pr *proxyRequest) modelChoice() *domain.ModelChoice {
+	if pr.profile == nil {
+		return nil
+	}
+	raw, _ := pr.profile.InspectionMeta.Load(constants.InspectionMetaModelChoiceKey)
+	choice, _ := raw.(*domain.ModelChoice)
+	return choice
+}
+
 // wantedModels lists what this request may ask endpoint for.
 func (pr *proxyRequest) wantedModels(endpoint *domain.Endpoint) []string {
-	if pr.profile != nil {
-		if raw, ok := pr.profile.InspectionMeta.Load(constants.InspectionMetaModelChoiceKey); ok {
-			if choice, ok := raw.(*domain.ModelChoice); ok {
-				return choice.Candidates(endpoint.URLString)
-			}
-		}
+	if choice := pr.modelChoice(); choice != nil {
+		return choice.Candidates(endpoint.URLString)
 	}
 	return []string{pr.model}
 }

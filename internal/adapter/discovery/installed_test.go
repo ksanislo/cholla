@@ -24,8 +24,8 @@ func TestParseInstalled(t *testing.T) {
 		{"id":"C","loaded":false,"params":1530000000},{"id":"D","loaded":false,"params":{"odd":1}}]}`), 0)
 	assert.Equal(t, []domain.InstalledModel{
 		{Name: "A", Loaded: true, Context: 800, Slots: 4, Images: new(true), Quant: "q4", LoadTime: 61500 * time.Millisecond},
-		{Name: "B", Context: 2000, Unproven: true, Params: "7B", Size: 4000},
-		{Name: "C", Params: "1.5B", Unproven: true}, {Name: "D", Unproven: true},
+		{Name: "B", Context: 2000, Untried: true, Params: "7B", Size: 4000},
+		{Name: "C", Params: "1.5B", Untried: true}, {Name: "D", Untried: true},
 	}, got)
 }
 

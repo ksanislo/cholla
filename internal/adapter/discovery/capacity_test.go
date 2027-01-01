@@ -30,8 +30,12 @@ func TestPollSaguaro_Capacity(t *testing.T) {
 			body: `{"format":1,"state":"unloaded","model":"M","slots":{"total":4,"busy":0},"context":{"per_chat":1000,"advised":800}}`,
 		},
 		{
-			name: "no promise that the context fits", loaded: []string{"M", "nick"}, limit: 4, contextUsed: -1,
+			name: "a model that it has not run yet", loaded: []string{"M", "nick"}, limit: 4, reliable: 1000, contextUsed: -1,
 			body: `{"format":1,"state":"ready","model":"M","slots":{"total":4},"context":{"per_chat":1000,"total":3000},"quant":"Q8_0"}`,
+		},
+		{
+			name: "all its memory is less than one chat may ask for", limit: 4, reliable: 600, contextUsed: -1,
+			body: `{"format":1,"state":"unloaded","model":"M","slots":{"total":4},"context":{"per_chat":1000,"total":600}}`,
 		},
 		{name: "switching", body: `{"format":1,"state":"switching","model":"M","target":"N"}`, paused: "switching", coming: "N", contextUsed: -1},
 		{name: "a state of a later version", body: `{"format":1,"state":"napping"}`, paused: "napping", contextUsed: -1},

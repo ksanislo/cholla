@@ -415,7 +415,7 @@ func (r *ModelRanking) Rule(task ModelTask) *LevelRule {
 
 	fields, _ := task.fields() // checked when the file was read
 	rule := &LevelRule{
-		Task:  &domain.RequestTask{Fields: fields, PreferHosts: task.PreferHosts, Rank: task.Rank},
+		Task:  &domain.RequestTask{Fields: fields, PreferHosts: task.PreferHosts, Rank: task.Rank, Context: task.Context},
 		Level: make(map[string]int), Requires: task.Requires, SwapProtect: task.SwapProtect, Context: task.Context,
 		LoadBetter: task.LoadBetter, PreferBest: task.Prefer == TaskPreferBest,
 	}

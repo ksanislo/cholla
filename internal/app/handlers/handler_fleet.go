@@ -84,6 +84,16 @@ func (a *Application) withHighestRank(ctx context.Context) context.Context {
 	return ctx
 }
 
+// longest is how long a request may surely be on one of endpoints, in tokens, or 0 if none says.
+func longest(endpoints []*domain.Endpoint, candidates map[string][]string) (tokens int64) {
+	for _, endpoint := range endpoints {
+		for _, model := range candidates[endpoint.URLString] {
+			tokens = max(tokens, endpoint.ReliableContext(model))
+		}
+	}
+	return tokens
+}
+
 // fleetOffers lists every name a request may use with the models behind it on endpoints.
 // Aliases and quality classes are included so that an Olla without its own definition of
 // one can still route it here.
@@ -92,18 +102,23 @@ func (a *Application) fleetOffers(ctx context.Context, endpoints []*domain.Endpo
 		return nil
 	}
 	offers := make(map[string]balancer.FleetOffer)
+	// A host that is held or down for now still counts for what may be promised.
+	known := endpoints
+	if all, err := a.discoveryService.GetHealthyEndpoints(domain.WithUnavailableEndpoints(ctx)); err == nil {
+		known = domain.AllowedEndpoints(ctx, domain.WithoutPeers(all))
+	}
 	add := func(id, kind string, models []string, tokens int64) {
 		key := strings.ToLower(id)
 		if _, taken := offers[key]; taken {
 			return
 		}
-		candidates := a.candidatesWithRoom(ctx, endpoints, models, &contextRoom{tokens: tokens})
+		candidates := a.candidatesWithRoom(ctx, known, models, &contextRoom{tokens: tokens})
 		if kind == domain.FleetKindAlias && slices.ContainsFunc(endpoints, func(e *domain.Endpoint) bool { return slices.Contains(candidates[e.URLString], id) }) {
 			// An alias that lists itself is the same model under several names. Peers that have
 			// that model too would leave out a name that only stands for others.
 			kind = domain.FleetKindModel
 		}
-		offers[key] = balancer.FleetOffer{ID: id, Kind: kind, Candidates: candidates}
+		offers[key] = balancer.FleetOffer{ID: id, Kind: kind, Candidates: candidates, Context: longest(known, candidates)}
 	}
 
 	// In the order requests are resolved: an alias hides a model of the same name.

@@ -63,7 +63,7 @@ A Saguaro with `GET /capacity` declares what it can take. Olla then asks only th
 | `slots.advised`, else `slots.total` | Uses it as the host's limit, or `max_active` if that is lower |
 | `slots.busy` | Counts requests that did not come through Olla |
 | `context.advised` | Relies on it for [tasks with a context](../../concepts/model-ranking.md#context-size) and [long requests](../../concepts/load-balancing.md#context-fit), or on `context_size` if that is lower |
-| `context.per_chat` | Without `advised`: skips the host for longer requests, but does not rely on it for tasks unless `context_size` is set |
+| `context.per_chat` | Without `advised`, which a model has only after its first load: counts like it, or `context.total` if that is lower |
 | `context.total`, `context.active` | Holds back a request that does not fit in the rest. Chats that are only kept (`context.kept`) make way, so they do not count |
 | `images`, `quant` | Keeps pictures away from a model that cannot read them (see [Installed models](#installed-models)), and shows the format of the weights in the status |
 | `idle_s` | Knows for how long nobody has used the host, when one has to load another model |

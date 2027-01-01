@@ -1253,6 +1253,69 @@ def scenario_peers_other_name_old(f):
         f.check("an older peer has a model under another name", None, "needs --old-peer")
 
 
+def scenario_peers_context(f):
+    """A task promises a length that only one host behind a linked gateway has. No context_size is set anywhere."""
+    near, small, large = (Saguaro(f, n, ["m"]) for n in ("near", "small", "large"))
+    for host, size in ((near, 262144), (small, 262144), (large, 524288)):
+        # None says what it advises, as before a model has been loaded for the first time.
+        host.set(settle=False, capacity=True, context=size)
+    hold = f.dir / "large.hold"
+    tasks = "".join(f"  coding-{k}: {{at_least: m, context: {k * 1024}}}\n" for k in (256, 512, 1024))
+    y = pair(f, [saguaro_endpoint(near, 100, 0, ["m"])],
+             [saguaro_endpoint(small, 100, 0, ["m"]), saguaro_endpoint(large, 50, 0, ["m"], hold_files=[str(hold)])],
+             x_side={"model_ranking_file": ranking_file(f, "ranking: [m]\ntasks:\n" + tasks)})
+
+    def served():
+        return [sum(n for path, n in get_json(host.port, "/_mock/stats")[1]["by_path"].items() if "completions" in path) for host in (near, small, large)]
+
+    def ask(model, path=OPENAI):
+        before = served()
+        r = f.send([user(f"long {time.monotonic()}")], model, path=path, max_tokens=64, timeout=20)
+        return r.status, r.endpoint, [now - was for now, was in zip(served(), before)]
+
+    wait_for(lambda: "coding-512" in listed(f), 20, "the long task to be listed")
+    f.check("a task is offered for what a host behind the peer declares", "coding-1024" not in listed(f), listed(f))
+    f.check("the report says how long a request may be", fleet_report(y)[1]["m"].get("context") == 524288, fleet_report(y))
+    for path in (OPENAI, ANTHROPIC):
+        got = ask("coding-512", path)
+        f.check(f"it gets the host that has the room ({path.split('/')[2]})", got == (200, "peer", [0, 0, 1]), got)
+    got = ask("coding-256")
+    f.check("a shorter one stays here", got == (200, "near", [1, 0, 0]), got)
+    got = ask("coding-1024")
+    f.check("one that nobody has is refused", got[0] == 404 and got[2] == [0, 0, 0], got)
+
+    hold.touch()
+    time.sleep(3)
+    got = ask("coding-512"), ask("coding-512")
+    f.check("while that host is held it goes to none that is too small", all(g[0] == 503 and g[2] == [0, 0, 0] for g in got), got)
+    hold.unlink()
+    wait_for(lambda: f.send([user("back")], "coding-512").status == 200, 20, "the host to be back")
+    got = ask("coding-512")
+    f.check("and comes back with it", got == (200, "peer", [0, 0, 1]), got)
+
+
+def scenario_peers_context_older(f):
+    """An older gateway says nothing about lengths. The context_size that is set for it counts, as ever."""
+    if not f.old_peer:
+        f.check("with an older version (--old-peer)", None)
+        return
+    for name, size in (("without", None), ("with", 524288)):
+        g = f.sibling(name)
+        near, large = Saguaro(g, "near", ["m"]), Saguaro(g, "large", ["m"])
+        near.set(settle=False, capacity=True, context=262144)
+        large.set(settle=False, capacity=True, context=524288)
+        y = pair(g, [saguaro_endpoint(near, 100, 0, ["m"])], [saguaro_endpoint(large, 100, 0, ["m"])], y_bin=f.old_peer,
+                 x_side={"model_ranking_file": ranking_file(g, "ranking: [m]\ntasks:\n  coding-512: {at_least: m, context: 524288}\n"),
+                         "peer": {"context_size": size} if size else {}})
+        if "context" in fleet_report(y)[1].get("m", {}):
+            f.check("an older one that does not know of it (--old-peer)", None)
+            return
+        time.sleep(2.5)
+        r = g.send([user("long")], "coding-512", timeout=20)
+        want = (200, "peer") if size else (503, None)
+        f.check(f"{name} a context_size for it", (r.status, r.endpoint) == want, (r.status, r.endpoint, r.body))
+
+
 def scenario_peers_rank_hosts(f):
     """With a peer configured, a client's limit still holds at hosts that know only the older
     names of a rank, and an endpoint's own headers come before all of them."""

@@ -285,6 +285,11 @@ func (p *LoadedModelsPoller) poll(ctx context.Context, endpoint *domain.Endpoint
 
 func (p *LoadedModelsPoller) noteFleet(endpoint *domain.Endpoint, report *domain.FleetReport, asOf time.Time) (unsettled bool) {
 	endpoint.Availability.SetVersion(cleanNote(report.Cholla))
+	contexts := make(map[string]int64, len(report.Models))
+	for i := range report.Models {
+		contexts[report.Models[i].ID] = max(0, report.Models[i].Context)
+	}
+	endpoint.Availability.SetPromised(contexts)
 	return p.sink.SetFleet(endpoint.URLString, report, asOf)
 }
 

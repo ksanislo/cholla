@@ -67,3 +67,52 @@ func TestReliableContext(t *testing.T) {
 		}
 	}
 }
+
+func TestReliableContext_Peer(t *testing.T) {
+	e := &Endpoint{Peer: true, Availability: NewAvailability(nil, false, 0)}
+	e.Availability.SetPromised(map[string]int64{"M": 9, "older": 0})
+	check := func(model string, configured, want int64) {
+		t.Helper()
+		e.ContextSize = configured
+		if got := e.ReliableContext(model); got != want {
+			t.Errorf("%s with %d configured: got %d, want %d", model, configured, got, want)
+		}
+	}
+	check("m", 0, 9)
+	check("m", 8, 8)
+	check("m", 10, 9)
+	check("older", 0, 0)
+	check("older", 8, 8)
+	if e.Availability.ContextOf("m") != 0 {
+		t.Error("it says nothing about what is too long there")
+	}
+	e.Availability.SetPromised(map[string]int64{"m": 0})
+	check("m", 0, 0)
+	e.Availability = nil
+	check("m", 7, 7)
+}
+
+// What a host lists for a model that it has not run counts until it knows better.
+func TestReliableContext_Listed(t *testing.T) {
+	a := NewAvailability(nil, false, 0)
+	e := &Endpoint{Availability: a}
+	list := []InstalledModel{{Name: "M", Context: 900, Untried: true}}
+	a.SetInstalled(list)
+	if got := e.ReliableContext("m"); got != 900 || !a.NotLoaded()[0].Untried {
+		t.Errorf("got %d", got)
+	}
+	a.SetBackend(BackendState{At: time.Now(), Loaded: []string{"m"}, Contexts: map[string]int64{"m": 500}})
+	a.SetBackend(BackendState{At: time.Now()})
+	a.SetInstalled(list)
+	if got := e.ReliableContext("m"); got != 500 {
+		t.Errorf("got %d, but it has found out that less fits", got)
+	}
+}
+
+func TestParseNeededContext(t *testing.T) {
+	for header, want := range map[string]int64{"524288": 524288, "": 0, "0": 0, "-5": 0, "256K": 0, "99999999999999999999": 0} {
+		if got := ParseNeededContext(header); got != want {
+			t.Errorf("%q: got %d, want %d", header, got, want)
+		}
+	}
+}

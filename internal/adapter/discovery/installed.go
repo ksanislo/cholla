@@ -130,7 +130,7 @@ func parseInstalled(body []byte, clock hostClock) []domain.InstalledModel {
 			}
 		}
 		if model.Context == 0 {
-			model.Context, model.Unproven = max(0, entry.Length), true
+			model.Context, model.Untried = max(0, entry.Length), true
 		}
 		models = append(models, model)
 	}
