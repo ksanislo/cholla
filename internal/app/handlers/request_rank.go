@@ -212,8 +212,11 @@ func (a *Application) capRank(ctx context.Context, r *http.Request, body []byte)
 	cfg := a.config(ctx).RankSources()
 	if cfg.RankHeader != "" {
 		dropHeaderVariants(r.Header, cfg.RankHeader)
-		rank, _ := resolveRank(r.Header, body, &cfg)
-		r.Header.Set(cfg.RankHeader, strconv.Itoa(min(rank, *limit)))
+		rank, claimed := resolveRank(r.Header, body, &cfg)
+		// A request that says nothing has the host's own default, which the usual cap is not for.
+		if claimed || r.Header.Get(cfg.RankHeader) != "" || !domain.ClientFrom(ctx).UsualMaxRank {
+			r.Header.Set(cfg.RankHeader, strconv.Itoa(min(rank, *limit)))
+		}
 	}
 	for _, name := range cfg.Headers {
 		capHeaderRank(r.Header, name, cfg.DefaultRank, *limit)

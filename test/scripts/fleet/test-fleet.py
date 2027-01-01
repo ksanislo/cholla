@@ -1170,7 +1170,7 @@ def scenario_peers_rank(f):
                                                        {"name": "y", "key": back, "keychain": {"a": {"shared": True}}}],
                      "model_ranking_file": str(f.dir / "ranking.yaml")},
              y_side={"peer_key": back, "proxy": {"queue": QUEUE}, "clients": [{"name": "x", "key": away, "keychain": {"s": {"shared": True}}, "max_rank": 5},
-                                                            {"name": "local", "key": home, "keychain": {"s": {"shared": True}}}]})
+                                                            {"name": "local", "key": home, "keychain": {"s": {"shared": True}}, "max_rank": 9}]})
     wait_for(lambda: "far" in listed(f, home), 20, "models listed across peers")
     time.sleep(2.2)
 
@@ -1522,11 +1522,12 @@ def scenario_peers_rank_hosts(f):
     far, plain, fixed = Mock(f, "far", ["far"], "far"), Mock(f, "plain", ["m"], "m"), Mock(f, "fixed", ["n"], "n")
     y, port = f.sibling("y"), free_port()
     y.start_olla([endpoint(far, 100, 0, ["far"])], port=port)
-    keys = {n: f"{n}-olla-key-0123456789" for n in ("low", "free")}
+    keys = {n: f"{n}-olla-key-0123456789" for n in ("low", "free", "usual")}
     chain = {n: {"shared": True} for n in ("peer", "plain", "fixed")}
     f.start_olla([{"name": "peer", "url": f"http://127.0.0.1:{port}", "peer": True, "priority": 50, "check_interval": "2s", "check_timeout": "1s", "_models": ["far"]},
                   endpoint(plain, 100, 0, ["m"]), endpoint(fixed, 100, 0, ["n"], headers={"X-Saguaro-Priority": "low"})], key=keys["free"],
-                 clients=[{"name": "low", "key": keys["low"], "keychain": chain, "max_rank": 2}, {"name": "free", "key": keys["free"], "keychain": chain}])
+                 clients=[{"name": "low", "key": keys["low"], "keychain": chain, "max_rank": 2}, {"name": "free", "key": keys["free"], "keychain": chain, "max_rank": 9},
+                          {"name": "usual", "key": keys["usual"], "keychain": chain}])
     names = {"low": 1, "normal": 5, "high": 9}
 
     def said(mock, who, model, headers, body, path):
@@ -1550,7 +1551,11 @@ def scenario_peers_rank_hosts(f):
                 got = said(fixed, who, "n", headers, body, path)
                 f.check(f"{path}: {label} of {who} gives way to the endpoint's header", got == (200, {"X-Saguaro-Priority": "low"}), got)
     got = said(plain, "free", "m", {"X-Saguaro-Priority": "high"}, {"priority": "high"}, OPENAI)
-    f.check("without a limit or an own header nothing changes", got == (200, {"X-Saguaro-Priority": "high", "priority": "high"}), got)
+    f.check("with a limit of 9 nothing is lowered", got == (200, {"X-Saguaro-Priority": "high", "X-Saguaro-Rank": "9", "priority": "high"}), got)
+    got = said(plain, "usual", "m", {"X-Saguaro-Priority": "high"}, {"priority": "high"}, OPENAI)
+    f.check("without a max_rank it is 5", got == (200, {"X-Saguaro-Priority": "normal", "X-Saguaro-Rank": "5", "priority": "normal"}), got)
+    got = said(plain, "usual", "m", {}, {}, OPENAI)
+    f.check("and who claims nothing says nothing", got == (200, {}), got)
 
 
 def scenario_overtake(f):
@@ -2329,7 +2334,7 @@ def scenario_clients(f):
         proxy={"rank_routing": {"enabled": True}}, key=keys["admin"],
         clients=[
             client("admin", {h: {"shared": True} for h in "abc"}),
-            client("alice", {"a": {"key": "alice-on-a"}, "b": {"shared": True}}),
+            client("alice", {"a": {"key": "alice-on-a"}, "b": {"shared": True}}, max_rank=9),
             client("bob", {"a": {"key": "bob-on-a"}, "c": {"key": "bob-on-c"}}, max_rank=3),
             client("guest", {}, requests_per_minute=2),
         ])
@@ -2390,7 +2395,7 @@ def scenario_clients(f):
     f.check("max_rank caps the rank used and forwarded", got == ("3", ["low"], 3), got)
     r = f.send([user("claims")], headers={**alice, **high}, priority=9)
     got = r.rank, *forwarded(a)
-    f.check("other users are not capped", got == ("9", ["high"], 9), got)
+    f.check("one with a higher max_rank may claim more", got == ("9", ["high"], 9), got)
 
     def raw(path, headers, method="POST", body=b""):
         """Sends exactly these bytes. Returns (status, body, headers) and whether a, bob's only host for m, saw it."""
@@ -2746,7 +2751,7 @@ def scenario_saguaro_clients(f):
         model_aliases={"chat": ["m"]},
         translators={"anthropic": {"enabled": True, "passthrough_enabled": True}},
         clients=[
-            {"name": "alice", "key": keys["alice"], "keychain": {"s": {"key": "alice-on-s"}, "w": {"key": "alice-on-w"}}},
+            {"name": "alice", "key": keys["alice"], "keychain": {"s": {"key": "alice-on-s"}, "w": {"key": "alice-on-w"}}, "max_rank": 9},
             {"name": "bob", "key": keys["bob"], "keychain": {"s": {"key": "bob-on-s"}}, "max_rank": 3},
         ])
     alice, bob = {"X-Api-Key": keys["alice"]}, {"X-Api-Key": keys["bob"]}

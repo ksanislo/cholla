@@ -535,6 +535,24 @@ func TestClients_UsualMaxRank(t *testing.T) {
 		})
 	}
 
+	// To a host that reads numbers, a request that says nothing stays silent.
+	for claim, want := range map[string]string{"": "", "9": "5", "urgent": "5"} {
+		for _, usual := range []bool{true, false} {
+			five := 5
+			client := domain.WithClient(t.Context(), &domain.Client{Name: "bob", MaxRank: &five, UsualMaxRank: usual})
+			app := rankApp()
+			app.Config.Proxy.RankRouting.RankHeader = "X-Saguaro-Rank"
+			r := httptest.NewRequest(http.MethodPost, "/", http.NoBody)
+			r.Header.Set("X-Saguaro-Rank", claim)
+			_, err := app.capRank(client, r, nil)
+			require.NoError(t, err)
+			if !usual {
+				want = "5"
+			}
+			assert.Equal(t, want, r.Header.Get("X-Saguaro-Rank"), "%q, usual %t", claim, usual)
+		}
+	}
+
 	limit := 5
 	usual := domain.WithClient(t.Context(), &domain.Client{Name: "bob", MaxRank: &limit, UsualMaxRank: true})
 	r := httptest.NewRequest(http.MethodPost, "/", http.NoBody)
