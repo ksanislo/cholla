@@ -637,7 +637,7 @@ curl "http://localhost:40114/internal/stats/history?from=2026-12-24T00:00:00Z&st
 | `by` | `task,host` | What a group is made of: `task`, `client`, `rank`, `host`, `model` |
 | `task`, `client`, `rank`, `host`, `model` | | Only requests with this value. An empty one means those without any |
 
-Any other parameter is a `400`, and so is one that is given twice. An answer is at most 30 seconds old. Two questions are answered at once. Others wait for up to three seconds and then get a `503` with `Retry-After`, as does everybody while Olla stops.
+Any other parameter is a `400`, and so is one that is given twice. An answer is at most 30 seconds old. Two questions are answered at once, and whoever asks the same as one of them gets its answer. Others wait for up to three seconds and then get a `503` with `Retry-After`, as does everybody while Olla stops.
 
 ### Response
 

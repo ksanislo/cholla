@@ -345,6 +345,78 @@ func TestAsk_FewAtOnce(t *testing.T) {
 	})
 }
 
+// Several tabs show the same page. One of them has it worked out, and the others wait for that.
+func TestAsk_TheSameFromMany(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := newBook(Place{})
+		b.note(turn(time.Now(), "voice", "a", 2))
+		q := Query{}
+		require.NoError(t, q.check(time.Now()))
+		first := &asked{done: make(chan struct{})}
+		b.asked[q.key()] = first // one that takes long
+
+		const tabs = 5
+		gone, leave := context.WithCancel(t.Context())
+		go func() {
+			_, err := b.Ask(gone, Query{})
+			assert.ErrorIs(t, err, context.Canceled)
+		}()
+		answers := make(chan *Answer, tabs)
+		for range tabs {
+			go func() {
+				answer, err := b.Ask(t.Context(), Query{})
+				assert.NoError(t, err)
+				answers <- answer
+			}()
+		}
+		time.Sleep(10 * turnWait)
+		leave()
+		synctest.Wait()
+		assert.Empty(t, answers)
+		assert.Empty(t, b.turns, "they take no turn")
+		answer, err := b.Ask(t.Context(), Query{By: []string{"rank"}})
+		require.NoError(t, err, "another question is not held up")
+		require.NotNil(t, answer)
+
+		// Whoever asked first has gone. One of the others takes over.
+		first.err = context.Canceled
+		b.mu.Lock()
+		delete(b.asked, q.key())
+		b.mu.Unlock()
+		close(first.done)
+		one := <-answers
+		for range tabs - 1 {
+			assert.Same(t, one, <-answers, "worked out once")
+		}
+		synctest.Wait()
+		assert.Empty(t, b.asked)
+	})
+}
+
+// While enough other questions are answered, equal ones are told so together.
+func TestAsk_TheSameWhileBusy(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := newBook(Place{})
+		for range maxQuestions {
+			b.turns <- struct{}{}
+		}
+		start := time.Now()
+		ends := make(chan error, 5)
+		for range cap(ends) {
+			go func() {
+				_, err := b.Ask(t.Context(), Query{})
+				ends <- err
+			}()
+		}
+		for range cap(ends) {
+			require.ErrorIs(t, <-ends, ErrBusy)
+		}
+		assert.Equal(t, turnWait, time.Since(start))
+	})
+}
+
 func TestAsk_ManyGroups(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

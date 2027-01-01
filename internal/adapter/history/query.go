@@ -302,6 +302,13 @@ type gathered struct {
 // ErrBusy means that enough questions are being answered, or that Olla stops.
 var ErrBusy = errors.New("the history is busy with other questions, try again in a moment")
 
+// asked is a question that is being answered. What came out is set before done is closed.
+type asked struct {
+	done   chan struct{}
+	answer *Answer
+	err    error
+}
+
 // Ask answers q. The result is shared, at most half a minute old, and must not be changed.
 // The error is ErrBusy, that of ctx, or about the question.
 func (h *History) Ask(ctx context.Context, q Query) (*Answer, error) {
@@ -310,7 +317,41 @@ func (h *History) Ask(ctx context.Context, q Query) (*Answer, error) {
 		return nil, err
 	}
 	h.collect(false)
-	if answer := h.answered(&q, now); answer != nil {
+	for key := q.key(); ; {
+		h.mu.Lock()
+		same := h.asked[key]
+		if same == nil {
+			mine := &asked{done: make(chan struct{})}
+			h.asked[key] = mine
+			h.mu.Unlock()
+			defer func() {
+				h.mu.Lock()
+				delete(h.asked, key)
+				h.mu.Unlock()
+				close(mine.done)
+			}()
+			mine.answer, mine.err = h.askAlone(ctx, &q, now)
+			return mine.answer, mine.err
+		}
+		h.mu.Unlock()
+		// It takes no turn, and may take as long as the other does.
+		select {
+		case <-same.done:
+			if same.answer != nil || errors.Is(same.err, ErrBusy) {
+				return same.answer, same.err
+			}
+			// Whoever asked has gone, so this one works it out.
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-h.closing:
+			return nil, ErrBusy
+		}
+	}
+}
+
+// askAlone is Ask for a question that nobody else is being answered.
+func (h *History) askAlone(ctx context.Context, q *Query, now time.Time) (*Answer, error) {
+	if answer := h.answered(q, now); answer != nil {
 		return answer, nil
 	}
 	select {
@@ -330,11 +371,7 @@ func (h *History) Ask(ctx context.Context, q Query) (*Answer, error) {
 	case <-late.C:
 		return nil, ErrBusy
 	}
-	// Somebody else may have asked the same meanwhile.
-	if answer := h.answered(&q, now); answer != nil {
-		return answer, nil
-	}
-	answer, err := h.answer(&q, now, func() error {
+	answer, err := h.answer(q, now, func() error {
 		select {
 		case <-h.closing:
 			return ErrBusy

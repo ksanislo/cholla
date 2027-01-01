@@ -72,6 +72,8 @@ type History struct {
 	done    chan struct{}
 	stop    chan struct{}
 	answers map[string]keptAnswer
+	// asked are the questions that somebody works out, by key. Whoever asks the same waits.
+	asked map[string]*asked
 	// turns has a place for each question that is being answered, and closing is closed once
 	// none will be any more.
 	turns   chan struct{}
@@ -102,7 +104,7 @@ type day struct {
 func New(source Source, place Place, knows func(model string) bool, logger logger.StyledLogger) *History {
 	h := &History{
 		source: source, place: place, knows: knows, logger: logger,
-		days: make(map[time.Time]*day), models: make(map[string]string), answers: make(map[string]keptAnswer),
+		days: make(map[time.Time]*day), models: make(map[string]string), answers: make(map[string]keptAnswer), asked: make(map[string]*asked),
 		done: make(chan struct{}), stop: make(chan struct{}), turns: make(chan struct{}, maxQuestions), closing: make(chan struct{}),
 	}
 	if place.Folder != "" && !place.Off {
