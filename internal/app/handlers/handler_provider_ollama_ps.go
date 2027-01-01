@@ -53,7 +53,7 @@ var (
 func (a *Application) ollamaRunningModelsHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		writeAPIError(w, nativePath(r.URL.Path), http.StatusMethodNotAllowed, "", "method not allowed")
 		return
 	}
 
@@ -62,7 +62,7 @@ func (a *Application) ollamaRunningModelsHandler(w http.ResponseWriter, r *http.
 
 	healthy, err := a.repository.GetHealthy(ctx)
 	if err != nil {
-		http.Error(w, "failed to list endpoints", http.StatusInternalServerError)
+		writeAPIError(w, nativePath(r.URL.Path), http.StatusInternalServerError, "", "failed to list endpoints")
 		return
 	}
 
@@ -105,14 +105,14 @@ func (a *Application) ollamaRunningModelsHandler(w http.ResponseWriter, r *http.
 		}
 
 		if failed == len(targets) {
-			http.Error(w, "no Ollama endpoint answered /api/ps", http.StatusBadGateway)
+			writeAPIError(w, nativePath(r.URL.Path), http.StatusBadGateway, "", "no Ollama endpoint answered /api/ps")
 			return
 		}
 	}
 
 	body, err := json.Marshal(map[string]any{"models": models})
 	if err != nil {
-		http.Error(w, "failed to encode response", http.StatusInternalServerError)
+		writeAPIError(w, nativePath(r.URL.Path), http.StatusInternalServerError, "", "failed to encode response")
 		return
 	}
 

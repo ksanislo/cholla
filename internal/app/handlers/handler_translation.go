@@ -554,7 +554,8 @@ func (a *Application) rejectUnroutableTranslation(w http.ResponseWriter, r *http
 
 	clientErr := qualityUnavailable(decision)
 	if clientErr == nil {
-		clientErr = errors.New(reason)
+		_, message := pr.unroutableError(status, reason)
+		clientErr = errors.New(message)
 	}
 	if pr.paused {
 		setPausedRetryAfter(w)
@@ -1306,7 +1307,7 @@ func (a *Application) tokenCountHandler(trans translator.RequestTranslator) http
 	return func(w http.ResponseWriter, r *http.Request) {
 		if a.nestedTooDeeply(r) {
 			if reject := translatorRejectWriter(trans); reject != nil {
-				reject(w, http.StatusBadRequest, util.ErrJSONTooDeep.Error())
+				reject(w, r, http.StatusBadRequest, util.ErrJSONTooDeep.Error())
 			} else {
 				http.Error(w, util.ErrJSONTooDeep.Error(), http.StatusBadRequest)
 			}
@@ -1336,7 +1337,7 @@ func (a *Application) tokenEstimateHandler(trans translator.RequestTranslator) h
 		if tooLarge, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			// See translationHandler: quiet 413 rather than an ERROR line per oversized body.
 			if reject := translatorRejectWriter(trans); reject != nil {
-				reject(w, http.StatusRequestEntityTooLarge,
+				reject(w, r, http.StatusRequestEntityTooLarge,
 					fmt.Sprintf("request body exceeds maximum size (%d bytes)", tooLarge.Limit))
 				return
 			}

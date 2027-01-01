@@ -51,7 +51,7 @@ func TestTranslatorChain_ChunkedBodyCappedAtTranslatorLimit(t *testing.T) {
 	reached := false
 	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true })
 	var rejected int
-	reject := func(w http.ResponseWriter, status int, _ string) {
+	reject := func(w http.ResponseWriter, _ *http.Request, status int, _ string) {
 		rejected = status
 		w.WriteHeader(status)
 	}

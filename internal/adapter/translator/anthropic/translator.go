@@ -133,6 +133,13 @@ func (t *Translator) WriteError(w http.ResponseWriter, err error, statusCode int
 // WriteErrorQuiet writes the same error response as WriteError without the ERROR log line,
 // for rejections the caller already reports through a sampled log.
 func (t *Translator) WriteErrorQuiet(w http.ResponseWriter, err error, statusCode int) {
+	if encErr := WriteErrorBody(w, err.Error(), statusCode); encErr != nil {
+		t.logger.Error("Failed to write error response", "error", encErr)
+	}
+}
+
+// WriteErrorBody writes an error response in the format of the Messages API.
+func WriteErrorBody(w http.ResponseWriter, message string, statusCode int) error {
 	// Map HTTP status codes to Anthropic error types.
 	// overloaded_error is reserved for Anthropic's own infrastructure being overloaded;
 	// a generic backend 503 is an api_error per litellm and bifrost conventions.
@@ -161,7 +168,7 @@ func (t *Translator) WriteErrorQuiet(w http.ResponseWriter, err error, statusCod
 		"type": "error",
 		"error": map[string]any{
 			"type":    errorType,
-			"message": err.Error(),
+			"message": message,
 		},
 	}
 
@@ -176,9 +183,7 @@ func (t *Translator) WriteErrorQuiet(w http.ResponseWriter, err error, statusCod
 	w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
 	w.WriteHeader(statusCode)
 
-	if encErr := json.NewEncoder(w).Encode(errorResp); encErr != nil {
-		t.logger.Error("Failed to write error response", "error", encErr)
-	}
+	return json.NewEncoder(w).Encode(errorResp)
 }
 
 // CanPassthrough implements PassthroughCapable interface.

@@ -152,8 +152,8 @@ type rejectAdapters struct{ chainOnlyAdapters }
 
 func (rejectAdapters) CreateTranslatorChainMiddleware(reject security.RejectFunc, _ int64) func(http.Handler) http.Handler {
 	return func(http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			reject(w, http.StatusTooManyRequests, "slow down")
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			reject(w, r, http.StatusTooManyRequests, "slow down")
 		})
 	}
 }
@@ -168,7 +168,7 @@ func TestWireUpWithSecurityChain_TranslatorRouteTakesProxyChain(t *testing.T) {
 		t.Error("handler reached through a rejecting chain")
 	})
 	statusHandler := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
-	reject := func(w http.ResponseWriter, status int, message string) {
+	reject := func(w http.ResponseWriter, _ *http.Request, status int, message string) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(`{"custom":"` + message + `"}`))

@@ -165,7 +165,7 @@ func translatorRejectWriter(trans translator.RequestTranslator) security.RejectF
 	default:
 		return nil
 	}
-	return func(w http.ResponseWriter, status int, message string) {
+	return func(w http.ResponseWriter, _ *http.Request, status int, message string) {
 		// The access-log middleware that assigns the request ID sits behind the security
 		// chain, so a rejection has none yet; SDKs read request-id for correlation.
 		if w.Header().Get(constants.HeaderXOllaRequestID) == "" {

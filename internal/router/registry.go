@@ -31,9 +31,11 @@ type RouteInfo struct {
 }
 
 type RouteRegistry struct {
-	routes   map[string]RouteInfo
-	logger   logger.StyledLogger
-	orderSeq int
+	routes map[string]RouteInfo
+	logger logger.StyledLogger
+	// ProxyReject writes the rejections of proxy routes; nil answers in plain text.
+	ProxyReject security.RejectFunc
+	orderSeq    int
 }
 
 func NewRouteRegistry(logger logger.StyledLogger) *RouteRegistry {
@@ -184,6 +186,9 @@ func (r *RouteRegistry) WireUpWithSecurityChain(mux *http.ServeMux, securityAdap
 		var handler http.Handler = info.Handler
 
 		if info.IsProxy || info.IsTranslator {
+			if info.IsProxy && info.Reject == nil {
+				info.Reject = r.ProxyReject
+			}
 			chain := adapters.CreateChainMiddleware(info.Reject)
 			if tc, ok := securityAdapters.(translatorChainProvider); ok && info.IsTranslator {
 				chain = tc.CreateTranslatorChainMiddleware(info.Reject, info.BodyLimit)

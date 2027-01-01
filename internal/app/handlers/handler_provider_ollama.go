@@ -37,7 +37,7 @@ func (a *Application) ollamaModelsHandler(w http.ResponseWriter, r *http.Request
 // - version conflicts need resolution
 // - parameter reconciliation is non-trivial
 func (a *Application) ollamaModelShowHandler(w http.ResponseWriter, r *http.Request) {
-	http.Error(w, "model show not supported in multi-instance proxy", http.StatusNotImplemented)
+	writeAPIError(w, nativePath(r.URL.Path), http.StatusNotImplemented, "", "model show not supported in multi-instance proxy")
 }
 
 // ollamaOpenAIModelsHandler returns models in openai-compatible format.
@@ -67,5 +67,5 @@ func (a *Application) ollamaOpenAIModelsHandler(w http.ResponseWriter, r *http.R
 // managing models across distributed instances requires careful orchestration
 // to avoid inconsistencies and partial failures
 func (a *Application) unsupportedModelManagementHandler(w http.ResponseWriter, r *http.Request) {
-	http.Error(w, "model management operations not supported by proxy", http.StatusNotImplemented)
+	writeAPIError(w, nativePath(r.URL.Path), http.StatusNotImplemented, "", "model management operations not supported by proxy")
 }

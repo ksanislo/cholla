@@ -55,7 +55,7 @@ func TestHandleProxyError_ChunkedOversizedBodyMapsTo413(t *testing.T) {
 	wrapped := fmt.Errorf("failed to read request body: %w", readErr)
 
 	var app *Application
-	app.handleProxyError(core.NewResponseStartedWriter(rr), wrapped)
+	app.handleProxyError(core.NewResponseStartedWriter(rr), "/v1/chat/completions", wrapped)
 
 	if rr.Code != http.StatusRequestEntityTooLarge {
 		t.Errorf("expected 413, got %d (body: %q)", rr.Code, rr.Body.String())
@@ -73,7 +73,7 @@ func TestHandleProxyError_GenericErrorStays502(t *testing.T) {
 
 	rr := httptest.NewRecorder()
 	var app *Application
-	app.handleProxyError(core.NewResponseStartedWriter(rr), errors.New("dial tcp: connection refused"))
+	app.handleProxyError(core.NewResponseStartedWriter(rr), "/v1/chat/completions", errors.New("dial tcp: connection refused"))
 
 	if rr.Code != http.StatusBadGateway {
 		t.Errorf("expected 502 for a non-size-limit error, got %d", rr.Code)
@@ -102,7 +102,7 @@ func TestHandleProxyError_HeaderSetButNotStarted_StillMapsError(t *testing.T) {
 	tracker.Header().Set("Content-Type", "application/json")
 
 	var app *Application
-	app.handleProxyError(tracker, errors.New("dial tcp: connection refused"))
+	app.handleProxyError(tracker, "/v1/chat/completions", errors.New("dial tcp: connection refused"))
 
 	if rr.Code != http.StatusBadGateway {
 		t.Errorf("expected 502 to still be written despite Content-Type being pre-set, got %d (body: %q)", rr.Code, rr.Body.String())
@@ -128,7 +128,7 @@ func TestHandleProxyError_ResponseAlreadyStarted_NoOps(t *testing.T) {
 	_, _ = tracker.Write([]byte(`{"partial":`))
 
 	var app *Application
-	app.handleProxyError(tracker, errors.New("dial tcp: connection refused"))
+	app.handleProxyError(tracker, "/v1/chat/completions", errors.New("dial tcp: connection refused"))
 
 	if rr.Code != http.StatusOK {
 		t.Errorf("handleProxyError must not overwrite a status already sent to the client, got %d", rr.Code)
@@ -152,7 +152,7 @@ func TestHandleProxyError_BareFlush_NoOps(t *testing.T) {
 	require.NoError(t, http.NewResponseController(tracker).Flush())
 
 	var app *Application
-	app.handleProxyError(tracker, errors.New("dial tcp: connection refused"))
+	app.handleProxyError(tracker, "/v1/chat/completions", errors.New("dial tcp: connection refused"))
 
 	if rr.Code != http.StatusOK {
 		t.Errorf("handleProxyError must not write a status after a bare flush already committed the response, got %d", rr.Code)

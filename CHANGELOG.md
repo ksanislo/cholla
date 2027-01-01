@@ -8,6 +8,8 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 
 - **Only models that a host really has are shown.** A name that is only in the ranking file no longer has a row on the Models page or a line in the ranking, and no warning in the log for each. It appears by itself once a host reports it, and goes again when none does. A host that is only off keeps its models. `ranked_on_no_host` is gone from `/internal/status/models`.
 
+- **Errors have the format of the API that was asked.** An unknown model was answered with the bare text `model_not_found`, which programs that parse errors could not show. OpenAI paths now get `{"error": {"message", "type", "param", "code"}}` with the code `model_not_found`, Anthropic paths a `not_found_error`, and Ollama's own paths `{"error": "model 'NAME' not found"}`, all with `404` and with the name that was asked for. The same holds for the other refusals there: no host at the moment, paused hosts, too large, too many requests, an unreachable host. The status codes are as before.
+
 **Read this before you upgrade.** The pages are on by default for everybody who may see the dashboard, and whoever opens one can chat, load and delete models, change the host's settings, and see what its page shows of other chats. That is
 
 - everybody at an address in `dashboard.access_policy.allowed_cidrs`, without any key. In the container image those are all private networks

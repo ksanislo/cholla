@@ -690,7 +690,7 @@ func TestClients_ErrorsHideAddresses(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/olla/ollama/api/tags", http.NoBody)
 	w := httptest.NewRecorder()
 	f.app.writeServerError(w, r, failure.Error())
-	assert.Equal(t, failure.Error()+"\n", w.Body.String())
+	assert.JSONEq(t, `{"error":"`+failure.Error()+`"}`, w.Body.String())
 	w = httptest.NewRecorder()
 	f.app.writeServerError(w, r.WithContext(domain.WithClient(r.Context(), &domain.Client{Name: "bob"})), failure.Error())
 	assert.Equal(t, 500, w.Code)

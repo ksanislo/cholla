@@ -371,6 +371,21 @@ OpenAI errors are forwarded unchanged. Olla does not inject additional fields in
 }
 ```
 
+What the gateway refuses itself has the same form. A model that no host has gets a `404`, also with `"stream": true`:
+
+```json
+{
+  "error": {
+    "message": "model 'llama9' not found",
+    "type": "invalid_request_error",
+    "param": "model",
+    "code": "model_not_found"
+  }
+}
+```
+
+On paths of the Anthropic API it is `{"type": "error", "error": {"type": "not_found_error", "message": "..."}}`, and on Ollama's own paths, such as `/api/chat`, `{"error": "model 'llama9' not found"}`.
+
 ## Response Headers
 
 All responses include standard Olla headers:

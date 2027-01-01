@@ -16,9 +16,9 @@ const maxDrainedBody = 256 << 20
 var maxDrainTime = 10 * time.Second // a variable for the tests
 
 // RejectFunc writes a security rejection for routes whose clients expect a specific
-// error format (the translator routes answer in the translator's own error schema).
+// error format: that of the API in the path, or a translator's own.
 // Headers such as Retry-After are already set on w when it is called.
-type RejectFunc func(w http.ResponseWriter, status int, message string)
+type RejectFunc func(w http.ResponseWriter, r *http.Request, status int, message string)
 
 // MarkUnserved tells a calling Olla that no host here was given the request. A mark that
 // says more stays.
@@ -49,14 +49,14 @@ func DrainForOlla(w http.ResponseWriter, r *http.Request) {
 func writeReject(w http.ResponseWriter, r *http.Request, reject RejectFunc, status int, message string) {
 	MarkUnserved(w, r)
 	DrainForOlla(w, r)
-	answerReject(w, reject, status, message)
+	answerReject(w, r, reject, status, message)
 }
 
 // answerReject is writeReject without a look at the caller.
-func answerReject(w http.ResponseWriter, reject RejectFunc, status int, message string) {
+func answerReject(w http.ResponseWriter, r *http.Request, reject RejectFunc, status int, message string) {
 	if reject == nil {
 		http.Error(w, message, status)
 		return
 	}
-	reject(w, status, message)
+	reject(w, r, status, message)
 }

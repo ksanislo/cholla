@@ -199,7 +199,7 @@ func (a *Application) writeNoRoutableEndpoints(w http.ResponseWriter, r *http.Re
 	a.logRequestRejected(pr, status, reason)
 	a.noteRefused(r, pr, pr.stats.RoutingDecision)
 
-	// Headers must be set before http.Error, which calls WriteHeader.
+	// Headers must be set before the answer, which sends them.
 	a.setStickyResponseHeadersFromRequest(w, r)
 	a.setRoutingDecisionHeaders(w, decision)
 	security.MarkUnserved(w, r)
@@ -213,11 +213,12 @@ func (a *Application) writeNoRoutableEndpoints(w http.ResponseWriter, r *http.Re
 		writeAPIError(w, pr.targetPath, status, reason, err.Error())
 		return
 	}
-	if pr.notForTask && status == http.StatusNotFound {
-		writeAPIError(w, pr.targetPath, status, reason, fmt.Sprintf("no host has the model %q, and only chats and completions may name any model", pr.model))
+	if decision == nil || decision.StatusCode < http.StatusBadRequest {
+		writeAPIError(w, pr.targetPath, status, "", reason)
 		return
 	}
-	http.Error(w, reason, status)
+	code, message := pr.unroutableError(status, reason)
+	writeAPIError(w, pr.targetPath, status, code, message)
 }
 
 // setRoutingDecisionHeaders writes the X-Olla-Routing-* observability headers from
@@ -1019,22 +1020,22 @@ func (a *Application) answerProxyError(w *core.ResponseStartedWriter, pr *proxyR
 		return
 	}
 	if pr.client == "" || w.Started() {
-		a.handleProxyError(w, err)
+		a.handleProxyError(w, pr.targetPath, err)
 		return
 	}
 	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		a.handleProxyError(w, err)
+		a.handleProxyError(w, pr.targetPath, err)
 		return
 	}
 	if errors.Is(err, core.ErrEndpointsPaused) {
-		a.handleProxyError(w, err)
+		a.handleProxyError(w, pr.targetPath, err)
 		return
 	}
 	status := http.StatusBadGateway
 	if refusal, ok := errors.AsType[*core.RefusalError](err); ok {
 		// A 5xx of one of Olla's own hosts is relayed as ever; a peer's may name its hosts.
 		if refusal.Status < http.StatusInternalServerError || refusal.FromHost() {
-			a.handleProxyError(w, err)
+			a.handleProxyError(w, pr.targetPath, err)
 			return
 		}
 		copyRetryAfter(w, refusal)
@@ -1049,7 +1050,7 @@ func (a *Application) answerProxyError(w *core.ResponseStartedWriter, pr *proxyR
 // used to let this guard misfire on any handler that set headers before failing.
 // This still prevents double-writing a response after a partial stream
 // (learned this the hard way when users got html error messages appended to their json).
-func (a *Application) handleProxyError(w *core.ResponseStartedWriter, err error) {
+func (a *Application) handleProxyError(w *core.ResponseStartedWriter, path string, err error) {
 	if w.Started() {
 		return
 	}
@@ -1064,13 +1065,13 @@ func (a *Application) handleProxyError(w *core.ResponseStartedWriter, err error)
 	// exactly so the client sees one consistent envelope regardless of which
 	// path caught the oversize body.
 	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		http.Error(w, "Request body too large", http.StatusRequestEntityTooLarge)
+		writeAPIError(w, path, http.StatusRequestEntityTooLarge, "", "Request body too large")
 		return
 	}
 
 	if errors.Is(err, core.ErrEndpointsPaused) {
 		setPausedRetryAfter(w)
-		http.Error(w, pausedError, http.StatusServiceUnavailable)
+		writeAPIError(w, path, http.StatusServiceUnavailable, "", pausedError)
 		return
 	}
 
@@ -1079,11 +1080,11 @@ func (a *Application) handleProxyError(w *core.ResponseStartedWriter, err error)
 		return
 	}
 	if errors.Is(err, core.ErrPeerUnserved) {
-		http.Error(w, fmt.Sprintf("Proxy error: %v", err), http.StatusServiceUnavailable)
+		writeAPIError(w, path, http.StatusServiceUnavailable, "", fmt.Sprintf("Proxy error: %v", err))
 		return
 	}
 
-	http.Error(w, fmt.Sprintf("Proxy error: %v", err), http.StatusBadGateway)
+	writeAPIError(w, path, http.StatusBadGateway, "", fmt.Sprintf("Proxy error: %v", err))
 }
 
 // logNoCompatibleFallback records the widen-to-all fallback; translator routes expect it for a

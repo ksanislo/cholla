@@ -12,6 +12,7 @@ import (
 
 	"github.com/thushan/olla/internal/adapter/registry"
 	"github.com/thushan/olla/internal/adapter/translator"
+	"github.com/thushan/olla/internal/adapter/translator/anthropic"
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
@@ -350,17 +351,28 @@ func qualityUnavailable(decision *domain.ModelRoutingDecision) error {
 type apiErrorDetail struct {
 	Message string `json:"message"`
 	Type    string `json:"type"`
-	Code    string `json:"code,omitempty"`
+	// OpenAI's schema requires both, with null for nothing.
+	Param *string `json:"param"`
+	Code  *string `json:"code"`
 }
 
 type apiErrorBody struct {
-	Error any    `json:"error"`
-	Type  string `json:"type,omitempty"`
+	Error any `json:"error"`
 }
 
 // writeAPIError answers in the error format of the API that path belongs to.
 func writeAPIError(w http.ResponseWriter, path string, status int, code, message string) {
-	detail := apiErrorDetail{Message: message, Type: "invalid_request_error", Code: code}
+	if isAnthropicMessagesPath(strings.TrimSuffix(path, "/count_tokens")) {
+		_ = anthropic.WriteErrorBody(w, message, status) // as below
+		return
+	}
+	detail := apiErrorDetail{Message: message, Type: "invalid_request_error"}
+	if code != "" {
+		detail.Code = &code
+	}
+	if code == constants.RoutingReasonModelNotFound {
+		detail.Param = new("model")
+	}
 	if status >= http.StatusInternalServerError {
 		detail.Type = "api_error"
 	}
@@ -374,11 +386,7 @@ func writeAPIError(w http.ResponseWriter, path string, status int, code, message
 	}
 
 	body := apiErrorBody{Error: &detail}
-	switch {
-	case isAnthropicMessagesPath(path):
-		detail.Code = ""
-		body.Type = anthropicErrorEnvelope
-	case strings.HasPrefix(path, "/api/") && !strings.HasPrefix(path, "/api/v"):
+	if strings.HasPrefix(path, "/api/") && !strings.HasPrefix(path, "/api/v") {
 		body.Error = message // Ollama's own API; LM Studio's is /api/v0
 	}
 

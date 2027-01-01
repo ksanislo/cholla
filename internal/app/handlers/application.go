@@ -100,7 +100,7 @@ func (s *SecurityAdapters) chain(reject security.RejectFunc, concrete func(*secu
 				result, err := s.securityChain.Validate(r.Context(), secReq)
 				if err != nil || !result.Allowed {
 					if reject != nil {
-						reject(w, http.StatusForbidden, "Security validation failed")
+						reject(w, r, http.StatusForbidden, "Security validation failed")
 						return
 					}
 					http.Error(w, "Security validation failed", http.StatusForbidden)
@@ -241,6 +241,7 @@ func NewApplication(
 
 	// Create route registry
 	routeRegistry := router.NewRouteRegistry(logger)
+	routeRegistry.ProxyReject = rejectInFormatOfAPI
 
 	// Create HTTP server
 	server := &http.Server{

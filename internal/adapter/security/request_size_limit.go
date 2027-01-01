@@ -205,8 +205,8 @@ func (sv *SizeValidator) bufferingMiddleware(reject RejectFunc, drainCap int64, 
 	}
 	refuse := writeReject
 	if unused {
-		refuse = func(w http.ResponseWriter, _ *http.Request, reject RejectFunc, status int, message string) {
-			answerReject(w, reject, status, message)
+		refuse = func(w http.ResponseWriter, r *http.Request, reject RejectFunc, status int, message string) {
+			answerReject(w, r, reject, status, message)
 		}
 	}
 	return func(next http.Handler) http.Handler {

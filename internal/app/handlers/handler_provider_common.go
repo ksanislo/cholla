@@ -67,14 +67,14 @@ func (a *Application) createProviderProfile(providerType string) *domain.Request
 func (a *Application) providerProxyHandler(w http.ResponseWriter, r *http.Request) {
 	providerType, _, ok := extractProviderFromPath(r.URL.Path)
 	if !ok {
-		http.Error(w, "Invalid path format", http.StatusBadRequest)
+		writeAPIError(w, nativePath(r.URL.Path), http.StatusBadRequest, "", "Invalid path format")
 		return
 	}
 
 	// extractProviderFromPath already normalises, but we still need to verify
 	// it's a provider we actually have endpoints for
 	if !a.isProviderSupported(providerType) {
-		http.Error(w, fmt.Sprintf("Unknown provider type: %s", providerType), http.StatusBadRequest)
+		writeAPIError(w, nativePath(r.URL.Path), http.StatusBadRequest, "", fmt.Sprintf("Unknown provider type: %s", providerType))
 		return
 	}
 

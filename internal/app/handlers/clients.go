@@ -230,7 +230,7 @@ func (a *Application) rejectClient(w http.ResponseWriter, r *http.Request, patte
 	}
 
 	if reject := route.Reject; reject != nil {
-		reject(w, status, message)
+		reject(w, r, status, message)
 		return
 	}
 	w.Header().Set(constants.HeaderXOllaRequestID, util.GenerateRequestID())

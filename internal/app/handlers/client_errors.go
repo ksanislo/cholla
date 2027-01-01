@@ -29,11 +29,33 @@ func failureMessage(requestID string, err error) string {
 	return fmt.Sprintf("%s (request ID %s)", message, requestID)
 }
 
+// maxEchoedName bounds what an error repeats of a name that the client chose.
+const maxEchoedName = 200
+
+// unroutableError is what a client reads when no host can take its request for reason, and
+// the code for it. The reason alone is a word for the log.
+func (pr *proxyRequest) unroutableError(status int, reason string) (code, message string) {
+	model := pr.model
+	if len(model) > maxEchoedName {
+		model = strings.ToValidUTF8(model[:maxEchoedName], "") + "..."
+	}
+	switch {
+	case model == "":
+		return reason, "no host can answer this request at the moment"
+	case status != http.StatusNotFound:
+		return reason, fmt.Sprintf("no host can answer for model '%s' at the moment", model)
+	case pr.notForTask:
+		return constants.RoutingReasonModelNotFound, fmt.Sprintf("model '%s' not found, and only chats and completions may name any model", model)
+	default:
+		return constants.RoutingReasonModelNotFound, fmt.Sprintf("model '%s' not found", model)
+	}
+}
+
 // writeServerError answers 500 with detail, or without it when clients are configured.
 func (a *Application) writeServerError(w http.ResponseWriter, r *http.Request, detail string) {
 	client := domain.ClientFrom(r.Context())
 	if client == nil {
-		http.Error(w, detail, http.StatusInternalServerError)
+		writeAPIError(w, nativePath(r.URL.Path), http.StatusInternalServerError, "", detail)
 		return
 	}
 	id := middleware.GetRequestID(r.Context())
@@ -48,7 +70,7 @@ func (a *Application) writeServerError(w http.ResponseWriter, r *http.Request, d
 // writeProxyFailure is the answer to a proxy request that failed inside Olla.
 func (a *Application) writeProxyFailure(w http.ResponseWriter, pr *proxyRequest, status int, err error) {
 	if pr.client == "" {
-		http.Error(w, err.Error(), status)
+		writeAPIError(w, pr.targetPath, status, "", err.Error())
 		return
 	}
 	w.Header().Set(constants.HeaderXOllaRequestID, pr.stats.RequestID)
@@ -123,4 +145,9 @@ func nativePath(path string) string {
 		}
 	}
 	return path
+}
+
+// rejectInFormatOfAPI writes what the limits of the server refuse on the proxy routes.
+func rejectInFormatOfAPI(w http.ResponseWriter, r *http.Request, status int, message string) {
+	writeAPIError(w, nativePath(r.URL.Path), status, "", message)
 }
