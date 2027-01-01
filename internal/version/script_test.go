@@ -140,9 +140,10 @@ build-platform:
 	@echo "$(VERSION) $(GOOS)/$(GOARCH) $(USER)" > "$(OUT)"
 `)
 	r.write(".gitignore", "dist/\nspoil\n*.local.yaml\n")
-	for _, name := range []string{"LICENSE", "readme.md", "config.yaml", "config/models.yaml", "config/config.local.yaml", "dist/log"} {
+	for _, name := range []string{"LICENSE", "readme.md", "config.yaml", "config/models.yaml", "config/config.local.yaml", "packaging/cholla.service", "dist/log"} {
 		r.write(name, "")
 	}
+	r.write("packaging/deploy.sh", "the tool")
 	r.write("CHANGELOG.md", "# Changelog\n\n## Unreleased\n\n- not yet\n\n## 0.9.1 - 2026-12-31\n\n- a fix\n\n## 0.9.2\n\n## 0.9.0\n\n- the first\n")
 	r.commit("first")
 	r.git("tag", "cholla-v0.9.0")
@@ -182,7 +183,7 @@ build-platform:
 	assert.FileExists(t, filepath.Join(r.dir, candidate))
 	assert.NotContains(t, out, "rc1")
 	_, upload, _ := strings.Cut(out, "gh release create")
-	assert.Contains(t, upload, "--notes-file dist/cholla-0.9.1-notes.md dist/cholla-0.9.1-linux-amd64.tar.gz dist/cholla-0.9.1-linux-arm64.tar.gz dist/cholla-0.9.1-darwin-arm64.tar.gz dist/cholla-0.9.1-checksums.txt")
+	assert.Contains(t, upload, "--notes-file dist/cholla-0.9.1-notes.md dist/cholla-0.9.1-linux-amd64.tar.gz dist/cholla-0.9.1-linux-arm64.tar.gz dist/cholla-0.9.1-darwin-arm64.tar.gz dist/deploy.sh dist/cholla-0.9.1-checksums.txt")
 	assert.NotContains(t, upload, "*", "a pattern may match another version's files")
 	assert.Contains(t, out, "git tag -a cholla-v0.9.1 -m \"Cholla 0.9.1\" "+r.git("rev-parse", "HEAD"))
 	assert.Equal(t, "cholla-v0.9.0", r.git("tag"), "it only says how to tag")
@@ -197,11 +198,18 @@ build-platform:
 		assert.Contains(t, string(sums), name+".tar.gz")
 		listed, err := r.run("tar", "-tzf", "dist/"+name+".tar.gz")
 		require.NoError(t, err, listed)
-		assert.Contains(t, listed, name+"/olla")
+		for _, file := range []string{"cholla", "deploy.sh", "cholla.service"} {
+			assert.Contains(t, listed, name+"/"+file+"\n")
+		}
 		assert.Contains(t, listed, name+"/config/models.yaml")
 		assert.NotContains(t, listed, "local.yaml", "somebody's own settings")
 	}
-	binary, err := r.run("tar", "-xzOf", "dist/cholla-0.9.1-darwin-arm64.tar.gz", "cholla-0.9.1-darwin-arm64/olla")
+	// A new machine fetches the tool by itself.
+	assert.Contains(t, string(sums), "  deploy.sh\n")
+	tool, err := os.ReadFile(filepath.Join(r.dir, "dist", "deploy.sh"))
+	require.NoError(t, err)
+	assert.Equal(t, "the tool", string(tool))
+	binary, err := r.run("tar", "-xzOf", "dist/cholla-0.9.1-darwin-arm64.tar.gz", "cholla-0.9.1-darwin-arm64/cholla")
 	require.NoError(t, err)
 	assert.Equal(t, "0.9.1 darwin/arm64 release", binary)
 }
