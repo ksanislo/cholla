@@ -206,7 +206,7 @@ func (s *HTTPService) Start(ctx context.Context) error {
 
 	addr := s.config.GetAddress()
 
-	ln, err := bindListener(ctx, addr)
+	ln, err := s.openListener(ctx, addr)
 	if err != nil {
 		return err
 	}
@@ -351,17 +351,6 @@ func applyCORS(handler http.Handler, cfg config.CorsConfig) http.Handler {
 		return handler
 	}
 	return middleware.NewCORS(cfg).Handler(handler)
-}
-
-// bindListener binds a TCP listener on addr synchronously so that any
-// port-in-use error surfaces immediately to the caller. Using ListenConfig
-// means the listener also respects context cancellation during startup.
-func bindListener(ctx context.Context, addr string) (net.Listener, error) {
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
-	if err != nil {
-		return nil, fmt.Errorf("failed to bind %s: %w", addr, err)
-	}
-	return ln, nil
 }
 
 // maxHeaderBytesFromConfig derives http.Server's MaxHeaderBytes from the
