@@ -121,8 +121,9 @@ class PollScheduler {
     // Jitter is +/- so the long-run average matches the configured interval.
     const jitter = (Math.random() * 2 - 1) * JITTER * base;
     let delay = immediate ? 0 : Math.max(500, base + jitter);
-    // Never before the time that was named, and several tabs not all at once.
-    if (soonMs !== undefined) delay = soonMs * (1 + Math.random() * JITTER);
+    // Never before the time that was named, and several tabs not all at once. Nobody looks at a
+    // hidden one, so that it can wait for its usual turn.
+    if (soonMs !== undefined && !hidden) delay = soonMs * (1 + Math.random() * JITTER);
 
     const id = setTimeout(() => {
       this.#run(name);

@@ -187,13 +187,13 @@ describe('createPollStore: a 503 that says when to come back', () => {
     return { ...jsonResponse(null, { status: 503 }), headers: { get: (k: string) => (k === 'Retry-After' ? seconds : null) } };
   }
 
-  async function polled(answers: FetchLike[], intervalMs = 60_000) {
+  async function polled(answers: FetchLike[], intervalMs = 60_000, url: () => string = () => '/busy') {
     vi.useFakeTimers();
     const { createPollStore } = await import('./poll-store.svelte');
     const { pollScheduler } = await import('../poll-scheduler');
     const fetched = vi.fn(async () => answers.shift() ?? busy());
     global.fetch = fetched as unknown as typeof fetch;
-    const store = createPollStore<StatusResponse>({ name: 'test-busy', url: '/busy', intervalMs });
+    const store = createPollStore<StatusResponse>({ name: 'test-busy', url, intervalMs });
     pollScheduler.start();
     store.start();
     await vi.advanceTimersByTimeAsync(0);
@@ -220,6 +220,43 @@ describe('createPollStore: a 503 that says when to come back', () => {
     await vi.advanceTimersByTimeAsync(6_000);
     expect([store.status, store.hasData]).toEqual(['error', true]);
     end();
+  });
+
+  it('is asked no more often than usual once it is a failure', async () => {
+    const { fetched, end } = await polled([]);
+    await vi.advanceTimersByTimeAsync(600_000);
+    // Four within the first 17 s, and then one a minute.
+    expect(fetched.mock.calls.length).toBeGreaterThanOrEqual(12);
+    expect(fetched.mock.calls.length).toBeLessThanOrEqual(15);
+    end();
+  });
+
+  it('waits for its usual turn while the page is hidden', async () => {
+    const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    const { fetched, end } = await polled([]);
+    await vi.advanceTimersByTimeAsync(200_000);
+    expect(fetched).toHaveBeenCalledTimes(1);
+    end();
+    hidden.mockRestore();
+  });
+
+  it('counts again from the start for another question and after another error', async () => {
+    let question = '/one';
+    const { store, end } = await polled([busy(), busy(), busy()], 60_000, () => question);
+    await vi.advanceTimersByTimeAsync(11_500);
+    question = '/two';
+    await vi.advanceTimersByTimeAsync(11_500); // the fourth and the fifth, but only two about this one
+    expect(store.error).toBeNull();
+    end();
+
+    vi.resetModules();
+    const other = await polled([busy(), busy(), busy(), jsonResponse(null, { status: 500 })]);
+    await vi.advanceTimersByTimeAsync(17_000);
+    expect(other.store.error?.message).toBe('HTTP 500');
+    other.store.refresh();
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(other.store.error?.message).toBe('HTTP 500'); // two waits, which are no news
+    other.end();
   });
 
   it('is a failure at once if it says nothing useful', async () => {

@@ -61,15 +61,18 @@ export function createPollStore<T>(opts: PollStoreOptions<T>): PollStore<T> {
   let lastUpdated: Date | null = $state(null);
   let lastSuccessAt: number = $state(0); // epoch ms, for stale detection
   let etag: string | null = $state(null); // for If-None-Match / 304 handling
-  let etagOf = ''; // the URL that the tag belongs to
+  let asked = ''; // the URL that the tag and the waits belong to
 
   let waits = 0;
 
   async function tick(signal: AbortSignal): Promise<void | number> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     const target = typeof url === 'string' ? url : url();
-    if (target !== etagOf) etag = null;
-    etagOf = target;
+    if (target !== asked) {
+      etag = null;
+      waits = 0;
+    }
+    asked = target;
     if (etag) headers['If-None-Match'] = etag;
 
     let resp: Response;
@@ -94,8 +97,11 @@ export function createPollStore<T>(opts: PollStoreOptions<T>): PollStore<T> {
     const after = retryAfterMs(resp);
     if (after !== undefined && after < intervalMs) {
       // Busy, which is no failure: what is shown stays as it is for now.
-      if (!signal.aborted && ++waits > MAX_WAITS) onFailure(new Error(`HTTP ${resp.status}`));
-      return after;
+      if (signal.aborted) return;
+      if (++waits <= MAX_WAITS) return after;
+      // That long is a fault, and asking more often than usual would only add to it.
+      onFailure(new Error(`HTTP ${resp.status}`), true);
+      return;
     }
 
     if (!resp.ok) {
@@ -141,7 +147,8 @@ export function createPollStore<T>(opts: PollStoreOptions<T>): PollStore<T> {
     onTick?.(body, true);
   }
 
-  function onFailure(err: Error): void {
+  function onFailure(err: Error, busy = false): void {
+    if (!busy) waits = 0;
     error = err;
     const hasPrior = data !== null;
     const ageMs = Date.now() - lastSuccessAt;
