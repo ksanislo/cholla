@@ -53,10 +53,10 @@ type Source interface {
 
 // Place is where the files go.
 type Place struct {
-	// Folder is empty for none.
-	Folder string
 	// Lock is that of Folder, if other parts of this Olla write there too.
 	Lock *statefolder.Lock
+	// Folder is empty for none.
+	Folder string
 	// Chosen is set if somebody asked for that folder. Otherwise it is a guess, which is
 	// dropped if Olla may not write there.
 	Chosen bool

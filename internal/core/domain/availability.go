@@ -127,7 +127,6 @@ type modelFacts struct {
 // whether it is healthy. Every copy of an Endpoint shares one, so it is current even in a
 // list made when a request arrived. A nil Availability restricts nothing.
 type Availability struct {
-	keyRanks      keyRanks
 	rules         atomic.Pointer[pauseRules]
 	backend       atomic.Pointer[BackendState]
 	installed     atomic.Pointer[[]InstalledModel]
@@ -141,16 +140,17 @@ type Availability struct {
 	version       atomic.Pointer[string]
 	look          atomic.Pointer[firstLook]
 	remembered    atomic.Pointer[time.Time]
-	listFailed    atomic.Bool
 	peerHosts     atomic.Pointer[PeerHosts]
-	facts         sync.Map     // modelFacts by model name in lower case
-	failedLoads   sync.Map     // time.Time by model name in lower case
-	declinedLoads sync.Map     // the same
+	keyRanks      keyRanks
+	facts         sync.Map // modelFacts by model name in lower case
+	failedLoads   sync.Map // time.Time by model name in lower case
+	declinedLoads sync.Map // the same
+	outage        outage
 	lastSlots     atomic.Int64 // of whatever was loaded last; 0 is unknown
 	lastActive    atomic.Int64 // Unix nanoseconds; 0 is unknown
-	outage        outage
-	factsMu       sync.Mutex // held to change facts
-	swapMu        sync.Mutex // held to change swap
+	factsMu       sync.Mutex   // held to change facts
+	swapMu        sync.Mutex   // held to change swap
+	listFailed    atomic.Bool
 	listingWanted atomic.Bool
 	removed       atomic.Bool
 	chatsAwaited  atomic.Bool
