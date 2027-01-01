@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/thushan/olla/internal/adapter/balancer"
@@ -444,6 +445,9 @@ func (a *Application) nestedTooDeeply(r *http.Request) bool {
 // request and returns false then.
 func (a *Application) admitDepth(w http.ResponseWriter, r *http.Request, pr *proxyRequest) bool {
 	if !a.nestedTooDeeply(r) {
+		if body, ok := r.Body.(*core.BufferedBody); ok && pr.contentLength < 0 {
+			pr.contentLength = int64(body.Len())
+		}
 		return true
 	}
 	a.logRequestRejected(pr, http.StatusBadRequest, util.ErrJSONTooDeep.Error())
@@ -560,13 +564,15 @@ const firstLookWait = 5 * time.Second
 
 // acceptingEndpoints is acceptingNow, and while that finds none and may yet, it waits for a while.
 func (a *Application) acceptingEndpoints(ctx context.Context, pr *proxyRequest, choose func(context.Context) ([]*domain.Endpoint, error)) ([]*domain.Endpoint, error) {
-	a.awaitChatLists(ctx)
+	held := a.holdBody(pr)
+	defer held.release()
+	a.awaitChatLists(ctx, held)
 	for deadline := time.Now().Add(firstLookWait); ; {
 		// Before the choice, or one that is asked in between would be missed.
 		pending := a.firstLooksPending(ctx)
 		endpoints, err := a.acceptingNow(ctx, pr, choose)
 		if err == nil && pr.oldLists {
-			if !a.awaitLists(ctx, endpoints, deadline) {
+			if !held.mayWait() || !a.awaitLists(ctx, endpoints, deadline) {
 				return endpoints, nil
 			}
 			continue
@@ -575,12 +581,52 @@ func (a *Application) acceptingEndpoints(ctx context.Context, pr *proxyRequest, 
 			return endpoints, err
 		}
 		for a.firstLooksPending(ctx) >= pending && a.mayStillTurnUp(ctx, pr) {
-			if ctx.Err() != nil || time.Now().After(deadline) {
+			if ctx.Err() != nil || time.Now().After(deadline) || !held.mayWait() {
 				return endpoints, err
 			}
 			time.Sleep(firstLookPoll)
 		}
 		pr.paused, pr.pausedWhy, pr.profile.RoutingDecision = false, "", nil
+	}
+}
+
+// maxHeldBodies is how many bytes of requests may wait for hosts to be asked, before they have a
+// place in the queue that counts them. Long conversations are around a megabyte, so this is enough
+// for dozens of them, and little next to what the requests take once they are on their way.
+const maxHeldBodies = 64 << 20
+
+// heldBody is the part of that which one request takes while it waits.
+type heldBody struct {
+	all   *atomic.Int64
+	size  int64
+	holds bool
+}
+
+func (a *Application) holdBody(pr *proxyRequest) *heldBody {
+	size := pr.contentLength
+	if size < 0 {
+		size = maxHeldBodies // nobody knows, so it counts as a long one
+	}
+	return &heldBody{all: &a.heldBodies, size: size}
+}
+
+// mayWait takes the part. Without it the request goes on as if the wait were over. One that is
+// alone may wait whatever its size.
+func (h *heldBody) mayWait() bool {
+	if h.holds {
+		return true
+	}
+	if all := h.all.Add(h.size); all > maxHeldBodies && all > h.size {
+		h.all.Add(-h.size)
+		return false
+	}
+	h.holds = true
+	return true
+}
+
+func (h *heldBody) release() {
+	if h.holds {
+		h.all.Add(-h.size)
 	}
 }
 
@@ -613,7 +659,7 @@ const chatListWait = 3 * time.Second
 // awaitChatLists waits while a host that has just been found, or is being looked for, may be the
 // one that keeps the request's conversation. New conversations wait for nothing, and no host is
 // waited for twice.
-func (a *Application) awaitChatLists(ctx context.Context) {
+func (a *Application) awaitChatLists(ctx context.Context, held *heldBody) {
 	if a.seeksChatFn == nil || a.repository == nil {
 		return
 	}
@@ -626,7 +672,7 @@ func (a *Application) awaitChatLists(ctx context.Context) {
 		awaited := slices.ContainsFunc(all, func(e *domain.Endpoint) bool {
 			return e.Availability.ChatsAwaited() && (e.LastChecked.IsZero() || e.Status.IsRoutable()) && len(e.Availability.Holds()) == 0
 		})
-		if !awaited || !a.seeksChatFn(ctx, all) {
+		if !awaited || !a.seeksChatFn(ctx, all) || !held.mayWait() {
 			return
 		}
 	}
