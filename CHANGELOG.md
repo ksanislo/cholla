@@ -72,6 +72,8 @@ accept:
 
 **Who can open what.** With the default config, which has no `clients`, the dashboard and the hosts' own pages open only on the machine that Cholla runs on. Networks in the `trusted_networks` of a client are added to that, for both, unless there are `allowed_cidrs` or a viewer key. A reverse proxy on the same machine that adds no header such as `X-Forwarded-For` makes all its visitors look like local ones, so they can open both too. With that header `/` and the hosts' pages are closed to them, unless the proxy has the viewer key.
 
+- **The Models page shows the quant and the context of a model on a host that is off**, as long as that host said them before the last start of Cholla. Until now both were blank there after a restart, although the host was still listed with its models. The numbers are for the eye only: no choice of a host, no limit and no refusal uses them, since the host may say something else by the time it comes back.
+
 ### In beta.1 already
 
 - **Cholla installs itself as a service, and an upgrade is tested before it goes live.** On Linux with systemd, `deploy.sh` from the release installs Cholla in `/opt/cholla`. Every later change, of the version or only of the settings, goes the same way: `stage` puts it into `/opt/cholla-staging`, `test` runs it beside the live one and compares the two, `activate` swaps the folders, and `revert` swaps them back. If the new one does not work, the one before comes back by itself, also after a power cut. `activate --take-over` replaces a service that was set up by hand, and nothing from before is deleted unless you have allowed it. To upgrade, the tool needs a host that reports a model as loaded. See [Installing and upgrading as a service](docs/content/getting-started/upgrading.md).

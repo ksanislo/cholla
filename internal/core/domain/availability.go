@@ -130,34 +130,35 @@ type modelFacts struct {
 // whether it is healthy. Every copy of an Endpoint shares one, so it is current even in a
 // list made when a request arrived. A nil Availability restricts nothing.
 type Availability struct {
-	rules         atomic.Pointer[pauseRules]
-	backend       atomic.Pointer[BackendState]
-	installed     atomic.Pointer[[]InstalledModel]
-	aliases       atomic.Pointer[map[string]string] // of installed models, in lower case
-	keptAway      atomic.Pointer[[]*ModelInfo]
-	leftOut       atomic.Pointer[[]*ModelInfo]
-	taskNames     atomic.Pointer[map[string]struct{}] // in lower case
-	swap          atomic.Pointer[modelSwap]
-	otherRanks    atomic.Pointer[OtherRanks]
-	chats         atomic.Pointer[ChatList]
-	version       atomic.Pointer[string]
-	look          atomic.Pointer[firstLook]
-	remembered    atomic.Pointer[time.Time]
-	peerHosts     atomic.Pointer[PeerHosts]
-	keyRanks      keyRanks
-	facts         sync.Map // modelFacts by model name in lower case
-	failedLoads   sync.Map // time.Time by model name in lower case
-	declinedLoads sync.Map // the same
-	lostLoads     sync.Map // the same
-	outage        outage
-	lastSlots     atomic.Int64 // of whatever was loaded last; 0 is unknown
-	lastActive    atomic.Int64 // Unix nanoseconds; 0 is unknown
-	factsMu       sync.Mutex   // held to change facts
-	swapMu        sync.Mutex   // held to change swap
-	listFailed    atomic.Bool
-	listingWanted atomic.Bool
-	removed       atomic.Bool
-	chatsAwaited  atomic.Bool
+	rules           atomic.Pointer[pauseRules]
+	backend         atomic.Pointer[BackendState]
+	installed       atomic.Pointer[[]InstalledModel]
+	aliases         atomic.Pointer[map[string]string] // of installed models, in lower case
+	keptAway        atomic.Pointer[[]*ModelInfo]
+	leftOut         atomic.Pointer[[]*ModelInfo]
+	taskNames       atomic.Pointer[map[string]struct{}] // in lower case
+	swap            atomic.Pointer[modelSwap]
+	otherRanks      atomic.Pointer[OtherRanks]
+	chats           atomic.Pointer[ChatList]
+	version         atomic.Pointer[string]
+	look            atomic.Pointer[firstLook]
+	remembered      atomic.Pointer[time.Time]
+	rememberedShown atomic.Pointer[map[string]shownModel]
+	peerHosts       atomic.Pointer[PeerHosts]
+	keyRanks        keyRanks
+	facts           sync.Map // modelFacts by model name in lower case
+	failedLoads     sync.Map // time.Time by model name in lower case
+	declinedLoads   sync.Map // the same
+	lostLoads       sync.Map // the same
+	outage          outage
+	lastSlots       atomic.Int64 // of whatever was loaded last; 0 is unknown
+	lastActive      atomic.Int64 // Unix nanoseconds; 0 is unknown
+	factsMu         sync.Mutex   // held to change facts
+	swapMu          sync.Mutex   // held to change swap
+	listFailed      atomic.Bool
+	listingWanted   atomic.Bool
+	removed         atomic.Bool
+	chatsAwaited    atomic.Bool
 }
 
 // pauseRules is what the configuration says about pauses. It is replaced as a whole, so that

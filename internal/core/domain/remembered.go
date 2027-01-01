@@ -2,6 +2,7 @@ package domain
 
 import (
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -18,6 +19,73 @@ func (a *Availability) Recalled() {
 	if a != nil {
 		a.remembered.Store(nil)
 	}
+}
+
+// ShownModel is what a host said of one of its models when it was last asked, kept so that it
+// can still be shown while the host is off.
+type ShownModel struct {
+	Name    string
+	Quant   string
+	Context int64
+}
+
+// shownModel is a ShownModel by the name in lower case, as it is kept.
+type shownModel struct {
+	quant   string
+	context int64
+}
+
+// RememberShown keeps what each of models was last said to be. It is for display only: no
+// choice of a host, no limit and no refusal may read it, since the host may say something else
+// by the time it comes back.
+func (a *Availability) RememberShown(models []ShownModel) {
+	if a == nil {
+		return
+	}
+	shown := make(map[string]shownModel, len(models))
+	for i := range models {
+		if models[i].Name == "" {
+			continue
+		}
+		shown[strings.ToLower(models[i].Name)] = shownModel{quant: models[i].Quant, context: models[i].Context}
+	}
+	a.rememberedShown.Store(&shown)
+}
+
+// ShownQuant is the format of model's weights to show, or "" if nobody says. What the endpoint
+// says itself counts, and otherwise what it said before this Olla was started, but only while
+// that is still all that is known of it.
+func (a *Availability) ShownQuant(model string) string {
+	if a == nil {
+		return ""
+	}
+	if said := a.Quant(model); said != "" {
+		return said
+	}
+	return a.rememberedShownOf(model).quant
+}
+
+// ShownContext is how long a chat with model may be to show, in tokens, or 0 if nobody says.
+// As ShownQuant, but for the context.
+func (a *Availability) ShownContext(model string) int64 {
+	if a == nil {
+		return 0
+	}
+	if said := a.ContextOf(model); said > 0 {
+		return said
+	}
+	return a.rememberedShownOf(model).context
+}
+
+// rememberedShownOf is what was kept for model, and nothing once the endpoint has said itself.
+func (a *Availability) rememberedShownOf(model string) shownModel {
+	if a.RememberedFrom().IsZero() {
+		return shownModel{}
+	}
+	if shown := a.rememberedShown.Load(); shown != nil {
+		return (*shown)[a.canonicalOf(model)]
+	}
+	return shownModel{}
 }
 
 // RememberedFrom is when the endpoint listed the models that are known of it, if that was before
