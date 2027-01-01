@@ -76,6 +76,7 @@ func TestRoutes_KeepNoUnusedBody(t *testing.T) {
 	app, mux := routesWithLimits(t)
 	checked := 0
 	for path, info := range app.routeRegistry.GetRoutes() {
+		path = strings.TrimSuffix(path, "{$}")
 		if info.IsProxy || info.IsTranslator && info.Method != http.MethodGet {
 			continue
 		}

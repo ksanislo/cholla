@@ -183,7 +183,7 @@ model_registry:
 #     requests_per_minute: 60
 #     swap_protect: 45m                            # its chats pause for long tool runs
 
-# The web page at /internal/ui/, by default only from this machine. See the dashboard guide
+# The web page at /, by default only from this machine. See the dashboard guide
 # for serving it through a reverse proxy that does the login.
 # dashboard:
 #   enabled: true

@@ -318,7 +318,7 @@ func dashboardURL(bindAddr string) (string, bool) {
 		displayHost = strings.Replace(displayHost, "%", "%25", 1)
 	}
 
-	return fmt.Sprintf("http://%s/internal/ui/", net.JoinHostPort(displayHost, port)), true
+	return fmt.Sprintf("http://%s/", net.JoinHostPort(displayHost, port)), true
 }
 
 // applyCORS wraps the root handler with CORS as the outermost layer so that

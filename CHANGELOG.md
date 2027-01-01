@@ -2,6 +2,10 @@
 
 What is new in each version of Cholla. The numbers are explained in [Versions and releases](docs/content/about/versions.md). For Olla, which Cholla is based on, see its [release notes](docs/content/about/release-notes.md).
 
+## 0.15.0 - unreleased
+
+- **The dashboard is at the address itself**, such as `http://localhost:40114/`. `/internal/ui/` stays as it was, for reverse proxies that pass on to it. The same visitors may see it, and everybody else gets the same answer at `/` as before: `404`, or `401` with clients. Requests that come through a proxy without the viewer key count among those, so a proxy that passes on everything does not make the page public. See [Getting there](docs/content/configuration/dashboard.md#getting-there).
+
 ## 0.14.0 - 2026-12-31
 
 - **A client needs no list of hosts any more.** A name and a key are enough: such a client may use every endpoint, linked gateways and those added later included, and a new host needs no change at any client. For exceptions write `hosts: all` and a keychain with only those: a key of its own, a `max_concurrent`, or `excluded: true`. A client with a keychain and no `hosts` still gets exactly what is listed. See [All hosts](docs/content/configuration/clients.md#all-hosts).

@@ -46,11 +46,11 @@ func TestMaxHeaderBytesFromConfig(t *testing.T) {
 func TestDashboardStartupLine_AssetsBuilt(t *testing.T) {
 	t.Parallel()
 
-	got := dashboardStartupLine("http://localhost:40114/internal/ui/", true)
+	got := dashboardStartupLine("http://localhost:40114/", true)
 	if !strings.Contains(got, "ready") {
 		t.Errorf("assets-built line should say ready, got: %q", got)
 	}
-	if !strings.Contains(got, "http://localhost:40114/internal/ui/") {
+	if !strings.Contains(got, "http://localhost:40114/") {
 		t.Errorf("assets-built line should carry the URL, got: %q", got)
 	}
 	if strings.Contains(got, "not built") {
@@ -66,7 +66,7 @@ func TestDashboardStartupLine_AssetsBuilt(t *testing.T) {
 func TestDashboardStartupLine_AssetsMissing(t *testing.T) {
 	t.Parallel()
 
-	got := dashboardStartupLine("http://localhost:40114/internal/ui/", false)
+	got := dashboardStartupLine("http://localhost:40114/", false)
 	if strings.Contains(got, "ready") {
 		t.Errorf("assets-missing line must not claim ready, got: %q", got)
 	}
@@ -76,7 +76,7 @@ func TestDashboardStartupLine_AssetsMissing(t *testing.T) {
 	if !strings.Contains(got, "make build-web") {
 		t.Errorf("assets-missing line should name the build-web fix, got: %q", got)
 	}
-	if !strings.Contains(got, "http://localhost:40114/internal/ui/") {
+	if !strings.Contains(got, "http://localhost:40114/") {
 		t.Errorf("assets-missing line should still carry the URL, got: %q", got)
 	}
 }

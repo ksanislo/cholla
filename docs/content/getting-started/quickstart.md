@@ -110,7 +110,7 @@ curl http://localhost:40114/olla/ollama/v1/models
 
 ### 4. See Your Herd
 
-Open [http://localhost:40114/internal/ui/](http://localhost:40114/internal/ui/) for the embedded
+Open [http://localhost:40114/](http://localhost:40114/) for the embedded
 [read-only dashboard](../configuration/dashboard.md) - fleet health, per-endpoint latency and the
 discovered model inventory. `make build-release` and the release archives include it. A binary from a plain `go build`
 serves a `503` there instead, unless `make build-web` ran first (see [Installation](installation.md)).

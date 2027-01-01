@@ -123,8 +123,8 @@ func (a *Application) registerRootRoutes() {
 // mounting (fail safe: never mount something shadowed, never take the server
 // down over a defensive check). See simple-dashboard.md §5.
 //
-// Both routes RegisterRoutes claims - the trailing-slash subtree and the
-// exact slashless redirect - are checked here. registerWithMethod stores
+// All routes RegisterRoutes claims - the trailing-slash subtree, the exact
+// slashless redirect and the root - are checked here. registerWithMethod stores
 // routes in a plain map keyed by pattern, so a pre-existing registration on
 // either path would otherwise be silently overwritten (last write wins, no
 // panic) rather than caught.
@@ -138,15 +138,11 @@ func (a *Application) registerRootRoutes() {
 // subtlety.
 func (a *Application) mountDashboard() {
 	routes := a.routeRegistry.GetRoutes()
-	if _, exists := routes[dashboard.DashboardRoute]; exists {
-		a.logger.Error("dashboard route collision; skipping mount",
-			"route", dashboard.DashboardRoute)
-		return
-	}
-	if _, exists := routes[dashboard.SlashlessDashboardRoute]; exists {
-		a.logger.Error("dashboard route collision; skipping mount",
-			"route", dashboard.SlashlessDashboardRoute)
-		return
+	for _, route := range []string{dashboard.DashboardRoute, dashboard.SlashlessDashboardRoute, dashboard.RootRoute} {
+		if _, exists := routes[route]; exists {
+			a.logger.Error("dashboard route collision; skipping mount", "route", route)
+			return
+		}
 	}
 	if !a.Config.Dashboard.Enabled {
 		return

@@ -207,7 +207,7 @@ An allowed request can still make a backend load a model or evict another, and w
 | Route | Without a key |
 |-------|---------------|
 | `/internal/health`, and `/health` with [`root_routes`](home-machine.md) | Open |
-| `/internal/ui/` | The [dashboard's access policy](dashboard.md#security-model), as before |
+| `/`, `/internal/ui/` | The [dashboard's access policy](dashboard.md#security-model), as before |
 | Other `/internal/` routes and `/version`, read only | Allowed from where the dashboard may be opened, so that it keeps working. Otherwise `401` |
 | Everything else, including model lists | `401`, except from [trusted networks](#a-client-without-a-key) |
 

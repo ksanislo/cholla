@@ -49,14 +49,14 @@ func TestDashboardURL(t *testing.T) {
 		bindAddr string
 		want     string
 	}{
-		{bindAddr: "0.0.0.0:40114", want: "http://localhost:40114/internal/ui/"},
-		{bindAddr: "[::]:40114", want: "http://localhost:40114/internal/ui/"},
-		{bindAddr: "127.0.0.1:8080", want: "http://127.0.0.1:8080/internal/ui/"},
-		{bindAddr: "192.168.1.5:40114", want: "http://192.168.1.5:40114/internal/ui/"},
-		{bindAddr: "[fd00::1]:40114", want: "http://[fd00::1]:40114/internal/ui/"},
-		{bindAddr: "[fe80::1%eth0]:40114", want: "http://[fe80::1%25eth0]:40114/internal/ui/"},
-		{bindAddr: "[fe80::1%253]:40114", want: "http://[fe80::1%25253]:40114/internal/ui/"},
-		{bindAddr: ":40114", want: "http://localhost:40114/internal/ui/"},
+		{bindAddr: "0.0.0.0:40114", want: "http://localhost:40114/"},
+		{bindAddr: "[::]:40114", want: "http://localhost:40114/"},
+		{bindAddr: "127.0.0.1:8080", want: "http://127.0.0.1:8080/"},
+		{bindAddr: "192.168.1.5:40114", want: "http://192.168.1.5:40114/"},
+		{bindAddr: "[fd00::1]:40114", want: "http://[fd00::1]:40114/"},
+		{bindAddr: "[fe80::1%eth0]:40114", want: "http://[fe80::1%25eth0]:40114/"},
+		{bindAddr: "[fe80::1%253]:40114", want: "http://[fe80::1%25253]:40114/"},
+		{bindAddr: ":40114", want: "http://localhost:40114/"},
 	}
 
 	for _, tt := range tests {

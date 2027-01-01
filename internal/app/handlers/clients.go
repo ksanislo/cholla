@@ -29,8 +29,8 @@ const (
 // first. mux is open while that has no clients.
 //
 // Open to all are the health check, and the dashboard's own files behind its own access
-// policy. The status API the dashboard reads takes a key or that same policy. A viewer key
-// opens both, and only those.
+// policy. The status API the dashboard reads takes a key or that same policy, and the page at
+// the root only the policy. A viewer key opens all of these, and nothing else.
 func (a *Application) RequireClientKey(mux *http.ServeMux) http.Handler {
 	var wrongKeyNoted atomic.Bool
 
@@ -150,6 +150,7 @@ func isClientRoute(pattern string) bool {
 
 // viewerRoutes are the dashboard, the data it shows, and how much room there is.
 var viewerRoutes = map[string]struct{}{
+	dashboard.RootRoute:               {},
 	dashboard.DashboardRoute:          {},
 	dashboard.SlashlessDashboardRoute: {},
 	"/internal/status":                {},
@@ -172,7 +173,7 @@ func (a *Application) serveViewer(w http.ResponseWriter, r *http.Request, mux ht
 	}
 	// With an Origin it is another site's script, using the visitor's login. The page's own
 	// files are no secret, and some browsers send one for them.
-	data := pattern != dashboard.DashboardRoute || r.URL.Path == dashboard.SettingsPath
+	data := pattern != dashboard.RootRoute && pattern != dashboard.DashboardRoute || r.URL.Path == dashboard.SettingsPath
 	if _, ok := viewerRoutes[pattern]; !ok || !isRead(r) || data && r.Header.Get("Origin") != "" {
 		a.rejectClient(w, r, pattern, "", http.StatusForbidden, viewerPathRefused)
 		return
@@ -184,23 +185,13 @@ func isRead(r *http.Request) bool {
 	return r.Method == http.MethodGet || r.Method == http.MethodHead
 }
 
-// isDashboardRead reports whether a request without a key may read the status API because
-// it comes from where the dashboard is allowed to be opened.
-//
-// A request that went through a proxy never qualifies: behind one, everybody appears to
-// come from the proxy's own address, which is usually an allowed one.
-// Neither does one with an Origin, which a browser sends for another site's script.
+// isDashboardRead reports whether a request without a key may read the status API, or the
+// page at the root, because it comes from where the dashboard is allowed to be opened.
 func (a *Application) isDashboardRead(r *http.Request, pattern string) bool {
-	if !a.Config.Dashboard.Enabled || !isRead(r) || util.ClientKey(r.Header) != "" {
+	if !strings.HasPrefix(pattern, "/internal/") && pattern != "/version" && pattern != dashboard.RootRoute {
 		return false
 	}
-	if !strings.HasPrefix(pattern, "/internal/") && pattern != "/version" {
-		return false
-	}
-	if dashboard.ViaProxy(r.Header) || r.Header.Get("Origin") != "" {
-		return false
-	}
-	return dashboard.Permits(a.Config.Dashboard, r)
+	return dashboard.PermitsRead(a.Config.Dashboard, r)
 }
 
 // rejectClient answers in the error format of the API the request was for.

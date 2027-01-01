@@ -17,6 +17,7 @@ import http.client
 import json
 import os
 import pathlib
+import re
 import select
 import shutil
 import signal
@@ -3241,6 +3242,43 @@ def scenario_dashboard(f):
     leaked = [w for w in ("private reason", "a.hold", "model_ranking", "host-a.example", "ranking.yaml") if w in theirs]
     f.check("a client does not", '"paused":"held"' in theirs and not leaked, (leaked, theirs))
     f.check("the key is not logged", viewer not in (f.dir / "olla.log").read_text())
+
+
+def scenario_dashboard_at_root(f):
+    """The address without a path shows the page to those who may see it, and nothing to others."""
+    a = Mock(f, "a", ["m"], "m")
+    client = "client-key-0123456789"
+    clients = [{"name": "alice", "key": client, "keychain": {"a": {"shared": True}}}]
+    policy = {"access_policy": {"allowed_cidrs": ["127.0.0.0/8"], "allowed_hosts": ["localhost"]}}
+    f.start_olla([endpoint(a, 100, 2, ["m"])], key=client, clients=clients, server={"root_routes": True}, dashboard={"enabled": True, **policy})
+    off = f.sibling("off")
+    off.start_olla([endpoint(a, 100, 2, ["m"])], key=client, clients=clients, server={"root_routes": True}, dashboard={"enabled": False, **policy},
+                   wait=False)  # its status needs a key
+    wait_for(lambda: get_json(off.port, "/internal/health")[0], 20, "the one without a dashboard")
+
+    def ask(side, path="/", method="GET", **headers):
+        conn = http.client.HTTPConnection("127.0.0.1", side.port, timeout=10)
+        conn.request(method, path, None, headers={k.replace("_", "-"): v for k, v in headers.items()})
+        resp = conn.getresponse()
+        body = resp.read()
+        conn.close()
+        return resp.status, body, resp.headers.get("Content-Type")
+
+    # A binary built without the page answers 503 for it.
+    page = ask(f)
+    f.check("the page is at the root", page[0] in (200, 503) and page == ask(f, "/internal/ui/"), page[:1])
+    if page[0] == 200:
+        files = re.findall(r'(?:src|href)="(/[^"]+)"', page[1].decode())
+        got = {p: ask(f, p)[0] for p in files}
+        f.check("with its files", len(got) > 1 and set(got.values()) == {200}, got)
+    for what, headers in (("a program with a key", bearer(client)), ("one with a wrong key", bearer("wrong")), ("another host name", {"Host": "evil.example"}),
+                          ("a visitor of a proxy", {"X_Forwarded_For": "203.0.113.9"}), ("another site's script", {"Origin": "https://evil.example"})):
+        got = ask(f, **headers), ask(off, **headers)
+        f.check(f"{what} gets what it gets without a dashboard", got[0] == got[1] and got[0][0] in (401, 404), got)
+    got = ask(off)[0], ask(f, method="POST")[0], ask(f, "/nothing")[0], ask(f, "/v1/models")[0]
+    f.check("nor does anything else change", got == (401, 401, 401, 401), got)
+    got = ask(f, "/health")[0], ask(f, "/v1/models", **bearer(client))[0], f.send([user("hi")], "m", path="/v1/chat/completions", headers=bearer(client)).status
+    f.check("the routes without a prefix stay", got == (200, 200, 200), got)
 
 
 def scenario_home(f):

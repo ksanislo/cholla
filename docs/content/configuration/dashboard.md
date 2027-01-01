@@ -6,7 +6,7 @@ keywords: olla dashboard, admin ui, fleet overview, dashboard security, access_p
 
 # Admin Dashboard
 
-Olla ships with a read-only, single-page dashboard at `/internal/ui/`, embedded in the
+Olla ships with a read-only, single-page dashboard at `/`, embedded in the
 binary and served on the same listener as the proxy. It answers "is my fleet healthy",
 "which backend is slow" and "which models are loaded where" at a glance, without
 `curl`-ing `/internal/status*` and reading JSON.
@@ -26,13 +26,16 @@ binary and served on the same listener as the proxy. It answers "is my fleet hea
 With the shipped default config, start Olla and open:
 
 ```text
-http://localhost:40114/internal/ui/
+http://localhost:40114/
 ```
 
-The trailing slash matters: the SPA is mounted at that exact prefix and loads its assets
-relative to it. `localhost` is in the default `allowed_hosts`, and an IP-literal Host
+The page is also at `/internal/ui/`, where its files are. Everything else below `/` belongs to
+the API. `localhost` is in the default `allowed_hosts`, and an IP-literal Host
 such as `127.0.0.1` is always accepted, so both work out of the box. A hostname not
 listed in `allowed_hosts` is rejected, even if it resolves to an allowed IP.
+
+At `/`, whoever may not see the page gets the answer that an address without anything gives:
+`404`, or `401` with [clients](clients.md). `/internal/ui/` [says what is missing](#the-two-checks).
 
 ## The panels
 
@@ -122,12 +125,12 @@ dashboard:
   gate_internal_api: false
 ```
 
-`enabled: false` is a genuine off switch: no `/internal/ui/*` routes are registered and
+`enabled: false` is a genuine off switch: neither `/` nor `/internal/ui/*` is registered and
 requests get the default `404`, so the mount point is not discoverable when disabled.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `dashboard.enabled` | bool | `true` | Whether `/internal/ui/*` routes are registered |
+| `dashboard.enabled` | bool | `true` | Whether the page is there, at `/` and `/internal/ui/` |
 | `dashboard.access_policy.allowed_cidrs` | []string | `["127.0.0.0/8", "::1/128"]` | CIDR allowlist matched against the TCP source address. Must be non-empty when enabled |
 | `dashboard.access_policy.allowed_hosts` | []string | `["localhost"]` | Hostname allowlist matched against the `Host` header (port stripped, case-insensitive). May be empty: IP-literal Hosts are always accepted |
 | `dashboard.title` | string | `""` | Shown instead of `Cholla` |
@@ -162,7 +165,7 @@ dashboard:
   gate_internal_api: false
 ```
 
-Browsing by IP (`http://10.0.1.5:40114/internal/ui/`) needs no `allowed_hosts` entry;
+Browsing by IP (`http://10.0.1.5:40114/`) needs no `allowed_hosts` entry;
 browsing by hostname does.
 
 ### Docker
@@ -175,7 +178,7 @@ The dashboard loads with no extra configuration:
 
 ```bash
 docker run -p 40114:40114 ghcr.io/thushan/olla:local-amd64
-# then open http://localhost:40114/internal/ui/
+# then open http://localhost:40114/
 ```
 
 ```yaml
@@ -228,13 +231,13 @@ The proxy sends the key as `X-Olla-Viewer-Key`, only for visitors who have logge
 | No key, but forwarding headers (`X-Forwarded-For`, `X-Real-IP`, `Via` and similar) | `403` for the page, `401` for the data |
 | No key and no forwarding headers | The access policy decides, as [without a proxy](#the-two-checks) |
 
-The key is not a client's key and does not work as one, nor the other way round. A visitor who sends the header without knowing the key gains nothing. The paths it opens are `/internal/ui/` and below, `/internal/status`, `/internal/status/endpoints`, `/internal/status/models`, `/internal/stats/queue`, `/internal/stats/requests`, `/internal/stats/sticky`, `/internal/stats/translators`, `/internal/process` and `/olla/places`. A viewer sees everything there: all hosts with their addresses, all clients' names and what their requests take, and the text and path of holds.
+The key is not a client's key and does not work as one, nor the other way round. A visitor who sends the header without knowing the key gains nothing. The paths it opens are `/`, `/internal/ui/` and below, `/internal/status`, `/internal/status/endpoints`, `/internal/status/models`, `/internal/stats/queue`, `/internal/stats/requests`, `/internal/stats/sticky`, `/internal/stats/translators`, `/internal/process` and `/olla/places`. A viewer sees everything there: all hosts with their addresses, all clients' names and what their requests take, and the text and path of holds.
 
 Olla refuses to start when the file is missing, empty or too short, when its key is also a client's, or without `clients`. Without them, everybody who reaches Olla may read `/internal/*` anyway.
 
 ### nginx, with the dashboard as the front page
 
-The page asks for its files and data under `/internal/` with absolute paths, so it can be served at `/` as it is. Create a file only root can read:
+The page asks for its files and data under `/internal/` with absolute paths, so it can be served at `/` as it is. Passing `/` on to `/` works just as well as to `/internal/ui/`. Create a file only root can read:
 
 ```nginx
 # /etc/nginx/olla-viewer.conf: for visitors who have logged in
@@ -348,12 +351,15 @@ A failed check returns a body naming what failed and what Olla saw, with a match
 
 ### Scope and limits
 
-- **The gate covers `/internal/ui/` only.** The JSON endpoints the dashboard reads
+- **The gate covers the page only.** The JSON endpoints the dashboard reads
   (`/internal/status*`, `/internal/health`, `/internal/metrics`, `/version`) stay as
   reachable as they already were; gating the UI does not gate the data it renders.
   `gate_internal_api` is reserved to close that gap in a future release. With
   [clients](clients.md#which-routes-need-a-key) configured, they need a key or this
   same access policy.
+- **`/` is stricter than `/internal/ui/`.** Without the viewer key it shows the page to nobody
+  who comes through a proxy that says so, has a client's key, or is another site's script. A
+  proxy that passes on everything would otherwise put the page on the internet.
 - **Anyone inside `allowed_cidrs` with an accepted Host can read the dashboard.**
   Widening the CIDR is a deliberate trade of exposure for convenience.
 - **The container image ships that trade already made.** Its `allowed_cidrs` covers

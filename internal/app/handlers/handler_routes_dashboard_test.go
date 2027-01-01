@@ -76,7 +76,7 @@ func TestFullRouteTable_DashboardMiddlewareStaysScoped(t *testing.T) {
 	// left untouched so the access middleware stays in place for it.
 	mark := map[string]string{}
 	for route := range reg.GetRoutes() {
-		if strings.HasPrefix(route, dashboard.DashboardRoute) {
+		if strings.HasPrefix(route, dashboard.DashboardRoute) || route == dashboard.RootRoute {
 			continue
 		}
 		mark[route] = "MARK:" + route

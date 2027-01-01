@@ -58,6 +58,10 @@ const DashboardRoute = "/internal/ui/"
 // this path too, not just DashboardRoute.
 const SlashlessDashboardRoute = "/internal/ui"
 
+// RootRoute is the address without any path, and nothing below it. The page is the same as at
+// DashboardRoute, where its files stay: it names them by absolute paths.
+const RootRoute = "/{$}"
+
 // AccessMiddleware returns a handler that enforces the dashboard's
 // network-layer policy before delegating to next. cfg must already be Validated
 // (RegisterRoutes guarantees this); an unvalidated config with nil parsed CIDRs
@@ -149,6 +153,31 @@ func Permits(cfg config.DashboardConfig, r *http.Request) bool {
 	})
 }
 
+// PermitsRead reports whether r may read the dashboard's page or data without any key.
+//
+// A request that went through a proxy never may: behind one, everybody appears to come from
+// the proxy's own address, which is usually an allowed one. Neither may one with an Origin,
+// which a browser sends for another site's script, nor a program that has a client's key.
+func PermitsRead(cfg config.DashboardConfig, r *http.Request) bool {
+	return cfg.Enabled && (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
+		util.ClientKey(r.Header) == "" && !ViaProxy(r.Header) && r.Header.Get("Origin") == "" && Permits(cfg, r)
+}
+
+// atRoot serves the page at RootRoute. Whoever may not see it there learns nothing of it: the
+// answer is that of an address without anything. That a proxy passes on everything from there
+// says nothing about its visitors, so unlike at DashboardRoute they need the viewer key.
+func atRoot(cfg config.DashboardConfig, page http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isViewer(r.Context()) && !PermitsRead(cfg, r) {
+			http.NotFound(w, r)
+			return
+		}
+		inside := r.Clone(r.Context())
+		inside.URL.Path, inside.URL.RawPath = DashboardRoute, ""
+		page.ServeHTTP(w, inside)
+	})
+}
+
 // hostAccepted: any Host that parses as an IP literal is accepted
 // unconditionally, regardless of allowed_hosts. A non-IP Host must appear in
 // the allowlist (case-insensitive, port-stripped on both sides).
@@ -167,7 +196,9 @@ func hostAccepted(normalisedHost string, allowedHosts map[string]struct{}) bool 
 // embed.go; it is wrapped by AccessMiddleware before registration so the policy
 // applies uniformly to /internal/ui/ and every sub-path.
 //
-// Both routes share one denial-log throttle, registered in set (nil is allowed) so
+// It is at RootRoute too, for the same visitors or fewer.
+//
+// The guarded routes share one denial-log throttle, registered in set (nil is allowed) so
 // the caller can flush it at shutdown.
 //
 // Returns true if the dashboard was registered, false otherwise.
@@ -184,6 +215,7 @@ func RegisterRoutes(registry *router.RouteRegistry, cfg config.DashboardConfig, 
 	// answer this exact path before AccessMiddleware runs.
 	slashlessGuarded := accessMiddleware(cfg, log, http.HandlerFunc(redirectToDashboardRoot), warnLog)
 	registry.RegisterWithMethod(SlashlessDashboardRoute, http.HandlerFunc(slashlessGuarded.ServeHTTP), "Admin dashboard (redirect)", "GET")
+	registry.RegisterWithMethod(RootRoute, atRoot(cfg, handler).ServeHTTP, "Admin dashboard", "GET")
 	return true
 }
 

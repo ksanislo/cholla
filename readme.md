@@ -67,7 +67,7 @@ curl http://localhost:40114/olla/proxy/v1/chat/completions \
   -d '{"model": "llama3.2", "messages": [{"role": "user", "content": "Hello"}]}'
 ```
 
-The dashboard is at <http://localhost:40114/internal/ui/>. By default Cholla listens on `localhost` only and asks for no key. Before you let others reach it, [give each client a key](docs/content/configuration/clients.md).
+The dashboard is at <http://localhost:40114/>. By default Cholla listens on `localhost` only and asks for no key. Before you let others reach it, [give each client a key](docs/content/configuration/clients.md).
 
 **Release archives.** `make release-cholla` builds `cholla-X.Y.Z-OS-ARCH.tar.gz` for `linux-amd64`, `linux-arm64` and `darwin-arm64`. Where a [release](https://github.com/ksanislo/cholla/releases) has such an archive attached, unpack it and run `./olla --config my-config.yaml` inside its folder. Otherwise build from source as above.
 

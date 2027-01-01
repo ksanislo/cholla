@@ -58,7 +58,7 @@ func TestViewerKey(t *testing.T) {
 		}
 
 		dashboardPaths := []string{
-			"/internal/ui/", "/internal/ui/settings.json", "/internal/status", "/internal/status/endpoints", "/internal/status/models",
+			"/", "/internal/ui/", "/internal/ui/settings.json", "/internal/status", "/internal/status/endpoints", "/internal/status/models",
 			"/internal/stats/queue", "/internal/stats/requests", "/internal/stats/sticky", "/internal/stats/translators", "/internal/process", placesPath,
 		}
 		for _, path := range dashboardPaths {
@@ -66,7 +66,7 @@ func TestViewerKey(t *testing.T) {
 			switch {
 			case !configured:
 				assert.Equal(t, 401, w.Code, path)
-			case path == "/internal/ui/":
+			case path == "/", path == "/internal/ui/":
 				// 503 from a build without the page, which is past the check all the same.
 				assert.Contains(t, []int{200, 503}, w.Code, path)
 			default:
