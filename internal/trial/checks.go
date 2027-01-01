@@ -90,7 +90,8 @@ func (t *Trial) hosts(ctx context.Context) {
 	var c *comparison
 	for end := time.Now().Add(t.settling); ; {
 		c = t.compare(ctx)
-		if !slices.ContainsFunc(c.wrong, func(text string) bool { return !t.accepted(text) }) || time.Now().After(end) || ctx.Err() != nil {
+		known := t.findLoaded(ctx) == nil && len(t.loaded) > 0 // that comes after the health
+		if known && !slices.ContainsFunc(c.wrong, func(text string) bool { return !t.accepted(text) }) || time.Now().After(end) || ctx.Err() != nil {
 			break
 		}
 		time.Sleep(time.Second)

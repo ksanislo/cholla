@@ -4,7 +4,10 @@ import (
 	"bufio"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
+
+	"github.com/tidwall/gjson"
 )
 
 var (
@@ -13,6 +16,9 @@ var (
 	level = regexp.MustCompile(`\b(WARN|ERROR|FATAL|panic:)|"level":"(WARN|ERROR)`)
 	// varies is what differs from one line to the next about the same thing.
 	varies = regexp.MustCompile(`"[^"]*"|\S*[0-9]\S*`)
+	// harmless are the wrong keys and unknown names that the trial itself comes with, whose answers
+	// it looks at, and hosts that are slow to answer at a start, which are compared anyway.
+	harmless = []string{"Client rejected", "Request rejected", "Starting without all endpoints"}
 )
 
 // NewWarnings reports warnings and errors in stage whose like is not in live.
@@ -22,8 +28,7 @@ func (t *Trial) NewWarnings(stage, live io.Reader) int {
 		known[alike(line)] = true
 	}
 	for _, line := range warnings(stage) {
-		// The trial itself comes with wrong keys and unknown names, and looks at the answers.
-		if known[alike(line)] || strings.Contains(line, "Client rejected") || strings.Contains(line, "Request rejected") {
+		if known[alike(line)] || slices.ContainsFunc(harmless, func(text string) bool { return strings.Contains(line, text) }) {
 			continue
 		}
 		known[alike(line)] = true
@@ -46,6 +51,11 @@ func warnings(log io.Reader) (lines []string) {
 	return lines
 }
 
+// alike is the same for two lines about the same thing. In JSON the message is in quotes like all
+// that varies, so it is taken by its name.
 func alike(line string) string {
+	if fields := gjson.GetMany(line, "level", "msg"); fields[1].Exists() {
+		line = fields[0].String() + " " + fields[1].String()
+	}
 	return strings.Join(strings.Fields(varies.ReplaceAllString(line, "")), " ")
 }
