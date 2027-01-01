@@ -2,6 +2,7 @@ package trial
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -362,8 +363,34 @@ func (t *Trial) names(ctx context.Context) {
 	})
 }
 
-// standsFor says which task a name means that nothing knows, if the settings have one for that.
+// standsFor says what a name means that nothing knows, if the settings have something for that, and
+// which models would do for it.
 func (t *Trial) standsFor(name string) (task string, models []string) {
+	if task, models = t.taskFor(name); task != "" {
+		return task, models
+	}
+	return t.defaultModel()
+}
+
+// defaultModel is what the settings say about names that nothing knows, as the gateway reads it.
+func (t *Trial) defaultModel() (name string, models []string) {
+	name = cmp.Or(t.Config.DefaultModel, config.DefaultModelName)
+	if ranking := t.Config.Ranking(); ranking != nil {
+		for id, rule := range ranking.Tasks {
+			if slices.ContainsFunc(append([]string{id}, rule.Aliases...), func(n string) bool { return strings.EqualFold(n, name) }) {
+				return id, ranking.Rule(rule).Models
+			}
+		}
+	}
+	for alias, means := range t.Config.ModelAliases {
+		if strings.EqualFold(alias, name) {
+			return alias, means
+		}
+	}
+	return t.Config.DefaultModel, []string{t.Config.DefaultModel}
+}
+
+func (t *Trial) taskFor(name string) (task string, models []string) {
 	ranking := t.Config.Ranking()
 	if ranking == nil {
 		return "", nil

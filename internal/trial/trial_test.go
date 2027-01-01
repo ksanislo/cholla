@@ -1,10 +1,12 @@
 package trial
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -200,6 +202,39 @@ func TestTrial_LoadsNothing(t *testing.T) {
 	assert.NotZero(t, trial.Run(t.Context()))
 	assert.False(t, asked, out.String())
 	assert.Contains(t, out.String(), "the rank of agents: cannot be compared")
+}
+
+// A name that nothing knows may mean a model that is not loaded, which a request would then load.
+func TestTrial_AnUnknownNameLoadsNothing(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		model   string
+		aliases map[string][]string
+		want    string
+	}{
+		"a loaded model":                 {model: "small-chat"},
+		"another model":                  {model: "large-chat", want: "stands for large-chat"},
+		"an alias of another model":      {model: "best", aliases: map[string][]string{"Best": {"large-chat"}}, want: "stands for Best"},
+		"an alias of a loaded one":       {model: "best", aliases: map[string][]string{"best": {"small-chat"}}},
+		"an alias that is the default":   {aliases: map[string][]string{"default": {"large-chat"}}, want: "stands for default"},
+		"there is none, as with a model": {},
+	} {
+		asked := false
+		watch := func(r *http.Request) int {
+			if r.Method == http.MethodPost {
+				body, _ := io.ReadAll(r.Body)
+				r.Body = io.NopCloser(bytes.NewReader(body))
+				asked = asked || bytes.Contains(body, []byte("a-name-that-nothing-knows"))
+			}
+			return 0
+		}
+		g := gateway{models: 1, places: 2, refuses: watch}
+		trial, out := prepared(t, g, g)
+		trial.Config.DefaultModel, trial.Config.ModelAliases = tt.model, tt.aliases
+		trial.Run(t.Context())
+		assert.Equal(t, tt.want == "", asked, "%s: %s", name, out)
+		assert.Contains(t, out.String(), tt.want, name)
+	}
 }
 
 func TestTrial_OneTellsWhoseFaultItIs(t *testing.T) {

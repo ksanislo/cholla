@@ -286,14 +286,16 @@ func (t *Trial) freeModel(ctx context.Context, base, key string) (string, error)
 	}
 }
 
-// tasksAreFree reports whether the live one could answer a task without a load, or all of them
-// if none is given.
+// tasksAreFree reports whether the live one could answer what stands for other names without a
+// load, or all of its tasks if it has nothing of that name.
 func (t *Trial) tasksAreFree(ctx context.Context, task string) bool {
 	for end := time.Now().Add(t.freeWait); ; {
 		var report domain.FleetReport
 		err := t.read(ctx, t.Live+domain.FleetPath, bearer(t.anyKey()), &report)
+		named := func(m domain.FleetModel) bool { return strings.EqualFold(m.ID, task) }
+		has := slices.ContainsFunc(report.Models, named)
 		if err == nil && !slices.ContainsFunc(report.Models, func(m domain.FleetModel) bool {
-			return m.Kind == domain.FleetKindQuality && (task == "" || strings.EqualFold(m.ID, task)) && m.Step != domain.FleetStepLoaded
+			return (has && named(m) || !has && m.Kind == domain.FleetKindQuality) && m.Step != domain.FleetStepLoaded
 		}) {
 			return true
 		}
