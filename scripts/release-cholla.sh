@@ -61,20 +61,23 @@ for platform in "${platforms[@]}"; do
   mkdir "$work/$name"
   # From git rather than the folder, where config/ may hold somebody's own settings.
   git archive "$commit" LICENSE CHANGELOG.md readme.md config.yaml config | tar -x -C "$work/$name"
-  "$make" build-platform GOOS="$os" GOARCH="$arch" OUT="$work/$name/olla" VERSION="$version" DATE="$built" USER=release
+  git archive "$commit:packaging" deploy.sh cholla.service | tar -x -C "$work/$name"
+  "$make" build-platform GOOS="$os" GOARCH="$arch" OUT="$work/$name/cholla" VERSION="$version" DATE="$built" USER=release
   tar -C "$work" "${owner[@]}" -czf "dist/$name.tar.gz" "$name"
 done
-(cd dist && "${sum[@]}" "${archives[@]}" > "$checksums")
+# The installer also lies beside the archives, where the command in the readme finds it.
+git show "$commit:packaging/deploy.sh" > dist/deploy.sh
+(cd dist && "${sum[@]}" "${archives[@]}" deploy.sh > "$checksums")
 printf '%s\n' "$notes" | sed '/./,$!d' > "dist/$notes_file"
 
 cat <<END
 
 Built in dist/:
-$(cd dist && ls -1 "${archives[@]}" "$checksums" "$notes_file")
+$(cd dist && ls -1 "${archives[@]}" deploy.sh "$checksums" "$notes_file")
 
 Nothing has been tagged or published. To do that:
 
   git tag -a $tag -m "Cholla $version" $commit
   git push origin $tag
-  gh release create $tag --verify-tag --title "Cholla $version" --notes-file dist/$notes_file ${archives[*]/#/dist/} dist/$checksums
+  gh release create $tag --verify-tag --title "Cholla $version" --notes-file dist/$notes_file ${archives[*]/#/dist/} dist/deploy.sh dist/$checksums
 END

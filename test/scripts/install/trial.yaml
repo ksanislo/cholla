@@ -1,0 +1,2 @@
+requests:
+  - {client: agents, model: large-chat, endpoint: host-2}

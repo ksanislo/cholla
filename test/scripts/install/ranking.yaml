@@ -1,0 +1,5 @@
+ranking: [large-chat, small-chat]
+tasks:
+  default:
+    at_least: small-chat
+    aliases: ["old-name"]
