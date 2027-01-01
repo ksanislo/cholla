@@ -24,7 +24,7 @@ func (a *Application) SetRequestLog(log *stats.RequestLog) {
 // refused before that is not recorded, nor is one that the queue refuses, so that a client which repeats a wrong model name
 // cannot push out everything else. finishRequest has to follow.
 func (a *Application) followRequest(ctx context.Context, r *http.Request, pr *proxyRequest) (context.Context, *http.Request) {
-	if a.requestLog == nil || !core.Generates(r.Method, r.URL.Path) {
+	if a.requestLog == nil || isOwnRequest(ctx) || !core.Generates(r.Method, r.URL.Path) {
 		return ctx, r
 	}
 	if pr.progress == nil {
@@ -47,7 +47,7 @@ func (a *Application) aboutRequest(ctx context.Context, r *http.Request, pr *pro
 // noteRefused counts a request that no host here can serve. Only the history has it, by the
 // reason that decision gives. One from another Olla counts there, where it may go elsewhere.
 func (a *Application) noteRefused(r *http.Request, pr *proxyRequest, decision *domain.ModelRoutingDecision) {
-	if a.requestLog == nil || domain.IsViaOlla(r.Context()) || !core.Generates(r.Method, r.URL.Path) {
+	if a.requestLog == nil || isOwnRequest(r.Context()) || domain.IsViaOlla(r.Context()) || !core.Generates(r.Method, r.URL.Path) {
 		return
 	}
 	code := domain.RefusedOther

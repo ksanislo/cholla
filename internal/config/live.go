@@ -12,20 +12,22 @@ import (
 // Members are the parts of the configuration that can change while Olla runs: who may use it,
 // the hosts it uses, and what is only about names.
 type Members struct {
-	Aliases   map[string][]string
-	Clients   []ClientConfig
-	Endpoints []EndpointConfig
-	Links     []DashboardLink
+	Aliases map[string][]string
+	// DefaultModel is as in the Config.
+	DefaultModel string
+	Clients      []ClientConfig
+	Endpoints    []EndpointConfig
+	Links        []DashboardLink
 }
 
 // Members returns those parts of c.
 func (c *Config) Members() Members {
-	return Members{Aliases: c.ModelAliases, Clients: c.Clients, Endpoints: c.Discovery.Static.Endpoints, Links: c.Dashboard.Links}
+	return Members{Aliases: c.ModelAliases, DefaultModel: c.DefaultModel, Clients: c.Clients, Endpoints: c.Discovery.Static.Endpoints, Links: c.Dashboard.Links}
 }
 
-// SameNames reports whether m has the aliases and links of other.
+// SameNames reports whether m has the aliases, default model and links of other.
 func (m *Members) SameNames(other *Members) bool {
-	return maps.EqualFunc(m.Aliases, other.Aliases, slices.Equal) && slices.Equal(m.Links, other.Links)
+	return m.DefaultModel == other.DefaultModel && maps.EqualFunc(m.Aliases, other.Aliases, slices.Equal) && slices.Equal(m.Links, other.Links)
 }
 
 // WithMembers returns a copy of c with other Members, checked as at the start.
@@ -34,7 +36,7 @@ func (m *Members) SameNames(other *Members) bool {
 func (c *Config) WithMembers(members Members, inForce *ModelRanking) (*Config, error) {
 	changed := *c
 	changed.Clients, changed.Discovery.Static.Endpoints = members.Clients, members.Endpoints
-	changed.ModelAliases, changed.Dashboard.Links = members.Aliases, members.Links
+	changed.ModelAliases, changed.DefaultModel, changed.Dashboard.Links = members.Aliases, members.DefaultModel, members.Links
 	changed.UnknownKeys = nil // about the file as it was at the start
 	checked := changed
 	checked.lastRanking = inForce
@@ -90,7 +92,7 @@ func (c *Config) NeedsRestart(next *Config) ([]string, error) {
 func (c *Config) fixedSettings() (map[string]any, error) {
 	fixed := *c
 	fixed.Clients, fixed.Discovery.Static.Endpoints = nil, nil
-	fixed.ModelAliases, fixed.Dashboard.Links = nil, nil
+	fixed.ModelAliases, fixed.DefaultModel, fixed.Dashboard.Links = nil, "", nil
 	text, err := yaml.Marshal(&fixed)
 	if err != nil {
 		return nil, fmt.Errorf("cannot compare the settings: %w", err)

@@ -422,6 +422,7 @@ func TestInjectRank_ForSaguaro(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := config.DefaultConfig()
 			cfg.Discovery.Static.Endpoints = []config.EndpointConfig{{Type: tt.endpointType}}
+			cfg.Proxy.Queue.Enabled = false // it would need the rank too
 			a := &Application{Config: cfg}
 			r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(cmp.Or(tt.body, "{}")))
 			if tt.header != "" {

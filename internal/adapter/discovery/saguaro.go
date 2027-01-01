@@ -135,7 +135,7 @@ func (p *LoadedModelsPoller) pollSaguaro(ctx context.Context, endpoint *domain.E
 	}
 	if cardsTaken {
 		// Only now: what the host says about itself still counts for what it is running.
-		state.Paused = pausedForCards
+		state.Paused = domain.PausedForCards
 	}
 	endpoint.Availability.SetBackend(state)
 	return nil
@@ -240,7 +240,7 @@ func (p *LoadedModelsPoller) saguaroNames(ctx context.Context, endpoint *domain.
 		return all
 	}
 	for _, entry := range listing.Data {
-		if entry.AliasOf == model && !slices.Contains(all, entry.ID) {
+		if entry.AliasOf == model && !standsForAny(entry.ID) && !slices.Contains(all, entry.ID) {
 			all = append(all, entry.ID)
 		}
 	}

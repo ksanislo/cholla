@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -200,4 +201,129 @@ func TestAliasesChanged(t *testing.T) {
 	require.NoError(t, err)
 	app.renameModels(ranking)
 	assert.Equal(t, []string{"Small"}, app.modelsFor(t.Context(), "talk"))
+}
+
+func TestDefaultModel(t *testing.T) {
+	both := func(models ...string) map[string][]string { return map[string][]string{"a": models, "b": models} }
+	const plain = "ranking: [Big, Small]\n"
+	house := &domain.Client{Name: "house", AnyModel: "house", Keychain: map[string]domain.ClientCredential{"a": {}, "b": {}}}
+	onlyA := &domain.Client{Name: "few", Keychain: map[string]domain.ClientCredential{"a": {}}}
+	for _, tt := range []struct {
+		name  string
+		fleet choiceFleet
+		// want is what answers each name, as host and model, or "" for 404.
+		want map[string]string
+	}{
+		{
+			name:  "a task",
+			fleet: choiceFleet{hosts: both("Big", "Small"), ranking: wildcardRanking, defaultModel: "house"},
+			want:  map[string]string{"typo": "a:Small", "": "a:Small", "default": "a:Small", "DEFAULT": "a:Small", "Big": "a:Big", "old-coder:1b": "a:Big"},
+		},
+		{
+			name:  "the ranking's own task",
+			fleet: choiceFleet{hosts: both("Big", "Small"), ranking: "ranking: [Big, Small]\ntasks: {default: Small}\n"},
+			want:  map[string]string{"typo": "a:Small", "": "a:Small", "default": "a:Small"},
+		},
+		{
+			name:  "a ranked model means that one or better",
+			fleet: choiceFleet{hosts: both("Big", "Small"), loaded: map[string][]string{"b": {"Big"}}, ranking: plain, defaultModel: "Small"},
+			want:  map[string]string{"typo": "b:Big", "": "b:Big", "default": "b:Big", "Small": "a:Small"},
+		},
+		{
+			name:  "a model without any ranking",
+			fleet: choiceFleet{hosts: map[string][]string{"a": {"Big"}, "b": {"Big", "Small"}}, noTiers: true, defaultModel: "Small"},
+			want:  map[string]string{"typo": "b:Small", "": "b:Small", "default": "b:Small", "Big": "a:Big"},
+		},
+		{
+			name:  "an alias",
+			fleet: choiceFleet{hosts: both("Big", "Small"), noTiers: true, aliases: map[string][]string{"usual": {"Small"}}, defaultModel: "usual"},
+			want:  map[string]string{"typo": "a:Small", "default": "a:Small"},
+		},
+		{
+			name:  "an alias called default",
+			fleet: choiceFleet{hosts: both("Big", "Small"), noTiers: true, aliases: map[string][]string{"default": {"Small"}}, defaultModel: "default"},
+			want:  map[string]string{"typo": "a:Small"},
+		},
+		{
+			name:  "such an alias alone switches nothing on",
+			fleet: choiceFleet{hosts: both("Big", "Small"), noTiers: true, aliases: map[string][]string{"default": {"Small"}}},
+			want:  map[string]string{"typo": "", "default": "a:Small"},
+		},
+		{
+			name:  "any_model comes first",
+			fleet: choiceFleet{hosts: both("Big", "Small"), ranking: wildcardRanking, defaultModel: "coding", client: house},
+			want:  map[string]string{"typo": "a:Small", "": "a:Small"},
+		},
+		{
+			name:  "a model that the client may not use is like an unknown one",
+			fleet: choiceFleet{hosts: map[string][]string{"a": {"Small"}, "b": {"Secret"}}, noTiers: true, defaultModel: "Small", client: onlyA},
+			want:  map[string]string{"Secret": "a:Small", "typo": "a:Small"},
+		},
+		{
+			name:  "not for another Olla, which can go elsewhere",
+			fleet: choiceFleet{viaOlla: true, hosts: both("Big", "Small"), ranking: wildcardRanking, defaultModel: "house"},
+			want:  map[string]string{"typo": ""},
+		},
+		{
+			name:  "without one unknown names are errors",
+			fleet: choiceFleet{hosts: both("Big", "Small"), ranking: wildcardRanking},
+			want:  map[string]string{"typo": "", "default": ""},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			send := tt.fleet.start(t)
+			for _, route := range choiceRoutes {
+				for model, want := range tt.want {
+					got := send(t, route, model, nil)
+					if want == "" {
+						assert.Equal(t, http.StatusNotFound, got.status, "%s %q: %s", route, model, got.body)
+						continue
+					}
+					require.Equal(t, http.StatusOK, got.status, "%s %q: %s", route, model, got.body)
+					assert.Equal(t, want, got.endpoint+":"+got.model, "%s %q", route, model)
+					assert.True(t, strings.EqualFold(got.model, got.headers.Get(constants.HeaderXOllaModel)), "the answer says who gave it")
+				}
+			}
+		})
+	}
+}
+
+// A host that is about to be asked for the first time may have the model, and then it is no
+// unknown name.
+func TestTurnsOutKnown(t *testing.T) {
+	app := wildcardApp(t)
+	late := &domain.Endpoint{Name: "late", URLString: "http://late", Availability: domain.NewAvailability(nil, false, 0)}
+	late.Availability.AwaitFirstLook()
+	app.repository = &mockEndpointRepository{getEndpointsFunc: func() []*domain.Endpoint { return []*domain.Endpoint{late} }}
+	known := func(model string) (bool, time.Duration) {
+		began := time.Now()
+		pr := &proxyRequest{model: model, stats: &ports.RequestStats{StartTime: began}, profile: &domain.RequestProfile{}}
+		return app.turnsOutKnown(t.Context(), app.naming(t.Context()), pr), time.Since(began)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		time.Sleep(150 * time.Millisecond)
+		late.Availability.FirstLookDone()
+	}()
+	got, took := known("typo")
+	<-done
+	assert.False(t, got)
+	assert.GreaterOrEqual(t, took, 140*time.Millisecond, "it waits for the host")
+	got, took = known("typo")
+	assert.False(t, got)
+	assert.Less(t, took, 50*time.Millisecond, "and for no host twice")
+
+	late.Availability.AwaitFirstLook()
+	got, took = known("old-real")
+	assert.True(t, got)
+	assert.Less(t, took, 50*time.Millisecond, "what is known waits for nothing")
+	late.LastChecked, late.Status = time.Now(), domain.StatusOffline
+	_, took = known("typo")
+	assert.Less(t, took, 50*time.Millisecond, "nor does anything for a host that is off")
+	late.LastChecked, late.Status = time.Time{}, domain.StatusUnknown
+	late.Availability.Remember(time.Now())
+	_, took = known("typo")
+	assert.Less(t, took, 50*time.Millisecond, "nor for one whose models are remembered")
 }

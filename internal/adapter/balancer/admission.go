@@ -195,6 +195,8 @@ type waiter struct {
 	line *domain.PeerWait
 	// handover is set on the copy that stands for a request which waits at a peer.
 	handover *handover
+	// waitsFor is the host of the last domain.WaitFor, for the log.
+	waitsFor string
 	// home is where its conversation is, if that is known.
 	home chatHome
 	rank int
@@ -389,6 +391,10 @@ func (a *Admission) countNotStarted(ctx context.Context, ticket *domain.Ticket, 
 }
 
 func (a *Admission) admit(ctx context.Context, ticket *domain.Ticket, endpoints []*domain.Endpoint) (*domain.Place, error) {
+	if a.priority != nil {
+		a.priority.noteAsked(ctx, endpoints)
+	}
+	ctx = namedFirst(ctx)
 	if !a.cfg.Enabled {
 		return a.admitNow(ctx, endpoints)
 	}
@@ -751,28 +757,48 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 	if w.load.full(w) {
 		return nil
 	}
-	candidates, declined, pinned := a.candidatesFor(w, live, now)
+	candidates, declined, pinned := a.candidatesFor(w.ctx, w, live, now)
 	barred := func(e *domain.Endpoint) bool { return w.load.fullOn(e) || slices.Contains(declined, e.URLString) }
 	blocked := func(e *domain.Endpoint) bool { return barred(e) || !a.contextFits(e, w.ticket.Tokens) }
 	if pinned != nil && !w.anywhere {
 		endpoint := a.placePinned(w, pinned, candidates, placeOptions{live: live, blocked: blocked, look: look}, now)
-		if endpoint == nil && !a.pinTooSlow(w, pinned, now) {
-			candidates = []*domain.Endpoint{pinned}
+		if endpoint == nil {
+			if a.pinTooSlow(w, pinned, now) {
+				endpoint = a.placeWithBetter(w, live, placeOptions{live: live, blocked: blocked, look: look}, now)
+			} else {
+				candidates = []*domain.Endpoint{pinned}
+			}
 		}
 		if endpoint == nil {
 			endpoint = a.waitElsewhere(w, candidates, barred, now)
 		}
 		return endpoint
 	}
+	opts := placeOptions{live: live, look: look, arriving: w.modelArrives(), blocked: blocked, filed: w.home.filed}
 	endpoint := a.priority.overtakePreferred(w.ctx, candidates, blocked, a.notAhead(blocked), look)
 	// With many waiting, most find everything full. Weighing up the models takes long then.
-	if endpoint == nil && a.mayHavePlace(w, candidates) {
-		endpoint = a.priority.selectPlace(w.ctx, candidates, placeOptions{
-			live: live, look: look, arriving: w.modelArrives(), blocked: blocked, filed: w.home.filed,
-			// Another Olla has done its own waiting before it sent this.
-			last:      w.anywhere,
-			evictBusy: w.anywhere || w.passes || now.Sub(w.ticket.Arrived) >= busyModelPatience,
-		})
+	if endpoint == nil && a.mayHavePlace(w.ctx, candidates) {
+		// Another Olla has done its own waiting before it sent this.
+		opts.last = w.anywhere
+		evictBusy := w.anywhere || w.passes || now.Sub(w.ticket.Arrived) >= busyModelPatience
+		opts.evictBusy = evictBusy && orBetter(w.ctx) == nil || a.priority.overdue(w.ctx, now)
+		var waits *domain.WaitFor
+		opts.waits = &waits
+		endpoint = a.priority.selectPlace(w.ctx, candidates, opts)
+		opts.waits = nil
+		if !look {
+			a.noteWaitFor(w, waits, now)
+		}
+		if endpoint == nil && evictBusy && !opts.evictBusy {
+			// Before what others are running has to end, a better model will do.
+			if endpoint = a.placeWithBetter(w, live, opts, now); endpoint == nil {
+				opts.evictBusy = true
+				endpoint = a.priority.selectPlace(w.ctx, candidates, opts)
+			}
+		}
+	}
+	if endpoint == nil {
+		endpoint = a.placeWithBetter(w, live, opts, now)
 	}
 	if endpoint == nil {
 		endpoint = a.priority.overtake(w.ctx, candidates, a.notAhead(blocked), look)
@@ -785,23 +811,23 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 
 // mayHavePlace reports whether it is worth looking for a place among candidates. The caller
 // holds the lock.
-func (a *Admission) mayHavePlace(w *waiter, candidates []*domain.Endpoint) bool {
+func (a *Admission) mayHavePlace(ctx context.Context, candidates []*domain.Endpoint) bool {
 	if slices.ContainsFunc(candidates, func(e *domain.Endpoint) bool { return !a.full[e.URLString] }) {
 		return true
 	}
-	return slices.ContainsFunc(candidates, func(e *domain.Endpoint) bool { return e.Peer }) && !a.priority.weighsModels(w.ctx, candidates)
+	return slices.ContainsFunc(candidates, func(e *domain.Endpoint) bool { return e.Peer }) && !a.priority.weighsModels(ctx, candidates)
 }
 
 // candidatesFor returns the endpoints of live that can serve w, those of them, by URL, that it
 // may not go to now, and the one where its conversation is, if it may stay there. For a request
-// that waits at a peer no peer is open. The caller holds the lock.
-func (a *Admission) candidatesFor(w *waiter, live []*domain.Endpoint, now time.Time) (candidates []*domain.Endpoint, declined []string, pinned *domain.Endpoint) {
+// that waits at a peer no peer is open. ctx says which models count. The caller holds the lock.
+func (a *Admission) candidatesFor(ctx context.Context, w *waiter, live []*domain.Endpoint, now time.Time) (candidates []*domain.Endpoint, declined []string, pinned *domain.Endpoint) {
 	candidates = make([]*domain.Endpoint, 0, len(live))
 	for _, endpoint := range live {
-		if _, ok := w.endpoints[endpoint.URLString]; !ok || !endpoint.Status.IsRoutable() || !domain.MayUse(w.ctx, endpoint) {
+		if _, ok := w.endpoints[endpoint.URLString]; !ok || !endpoint.Status.IsRoutable() || !domain.MayUse(ctx, endpoint) {
 			continue
 		}
-		if len(endpoint.Availability.Loaded(modelCandidates(w.ctx, endpoint))) == 0 {
+		if len(endpoint.Availability.Loaded(modelCandidates(ctx, endpoint))) == 0 {
 			continue
 		}
 		candidates = append(candidates, endpoint)
@@ -813,7 +839,7 @@ func (a *Admission) candidatesFor(w *waiter, live []*domain.Endpoint, now time.T
 				continue
 			}
 		}
-		if endpoint.URLString == w.home.url && a.priority.mayStay(w.ctx, endpoint) {
+		if endpoint.URLString == w.home.url && a.priority.mayStay(ctx, endpoint) {
 			pinned = endpoint
 		}
 	}
@@ -1174,7 +1200,7 @@ func (w *waiter) modelArrives() bool {
 func (w *waiter) hopeless(live []*domain.Endpoint) bool {
 	failed := false
 	for url, endpoint := range w.endpoints {
-		if endpoint.Availability.Removed() {
+		if endpoint.Availability.Removed() || lacks(w.ctx, endpoint) {
 			continue
 		}
 		if endpoint.Availability.CannotServe(modelCandidates(w.ctx, endpoint)) {

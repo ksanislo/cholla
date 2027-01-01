@@ -44,6 +44,12 @@ type LoadedModelsSink interface {
 	Forget(endpointURL string)
 	// NoteUse records that somebody who does not go through this Olla is using models.
 	NoteUse(endpointURL string, models []string)
+	// WatchesOthers reports whether it matters now what others do with the model there. NoteOthers
+	// says that they used model at that time, or whatever is loaded if model is empty, and NoteIdle
+	// since when nobody has used the endpoint, this Olla included.
+	WatchesOthers(endpointURL string) bool
+	NoteOthers(endpointURL, model string, at time.Time)
+	NoteIdle(endpointURL string, since time.Time)
 }
 
 // LoadedModelsPoller asks endpoints with a loaded_models_url which models they
@@ -154,6 +160,9 @@ func (noSink) SetFleet(string, *domain.FleetReport, time.Time) bool { return fal
 func (noSink) FleetStale(string)                                    {}
 func (noSink) Forget(string)                                        {}
 func (noSink) NoteUse(string, []string)                             {}
+func (noSink) WatchesOthers(string) bool                            { return false }
+func (noSink) NoteOthers(string, string, time.Time)                 {}
+func (noSink) NoteIdle(string, time.Time)                           {}
 
 // CountOwnRequests sets how to look up what this Olla has running on an endpoint. Call it
 // before Start.
@@ -291,16 +300,28 @@ func (p *LoadedModelsPoller) poll(ctx context.Context, endpoint *domain.Endpoint
 		p.revisions.Store(endpoint.URLString, report.Revision)
 		return nil
 	case endpoint.LoadedModelsURLString == "":
-		return p.pollServer(ctx, endpoint, asOf)
+		err := p.pollServer(ctx, endpoint, asOf)
+		if err == nil {
+			p.noteOthers(endpoint)
+		}
+		return err
 	case endpoint.LoadedModelsFormat == domain.LoadedModelsSaguaro:
 		// One limit for all the questions, so that a slow host cannot delay the next poll.
 		limited, cancel := context.WithTimeout(ctx, loadedModelsTimeout)
 		defer cancel()
 		defer endpoint.Availability.ChatsAsked() // also if it fails: requests must not wait for it again
+		quiet := p.ownRequests(endpoint.URLString) == 0
 		if err := p.pollSaguaro(limited, endpoint, asOf); err != nil {
 			return err
 		}
-		p.pollRequests(limited, endpoint) // last, because most of routing does not need it
+		// Last, because most of routing does not need it.
+		if listed := p.pollRequests(limited, endpoint); listed || !p.sink.WatchesOthers(endpoint.URLString) {
+			return nil
+		}
+		p.noteOthers(endpoint)
+		if state := endpoint.Availability.Report(); quiet && state != nil && !state.IdleSince.IsZero() && p.ownRequests(endpoint.URLString) == 0 {
+			p.sink.NoteIdle(endpoint.URLString, state.IdleSince)
+		}
 		return nil
 	}
 	running, err := p.fetch(ctx, endpoint)
@@ -316,7 +337,18 @@ func (p *LoadedModelsPoller) poll(ctx context.Context, endpoint *domain.Endpoint
 		p.addSlots(ctx, endpoint, asOf, &state)
 	}
 	endpoint.Availability.SetBackend(state)
+	if !endpoint.ModelSlots { // with those it has said so for each model
+		p.noteOthers(endpoint)
+	}
 	return nil
+}
+
+// noteOthers says that somebody else uses the endpoint's model now, if its last report counts more
+// requests than ours.
+func (p *LoadedModelsPoller) noteOthers(endpoint *domain.Endpoint) {
+	if endpoint.Availability.Others() > 0 {
+		p.sink.NoteOthers(endpoint.URLString, "", time.Now())
+	}
 }
 
 func (p *LoadedModelsPoller) noteFleet(endpoint *domain.Endpoint, report *domain.FleetReport, asOf time.Time) (unsettled bool) {

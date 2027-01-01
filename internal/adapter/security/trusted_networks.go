@@ -73,8 +73,9 @@ func (r *ClientRegistry) addNetworks(c *config.ClientConfig, client *Authenticat
 			return fmt.Errorf("trusted_networks: entry %d %w", i+1, err)
 		}
 		for j := range r.networks {
-			if slices.ContainsFunc(r.networks[j].networks, network.Overlaps) {
-				return fmt.Errorf("trusted_networks: entry %d overlaps with a network of client %q", i+1, r.networks[j].client.Client.Name)
+			// One inside another is an exception from it, see networkOf.
+			if slices.Contains(r.networks[j].networks, network) {
+				return fmt.Errorf("trusted_networks: entry %d is also a network of client %q", i+1, r.networks[j].client.Client.Name)
 			}
 		}
 		entry.networks = append(entry.networks, network)
@@ -94,26 +95,45 @@ func (r *ClientRegistry) FromNetwork(req *http.Request) (client *AuthenticatedCl
 	if len(r.networks) == 0 || util.ViaProxy(req.Header) || len(req.Header.Values("Origin")) > 0 {
 		return nil, false
 	}
-	peer, err := netip.ParseAddrPort(req.RemoteAddr)
+	entry, ok := r.networkOf(req.RemoteAddr)
+	if !ok {
+		return nil, false
+	}
+	wrongKey = hasCredential(req.Header)
+	if entry == nil || wrongKey && !entry.acceptWrongKey || entry.client.Client.Removed() {
+		return nil, wrongKey
+	}
+	return entry.client, wrongKey
+}
+
+// networkOf returns whose network a connection from remoteAddr comes from, or nil. ok is false if
+// that is no address. The smallest network with the address counts, and only that one: what its
+// client may not do is not made up for by a wider one.
+func (r *ClientRegistry) networkOf(remoteAddr string) (entry *networkClient, ok bool) {
+	peer, err := netip.ParseAddrPort(remoteAddr)
 	if err != nil {
 		return nil, false
 	}
 	addr := peer.Addr().Unmap().WithZone("")
-	wrongKey = hasCredential(req.Header)
+	smallest := -1
 	for i := range r.networks {
-		entry := &r.networks[i]
-		if !slices.ContainsFunc(entry.networks, func(n netip.Prefix) bool { return n.Contains(addr) }) {
-			continue
+		for _, network := range r.networks[i].networks {
+			if network.Contains(addr) && network.Bits() > smallest {
+				entry, smallest = &r.networks[i], network.Bits()
+			}
 		}
-		if wrongKey && !entry.acceptWrongKey {
-			return nil, true
-		}
-		if entry.client.Client.Removed() {
-			return nil, wrongKey
-		}
-		return entry.client, wrongKey
 	}
-	return nil, wrongKey
+	return entry, true
+}
+
+// LetsIn reports whether a connection from remoteAddr needs no key. Whether somebody else is
+// behind it is for the caller to check.
+func (r *ClientRegistry) LetsIn(remoteAddr string) bool {
+	if r == nil {
+		return false
+	}
+	entry, _ := r.networkOf(remoteAddr)
+	return entry != nil && !entry.client.Client.Removed()
 }
 
 // Networks describes who gets in without a key, for a warning at startup.

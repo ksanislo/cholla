@@ -790,6 +790,11 @@ func (a *Application) prepareProxyContext(ctx context.Context, r *http.Request, 
 	}
 
 	if task := a.taskOf(r, pr); task != nil {
+		if rule := a.linkedRule(r); rule != nil && a.discoveryService != nil {
+			linked := *task
+			linked.Enough = a.enoughHere(ctx, r, rule, pr.requestLogger)
+			task = &linked
+		}
 		ctx = domain.WithRequestTask(ctx, task)
 		r = r.WithContext(ctx)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -427,6 +428,7 @@ func TestRecall_PeerMoves(t *testing.T) {
 		g.endpoints[1].MaxActive = 1
 		before := g.inLine(modelCtx(t, "m"), &domain.Ticket{})
 		g.endpoints[1].Availability.Remove()
+		synctest.Wait() // for whoever looks at the endpoints because of the line
 		g.endpoints[2].Name, g.endpoints[2].MaxActive = "b", 1
 		g.set("b", false)
 		g.MembersChanged()

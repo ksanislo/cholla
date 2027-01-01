@@ -203,6 +203,9 @@ export interface HoldStatus {
 export interface LoadedModel {
   loaded_since?: string;
   last_needed?: string;
+  /** When goes_back_to takes its place, unless something needs it by then. */
+  goes_back_at?: string;
+  goes_back_to?: string;
   model: string;
   tier?: string;
   in_use: boolean;
@@ -232,7 +235,14 @@ export interface ConfigStatus {
   needs_restart?: string[];
 }
 
+/** What becomes of chats whose model name nothing here knows. Absent for a client. */
+export interface UnknownNames {
+  answered_by?: string;
+  unavailable?: boolean;
+}
+
 export interface EndpointStatusResponse {
+  unknown_names?: UnknownNames;
   model_ranking?: ModelRanking;
   config?: ConfigStatus;
   timestamp: string;
@@ -461,6 +471,8 @@ export interface LiveRequest {
   id: string;
   started: string;
   state: string;
+  // Set while only recent chats with another model on a host keep it waiting.
+  waits_for?: { host: string; model: string; until: string };
   model: string;
   host: string;
   client: string;
@@ -474,7 +486,7 @@ export interface LiveRequest {
   output_tokens?: number;
 }
 
-export interface EndedRequest extends Omit<LiveRequest, 'state'> {
+export interface EndedRequest extends Omit<LiveRequest, 'state' | 'waits_for'> {
   ended: string;
   end: string;
   read_s?: number;

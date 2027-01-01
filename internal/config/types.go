@@ -38,6 +38,9 @@ type Config struct {
 	// ModelRankingFile ranks models and says which one each task needs at least. Changes to
 	// it take effect while running.
 	ModelRankingFile string `yaml:"model_ranking_file,omitempty"`
+	// DefaultModel is the task, alias or model that answers chats which name no model, or one
+	// that nothing here knows. Changes take effect while running.
+	DefaultModel string `yaml:"default_model,omitempty"`
 	// HistoryFolder is where the history of requests is kept, "off" for nowhere, or empty for
 	// a folder that suits. See HistoryPlace.
 	HistoryFolder string        `yaml:"history_folder,omitempty"`
@@ -157,6 +160,10 @@ type DashboardConfig struct {
 	// this branch (see GateInternalAPI).
 	AccessPolicy AccessPolicyConfig `yaml:"access_policy"`
 
+	// LetsIn reports whether the client keys let a connection from remoteAddr in without a key.
+	// The program sets it, and it is asked for each visitor, since clients change while it runs.
+	LetsIn func(remoteAddr string) bool `yaml:"-"`
+
 	// Title replaces "Cholla" in the page's heading and the browser tab.
 	Title string `yaml:"title,omitempty"`
 
@@ -175,6 +182,9 @@ type DashboardConfig struct {
 	// governs whether they are ever served.
 	Enabled bool `yaml:"enabled"`
 
+	// followsClients is set if LetsIn counts, see FollowsClients.
+	followsClients bool
+
 	// GateInternalAPI is reserved for a later change that opts the rest of
 	// /internal/* (and /version) into the same AccessPolicy. It is INERT for
 	// now: setting it true has no effect. Defaults to false because
@@ -189,6 +199,16 @@ type DashboardConfig struct {
 // treats as deny-all rather than silently allowing everything.
 func (c *DashboardConfig) ParsedCIDRs() []*net.IPNet {
 	return c.AccessPolicy.allowedCIDRsParsed
+}
+
+// FollowsClients reports whether whoever may use the gateway without a key, for the network they
+// connect from, may open the dashboard too. It is so unless the config has allowed_cidrs of its own,
+// which then count alone, or a viewer key, without which nobody from outside gets in.
+func (c *DashboardConfig) FollowsClients() bool { return c.Enabled && c.followsClients }
+
+// OpenTo reports whether the dashboard is open to remoteAddr for that reason.
+func (c *DashboardConfig) OpenTo(remoteAddr string) bool {
+	return c.FollowsClients() && c.LetsIn != nil && c.LetsIn(remoteAddr)
 }
 
 // Validate parses the access policy's CIDRs so the request path doesn't have

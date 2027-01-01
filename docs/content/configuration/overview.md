@@ -93,9 +93,9 @@ The `server` section controls the HTTP server, security and rate limiting.
 server:
   host: "localhost"  # Bind address (use 0.0.0.0 for all interfaces)
   port: 40114        # Listen port (4-OLLA)
-  read_timeout: 30s
+  read_timeout: 10m
   write_timeout: 0s  # Keep at 0s for streaming
-  shutdown_timeout: 10s
+  shutdown_timeout: 2s
   # idle_timeout: 120s  # Optional: connection idle timeout (default: no timeout)
   request_logging: true  # Log HTTP requests (default: true; set false to reduce noise)
 ```
@@ -173,10 +173,10 @@ The `proxy` section controls request routing and proxy behaviour.
 proxy:
   engine: "olla"                    # olla (default) or sherpa
   profile: "auto"                   # auto, streaming or standard
-  load_balancer: "least-connections" # least-connections, priority, or round-robin
-  connection_timeout: 60s           # Timeout for establishing connections
-  response_timeout: 15m             # Timeout for complete response
-  read_timeout: 10m                 # Timeout for reading response chunks
+  load_balancer: "priority"         # priority, least-connections, or round-robin
+  connection_timeout: 3s            # Timeout for establishing connections
+  response_timeout: 1h              # Timeout for complete response
+  read_timeout: 1h                  # Timeout for reading response chunks
   stream_buffer_size: 8192          # Buffer size for streaming responses (8KB)
 ```
 

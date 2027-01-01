@@ -38,7 +38,7 @@ describe('RequestsPanel', () => {
       since: now, kept: 20, limit: 20000,
       live: [
         { id: '1', started: longAgo, state: 'paused', model: '<b>big</b>', host: 'box', client, attempts: 2, total_s: 3, prompt_tokens: 1200, cached_tokens: 800, output_tokens: 7 },
-        { id: '1', started: now, state: 'waiting', attempts: 0, total_s: 1 },
+        { id: '1', started: now, state: 'waiting', attempts: 0, total_s: 1, waits_for: { host: 'box', model: '<i>small</i>', until: new Date(Date.now() + 9.5 * 60_000).toISOString() } },
       ],
       models: [
         { model: 'wordy', host: 'box', count: 9, ends: { answer: 9 }, turn_s: spread(40), output_tokens: spread(3000), write_tps: 100, classes: [] },
@@ -55,6 +55,7 @@ describe('RequestsPanel', () => {
     expect(text('requests-live')).toContain('2 requests');
     expect(text('requests-live')).toContain('<b>big</b>');
     expect(text('requests-live')).toContain('attempt 2');
+    expect(text('requests-live')).toContain('for recent chats with <i>small</i> on box, over in 9m');
     expect(text('requests-live')).toContain('1,200 (800 cached)');
     const order = [...document.querySelectorAll('[data-testid="requests-models"] tbody tr')].map((r) => r.querySelector('strong')?.textContent);
     expect(order).toEqual(['brief', 'wordy', 'silent']);

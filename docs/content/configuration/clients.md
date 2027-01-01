@@ -49,12 +49,12 @@ Clients send their key as `Authorization: Bearer <key>` or `X-Api-Key: <key>`, s
 | `keychain.<endpoint>.key` or `key_file` | Key sent to that endpoint |
 | `keychain.<endpoint>.shared` | `true` sends the endpoint's own `auth` credential |
 | `keychain.<endpoint>.excluded` | `true` leaves this endpoint out of `hosts: all` |
-| `max_rank` | Highest [rank](../concepts/ranks.md) the client can claim, 0 to 9. Default: no cap |
+| `max_rank` | Highest [rank](../concepts/ranks.md) the client can claim, 0 to 9. Default: 5, or `default_rank` if that is higher |
 | `max_concurrent` | How many requests the client may [run at once](../concepts/queueing.md#limits-per-client). Default: no limit |
 | `keychain.<endpoint>.max_concurrent` | The same on one endpoint |
 | `leave_free` | How many places [`/olla/places`](../api-reference/places.md) advises the client to leave to others. It limits nothing. Default: 0 |
 | `requests_per_minute` | Limit on inference requests. Default: no limit |
-| `or_better` | `true` lets a better model answer when the client names one from the [ranking](../concepts/model-ranking.md). Default: `false` |
+| `or_better` | `false` gives the client exactly the [ranked](../concepts/model-ranking.md#names) model that it names, or lets it wait. Default: a better one may answer while that cannot be had |
 | `any_model` | The task that answers [unknown and missing model names](#any-model). Default: they get a `404` |
 | `swap_protect` | Replaces [`proxy.model_affinity.swap_protect`](../concepts/load-balancing.md#avoid-swapping-models-that-are-in-use) for this client's chats, for example longer for agents that pause between turns |
 | `show_hosts` | `true` lets a linked gateway that uses this key [show the hosts that this client may use](../concepts/peers.md#hosts), with their models, hardware and errors, and ask for one of them by name. Needs a key. Default: `false` |
@@ -138,8 +138,9 @@ clients:
 Everybody on these networks is this one client, with its keychain and limits. A valid key always wins, so others there keep their own accounts.
 
 - **Only the address of the connection counts**, never a header. A request that says it came through a proxy (`X-Forwarded-*`, `X-Real-IP`, `Forwarded`, `Via` and similar) needs a key, and so does one from a web page (`Origin`).
-- **Only private ranges are accepted**, the smaller the better. `0.0.0.0/0`, `::/0`, public ranges and overlaps between clients are errors, as are a key, `show_hosts` or `allow_all_paths` in the same entry.
-- **Only inference and model lists are open.** `/internal/`, `/version` and `/olla/fleet` are not.
+- **Only private ranges are accepted**, the smaller the better. `0.0.0.0/0`, `::/0`, public ranges and the same network at two clients are errors, as are a key, `show_hosts` or `allow_all_paths` in the same entry.
+- **The smallest network counts.** One client can have a network and another a single address in it, such as `192.0.2.7/32`. Only that client counts there, also where it may do less than the one with the wider network.
+- **Inference and model lists are open, and the [dashboard](dashboard.md#networks)** with its data and the hosts' own pages, unless the config has `allowed_cidrs` of its own. `/olla/fleet` is not.
 - An unknown key gets a `401` unless `accept_wrong_key` is set. Then the first one is logged.
 - Olla warns at startup and names the networks.
 
@@ -156,7 +157,8 @@ clients:
     any_model: default              # a task in the model_ranking_file
 ```
 
-- It applies to names that no task, alias or host of this client knows, and to requests without a model. Known names, including [aliases with `*`](../concepts/model-ranking.md#aliases), keep their meaning. Other clients still get a `404` for a typing mistake.
+- It comes before the [`default_model`](reference.md#default-model), which does the same for everybody.
+- It applies to names that no task, alias or host of this client knows, and to requests without a model. Known names, including [aliases with `*`](../concepts/model-ranking.md#aliases), keep their meaning. Other clients still get a `404` for a typing mistake, unless there is a default model.
 - It covers chats and completions, in the OpenAI, Anthropic and Ollama APIs. An embedding or reranking request with an unknown name gets a `404`.
 - A name that the client may not use counts as unknown.
 - [The log and the status](../concepts/model-ranking.md#aliases) show which names were asked for.
@@ -194,14 +196,16 @@ An allowed request can still make a backend load a model or evict another, and w
 
 `max_rank` lowers higher claims ([what the ranks mean](../concepts/ranks.md)), both for Olla's own [rank routing](../concepts/load-balancing.md#route-by-request-rank) and in what it forwards, so a backend that reads the same header or field is capped too. It works even when rank routing is off.
 
+Without `max_rank` the cap is 5, which is normal work, or `default_rank` if that is higher. Higher ranks go [ahead of others](../concepts/ranks.md), so give them on purpose: `max_rank: 9` for a voice assistant, for example. A task's `rank` is held to the cap as well. Olla warns at startup if a task has a rank that no client may claim, and for each client whose `any_model`, or every task that it could name, has a higher rank than it may claim. `--validate-config` says both too.
+
 - A claim above the cap is rewritten, in the form it was sent: a digit stays a digit, a word stays a word. So is any value Olla does not know, such as `10`, `"9.0"` or `urgent`, because a backend might. The field counts in any capitalisation. The rest of the body is untouched.
 - A request that claims nothing would get the backend's default priority. If `default_rank` is above the cap, Olla adds the configured headers with the matching word (`low`, `normal` or `high`), or the body field when no headers are configured.
 - **Every name counts.** Besides the configured ones, `X-Saguaro-Rank`, `X-Saguaro-Priority` and `X-Priority-Rank` are always held to the cap, and so are the body fields `rank` and `priority` while `body_field` is set or a Saguaro or a peer is configured. They are only lowered, never added. A value that is no rank, such as an object or another number, is replaced by the cap, even if your backend gives the field another meaning. A backend that reads yet another name needs it in `headers` or `body_field`.
-- With a Saguaro or a [peer](../concepts/peers.md) among the endpoints, or with `rank_header` set, the cap is also sent as a number in that header. Words are held to the cap as well, because a host may know only those: `max_rank: 2` arrives as `low`. Some backends run `low` only while they are otherwise idle. Use a cap of 5 or more if clients must not wait behind everyone there.
+- With a Saguaro or a [peer](../concepts/peers.md) among the endpoints, or with `rank_header` set, the cap is also sent as a number in that header, for a client without a `max_rank` of its own only if the request claims a rank. Words are held to the cap as well, because a host may know only those: `max_rank: 2` arrives as `low`. Some backends run `low` only while they are otherwise idle. Use a cap of 5 or more if clients must not wait behind everyone there.
 - **An endpoint's own [`headers`](reference.md#custom-outbound-headers-headers) win over all of this**, even if they say more than the cap. If one of them is a rank, the endpoint is told no other, and that one also decides whether the request [goes ahead](../concepts/queueing.md#overtake) of running ones there.
 - **A [Saguaro](../integrations/backend/saguaro.md#priority) only gets the capped rank**, as a number. Its other ways to name a priority are taken out of the request.
 - `low` counts as rank 1, so a cap of 0 still forwards a claim of `low` in word form to other backends.
-- While `body_field` is set, or a Saguaro or a peer is configured, a capped client's body must be a plain JSON object, whatever its `Content-Type`. Anything else gets a `400`, and a compressed body a `415`. Uploads are therefore not possible with `max_rank`, even with `allow_all_paths`.
+- While `body_field` is set, or a Saguaro or a peer is configured, a capped client's body must be a plain JSON object, whatever its `Content-Type`. Anything else gets a `400`, and a compressed body a `415`. Uploads are therefore not possible with a `max_rank` of its own, even with `allow_all_paths`. A client without one may send such bodies. Then only its headers are held to the cap. **A rank inside a compressed body, or one that is no valid JSON, reaches the host as it is.** Within Olla it does not count. So write `max_rank` for clients that you do not trust to keep to it.
 
 ## Which Routes Need a Key
 

@@ -251,6 +251,55 @@ func (s *ProxyServiceWrapper) ModelsOn(endpoint *domain.Endpoint) []balancer.Mod
 	return nil
 }
 
+// GoBack returns an endpoint that is to load the default model in place of a better one.
+func (s *ProxyServiceWrapper) GoBack(ctx context.Context, endpoints []*domain.Endpoint, asked ...*domain.Endpoint) balancer.GoingBack {
+	if priority, ok := s.innerBalancer.(*balancer.PrioritySelector); ok {
+		return priority.GoBack(ctx, endpoints, asked...)
+	}
+	return balancer.GoingBack{}
+}
+
+// IsNeeded reports whether something has asked for the endpoint's better model meanwhile.
+func (s *ProxyServiceWrapper) IsNeeded(endpoint *domain.Endpoint) bool {
+	priority, ok := s.innerBalancer.(*balancer.PrioritySelector)
+	return ok && priority.IsNeeded(endpoint)
+}
+
+// NamedToLoad returns a free endpoint and the model that somebody has asked for by its name.
+func (s *ProxyServiceWrapper) NamedToLoad(endpoints []*domain.Endpoint) (endpoint *domain.Endpoint, model string) {
+	if priority, ok := s.innerBalancer.(*balancer.PrioritySelector); ok {
+		return priority.NamedToLoad(endpoints)
+	}
+	return nil, ""
+}
+
+// NamedFailed notes that the endpoint did not load it.
+func (s *ProxyServiceWrapper) NamedFailed(endpoint *domain.Endpoint, model string) {
+	if priority, ok := s.innerBalancer.(*balancer.PrioritySelector); ok {
+		priority.NamedFailed(endpoint, model)
+	}
+}
+
+// IsComing reports whether the endpoint has the model or is about to load it.
+func (s *ProxyServiceWrapper) IsComing(endpoint *domain.Endpoint, model string) bool {
+	priority, ok := s.innerBalancer.(*balancer.PrioritySelector)
+	return ok && priority.IsComing(endpoint, model)
+}
+
+// ForgetLoad says that nobody has the endpoint load the model any more.
+func (s *ProxyServiceWrapper) ForgetLoad(endpoint *domain.Endpoint, model string) {
+	if priority, ok := s.innerBalancer.(*balancer.PrioritySelector); ok {
+		priority.ForgetLoad(endpoint, model)
+	}
+}
+
+// GoBackFailed notes that the endpoint could not.
+func (s *ProxyServiceWrapper) GoBackFailed(endpoint *domain.Endpoint) {
+	if priority, ok := s.innerBalancer.(*balancer.PrioritySelector); ok {
+		priority.GoBackFailed(endpoint)
+	}
+}
+
 // newMetricsExtractor builds the metrics extractor, returning nil when the profile
 // factory or extractor cannot be created: the proxy runs fine without provider metrics.
 func (s *ProxyServiceWrapper) newMetricsExtractor() ports.MetricsExtractor {

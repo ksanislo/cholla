@@ -115,6 +115,7 @@ func runValidateConfig(configFile string) (string, int) {
 		if ranking := cfg.Ranking(); cfg.ModelRankingFile != "" {
 			items = append(items, validationItem{
 				Name:   "ranking",
+				Notes:  cutRankNotes(cfg),
 				Detail: fmt.Sprintf("%d level(s), %d task(s) from %s", len(ranking.Tiers), len(ranking.Tasks), cfg.RankingPath()),
 			})
 		}
@@ -147,6 +148,21 @@ func runValidateConfig(configFile string) (string, int) {
 	}
 
 	return buildValidationReport(items)
+}
+
+// cutRankNotes says which tasks run with a lower rank than they have in the ranking file.
+func cutRankNotes(cfg *config.Config) []string {
+	tasks, most := cfg.CutTaskRanks(cfg.Ranking())
+	notes := make([]string, 0, len(tasks))
+	for _, task := range tasks {
+		notes = append(notes, fmt.Sprintf("task %q has rank %d, but no client may claim more than %d, so it runs with that; set max_rank for the client that is to have it",
+			task, *cfg.Ranking().Tasks[task].Rank, most))
+	}
+	for _, cut := range cfg.ClientRankCuts(cfg.Ranking()) {
+		notes = append(notes, fmt.Sprintf("client %q gets task %q with rank %d and not its %d; set max_rank: %d for the client if that is meant",
+			cut.Client, cut.Task, cut.Highest, cut.Rank, cut.Rank))
+	}
+	return notes
 }
 
 // deprecatedProxyRetryKeys lists the legacy proxy keys the operator set.

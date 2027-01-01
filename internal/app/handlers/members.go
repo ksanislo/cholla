@@ -39,9 +39,18 @@ type ConfigStatus struct {
 
 type membersContextKey struct{}
 
+// letsIn reports whether the clients in force now let remoteAddr in without a key.
+func (a *Application) letsIn(remoteAddr string) bool {
+	members := a.members.Load()
+	return members != nil && members.Clients.LetsIn(remoteAddr)
+}
+
 // SetMembers puts another set in force for all requests that come in from now on.
 func (a *Application) SetMembers(members *Members) {
 	before := a.members.Swap(members)
+	if a.machines != nil {
+		a.machines.recheck()
+	}
 	if members.Clients == nil {
 		return
 	}
@@ -53,6 +62,10 @@ func (a *Application) SetMembers(members *Members) {
 	if len(networks) > 0 && (before == nil || before.Clients == nil || !slices.Equal(networks, before.Clients.Networks())) {
 		a.logger.Warn("Requests from these networks need NO KEY. Do not run a proxy, tunnel or port forward on them that lets others reach this port",
 			"networks", networks)
+		if a.Config.Dashboard.FollowsClients() {
+			a.logger.Warn("They may also open the dashboard, with the hosts' own pages unless dashboard.machine_pages.addresses is none. An allowed_cidrs in dashboard.access_policy counts instead",
+				"networks", networks)
+		}
 	}
 }
 

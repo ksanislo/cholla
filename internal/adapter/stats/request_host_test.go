@@ -220,3 +220,24 @@ func TestWithHostReport_ReadingContradictsTime(t *testing.T) {
 	assert.Equal(t, count(0), got.UncachedTokens(), "it really had all of it")
 	assert.Equal(t, seconds(0.1), got.ReadS)
 }
+
+func TestLiveView_WaitsFor(t *testing.T) {
+	t.Parallel()
+	log := NewRequestLog()
+	progress := beginAt(log, time.Second, "a")
+	shown := func() *domain.WaitFor {
+		live := log.Live(nil)
+		require.Len(t, live, 1)
+		return live[0].WaitsFor
+	}
+	assert.Nil(t, shown())
+	until := time.Now().Add(time.Minute)
+	progress.WaitFor(&domain.WaitFor{Host: "a", Model: "small", Until: until})
+	assert.Equal(t, &domain.WaitFor{Host: "a", Model: "small", Until: until}, shown())
+	progress.WaitFor(nil)
+	assert.Nil(t, shown())
+	progress.WaitFor(&domain.WaitFor{Host: "a"})
+	progress.Attempt(saguaro("a"), "big")
+	assert.Nil(t, shown(), "it has its place")
+	(*domain.RequestProgress)(nil).WaitFor(nil)
+}

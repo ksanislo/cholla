@@ -123,12 +123,16 @@ func (a *Application) fleetOffers(ctx context.Context, endpoints []*domain.Endpo
 	if all, err := a.discoveryService.GetHealthyEndpoints(domain.WithUnavailableEndpoints(ctx)); err == nil {
 		known = domain.AllowedEndpoints(ctx, domain.WithoutPeers(all))
 	}
+	named := a.naming(ctx)
 	add := func(id, kind string, models []string, tokens int64) {
 		key := strings.ToLower(id)
 		if _, taken := offers[key]; taken {
 			return
 		}
 		candidates := a.candidatesWithRoom(ctx, known, models, &contextRoom{tokens: tokens})
+		if _, generated := named.generated[id]; generated && kind == domain.FleetKindAlias && (len(candidates) == 0 || !named.resolver.IsAlias(id)) {
+			return // nobody has written it, so it is no news that it does not work
+		}
 		if kind == domain.FleetKindAlias && slices.ContainsFunc(endpoints, func(e *domain.Endpoint) bool { return slices.Contains(candidates[e.URLString], id) }) {
 			// An alias that lists itself is the same model under several names. Peers that have
 			// that model too would leave out a name that only stands for others.
@@ -138,7 +142,6 @@ func (a *Application) fleetOffers(ctx context.Context, endpoints []*domain.Endpo
 	}
 
 	// In the order requests are resolved: an alias hides a model of the same name.
-	named := a.naming(ctx)
 	if named.quality != nil {
 		for rank, tier := range named.quality.tiers {
 			add(config.QualityClassPrefix+tier.Name, domain.FleetKindQuality, named.quality.models(0, rank, nil), 0)

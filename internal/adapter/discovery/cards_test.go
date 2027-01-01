@@ -47,7 +47,7 @@ func TestPollSaguaro_PausesForCards(t *testing.T) {
 	assert.Empty(t, endpoint.Availability.Paused())
 	poller.cards.Store(endpoint.URLString, cardUse{crossed: time.Now().Add(-time.Minute)})
 	poller.pollAll(t.Context())
-	assert.Equal(t, pausedForCards, endpoint.Availability.Paused())
+	assert.Equal(t, domain.PausedForCards, endpoint.Availability.Paused())
 	assert.Equal(t, int64(1), endpoint.Availability.Others(), "what runs there still counts")
 
 	for _, cfg := range []config.EndpointConfig{

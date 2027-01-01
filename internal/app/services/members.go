@@ -82,7 +82,7 @@ func (m *Members) Apply(ctx context.Context, change func(now config.Members) (co
 	m.commit(next, endpoints)
 	if !sameNames {
 		m.app.AliasesChanged()
-		m.logger.Info("Model aliases or dashboard links changed", "aliases", len(inForce.Aliases), "links", len(inForce.Links))
+		m.logger.Info("Model aliases, default model or dashboard links changed", "default_model", inForce.DefaultModel, "aliases", len(inForce.Aliases), "links", len(inForce.Links))
 	}
 	if same {
 		return nil

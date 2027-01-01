@@ -9,7 +9,7 @@
   import { queue } from '../lib/stores/queue.svelte';
   import { classesText, countText, DASH, endsText, endText, leftOutText, notStartedByClient, notStartedText, promptText, secondsText, speedText, timesText, timesTitle } from '../lib/requests';
   import { partyOf, partyText } from '../lib/fleet';
-  import { fmtAgo, fmtInt } from '../lib/format';
+  import { fmtAgo, fmtInt, fmtUntil } from '../lib/format';
   import { getNow } from '../lib/clock.svelte';
   import type { RequestSummary } from '../lib/types';
 
@@ -120,7 +120,7 @@
               <tbody>
                 {#each data.live as r}
                   <tr>
-                    <td data-request-state={r.state}>{r.state}{#if r.attempts > 1}<div class="request-dim">attempt {r.attempts}</div>{/if}</td>
+                    <td data-request-state={r.state}>{r.state}{#if r.waits_for}<div class="request-dim" title="What is loaded there cannot answer this request, and other chats have used it lately. It is replaced when they have been quiet for long enough">for recent chats with {r.waits_for.model} on {r.waits_for.host}, over {fmtUntil(r.waits_for.until, now)}</div>{/if}{#if r.attempts > 1}<div class="request-dim">attempt {r.attempts}</div>{/if}</td>
                     <td class="request-name"><strong>{r.model || DASH}</strong>{#if r.task}<div class="request-dim">for {r.task}</div>{/if}</td>
                     {@render hostCell(r.host)}
                     <td class="request-party" title={r.client}>{r.client || DASH}</td>

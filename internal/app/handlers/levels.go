@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"hash"
 	"maps"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tidwall/gjson"
 
@@ -31,6 +33,12 @@ type modelNaming struct {
 	resolver *registry.AliasResolver
 	quality  *qualityRanking // nil without a ranking
 	aliases  map[string][]string
+	// generated are those of aliases that nobody has written: tasks with a config.ContextEndings.
+	generated map[string]struct{}
+	// fallback is the name that stands in for those that nothing here knows, or empty.
+	fallback string
+	// orBetter is whether a better model may answer for one that is named where no client says so.
+	orBetter bool
 }
 
 type namingContextKey struct{}
@@ -62,16 +70,98 @@ func (a *Application) naming(ctx context.Context) *modelNaming {
 // newModelNaming adds the tasks of ranking to the configured aliases, so that they resolve,
 // are listed and are offered to other Ollas in the same way.
 func newModelNaming(cfg *config.Config, ranking *config.ModelRanking, log logger.StyledLogger) *modelNaming {
-	named := &modelNaming{aliases: cfg.ModelAliases, quality: newQualityRanking(ranking, cfg.Quality)}
-	if ranking != nil && len(ranking.Tasks) > 0 {
-		named.aliases = make(map[string][]string, len(cfg.ModelAliases)+len(ranking.Tasks))
-		maps.Copy(named.aliases, cfg.ModelAliases)
+	named := &modelNaming{orBetter: cfg.TakesBetter(), aliases: make(map[string][]string, len(cfg.ModelAliases)+1), quality: newQualityRanking(ranking, cfg.Quality)}
+	maps.Copy(named.aliases, cfg.ModelAliases)
+	if named.quality != nil {
 		for name, rule := range named.quality.rules {
 			named.aliases[name] = rule.Models
 		}
 	}
+	named.addContextEndings()
+	named.setDefault(cfg.DefaultModel)
+	named.addContextEndings() // of default
 	named.resolver = registry.NewAliasResolverWithUnification(named.aliases, log, cfg.ModelRegistry.EnableUnifier)
 	return named
+}
+
+// addContextEndings gives every task and its aliases the names for a longer context, unless such a
+// name means something else already.
+func (n *modelNaming) addContextEndings() {
+	if n.quality == nil {
+		return
+	}
+	taken := make(map[string]struct{}, len(n.aliases))
+	for name := range n.aliases {
+		taken[strings.ToLower(name)] = struct{}{}
+	}
+	if n.generated == nil {
+		n.generated = make(map[string]struct{})
+	}
+	for name, rule := range maps.Clone(n.quality.rules) {
+		if config.HasContextEnding(name) {
+			continue
+		}
+		for _, size := range config.ContextEndings {
+			long := name + size.Ending
+			_, used := taken[strings.ToLower(long)]
+			_, ranked := n.quality.modelRank[config.QualityModelKey(long)]
+			if used || ranked || n.quality.patternTask(long) != "" {
+				continue
+			}
+			sized := rule.WithContext(rule.Task.Name+size.Ending, size.Tokens)
+			n.quality.rules[long], n.aliases[long] = sized, sized.Models
+			n.generated[long] = struct{}{}
+		}
+	}
+}
+
+// yieldToModels has the generated names of named mean nothing where a host has a model that is
+// called so.
+func (a *Application) yieldToModels(named *modelNaming) {
+	named.resolver.YieldTo(func(name string) bool { return a.onOwnHost(context.Background(), name) }, named.generated)
+}
+
+// setDefault makes target, or the task called default, what answers for unknown names, and gives
+// it the name default as well.
+func (n *modelNaming) setDefault(target string) {
+	canonical := func(name string) (string, bool) {
+		if _, ok := n.aliases[name]; ok {
+			return name, true
+		}
+		for alias := range n.aliases {
+			if strings.EqualFold(alias, name) {
+				return alias, true
+			}
+		}
+		return "", false
+	}
+	own, taken := canonical(config.DefaultModelName)
+	if target == "" || taken {
+		isTask := n.quality != nil && n.quality.rules[own] != nil
+		if taken && (target != "" || isTask) {
+			n.fallback = own
+		}
+		return
+	}
+	if alias, ok := canonical(target); ok {
+		n.fallback = alias
+		n.aliases[config.DefaultModelName] = n.aliases[alias]
+		if n.quality != nil && n.quality.rules[alias] != nil {
+			n.quality.rules[config.DefaultModelName] = n.quality.rules[alias]
+		}
+		return
+	}
+	n.fallback = config.DefaultModelName
+	n.aliases[n.fallback] = []string{target}
+	if n.quality == nil {
+		return
+	}
+	if ranked := n.quality.ranked([]string{target}); len(ranked) > 0 {
+		// Nobody asked for just this model, so a better one that is loaded will do as well.
+		rule := n.quality.ranking.Rule(config.ModelTask{AtLeast: ranked[0]})
+		rule.Task.Name = n.fallback
+		n.quality.rules[n.fallback], n.aliases[n.fallback] = rule, rule.Models
+	}
 }
 
 // renameModels puts the aliases of the configuration in force and ranking in force together, or
@@ -83,6 +173,7 @@ func (a *Application) renameModels(ranking *config.ModelRanking) {
 		ranking = a.RankingInForce()
 	}
 	named := newModelNaming(a.config(context.Background()), ranking, a.logger)
+	a.yieldToModels(named)
 	a.liveNaming.Store(named)
 	if a.ownNamesFn != nil {
 		a.ownNamesFn(named.useOf)
@@ -118,7 +209,7 @@ func (n *modelNaming) useOf(name string) domain.NameUse {
 
 // levelRuleFor returns what may answer for a name that stands for "this model or a better
 // one", or nil when it means exactly what it says.
-func (n *modelNaming) levelRuleFor(ctx context.Context, name string) *config.LevelRule {
+func (n *modelNaming) levelRuleFor(name string) *config.LevelRule {
 	if n.quality == nil {
 		return nil
 	}
@@ -127,8 +218,21 @@ func (n *modelNaming) levelRuleFor(ctx context.Context, name string) *config.Lev
 			return n.quality.rules[alias]
 		}
 	}
-	client := domain.ClientFrom(ctx)
-	if client == nil || !client.OrBetter {
+	return nil
+}
+
+// betterRuleFor returns what may answer for a ranked model that is named itself, where it has no
+// place and cannot be loaded, or nil if nothing may.
+func (n *modelNaming) betterRuleFor(ctx context.Context, name string) *config.LevelRule {
+	// Another Olla has settled which model it is to be, by what its own client may have.
+	if n.quality == nil || domain.IsViaOlla(ctx) || n.resolver != nil && n.resolver.IsAlias(name) {
+		return nil
+	}
+	takes := n.orBetter
+	if client := domain.ClientFrom(ctx); client != nil {
+		takes = client.OrBetter
+	}
+	if !takes {
 		return nil
 	}
 	named := n.quality.ranked([]string{name})
@@ -138,25 +242,126 @@ func (n *modelNaming) levelRuleFor(ctx context.Context, name string) *config.Lev
 	return n.quality.ranking.Rule(config.ModelTask{AtLeast: named[0]})
 }
 
+// resolveNamed is for a request that names a ranked model. exact is what there is for that name
+// alone, which comes first and is all there is if nothing better may answer.
+func (a *Application) resolveNamed(ctx context.Context, profile *domain.RequestProfile, floor *qualityFloor, candidates []*domain.Endpoint, exact func() []*domain.Endpoint) []*domain.Endpoint {
+	dropModelChoice(profile) // of an earlier try, when other hosts were up
+	endpoints, rule := exact(), floor.rule
+	room := contextRoom{needs: floor.needs, listed: floor.ranking.ranking.Lacking}
+	named := rule.Models[0]
+	models := registry.ModelCandidates(ctx, []string{named}, a.modelRegistry, a.logger)
+	if len(models) == 0 || slices.ContainsFunc(endpoints, func(e *domain.Endpoint) bool { return models[e.URLString] == nil }) {
+		return endpoints // nobody knows the name, or the routing strategy has something else in mind
+	}
+	better := a.candidatesWithRoom(ctx, candidates, a.modelsWithRoom(ctx, slices.Clone(rule.Models[1:]), &room), &room)
+	up := slices.ContainsFunc(endpoints, func(e *domain.Endpoint) bool { return e.Status.IsRoutable() })
+	levels := &domain.ModelLevels{Level: make(map[string]int, len(rule.Models)), Floor: floor.rank}
+	for _, model := range rule.Models[1:] {
+		levels.Level[model] = rule.Level[model] + 1 // its equals, too, are not what was asked for
+	}
+	choices := make(map[string][]string, len(candidates))
+	var usable []*domain.Endpoint
+	for _, endpoint := range candidates {
+		url := endpoint.URLString
+		var can []string
+		if up && slices.Contains(endpoints, endpoint) {
+			can = append(can, named)
+		}
+		if up {
+			can = append(can, better[url]...)
+		} else {
+			// The host with the model is down. To wait for a better one to be loaded, which
+			// this request does not cause, could take forever.
+			can = append(can, a.loadedOf(endpoint, better[url])...)
+		}
+		if len(can) > 0 {
+			choices[url], usable = can, append(usable, endpoint)
+		}
+	}
+	if len(usable) == 0 || up && len(usable) == len(endpoints) && !anyOther(choices, named) {
+		return endpoints
+	}
+	if up {
+		levels.Named = named
+	} else {
+		profile.RoutingDecision = ports.NewRoutingDecision(qualityStrategy, ports.RoutingActionRouted, "quality_floor_met")
+	}
+	storeModelChoice(profile, domain.NewModelChoice(choices, nil).WithLevels(levels).Avoid(alwaysThinking(usable, choices, floor.noThinking)))
+	return usable
+}
+
+func anyOther(choices map[string][]string, named string) bool {
+	for _, models := range choices {
+		if slices.ContainsFunc(models, func(m string) bool { return m != named }) {
+			return true
+		}
+	}
+	return false
+}
+
+// loadedOf returns those of models that endpoint says it has loaded.
+func (a *Application) loadedOf(endpoint *domain.Endpoint, models []string) []string {
+	if a.modelsOnFn == nil || len(models) == 0 || !endpoint.Status.IsRoutable() {
+		return nil
+	}
+	loaded := a.modelsOnFn(endpoint)
+	return slices.DeleteFunc(slices.Clone(models), func(model string) bool {
+		return !slices.ContainsFunc(loaded, func(s balancer.ModelStatus) bool { return strings.EqualFold(s.Model, model) })
+	})
+}
+
 // taskOf returns the task that a request is for, or nil. Another Olla has settled the model
 // and the fields already, so what is left of its task is where this one prefers to run it.
 func (a *Application) taskOf(r *http.Request, pr *proxyRequest) *domain.RequestTask {
-	if floor := qualityFloorOf(pr.profile); floor != nil && floor.rule != nil {
+	if floor := qualityFloorOf(pr.profile); floor != nil && floor.rule != nil && !floor.named {
 		return floor.rule.Task
 	}
-	name := r.Header.Get(constants.HeaderXOllaTask)
-	if name == "" || !domain.IsViaOlla(r.Context()) {
+	rule := a.linkedRule(r)
+	if rule == nil {
 		return nil
 	}
+	return &domain.RequestTask{Name: rule.Task.Name, PreferHosts: rule.Task.PreferHosts}
+}
+
+// linkedRule returns what may answer here for the task that another Olla's client has asked for, or
+// nil if that named a model. Nobody has named one for a task that only the other one knows, so
+// any ranked model counts as good enough for that.
+func (a *Application) linkedRule(r *http.Request) *config.LevelRule {
+	name := r.Header.Get(constants.HeaderXOllaTask)
 	named := a.naming(r.Context())
-	if named.quality == nil || named.resolver == nil {
+	if name == "" || !domain.IsViaOlla(r.Context()) || named.quality == nil || named.resolver == nil || len(named.quality.tiers) == 0 {
 		return nil
 	}
 	name, _ = named.resolver.CanonicalAliasName(name)
-	if rule := named.quality.rules[name]; rule != nil && len(rule.Task.PreferHosts) > 0 {
-		return &domain.RequestTask{Name: rule.Task.Name, PreferHosts: rule.Task.PreferHosts}
+	if rule := named.quality.rules[name]; rule != nil {
+		return rule
 	}
-	return nil
+	worst := named.quality.tiers[len(named.quality.tiers)-1]
+	return named.quality.ranking.Rule(config.ModelTask{AtLeast: worst.Models[0]})
+}
+
+// enoughHere returns which models of each endpoint would do for such a request, by the same steps
+// as for one of a client of our own.
+func (a *Application) enoughHere(ctx context.Context, r *http.Request, rule *config.LevelRule, log logger.StyledLogger) *domain.ModelChoice {
+	quality := a.naming(ctx).quality
+	profile := domain.NewRequestProfile(r.URL.Path)
+	profile.ModelName = cmp.Or(rule.Task.Name, config.DefaultModelName)
+	floor := &qualityFloor{ranking: quality, rule: rule, rank: quality.worstRank(rule.Models), needs: a.needsOf(r, quality.ranking.Lacks)}
+	as := &proxyRequest{profile: profile, model: profile.ModelName, requestLogger: log}
+	choose := a.withNeededContext(ctx, as, func(ctx context.Context) ([]*domain.Endpoint, error) {
+		endpoints, err := a.discoveryService.GetHealthyEndpoints(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return a.resolveLevelEndpoints(ctx, profile, floor, usableEndpoints(ctx, endpoints), log), nil
+	})
+	endpoints, err := choose(domain.WithUnavailableEndpoints(ctx))
+	choice := as.modelChoice()
+	if err != nil || choice == nil {
+		return domain.NewModelChoice(nil, nil)
+	}
+	choice.LimitTo(endpoints)
+	return choice
 }
 
 // needsOf reads what a request needs of a model beyond text, of the things that some models
@@ -415,7 +620,7 @@ func (a *Application) modelsLoadedOn(endpoint *domain.Endpoint) []domain.LoadedM
 	for _, model := range models {
 		status := domain.LoadedModelStatus{
 			Model: model.Model, LoadedSince: model.LoadedSince, LastNeeded: model.LastNeeded,
-			InUse: model.InUse, Downgradable: model.Downgradable, Quant: endpoint.Availability.Quant(model.Model),
+			InUse: model.InUse, Downgradable: model.Downgradable, GoesBackAt: model.GoesBackAt, GoesBackTo: model.GoesBackTo, Quant: endpoint.Availability.Quant(model.Model),
 		}
 		if model.Ranked && quality != nil {
 			status.Tier = quality.tierOf(model.Model)
@@ -428,11 +633,18 @@ func (a *Application) modelsLoadedOn(endpoint *domain.Endpoint) []domain.LoadedM
 // hashLoadedModels skips the time of the last need, which changes with every request.
 func hashLoadedModels(h hash.Hash, loaded []domain.LoadedModelStatus) {
 	hashEtagString(h, strconv.FormatBool(loaded == nil))
+	minute := func(at *time.Time) string {
+		if at == nil {
+			return ""
+		}
+		return at.Format("15:04") // as the page shows it
+	}
 	for i := range loaded {
 		model := &loaded[i]
 		hashEtagString(h, model.Model)
 		hashEtagString(h, model.Tier)
 		hashEtagString(h, model.Quant)
+		hashEtagString(h, model.GoesBackTo+minute(model.GoesBackAt))
 		hashEtagString(h, strconv.FormatBool(model.InUse)+strconv.FormatBool(model.Downgradable))
 	}
 }

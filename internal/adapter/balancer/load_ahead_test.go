@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/domain"
 )
 
@@ -305,4 +306,11 @@ func TestLoadAhead_ARequestsOwnLoadDoesNotCount(t *testing.T) {
 		g.report("m", "")
 		g.wantAhead(ctx, "a", "b")
 	})
+}
+
+// A request must not be refused while the load it waits for may still succeed.
+func TestTheLongestWaitOutlastsALoad(t *testing.T) {
+	if wait := config.DefaultConfig().Proxy.Queue.MaxWait; wait <= pendingLoadMax {
+		t.Errorf("a request waits %v at most, a load may take %v", wait, pendingLoadMax)
+	}
 }

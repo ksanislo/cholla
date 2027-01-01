@@ -8,7 +8,7 @@
   import { queue } from '../lib/stores/queue.svelte';
   import { settings } from '../lib/stores/settings.svelte';
   import { allowedText, cardsText, clientLabel, hardwareText, hostCards, installedText, levelText, loadText, looseLinks, modelStateText, nameVia, partyOf, partyText, pausedText, places, rankingLevels, shortWait, unansweredTasks, versionWarning, dayText, viaText } from '../lib/fleet';
-  import { fmtAgo, fmtDuration, fmtInt } from '../lib/format';
+  import { fmtAgo, fmtClock, fmtDuration, fmtInt } from '../lib/format';
   import { issueList } from '../lib/herd';
   import { jumpToEndpoint } from '../lib/jump-to-endpoint';
   import { getNow } from '../lib/clock.svelte';
@@ -35,6 +35,7 @@
   const loose = $derived(looseLinks(links, cards));
   const ranking = $derived(endpoints.data?.model_ranking);
   const config = $derived(endpoints.data?.config);
+  const unknown = $derived(endpoints.data?.unknown_names);
   const levels = $derived(ranking ? rankingLevels(ranking, list) : []);
   const unanswered = $derived(ranking ? unansweredTasks(ranking) : []);
   const clients = $derived(queue.data?.clients ?? []);
@@ -133,7 +134,7 @@
                 <li>
                   <span class="model-name">{m.model}</span>
                   <span class="card-dim">
-                    {#if level}{level}{' · '}{/if}{m.in_use ? 'in use' : 'idle'}{#if m.loaded_since}{' · '}loaded {fmtAgo(m.loaded_since, now)}{/if}
+                    {#if level}{level}{' · '}{/if}{m.in_use ? 'in use' : 'idle'}{#if m.loaded_since}{' · '}loaded {fmtAgo(m.loaded_since, now)}{/if}{#if m.goes_back_to && m.goes_back_at}{' · '}goes back to {m.goes_back_to} {Date.parse(m.goes_back_at) > now ? `at ${fmtClock(m.goes_back_at)}` : 'once nobody uses it'}{/if}
                   </span>
                 </li>
               {:else}
@@ -225,6 +226,12 @@
         <article class="fleet-card card-dim">nothing has run since the start</article>
       {/each}
     </div>
+  </div>
+{/if}
+
+{#if unknown?.answered_by}
+  <div class="section card-dim" data-testid="fleet-default" title="default_model in the config, or the task called default in the ranking">
+    Unknown or missing model names are answered by <strong>{unknown.answered_by}</strong>{#if unknown.unavailable}, which no host has at the moment{/if}
   </div>
 {/if}
 

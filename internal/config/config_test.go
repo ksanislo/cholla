@@ -1031,8 +1031,8 @@ func TestDefaultConfig_ModelDiscovery(t *testing.T) {
 	if !md.Enabled {
 		t.Error("Expected ModelDiscovery.Enabled to be true by default")
 	}
-	if md.Interval != 5*time.Minute {
-		t.Errorf("Expected Interval 5m, got %v", md.Interval)
+	if md.Interval != time.Minute {
+		t.Errorf("Expected Interval 1m, got %v", md.Interval)
 	}
 	if md.Timeout != 30*time.Second {
 		t.Errorf("Expected Timeout 30s, got %v", md.Timeout)
@@ -1652,11 +1652,11 @@ func TestEndpointMaxActive(t *testing.T) {
 func TestModelAffinityConfig(t *testing.T) {
 	cfg, err := loadRetryYAML(t, "server:\n  port: 40114\n")
 	require.NoError(t, err)
-	assert.Equal(t, ModelAffinityConfig{HotOverflow: 2, SwapProtect: 10 * time.Minute}, cfg.Proxy.ModelAffinity)
+	assert.Equal(t, ModelAffinityConfig{HotOverflow: 2, SwapProtect: 10 * time.Minute, LoadEmptyAtPercent: 50}, cfg.Proxy.ModelAffinity)
 
 	cfg, err = loadRetryYAML(t, "proxy:\n  model_affinity:\n    hot_overflow: 0\n    swap_protect: 5m\n    alongside_models: [small]\ndiscovery:\n  static:\n    endpoints:\n      - url: http://localhost:8080\n        loaded_models_url: /running\n")
 	require.NoError(t, err)
-	assert.Equal(t, ModelAffinityConfig{SwapProtect: 5 * time.Minute, AlongsideModels: []string{"small"}}, cfg.Proxy.ModelAffinity)
+	assert.Equal(t, ModelAffinityConfig{SwapProtect: 5 * time.Minute, AlongsideModels: []string{"small"}, LoadEmptyAtPercent: 50}, cfg.Proxy.ModelAffinity)
 	assert.Equal(t, "/running", cfg.Discovery.Static.Endpoints[0].LoadedModelsURL)
 	assert.Empty(t, cfg.UnknownKeys)
 

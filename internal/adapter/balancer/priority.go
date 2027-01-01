@@ -89,6 +89,14 @@ func (p *PrioritySelector) Select(ctx context.Context, endpoints []*domain.Endpo
 		return nil, errors.New("no routable endpoints available")
 	}
 
+	ctx = namedFirst(ctx)
+	if better := orBetter(ctx); better != nil {
+		return p.selectNamed(ctx, better, routable)
+	}
+	return p.selectAmong(ctx, routable)
+}
+
+func (p *PrioritySelector) selectAmong(ctx context.Context, routable []*domain.Endpoint) (*domain.Endpoint, error) {
 	if endpoint, err := p.selectAvoidingSwaps(ctx, routable); endpoint != nil || err != nil {
 		return endpoint, err
 	}

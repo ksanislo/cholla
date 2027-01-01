@@ -95,7 +95,7 @@ func (a *Application) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	// Sticky session key must be computed after analyzeRequest so the model
 	// name is available; inject into context before endpoint selection.
 	// The outcome pointer is stored in context; the proxy engine reads it before WriteHeader.
-	if a.Config.Proxy.StickySessions.Enabled {
+	if a.Config.Proxy.StickySessions.Enabled && !isOwnRequest(ctx) {
 		ctx, r, _ = a.injectStickyKey(ctx, r, a.stickyModelName(ctx, pr.model))
 	}
 
@@ -121,6 +121,12 @@ func (a *Application) proxyHandler(w http.ResponseWriter, r *http.Request) {
 func (a *Application) dispatchToEndpoints(ctx context.Context, w http.ResponseWriter, r *http.Request, pr *proxyRequest, endpoints []*domain.Endpoint, providerType string) {
 	if len(endpoints) == 0 {
 		a.writeNoRoutableEndpoints(w, r, pr, providerType)
+		return
+	}
+	if a.severalModels(ctx, pr, endpoints) {
+		a.logRequestStart(pr, 0)
+		a.logRequestRejected(pr, http.StatusBadRequest, noModelNamed)
+		writeAPIError(w, pr.targetPath, http.StatusBadRequest, "model_required", noModelNamed)
 		return
 	}
 
@@ -689,7 +695,7 @@ func (a *Application) firstLooksPending(ctx context.Context) (pending int) {
 func (a *Application) acceptingNow(ctx context.Context, pr *proxyRequest, choose func(context.Context) ([]*domain.Endpoint, error)) ([]*domain.Endpoint, error) {
 	pr.oldLists, pr.lists = false, a.readLists(ctx)
 	choose = a.withNeededContext(ctx, pr, choose)
-	if floor := qualityFloorOf(pr.profile); floor != nil && floor.rule != nil && a.pinnedModelFn != nil {
+	if floor := qualityFloorOf(pr.profile); floor != nil && floor.rule != nil && !floor.named && a.pinnedModelFn != nil {
 		floor.kept = a.pinnedModelFn(ctx)
 	}
 	if endpoints := a.endpointsToWaitFor(ctx, pr, choose); len(endpoints) > 0 {
@@ -1272,7 +1278,11 @@ func (a *Application) filterEndpointsByProfile(endpoints []*domain.Endpoint, pro
 		ctx := profileContext(profile)
 
 		// a minimum quality widens or replaces the named model, alias or not
-		if floor := qualityFloorOf(profile); floor != nil {
+		if floor := qualityFloorOf(profile); floor != nil && floor.named {
+			return a.resolveNamed(ctx, profile, floor, profileFiltered, func() []*domain.Endpoint {
+				return a.routeExactly(ctx, profile, profileFiltered, logger)
+			})
+		} else if floor != nil {
 			return a.resolveQualityEndpoints(ctx, profile, floor, profileFiltered, logger)
 		}
 
@@ -1282,40 +1292,45 @@ func (a *Application) filterEndpointsByProfile(endpoints []*domain.Endpoint, pro
 			return a.resolveAliasEndpoints(ctx, profile, profileFiltered, logger)
 		}
 
-		// use new routing strategy method
-		routableEndpoints, decision, err := a.routeModel(ctx, profile.ModelName, profileFiltered)
-
-		// store routing decision for headers and metrics
-		if decision != nil {
-			profile.RoutingDecision = decision
-		}
-
-		if err != nil {
-			// handle routing errors based on decision
-			if decision != nil && decision.StatusCode > 0 {
-				// no per-request WARN here: the final "Request rejected" line carries the
-				// decision (routing_* fields) and is sampled per client
-				// return empty to trigger appropriate error response
-				return []*domain.Endpoint{}
-			}
-
-			logger.Warn("Model routing failed, using all compatible endpoints",
-				"model", profile.ModelName,
-				"error", err)
-			return profileFiltered
-		}
-
-		logger.Debug("Model routing decision",
-			"model", profile.ModelName,
-			"strategy", decision.Strategy,
-			"action", decision.Action,
-			"routable", len(routableEndpoints),
-			"compatible", len(profileFiltered))
-
-		return routableEndpoints
+		return a.routeExactly(ctx, profile, profileFiltered, logger)
 	}
 
 	return profileFiltered
+}
+
+// routeExactly returns the endpoints for the model that the request names.
+func (a *Application) routeExactly(ctx context.Context, profile *domain.RequestProfile, profileFiltered []*domain.Endpoint, logger logger.StyledLogger) []*domain.Endpoint {
+	// use new routing strategy method
+	routableEndpoints, decision, err := a.routeModel(ctx, profile.ModelName, profileFiltered)
+
+	// store routing decision for headers and metrics
+	if decision != nil {
+		profile.RoutingDecision = decision
+	}
+
+	if err != nil {
+		// handle routing errors based on decision
+		if decision != nil && decision.StatusCode > 0 {
+			// no per-request WARN here: the final "Request rejected" line carries the
+			// decision (routing_* fields) and is sampled per client
+			// return empty to trigger appropriate error response
+			return []*domain.Endpoint{}
+		}
+
+		logger.Warn("Model routing failed, using all compatible endpoints",
+			"model", profile.ModelName,
+			"error", err)
+		return profileFiltered
+	}
+
+	logger.Debug("Model routing decision",
+		"model", profile.ModelName,
+		"strategy", decision.Strategy,
+		"action", decision.Action,
+		"routable", len(routableEndpoints),
+		"compatible", len(profileFiltered))
+
+	return routableEndpoints
 }
 
 // resolveAliasEndpoints handles model alias resolution. When a request uses an alias
@@ -1382,6 +1397,12 @@ func (a *Application) resolveAliasEndpoints(ctx context.Context, profile *domain
 func storeModelChoice(profile *domain.RequestProfile, choice *domain.ModelChoice) {
 	profile.SetInspectionMeta(constants.InspectionMetaModelChoiceKey, choice)
 	profile.SetInspectionMeta(constants.InspectionMetaModelAliasMapKey, choice.Primaries())
+}
+
+// dropModelChoice takes back storeModelChoice.
+func dropModelChoice(profile *domain.RequestProfile) {
+	profile.InspectionMeta.Delete(constants.InspectionMetaModelChoiceKey)
+	profile.InspectionMeta.Delete(constants.InspectionMetaModelAliasMapKey)
 }
 
 // endpointsWithModels keeps the endpoints that have an entry in models, by URL.
@@ -1579,6 +1600,22 @@ func (a *Application) extractRequiredCapabilities(caps *domain.ModelCapabilities
 // with a vision model and a separate tools model doesn't satisfy both).
 // uses nil return to signal "no capability support" vs empty map for "no matches"
 func (a *Application) findCapableModels(requiredCapabilities []string, logger logger.StyledLogger) map[string]bool {
+	capable := a.modelsCapableOf(requiredCapabilities, logger)
+	if capable == nil {
+		return nil
+	}
+	capableEndpoints := make(map[string]bool)
+	for _, model := range capable {
+		for _, sourceEndpoint := range model.SourceEndpoints {
+			capableEndpoints[sourceEndpoint.EndpointURL] = true
+		}
+	}
+	return capableEndpoints
+}
+
+// modelsCapableOf returns the models with all capabilities by their ID, or nil if the registry
+// knows none with any of them.
+func (a *Application) modelsCapableOf(requiredCapabilities []string, logger logger.StyledLogger) map[string]*domain.UnifiedModel {
 	ctx := context.Background()
 	hasCapabilitySupport := false
 	var capableByID map[string]*domain.UnifiedModel
@@ -1609,14 +1646,7 @@ func (a *Application) findCapableModels(requiredCapabilities []string, logger lo
 	if !hasCapabilitySupport {
 		return nil
 	}
-
-	capableEndpoints := make(map[string]bool)
-	for _, model := range capableByID {
-		for _, sourceEndpoint := range model.SourceEndpoints {
-			capableEndpoints[sourceEndpoint.EndpointURL] = true
-		}
-	}
-	return capableEndpoints
+	return capableByID
 }
 
 func (a *Application) filterEndpointsByCapableModels(endpoints []*domain.Endpoint, capableModels map[string]bool, requiredCapabilities []string, logger logger.StyledLogger) []*domain.Endpoint {

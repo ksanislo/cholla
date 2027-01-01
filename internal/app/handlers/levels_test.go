@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -59,7 +60,8 @@ func TestTasksOnEveryRoute(t *testing.T) {
 		{name: "text does not", model: "coding", fleet: choiceFleet{hosts: everything, loaded: loaded("Big", "Huge")}, want: "a:Big"},
 		{name: "a required ability", model: "seeing", fleet: choiceFleet{hosts: everything, loaded: loaded("Big", "Small")}, want: "a:Big-B"},
 		{name: "a real name means itself", model: "Big", fleet: choiceFleet{hosts: everything, loaded: loaded("Small", "Huge")}, want: "a:Big"},
-		{name: "unless the client takes better ones", model: "Big", fleet: choiceFleet{hosts: everything, loaded: loaded("Small", "Huge"), client: orBetter}, want: "b:Huge"},
+		{name: "also if better ones may answer, as it can be loaded", model: "Big", fleet: choiceFleet{hosts: everything, loaded: loaded("Small", "Huge"), client: orBetter}, want: "a:Big"},
+		{name: "a name that no host has", model: "Big", fleet: choiceFleet{hosts: both("Huge"), loaded: loaded("Huge", ""), client: orBetter}, status: 404},
 		{name: "unranked models still answer", model: "Embed", fleet: choiceFleet{hosts: everything, loaded: loaded("Small", "Huge"), client: orBetter}, want: "a:Embed"},
 	} {
 		tt.fleet.ranking = taskRanking
@@ -72,7 +74,8 @@ func TestTasksOnEveryRoute(t *testing.T) {
 				}
 				got := send(t, route, tt.model, headers)
 				if tt.status != 0 {
-					assert.GreaterOrEqual(t, got.status, 500, got.body)
+					assert.Equal(t, tt.status == http.StatusNotFound, got.status == http.StatusNotFound, got.body)
+					assert.GreaterOrEqual(t, got.status, 400, got.body)
 					assert.Empty(t, got.endpoint)
 					return
 				}
@@ -81,6 +84,46 @@ func TestTasksOnEveryRoute(t *testing.T) {
 			})
 		}
 	}
+}
+
+// Who may be given a better model than the one that the request names.
+func TestBetterRuleFor(t *testing.T) {
+	t.Parallel()
+	app := rankedApp(t, "ranking: [Big, Small]\ntasks: {any: Small}\n")
+	named := app.naming(t.Context())
+	allowed := func(ctx context.Context, name string) bool { return named.betterRuleFor(ctx, name) != nil }
+	assert.True(t, allowed(t.Context(), "small"), "everybody, where there are no clients")
+	assert.False(t, allowed(t.Context(), "any"), "a task has its own rule")
+	assert.False(t, allowed(t.Context(), "Embed"), "nothing is better than an unranked model")
+	assert.False(t, allowed(domain.WithViaOlla(t.Context()), "Small"), "the other one has settled it")
+	assert.True(t, allowed(domain.WithClient(t.Context(), &domain.Client{OrBetter: true}), "Small"))
+	assert.False(t, allowed(domain.WithClient(t.Context(), &domain.Client{}), "Small"))
+	named.orBetter = false
+	assert.False(t, allowed(t.Context(), "Small"))
+}
+
+// While the host with the named model is down, only a better one that is loaded already answers.
+func TestResolveNamed_HostDown(t *testing.T) {
+	t.Parallel()
+	app := rankedApp(t, "ranking: [Big, Small]\ntasks: {any: Small}\n")
+	other := &domain.Endpoint{Name: "b", URLString: "http://b", Status: domain.StatusHealthy}
+	app.modelRegistry = &fleetRegistry{models: map[string][]string{"http://a": {"Small"}, "http://b": {"Big"}}}
+	running := "Big"
+	app.modelsOnFn = func(e *domain.Endpoint) []balancer.ModelStatus {
+		if e == other && running != "" {
+			return []balancer.ModelStatus{{Model: running}}
+		}
+		return nil
+	}
+	named := app.naming(t.Context())
+	ask := func() []*domain.Endpoint {
+		profile := domain.NewRequestProfile("/v1/chat/completions")
+		floor := &qualityFloor{ranking: named.quality, rule: named.betterRuleFor(t.Context(), "Small"), rank: 1, asked: 2, named: true}
+		return app.resolveNamed(t.Context(), profile, floor, []*domain.Endpoint{other}, func() []*domain.Endpoint { return []*domain.Endpoint{} })
+	}
+	assert.Equal(t, []*domain.Endpoint{other}, ask())
+	running = ""
+	assert.Empty(t, ask(), "no load is caused for it, and the client hears that at once")
 }
 
 func TestWatchRanking(t *testing.T) {
@@ -117,7 +160,7 @@ func TestWatchRanking(t *testing.T) {
 			return *app.rankingStatus.Load()
 		}
 		task := func(name string) string {
-			if rule := app.naming(t.Context()).levelRuleFor(t.Context(), name); rule != nil {
+			if rule := app.naming(t.Context()).levelRuleFor(name); rule != nil {
 				return rule.Models[0]
 			}
 			return ""

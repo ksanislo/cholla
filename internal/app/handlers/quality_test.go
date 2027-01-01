@@ -38,6 +38,9 @@ type choiceFleet struct {
 	ranking string // content of a ranking file, which replaces the tiers
 	client  *domain.Client
 	content string // of the message as JSON, "hi" if empty
+	// defaultModel is default_model in the config.
+	defaultModel string
+	viaOlla      bool
 }
 
 type choiceResult struct {
@@ -73,7 +76,7 @@ func (f choiceFleet) start(t *testing.T) sendFunc {
 		})
 		for _, m := range f.hosts[name] {
 			registry.endpointsForModel[m] = append(registry.endpointsForModel[m], u.String())
-			if f.ranking != "" { // a single model is looked up in lower case, which the real registry allows
+			if f.ranking != "" || f.defaultModel != "" { // a single model is looked up in lower case, which the real registry allows
 				registry.endpointsForModel[strings.ToLower(m)] = registry.endpointsForModel[m]
 			}
 		}
@@ -110,7 +113,7 @@ func (f choiceFleet) start(t *testing.T) sendFunc {
 	}}
 
 	cfg := config.DefaultConfig()
-	cfg.ModelAliases = f.aliases
+	cfg.ModelAliases, cfg.DefaultModel = f.aliases, f.defaultModel
 	if f.ranking != "" {
 		cfg.ModelRankingFile = filepath.Join(t.TempDir(), "ranking.yaml")
 		require.NoError(t, os.WriteFile(cfg.ModelRankingFile, []byte(f.ranking), 0o600))
@@ -147,6 +150,9 @@ func (f choiceFleet) start(t *testing.T) sendFunc {
 		req.Header.Set(constants.HeaderXOllaSessionID, "s")
 		if f.client != nil {
 			req = req.WithContext(domain.WithClient(req.Context(), f.client))
+		}
+		if f.viaOlla {
+			req = req.WithContext(domain.WithViaOlla(req.Context()))
 		}
 		for name, value := range headers {
 			req.Header.Set(name, value)

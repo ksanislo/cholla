@@ -220,7 +220,7 @@ func NewApplication(
 	// What aliases, tasks and quality tiers stand for
 	naming := newModelNaming(cfg, cfg.Ranking(), logger)
 	if naming.resolver != nil {
-		logger.Info("Model aliases configured", "alias_count", len(naming.aliases))
+		logger.Info("Model aliases configured", "alias_count", len(naming.aliases)-len(naming.generated))
 	}
 	var app *Application // assigned before any request can arrive
 
@@ -306,7 +306,9 @@ func NewApplication(
 		errCh:              make(chan error, 1),
 		StartTime:          time.Now(),
 	}
+	app.yieldToModels(naming)
 	app.liveNaming.Store(naming)
+	cfg.Dashboard.LetsIn = app.letsIn
 	return app, nil
 }
 

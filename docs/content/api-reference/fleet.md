@@ -95,7 +95,7 @@ With `?hosts=<hosts_revision>` a client with [`show_hosts`](../concepts/peers.md
 |---|---|
 | `hosts_revision` | Names what is said about the hosts. The report's own `revision` does not change with it |
 | `hosts` | Absent when the caller has this `hosts_revision` and all details |
-| `hosts[].name`, `type`, `status`, `paused`, `coming_model`, `loaded_models` | As for an endpoint in the [status](system.md), without `last_needed`, `tier` and holds |
+| `hosts[].name`, `type`, `status`, `paused`, `coming_model`, `loaded_models` | As for an endpoint in the [status](system.md), without `last_needed`, `goes_back_at`, `goes_back_to`, `tier` and holds |
 | `hosts[].places` | `running`, `others`, `max_active` and `reserved_slots`. Absent when places are not counted |
 | `hosts[].lists` | What the host's list of models covers: `installed`, or `loaded` for one that lists only what it runs |
 | `hosts[].revision` | Names what `details` says |

@@ -35,6 +35,8 @@ const (
 // balancer can avoid evicting one that is being used. The endpoints report the
 // state through SetLoaded; selections add what is about to change.
 type LoadedModels struct {
+	// instead says since when better models have answered for one that is named, by its name.
+	instead map[string]insteadFor
 	// onFleet is called after a peer has reported, unless it is nil.
 	onFleet func()
 	hosts   map[string]*hostModels
@@ -56,25 +58,29 @@ type hostModels struct {
 	// touched is when a request was last sent here, for picking the endpoint whose
 	// model is least likely to be missed.
 	touched time.Time
-	loaded  map[string]struct{}
+	// ended is when a request here last ended.
+	ended  time.Time
+	loaded map[string]struct{}
 	// alongside holds loaded models that take no room from the others.
 	alongside map[string]struct{}
 	// starting holds those of the above that are still loading, by the endpoint's own report.
 	starting map[string]struct{}
 	// pending holds models a selected request will load.
 	pending map[string]*pendingLoad
-	// ended is when a request here last ended.
-	ended time.Time
 	// turns holds until when each model counts as in use after a pinned conversation's turn.
-	turns map[string]time.Time
-	// since holds when each loaded model was first seen, and needs when a request last
-	// needed it, by the worst tier that would have done.
-	since map[string]time.Time
-	needs map[string]map[int]time.Time
+	turns map[string]*chatTurns
+	// since holds when each loaded model was first seen, needs what requests have needed it for,
+	// by the models that would have done, and others when somebody who does not go through this
+	// Olla last used it.
+	since  map[string]time.Time
+	needs  map[string]map[string]*need
+	others map[string]time.Time
 	// ahead is the last load that no client waited for.
 	ahead aheadLoad
 	// peer is set instead of the models above when the endpoint is another Olla.
 	peer peerState
+	// back is about its return to the default model.
+	back goingBack
 }
 
 // pendingLoad is a load that a selected request will cause. It may have come and gone
@@ -83,6 +89,7 @@ type pendingLoad struct {
 	// since is when the model was first selected. Later selections do not move it, or a busy
 	// model would never be confirmed.
 	since time.Time
+	last  time.Time // the latest selection
 	// after holds when each other model was first selected after the last selection of this one.
 	after map[string]time.Time
 	// overtaken is when the first report was asked for that showed a model selected after this
@@ -151,7 +158,7 @@ func (l *LoadedModels) SetLoaded(endpointURL string, models []string, asOf time.
 		}
 	}
 	host.ahead.noteReport(host.reports(host.ahead.model), host.reportedAt)
-	host.noteLoaded(host.reportedAt)
+	l.noteLoaded(host, host.reportedAt)
 }
 
 // overtakenBy reports whether a report asked for at asOf shows a model that was selected after
@@ -194,6 +201,8 @@ func (l *LoadedModels) Forget(endpointURL string) {
 		clear(host.pending)
 		clear(host.since)
 		clear(host.needs)
+		clear(host.others)
+		host.back.guard.replaced = time.Time{} // what it loads next is no return
 	}
 }
 
@@ -206,7 +215,10 @@ func (l *LoadedModels) NoteUse(endpointURL string, models []string) {
 		if l.loadsAlongside(model) {
 			continue
 		}
-		host.turns[normaliseModelName(model)], host.touched = now.Add(l.swapProtect), now
+		turns := host.turnsOf(normaliseModelName(model))
+		turns.unnamed = later(turns.unnamed, now.Add(l.swapProtect))
+		turns.until, host.touched = later(turns.until, turns.unnamed), now
+		host.noteOthers(model, now)
 	}
 }
 
@@ -219,8 +231,8 @@ func (l *LoadedModels) host(endpointURL string) *hostModels {
 	host, ok := l.hosts[endpointURL]
 	if !ok {
 		host = &hostModels{
-			pending: make(map[string]*pendingLoad), turns: make(map[string]time.Time),
-			since: make(map[string]time.Time), needs: make(map[string]map[int]time.Time),
+			pending: make(map[string]*pendingLoad), turns: make(map[string]*chatTurns),
+			since: make(map[string]time.Time), needs: make(map[string]map[string]*need), others: make(map[string]time.Time),
 		}
 		l.hosts[endpointURL] = host
 	}
@@ -238,12 +250,12 @@ func (h *hostModels) expire(now time.Time, active int64, said *domain.Availabili
 	for model, load := range h.pending {
 		// With nothing running there, no request can still be waiting for the load.
 		age := now.Sub(load.since)
-		if age > pendingLoadMax || (active == 0 && (load.missed || age > pendingLoadGrace)) || said.DeclinedLoadSince(model, load.since) {
+		if age > pendingLoadMax || (active == 0 && (load.missed || age > pendingLoadGrace || said.LostLoadSince(model, load.last))) || said.DeclinedLoadSince(model, load.since) {
 			delete(h.pending, model)
 		}
 	}
-	for model, until := range h.turns {
-		if !now.Before(until) {
+	for model, turns := range h.turns {
+		if !now.Before(turns.until) {
 			delete(h.turns, model)
 		}
 	}
@@ -300,6 +312,7 @@ func (h *hostModels) answerable() map[string]struct{} {
 // swapCandidate is one endpoint as the ranking sees it.
 type swapCandidate struct {
 	touched  time.Time
+	recent   time.Time // until when recent chats need what it holds, zero if none do
 	endpoint *domain.Endpoint
 	model    string // the one to ask for
 	replaces []string
@@ -544,6 +557,7 @@ func (p *PrioritySelector) commit(ctx context.Context, candidates []swapCandidat
 	for i := range candidates {
 		if c := &candidates[i]; c.endpoint == chosen {
 			p.logLoad(c)
+			p.loadedModels.noteReplaced(c, now)
 			p.loadedModels.record(ctx, chosen, c.model, now)
 			return
 		}
@@ -564,6 +578,10 @@ func (p *PrioritySelector) swapCandidate(ctx context.Context, l *LoadedModels, e
 	candidate := swapCandidate{
 		endpoint: endpoint,
 		active:   p.activeRequests(endpoint),
+	}
+	if lacks(ctx, endpoint) {
+		candidate.unfit = true
+		return candidate
 	}
 	p.setLimit(ctx, &candidate, requestedModel(ctx, endpoint))
 	candidate.busy = candidate.active > 0 || endpoint.Availability.Queued() > 0
@@ -595,11 +613,21 @@ func (p *PrioritySelector) swapCandidate(ctx context.Context, l *LoadedModels, e
 	candidate.replaces = slices.Sorted(maps.Keys(models))
 	candidate.inUse = candidate.busy
 	for model := range models {
-		if _, ok := host.turns[model]; ok {
-			candidate.inUse = true
+		turns, ok := host.turns[model]
+		if !ok {
+			continue
+		}
+		until := turns.until
+		if !candidate.hot {
+			// What the chat had here cannot answer it any more, so it is of no use to it.
+			until = turns.byOthers(ctx)
+		}
+		if now.Before(until) {
+			candidate.inUse, candidate.recent = true, later(candidate.recent, until)
 		}
 	}
 	host.noteAhead(&candidate, now)
+	p.makeRoom(ctx, &candidate, host, now)
 	return candidate
 }
 
@@ -630,6 +658,7 @@ func unfit(ctx context.Context, model string) bool {
 // record notes that a request for name is on its way to endpoint. The caller holds the lock.
 func (l *LoadedModels) record(ctx context.Context, endpoint *domain.Endpoint, name string, now time.Time) {
 	host := l.host(endpoint.URLString)
+	delete(l.instead, normaliseModelName(name))
 	if endpoint.Peer {
 		l.recordPeer(ctx, endpoint, host, now)
 		return
@@ -648,13 +677,16 @@ func (l *LoadedModels) record(ctx context.Context, endpoint *domain.Endpoint, na
 		return
 	}
 	if constants.GetStickyKey(ctx) != "" {
-		if until := now.Add(l.protectFor(ctx)); until.After(host.turns[model]) {
-			host.turns[model] = until
+		if protect := l.protectFor(ctx); protect > 0 {
+			host.turnsOf(model).note(ctx, now.Add(protect), now)
+		}
+		for other, turns := range host.turns {
+			if other != model {
+				turns.drop(ctx)
+			}
 		}
 	}
-	if floor, ok := l.floorOf(ctx, name); ok {
-		host.noteNeed(model, floor, now)
-	}
+	l.noteRun(ctx, host, model, enoughOn(ctx, endpoint), now)
 	for other, load := range host.pending {
 		if other == model {
 			clear(load.after)
@@ -670,6 +702,9 @@ func (l *LoadedModels) record(ctx context.Context, endpoint *domain.Endpoint, na
 			clear(host.pending)
 		}
 		host.pending[model] = &pendingLoad{since: now, after: make(map[string]time.Time)}
+	}
+	if load, ok := host.pending[model]; ok {
+		load.last = now
 	}
 }
 
@@ -735,6 +770,9 @@ func requestedModel(ctx context.Context, endpoint *domain.Endpoint) string {
 // among those held. Without levels that is the most preferred one held, else the most
 // preferred. The model is empty if the request must not load any it could ask for.
 func pickModel(ctx context.Context, endpoint *domain.Endpoint, held map[string]struct{}) (model string, hot bool, cost int) {
+	if lacks(ctx, endpoint) {
+		return "", false, 0
+	}
 	loaded := func(name string) bool {
 		_, ok := held[normaliseModelName(name)]
 		return ok
@@ -764,8 +802,11 @@ func (p *PrioritySelector) stillLoaded(ctx context.Context, endpoint *domain.End
 }
 
 // modelCandidates returns the models that may answer the request on endpoint, most
-// preferred first. There is always at least one.
+// preferred first. There is always at least one, except for an endpoint that lacks them.
 func modelCandidates(ctx context.Context, endpoint *domain.Endpoint) []string {
+	if lacks(ctx, endpoint) {
+		return nil
+	}
 	if choice := constants.GetModelChoice(ctx); choice != nil {
 		if candidates := choice.Candidates(endpoint.URLString); len(candidates) > 0 {
 			return candidates

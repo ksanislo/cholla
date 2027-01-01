@@ -18,6 +18,56 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 
 - **No connection is refused during a restart**, if the service comes from `deploy.sh`: the open port stays with systemd meanwhile, and requests wait in it until the new process takes over. Linked gateways are told that this one is being changed.
 
+- **If your ranking has a task called `default`, it now answers every chat with an unknown model name**, where there was a `404` before, and also those without a name. To get the errors back, give the task another name. Without such a task, `default_model: NAME` in the config does the same, naming a task, an alias or a model, and no ranking is needed. It takes effect while Cholla runs, and the dashboard shows it. Names that a host has, even one that is off, keep their meaning. Embeddings, reranking and requests from linked gateways still get an error. See [Default Model](docs/content/configuration/reference.md#default-model).
+
+- **A host goes back to the default model by itself.** Once nothing has needed its better model for 30 minutes (`quality.downgrade_after`), Cholla loads the [`default_model`](docs/content/configuration/reference.md#default-model) there. Until now that took a request for a lesser task at a moment when no chat had been there lately, so a better model could stay for days. Whatever the default model could not have answered on that host puts it off for another 30 minutes: a call by name, pictures, tools, a long context, and all that others do with the host, as far as it tells. Running answers end first, one host goes at a time, and a host with nothing loaded is left alone. A chat that the default model cannot go on with, because of a picture or its length, gets the better one again and is not kept waiting by its own earlier turns. If those of others make it wait, the dashboard says so. If the better model is soon loaded again, the time is doubled for that host, up to 4 hours. **A task called `default` in your ranking switches this on as well.** A server that says nothing about requests of others may lose a model that they use: set `quality.downgrade_after: 0s` if you share one. The dashboard says when and to what, the log why. Work for a general task that comes through a linked gateway no longer counts as a call by name. Without a default model nothing changes. See [Making room again](docs/content/concepts/model-ranking.md#making-room-again).
+
+- **A client without a `max_rank` may now claim rank 5 at most**, where it had no limit before, or `default_rank` if that is higher. Ranks above it go ahead of everybody else, so they have to be given: **set `max_rank: 9` for each client whose requests are to be urgent**, such as a voice assistant, also if the rank comes from its task, and for a linked Cholla that forwards such requests. Cholla warns at the start, and `--validate-config` says it, if a task has a rank that no client may claim, or a client's `any_model` a higher one than that client may. Without `clients` nothing changes. See [Capping priority](docs/content/configuration/clients.md#capping-priority).
+
+- **Networks that need no key may open the dashboard too.** Until now `trusted_networks` of a client and `dashboard.access_policy.allowed_cidrs` had to hold the same networks. Now the first is enough. **The hosts' own pages come along with it**; `dashboard.machine_pages.addresses: none` leaves them out. **Check what forwards to Cholla from such a network.** A plain `proxy_pass`, `ssh -L`, `socat` or a Docker port adds no header that gives it away, so whoever reaches it can then change the hosts' settings, where it was only inference before. Docker's `172.16.0.0/12` is the usual example. Nothing changes for a config with `allowed_cidrs`, which count alone, or with a `viewer_key_file`. An `access_policy` with only `allowed_hosts` now lets these networks in. The default config no longer has an `access_policy`. See [Networks that need no key](docs/content/configuration/dashboard.md#networks).
+
+- **Every task can be asked for with a context size: `-256`, `-512` or `-1024` after its name**, such as `coding-512`, also after an alias. It then only goes where that many thousand tokens fit, and gets a `404` if that is nowhere. Tasks with a `context` that were only written for this can go. Such a name used to be unknown, so a default model may have answered it; names that are written in your config keep their meaning. See [Context size](docs/content/concepts/model-ranking.md#context-size).
+
+- **A network in `trusted_networks` may lie inside one of another client.** The smaller one counts there. Until now that was an error, and the wider network had to be cut up around a single address. See [A client without a key](docs/content/configuration/clients.md#a-client-without-a-key).
+
+- **A Saguaro's names for "whatever is loaded" are no longer listed as models.** These are `default` and aliases with a `*`, such as `*/*`. A `model_filter` that only hid them can go. If programs ask for `default`, set a [`default_model`](docs/content/configuration/reference.md#default-model), or they get a `404`.
+
+- **A chat that names a ranked model may be answered by a better one**, if the named one has no free place and no host can load it. Until now it waited. The name still comes first, so its model is loaded wherever that is possible, and if the better one was busy, as soon as a host is free within the next 4 hours. `or_better: false` for a client gives it exactly what it names. **For a client with `or_better: true` in the config, two things change:** the named model is now loaded before a better one is used, and a name that no host has is an unknown name, for which there is `default_model`. See [Naming a Model](docs/content/concepts/model-ranking.md#names).
+
+- **A chat that names no model gets a `400` if there are several to choose from** and no default. Until now Cholla picked one. With a single model nothing changes.
+
+- **A config with only the addresses of the hosts now works as designed.** What made Cholla suit large models had to be switched on line by line, and a [model ranking](docs/content/concepts/model-ranking.md) was even refused without `load_balancer: priority`. Now all of it [is the default](docs/content/configuration/reference.md#together): requests wait for a place, chats stay on their host, long requests skip small contexts, an empty host loads the model before the others are full, and a better model makes room after 30 minutes. **What your config says keeps its meaning.** What it does not mention changes like this:
+
+| Setting | until now | now |
+|---------|-----------|-----|
+| `proxy.load_balancer` | `least-connections` | `priority`. Hosts with the same priority share the work as before; one with a higher priority is now filled first |
+| `proxy.queue.enabled`, `max_wait` | `false`, `10m` | `true`, `20m` |
+| `proxy.sticky_sessions.enabled`, `idle_ttl_seconds`, `key_sources` | `false`, `600`, `session_header`, `prefix_hash`, `auth_header` | `true`, `14400`, `conversation`, `session_header` |
+| `proxy.context_fit.enabled` | `false` | `true` |
+| `proxy.model_affinity.load_empty_at_percent` | `0` | `50` |
+| `quality.downgrade_after`, if there is a ranking | `0s` | `30m` |
+| `proxy.connection_timeout` | `60s` | `3s` |
+| `proxy.response_header_timeout`, `response_timeout`, `read_timeout` | `30s`, `15m`, `10m` | `1h` each |
+| `server.read_timeout`, `shutdown_timeout` | `30s`, `10s` | `10m`, `2s` |
+| `server.root_routes` | `false` | `true`, so `/v1/...` and `/health` answer without the `/olla` prefix, to the same keys |
+| `offline_after` of each endpoint | `1` | `3`. A closed port still takes a host out at once |
+| `discovery.health_tick_interval`, `model_discovery.interval` | `30s`, `5m` | `1s`, `1m` |
+| with `clients` only: `max_body_size`, `global_requests_per_minute`, `per_ip_requests_per_minute` | 100 MB, `1000`, `100` | 512 MB, off, off |
+
+With another `load_balancer` in your config, the queue, sticky sessions, `context_fit` and `load_empty_at_percent` stay off as before. A request may now wait for up to 20 minutes before it gets a `503`, so clients and a reverse proxy have to allow that (nginx: `proxy_read_timeout`). To go back:
+
+```yaml
+server: {read_timeout: 30s, shutdown_timeout: 10s, root_routes: false}
+proxy:
+  load_balancer: least-connections     # this alone switches off all that belongs to priority
+  connection_timeout: 60s
+  response_header_timeout: 30s
+  response_timeout: 15m
+  read_timeout: 10m
+```
+
+The log says at the start what is in force: `Requests are shared out by these settings`.
+
 - **Each Saguaro's own page through Cholla.** The card of every own Saguaro links to `/NAME/` on the address that the dashboard was opened with, and the whole page works there: chats, models, settings. Nothing has to be set, and the host may be one that only Cholla can reach. The key for the host stays in Cholla. See [The hosts' own pages](docs/content/configuration/dashboard.md#machine-pages).
 
 - **Only models that a host really has are shown.** A name that is only in the ranking file no longer has a row on the Models page or a line in the ranking, and no warning in the log for each. It appears by itself once a host reports it, and goes again when none does. A host that is only off keeps its models, [also over a restart of Cholla](docs/content/concepts/health-checking.md#at-the-start): what each host last listed is remembered in the folder of the history, and its card says when it was last seen. So a request for such a model gets a `503` with `Retry-After`, not a `404`, after which programs give up. `ranked_on_no_host` is gone from `/internal/status/models`.

@@ -6,13 +6,15 @@
 > :memo: **Default Configuration**
 > ```yaml
 > proxy:
->   load_balancer: "least-connections"  # least-connections, priority, or round-robin
+>   load_balancer: "priority"  # priority, least-connections, or round-robin
 > ```
 > **Supported**:
 > 
-> - `least-connections` _(default)_ - Routes to least busy endpoint
-> - `priority` - Routes to highest priority endpoint
+> - `priority` _(default)_ - Routes to highest priority endpoint, the least busy one among equals
+> - `least-connections` - Routes to least busy endpoint
 > - `round-robin` - Cycles through endpoints evenly
+> 
+> With `priority`, the queue, sticky sessions and more [are on as well](../configuration/reference.md#together).
 > 
 > **Environment Variable**: `OLLA_PROXY_LOAD_BALANCER`
 
@@ -205,7 +207,7 @@ By these steps an endpoint with nothing loaded, for example after a restart or w
 ```yaml
 proxy:
   model_affinity:
-    load_empty_at_percent: 50    # 0, the default: never
+    load_empty_at_percent: 50    # the default; 0: never
 ```
 
 - **When it happens:** a new request comes, and the loaded endpoints with the same or a higher priority have this share of their places in use, all taken together and without that request. With 16 places on one host that is from 8 running requests on. An endpoint with [`join_at_percent`](#join-at-percent) goes by its own mark instead, and only those with a higher priority count. If all work goes to endpoints with a lower priority, those count.
@@ -229,6 +231,8 @@ When no loaded model will do, one endpoint has to load one. Of those that have t
 An endpoint that holds the only loaded model for a [task of the ranking](model-ranking.md) comes last, as long as another one could load instead. While a [Saguaro](../integrations/backend/saguaro.md#installed-models) is already loading a suitable model, no other endpoint loads one: the requests wait for it, or use one that has it loaded.
 
 A model is in use while its endpoint has active requests, and for `swap_protect` after the last turn of a conversation held there by [sticky sessions](sticky-sessions.md). Existing pins always win, so a pinned conversation can still cause a swap.
+
+A conversation does not stand in its own way. If nothing that the endpoint has loaded can answer its next request, for example because of a picture or its length, its own turns do not protect that model. Those of others do. The request then goes to another endpoint if one can take it, and waits otherwise. What it waits for is in the log, on the dashboard, and under [`waits_for`](../api-reference/system.md#get-internalstatsrequests). Conversations are told apart by their history or the ID of their session, for each client separately, so those with one session ID are one. If neither is known, as with the client's address as the key, all turns count as those of others. A conversation protects the model that it used last.
 
 If a backend keeps small helper models loaded next to the main one, for example a llama-swap group with `swap: false` and `exclusive: false`, list them in `model_affinity.alongside_models`. Otherwise a loaded helper makes the endpoint look occupied by another model, and new requests avoid it.
 
@@ -309,7 +313,7 @@ An endpoint whose slots Olla can read (see above) needs no `max_active`. The num
 
 #### Leave out hosts with too small a context {#context-fit}
 
-Off by default. When enabled, a long request skips hosts whose context cannot hold it, as long as another host can:
+On by default. A long request skips hosts whose context cannot hold it, as long as another host can:
 
 ```yaml
 proxy:
@@ -356,7 +360,7 @@ proxy:
 - **Limits matter.** Without `max_active` or `priority_busy_threshold` no endpoint is ever full, so ranks change nothing.
 - **An endpoint's own `headers`** come before anything the client sent or Olla made of it. If they contain a rank, such as `X-Saguaro-Priority: low`, every other rank header and the body fields `rank`, `priority` and `body_field` are taken out for that endpoint, also with `body_field: ""`. Routing still uses what the client sent.
 - **Check your clients first.** Some backends give a `priority` field another meaning, for example lower is more important. A value from 0 to 9 would be read as a rank. Set `body_field: ""` to use headers only.
-- **Ranks are not authenticated.** Any client can claim any rank, unless it has a [`max_rank`](../configuration/clients.md#capping-priority).
+- **Ranks are not authenticated.** Without `clients` anybody can claim any rank. With them each has a [`max_rank`](../configuration/clients.md#capping-priority), 5 unless set.
 
 The rank used is returned in `X-Olla-Rank` and logged as `rank` and `rank_band`.
 

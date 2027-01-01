@@ -13,12 +13,14 @@ import (
 type placeOptions struct {
 	// blocked endpoints are not chosen, but a model loaded on one still counts as loaded.
 	blocked func(*domain.Endpoint) bool
-	// only narrows the choice, unless it is nil. The others still say how full the hosts are.
-	only []*domain.Endpoint
 	// suits narrows loadedOnly to certain models, unless it is nil.
 	suits func(model string) bool
+	// waits is set to what the request waits for if that is a recent chat.
+	waits **domain.WaitFor
 	// filed is an endpoint that has the conversation in a file, or "". It wins among equals.
 	filed string
+	// only narrows the choice, unless it is nil. The others still say how full the hosts are.
+	only []*domain.Endpoint
 	// live lists every endpoint that takes requests, for this one or not.
 	live []*domain.Endpoint
 	// evictBusy allows taking the place of a model that is running requests.
@@ -68,7 +70,7 @@ func (p *PrioritySelector) selectPlace(ctx context.Context, endpoints []*domain.
 		if candidate.unfit {
 			continue
 		}
-		candidate.blocked = opts.blocked(endpoint)
+		candidate.blocked = candidate.blocked || opts.blocked(endpoint)
 		p.considerDowngrade(ctx, &candidate, now)
 		candidates = append(candidates, candidate)
 	}
@@ -86,6 +88,9 @@ func (p *PrioritySelector) selectPlace(ctx context.Context, endpoints []*domain.
 		picked = rankPlaces(candidates, opts.spares(constants.GetModelChoice(ctx).Levels() != nil))
 	}
 	if len(picked) == 0 {
+		if opts.waits != nil {
+			*opts.waits = waitFor(candidates)
+		}
 		return nil
 	}
 	chosen := p.selectByPriority(filedAmongEquals(preferred(ctx, candidates, picked), opts.filed), chosenModel(candidates), candidateFill(candidates))
@@ -156,7 +161,7 @@ func (p *PrioritySelector) takePinned(ctx context.Context, endpoint *domain.Endp
 	defer l.mu.Unlock()
 	now := time.Now()
 	candidate := p.swapCandidate(ctx, l, endpoint, now)
-	if !candidate.under(0) {
+	if !candidate.under(0) || candidate.downgrade {
 		return false
 	}
 	if !look {

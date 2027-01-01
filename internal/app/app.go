@@ -78,6 +78,12 @@ func registerServices(manager *services.ServiceManager, cfg *config.Config, logg
 		logger,
 	)
 	proxyService.SetModelRanking(cfg.Ranking(), cfg.Quality.DowngradeAfter)
+	logger.Info("Requests are shared out by these settings", cfg.RoutingInForce()...)
+	// The server would cut off a request that is still waiting for its turn.
+	if limit := cfg.Server.WriteTimeout; cfg.Proxy.Queue.Enabled && limit > 0 && limit <= cfg.Proxy.Queue.MaxWait {
+		logger.Warn("server.write_timeout ends requests that still wait in the queue, set it to 0 or above proxy.queue.max_wait",
+			"write_timeout", limit, "max_wait", cfg.Proxy.Queue.MaxWait)
+	}
 	proxyService.SetLimitsClients(cfg.LimitsClients())
 	if err := manager.Register(proxyService); err != nil {
 		return fmt.Errorf("failed to register proxy service: %w", err)

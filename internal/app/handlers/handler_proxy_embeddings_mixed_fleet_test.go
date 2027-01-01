@@ -108,15 +108,18 @@ func TestProxyRouting_MixedFleetMatrix(t *testing.T) {
 		return `{"model":"` + model + `","messages":[{"role":"user","content":"hi"}],` + tools + `}`
 	}
 	ollamaVision := fleetEndpoint{name: "ollama-1", typ: domain.ProfileOllama, modelsJSON: ollamaTagsVisionAndTools}
+	ollamaTools := fleetEndpoint{name: "ollama-1", typ: domain.ProfileOllama, modelsJSON: `{"models":[{"name":"gpt-oss:20b","capabilities":["completion","tools"]}]}`}
 	ollamaPlain := fleetEndpoint{name: "ollama-1", typ: domain.ProfileOllama, modelsJSON: ollamaTagsPlainChat}
 	ollamaPlain2 := fleetEndpoint{name: "ollama-2", typ: domain.ProfileOllama, modelsJSON: ollamaTagsPlainChat}
 	vllmChatHost := fleetEndpoint{name: "vllm-chat", typ: domain.ProfileVLLM, modelsJSON: vllmChatModel}
 
+	// several models could answer and the request names none, so picking one would be a guess
+	const several = "several"
 	tests := []struct {
 		name         string
 		path         string
 		body         string
-		wantEndpoint string // empty means every host in the fleet stays a candidate
+		wantEndpoint string // empty means every host in the fleet stays a candidate, several a refusal
 		fleet        []fleetEndpoint
 	}{
 		{"ollama-tagged embedding reaches ollama beside vllm", embeddingsPath, embedBody("all-minilm:latest"), "ollama-1", []fleetEndpoint{ollamaEmbed, vllmEmbed}},
@@ -158,12 +161,14 @@ func TestProxyRouting_MixedFleetMatrix(t *testing.T) {
 		{"model-less vision steered to vision-tagged host", chatPath, visionBody(""), "ollama-1", []fleetEndpoint{ollamaEmbed, vllmVision}},
 		// Ollama reports vision and tools in /api/tags, so those models carry the tags
 		{"model-less vision steered to an ollama vision model beside an untagged vllm chat host", chatPath, visionBody(""), "ollama-1", []fleetEndpoint{ollamaVision, vllmChatHost}},
-		{"model-less vision keeps every host when no model anywhere has vision", chatPath, visionBody(""), "", []fleetEndpoint{ollamaPlain, vllmChatHost}},
-		{"model-less tools steered to an ollama tools model beside an untagged vllm chat host", chatPath, toolsBody(""), "ollama-1", []fleetEndpoint{ollamaVision, vllmChatHost}},
-		{"model-less tools keeps every host when no model anywhere declares tools", chatPath, toolsBody(""), "", []fleetEndpoint{ollamaPlain, vllmChatHost}},
+		{"model-less vision keeps every host when no model anywhere has vision", chatPath, visionBody(""), "", []fleetEndpoint{ollamaPlain, ollamaPlain2}},
+		{"model-less tools steered to an ollama tools model beside an untagged vllm chat host", chatPath, toolsBody(""), "ollama-1", []fleetEndpoint{ollamaTools, vllmChatHost}},
+		{"model-less tools with two tools models is refused", chatPath, toolsBody(""), several, []fleetEndpoint{ollamaVision, vllmChatHost}},
+		{"model-less tools keeps every host when no model anywhere declares tools", chatPath, toolsBody(""), "", []fleetEndpoint{ollamaPlain, ollamaPlain2}},
+		{"but is refused if they are different ones", chatPath, toolsBody(""), several, []fleetEndpoint{ollamaPlain, vllmChatHost}},
 		{"named vllm model with tools is not evicted by ollama tools models", chatPath, toolsBody("Qwen/Qwen3-32B"), "vllm-chat", []fleetEndpoint{ollamaVision, vllmChatHost}},
 		// provider routes confine candidates with ProviderScope before the capability stage
-		{"model-less tools on the ollama provider route reaches the ollama tools host", "/olla/ollama/v1/chat/completions", toolsBody(""), "ollama-1", []fleetEndpoint{ollamaVision, ollamaPlain2, vllmChatHost}},
+		{"model-less tools on the ollama provider route reaches the ollama tools host", "/olla/ollama/v1/chat/completions", toolsBody(""), "ollama-1", []fleetEndpoint{ollamaTools, ollamaPlain2, vllmChatHost}},
 		{"named tools model on the ollama provider route reaches its host", "/olla/ollama/v1/chat/completions", toolsBody("gpt-oss:20b"), "ollama-1", []fleetEndpoint{ollamaVision, vllmChatHost}},
 		{"named vision request for a vllm model is not evicted by ollama vision models", chatPath, visionBody("Qwen/Qwen3-32B"), "vllm-chat", []fleetEndpoint{ollamaVision, vllmChatHost}},
 	}
@@ -184,6 +189,12 @@ func TestProxyRouting_MixedFleetMatrix(t *testing.T) {
 
 				w, selected := runMixedFleet(t, profileFactory, chain, styledLog, strategy.cfg, tt.fleet, tt.path, tt.body)
 
+				if tt.wantEndpoint == several {
+					assert.Equal(t, http.StatusBadRequest, w.Code, "body: %s", w.Body.String())
+					assert.Contains(t, w.Body.String(), noModelNamed)
+					assert.Empty(t, selected)
+					return
+				}
 				require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
 				require.NotEmpty(t, selected, "proxy engine must receive candidate endpoints")
 				if tt.wantEndpoint == "" {
@@ -218,7 +229,7 @@ func runMixedFleet(t *testing.T, profileFactory profile.ProfileFactory, chain *i
 
 	healthy := make([]*domain.Endpoint, 0, len(fleet))
 	all := make([]*domain.Endpoint, 0, len(fleet))
-	wantModels := 0
+	wantModels := make(map[string]struct{}) // one on two hosts is one
 	for _, fe := range fleet {
 		u, perr := url.Parse("http://" + fe.name + ":8080")
 		require.NoError(t, perr)
@@ -237,14 +248,16 @@ func runMixedFleet(t *testing.T, profileFactory profile.ProfileFactory, chain *i
 		require.NoError(t, perr)
 		models, perr := prof.ParseModelsResponse([]byte(fe.modelsJSON))
 		require.NoError(t, perr)
-		wantModels += len(models)
+		for _, model := range models {
+			wantModels[model.Name] = struct{}{}
+		}
 
 		unified.RegisterEndpoint(ep)
 		require.NoError(t, unified.RegisterModelsWithEndpoint(ctx, ep, models))
 	}
 	require.Eventually(t, func() bool {
 		models, gerr := unified.GetUnifiedModels(ctx)
-		return gerr == nil && len(models) >= wantModels
+		return gerr == nil && len(models) >= len(wantModels)
 	}, 5*time.Second, 10*time.Millisecond, "async unification did not complete")
 
 	var selected []*domain.Endpoint
@@ -385,8 +398,8 @@ func TestProxyRouting_CapabilityUnavailable(t *testing.T) {
 			[]fleetEndpoint{tei("tei-rerank", teiInfoReranker, false), tei("tei-classify", teiInfoClassify, false)}},
 		{"model-less embed whose embedder is up but not a candidate keeps the fallback", "/olla/proxy/embed", inputsBody, "", []string{"tei-classify", "tei-rerank"},
 			[]fleetEndpoint{ollama(ollamaTagsEmbedAndVision, false), tei("tei-rerank", teiInfoReranker, false), tei("tei-classify", teiInfoClassify, false)}},
-		{"model-less chat on an untagged fleet is untouched", chatPath, plainChatBody, "", []string{"ollama-1", "vllm-chat"},
-			[]fleetEndpoint{ollama(ollamaTagsPlainChat, false), vllmChat}},
+		{"model-less chat on an untagged fleet is untouched", chatPath, plainChatBody, "", []string{"vllm-chat", "vllm-chat-2"},
+			[]fleetEndpoint{vllmChat, {name: "vllm-chat-2", typ: domain.ProfileVLLM, modelsJSON: vllmChatModel}}},
 		{"a down host without the capability changes nothing", chatPath, plainChatBody, "", []string{"vllm-chat"},
 			[]fleetEndpoint{ollama(ollamaTagsEmbedAndVision, true), vllmChat}},
 		{"a named request skips the capability check when the embedder is down", embeddingsPath, `{"model":"Qwen/Qwen3-32B","input":"hello"}`, "", []string{"vllm-chat"},

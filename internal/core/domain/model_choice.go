@@ -12,8 +12,8 @@ import (
 // because only the selector knows what an endpoint has loaded. A selector that does not
 // pick leaves the first candidate in force.
 type ModelChoice struct {
+	*choiceState
 	candidates map[string][]string
-	picked     map[string]string
 	// degraded describes, by model, how an answer from it falls short of the request.
 	degraded map[string]string
 	// limited overrides candidates.
@@ -22,10 +22,21 @@ type ModelChoice struct {
 	levels *ModelLevels
 	// avoided lists, by endpoint, loaded models that suit the request less than any other.
 	avoided map[string][]string
+	// better is set for the part of a choice that NamedFirst returns.
+	better *ModelChoice
+	// whole is the choice that this one is a part of, or nil.
+	whole *ModelChoice
+	// part is set if candidates lacks endpoints that the whole choice has.
+	part bool
+}
+
+// choiceState is what a choice and the parts of it have in common.
+type choiceState struct {
+	picked map[string]string
 	// kept is the model that answered the conversation before.
 	kept string
-	// mu guards everything but candidates and degraded: selection may run on another
-	// goroutine than the handler.
+	// mu guards everything in a ModelChoice but candidates and degraded: selection may run on
+	// another goroutine than the handler.
 	mu sync.Mutex
 }
 
@@ -33,9 +44,9 @@ type ModelChoice struct {
 // are read without a lock, so the caller must not change them afterwards.
 func NewModelChoice(candidates map[string][]string, degraded map[string]string) *ModelChoice {
 	return &ModelChoice{
-		candidates: candidates,
-		degraded:   degraded,
-		picked:     make(map[string]string, 1),
+		candidates:  candidates,
+		degraded:    degraded,
+		choiceState: &choiceState{picked: make(map[string]string, 1)},
 	}
 }
 
@@ -46,6 +57,9 @@ type ModelLevels struct {
 	SwapProtect *time.Duration
 	// Level is how far a model is above what the request needs, 0 for good enough.
 	Level map[string]int
+	// Named is the model that the request asks for by its name. The others, all of a level above
+	// 0, may only answer when that one has no free place and no endpoint can load it.
+	Named string
 	// Floor is the worst tier that is good enough, counted from 0 for the best.
 	Floor int
 	// Loadable is the highest level that may be loaded; a higher one has to be loaded already.
@@ -65,6 +79,71 @@ func (c *ModelChoice) WithLevels(levels *ModelLevels) *ModelChoice {
 func (c *ModelChoice) Avoid(models map[string][]string) *ModelChoice {
 	c.avoided = models
 	return c
+}
+
+// NamedFirst returns the part of the choice that has only the model which the request names, or
+// the whole if it names none or no endpoint is left for that one. For an endpoint without the model
+// the part has no candidates. Better has the rest.
+func (c *ModelChoice) NamedFirst() *ModelChoice {
+	levels := c.Levels()
+	if levels == nil || levels.Named == "" || c.part {
+		return c
+	}
+	part := func(wanted func(model string) bool) *ModelChoice {
+		p := &ModelChoice{choiceState: c.choiceState, candidates: make(map[string][]string, len(c.candidates)), degraded: c.degraded, whole: c, part: true}
+		for url := range c.candidates {
+			if models := slices.DeleteFunc(slices.Clone(c.Candidates(url)), func(m string) bool { return !wanted(m) }); len(models) > 0 {
+				p.candidates[url] = models
+			}
+		}
+		return p
+	}
+	named := part(func(model string) bool { return model == levels.Named })
+	if len(named.candidates) == 0 {
+		return c
+	}
+	others := *levels
+	others.Loadable = -1
+	named.better = part(func(model string) bool { return model != levels.Named }).WithLevels(&others).Avoid(c.avoided)
+	return named
+}
+
+// Enough returns all models that would do for the request on endpointURL, whichever part of the
+// choice c is.
+func (c *ModelChoice) Enough(endpointURL string) []string {
+	if c.whole != nil {
+		c = c.whole
+	}
+	return c.Candidates(endpointURL)
+}
+
+// HostsWith returns the URLs of the endpoints that the request, whichever part of its choice c is,
+// could ask for model.
+func (c *ModelChoice) HostsWith(model string) []string {
+	if c.whole != nil {
+		c = c.whole
+	}
+	var urls []string
+	for url := range c.candidates {
+		if slices.Contains(c.Candidates(url), model) {
+			urls = append(urls, url)
+		}
+	}
+	return urls
+}
+
+// Better returns what may answer instead of the named model, where it is loaded already. It is
+// nil if nothing may.
+func (c *ModelChoice) Better() *ModelChoice {
+	if c == nil || c.better == nil || len(c.better.candidates) == 0 {
+		return nil
+	}
+	return c.better
+}
+
+// Lacks reports whether the choice is the part of another one and has nothing for endpointURL.
+func (c *ModelChoice) Lacks(endpointURL string) bool {
+	return c != nil && c.part && len(c.candidates[endpointURL]) == 0
 }
 
 // avoidedCost is more than any number of levels.
@@ -191,6 +270,15 @@ func (c *ModelChoice) Limit(endpointURL string, models []string) {
 		c.limited = make(map[string][]string, 1)
 	}
 	c.limited[endpointURL] = models
+}
+
+// LimitTo leaves nothing for any endpoint but these.
+func (c *ModelChoice) LimitTo(endpoints []*Endpoint) {
+	for url := range c.candidates {
+		if !slices.ContainsFunc(endpoints, func(e *Endpoint) bool { return e.URLString == url }) {
+			c.Limit(url, nil)
+		}
+	}
 }
 
 // Pick records the model endpointURL will be asked for.

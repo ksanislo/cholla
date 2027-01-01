@@ -10,8 +10,8 @@ keywords: olla queue, max_concurrent, reserved_slots, backpressure, agents, wait
 > ```yaml
 > proxy:
 >   queue:
->     enabled: false
->     max_wait: 10m
+>     enabled: true
+>     max_wait: 20m
 >     retry_after: 1m
 >     age_step: 1m
 >     max_queued: 200
@@ -20,7 +20,7 @@ keywords: olla queue, max_concurrent, reserved_slots, backpressure, agents, wait
 > ```
 > **Key Points**:
 >
-> - Off by default. Without it, a request that finds every host full goes to one anyway
+> - On by default. With `enabled: false`, a request that finds every host full goes to one anyway
 > - `clients[].max_concurrent` and `reserved_slots` work with or without the queue
 > - The queue and `reserved_slots` need the `priority` balancer
 
@@ -45,7 +45,7 @@ discovery:
         # ...
 
 clients:
-  - name: alice                  # no limits
+  - name: alice                  # no limit but that of rank 5
     key_file: /etc/olla/clients/alice.key
     keychain:
       big-server: {shared: true}
@@ -122,7 +122,7 @@ Olla goes through the list from the start and takes the first host where the req
 | No `prefer_hosts` | As for every request | |
 | A chat | It stays on its host while that has a place | Its history is in memory there |
 
-It needs no setting besides the list and the rank, which the task can have itself: `rank: 9`. Linked gateways can be in the list too. Without the queue nobody goes ahead.
+It needs no setting besides the list and the rank, which the task can have itself: `rank: 9`. With `clients` configured, the client that asks needs a [`max_rank`](../configuration/clients.md#capping-priority) that allows it. Linked gateways can be in the list too. Without the queue nobody goes ahead.
 
 - **The key that Olla uses at a Saguaro needs `"max_priority": 9`** in that host's settings. Otherwise an urgent request has rank 5 at most there, and no agent of rank 5 pauses for it. Olla notices from the host's list of requests, counts with the lower rank from then on, and logs a warning that names the endpoint, the client and both ranks. The first request may have waited in the host by then. After the setting has changed, the next request with a higher rank shows it. A rank that the config fixes in the endpoint's `headers` counts from the start.
 - **Two gateways at the same moment** can count on the same answer. One of the two requests then waits in the host, although a place is free elsewhere.

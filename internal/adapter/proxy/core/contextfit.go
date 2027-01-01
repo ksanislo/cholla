@@ -32,6 +32,11 @@ func (h *RetryHandler) fitting(ctx context.Context, endpoints []*domain.Endpoint
 	if h.policy.ContextBytesPerToken <= 0 || len(body) == 0 || !Generates(r.Method, r.URL.Path) {
 		return endpoints
 	}
+	if enough := domain.RequestTaskFrom(ctx).Enough; enough != nil {
+		// The other Olla has chosen the model, but what else would have done depends on the length too.
+		own := constants.WithModelChoice(domain.WithRequestTask(ctx, nil), enough)
+		enough.LimitTo(h.fitting(own, endpoints, model, r, body))
+	}
 	answer := answerTokens(body)
 	var largest int64
 	tight := false

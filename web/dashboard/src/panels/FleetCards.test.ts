@@ -77,6 +77,30 @@ describe('FleetCards', () => {
     expect(part('config')).toBeNull();
   });
 
+  it('says what answers unknown model names, if anything does', async () => {
+    const other = { enabled: false, clients: [], endpoints: [] };
+    await show({ endpoints: [base], unknown_names: { answered_by: EVIL, unavailable: true } }, other, {});
+    expect(part('default')!.textContent!.replace(/\s+/g, ' ')).toContain(`are answered by ${EVIL}, which no host has at the moment`);
+    expect(document.querySelector('img[onerror]')).toBeNull();
+
+    await show({ endpoints: [base], unknown_names: { answered_by: 'chat' } }, other, {});
+    expect(part('default')!.textContent).not.toContain('no host');
+    await show({ endpoints: [base], unknown_names: {} }, other, {});
+    expect(part('default')).toBeNull();
+  });
+
+  it('says when a host goes back to the default model', async () => {
+    const other = { enabled: false, clients: [], endpoints: [] };
+    const at = (ms: number) => ({ ...base, loaded_models: [{ model: 'Big', in_use: false, downgradable: false, goes_back_to: EVIL, goes_back_at: new Date(ms).toISOString() }] });
+    const text = () => part('hosts')!.textContent!.replace(/\s+/g, ' ');
+    const soon = new Date(2099, 0, 5, 14, 30).getTime();
+    await show({ endpoints: [at(soon)] }, other, {});
+    expect(text()).toContain(`goes back to ${EVIL} at 14:30`);
+    await show({ endpoints: [at(Date.now() - 5000)] }, other, {});
+    expect(text()).toContain(`goes back to ${EVIL} once nobody uses it`);
+    expect(document.querySelector('img[onerror]')).toBeNull();
+  });
+
   it('shows versions, and warns of linked gateways from another release', async () => {
     const peer = { ...base, id: 'p', peer: true, type: 'openai-compatible' };
     await show(

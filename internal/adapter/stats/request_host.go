@@ -201,13 +201,15 @@ const (
 // LiveRequest is a request that has not ended.
 type LiveRequest struct {
 	Started time.Time `json:"started"`
-	ID      string    `json:"id"`
-	State   string    `json:"state"`
-	Model   string    `json:"model,omitempty"`
-	Host    string    `json:"host,omitempty"` // empty while it waits for a place on any
-	Client  string    `json:"client,omitempty"`
-	Task    string    `json:"task,omitempty"`
-	Chat    string    `json:"chat,omitempty"`
+	// WaitsFor is set while only recent chats on a host keep it waiting.
+	WaitsFor *domain.WaitFor `json:"waits_for,omitempty"`
+	ID       string          `json:"id"`
+	State    string          `json:"state"`
+	Model    string          `json:"model,omitempty"`
+	Host     string          `json:"host,omitempty"` // empty while it waits for a place on any
+	Client   string          `json:"client,omitempty"`
+	Task     string          `json:"task,omitempty"`
+	Chat     string          `json:"chat,omitempty"`
 	// WaitS is how long it waited until it was sent to its host.
 	WaitS        domain.Maybe[float64] `json:"wait_s,omitzero"`
 	WriteTPS     domain.Maybe[float64] `json:"write_tps,omitzero"` // over the last seconds
@@ -246,6 +248,11 @@ func liveView(at *domain.RequestSnapshot, entry *liveRequest, now time.Time) Liv
 	switch {
 	case at.Sent.IsZero() || at.InLine:
 		view.State = stateWaiting
+		if at.Sent.IsZero() && at.WaitFor != nil {
+			waits := *at.WaitFor
+			waits.Model = recordedName(waits.Model)
+			view.WaitsFor = &waits
+		}
 		return view
 	case !at.FirstToken.IsZero():
 		view.State = stateWriting

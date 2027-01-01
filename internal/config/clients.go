@@ -1,8 +1,11 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,13 +19,17 @@ type ClientConfig struct {
 	// endpoint name. An endpoint that is not listed is never used for this client, except as
 	// MayUseAll says: nil means all endpoints, and an empty one none.
 	Keychain map[string]KeychainEntry `yaml:"keychain"`
-	// Hosts is AllHosts or empty. It is needed beside a Keychain that holds only exceptions.
-	Hosts string `yaml:"hosts,omitempty"`
-	// MaxRank caps the rank the client's requests may claim, 0 to 9. Nil means no cap.
+	// MaxRank caps the rank the client's requests may claim, 0 to 9. Nil means
+	// Config.HighestRank.
 	MaxRank *int `yaml:"max_rank,omitempty"`
 	// SwapProtect replaces proxy.model_affinity.swap_protect for the client's chats.
 	SwapProtect *time.Duration `yaml:"swap_protect,omitempty"`
-	Name        string         `yaml:"name"`
+	// OrBetter lets a better ranked model answer when the client names a ranked one that has no
+	// free place and cannot be loaded. Without it Config.TakesBetter counts.
+	OrBetter *bool `yaml:"or_better,omitempty"`
+	// Hosts is AllHosts or empty. It is needed beside a Keychain that holds only exceptions.
+	Hosts string `yaml:"hosts,omitempty"`
+	Name  string `yaml:"name"`
 	// AnyModel is the task for requests that name no model, or one that nothing here knows.
 	AnyModel string `yaml:"any_model,omitempty"`
 	// Key is what the client sends to Olla. ${VAR} is expanded, as in endpoint auth.
@@ -45,14 +52,83 @@ type ClientConfig struct {
 	// AcceptWrongKey lets requests from TrustedNetworks in with an unknown key too, for
 	// programs that must be given one and send a made-up one.
 	AcceptWrongKey bool `yaml:"accept_wrong_key,omitempty"`
-	// OrBetter lets a better ranked model answer when the client names a ranked one.
-	OrBetter bool `yaml:"or_better,omitempty"`
 	// AllowAllPaths lets the client use every path of the endpoints in its keychain, such
 	// as unloading models. Otherwise only inference and model information.
 	AllowAllPaths bool `yaml:"allow_all_paths,omitempty"`
 	// ShowHosts lets the client see the hosts in its keychain behind this Olla, for the
 	// dashboard of a linked one: names, models, hardware and errors.
 	ShowHosts bool `yaml:"show_hosts,omitempty"`
+}
+
+// TakesBetter reports whether a better ranked model may answer for the one that the client names.
+func (c *ClientConfig) TakesBetter() bool { return c.OrBetter != nil && *c.OrBetter }
+
+// TakesBetter is the same for clients that do not say.
+func (c *Config) TakesBetter() bool {
+	return c.ModelRankingFile != "" && c.Proxy.LoadBalancer == queueLoadBalancer
+}
+
+// UsualMaxRank is the cap of a client without a max_rank: normal work. What is above goes ahead of
+// others, which somebody has to have been given.
+const UsualMaxRank = 5
+
+// HighestRank is the rank that client may claim. A default_rank above the usual cap counts, as it
+// was set for everybody.
+func (c *Config) HighestRank(client *ClientConfig) int {
+	if client.MaxRank != nil {
+		return *client.MaxRank
+	}
+	return max(UsualMaxRank, c.Proxy.RankRouting.DefaultRank)
+}
+
+// CutTaskRanks names the tasks of ranking whose rank no client may have, so that they always run
+// with less, and says what the most is that any may.
+func (c *Config) CutTaskRanks(ranking *ModelRanking) (tasks []string, most int) {
+	if len(c.Clients) == 0 || ranking == nil {
+		return nil, 0
+	}
+	for i := range c.Clients {
+		most = max(most, c.HighestRank(&c.Clients[i]))
+	}
+	for _, name := range slices.Sorted(maps.Keys(ranking.Tasks)) {
+		if rank := ranking.Tasks[name].Rank; rank != nil && *rank > most {
+			tasks = append(tasks, name)
+		}
+	}
+	return tasks, most
+}
+
+// ClientRankCut is a task that a client is bound to get, but not with the rank of the task.
+type ClientRankCut struct {
+	Client, Task  string
+	Rank, Highest int
+}
+
+// ClientRankCuts lists the clients, each by itself, whose requests run with a lower rank than the
+// task that they are for: the one that stands in for names that nothing knows, or every task if
+// none has a rank that the client may claim.
+func (c *Config) ClientRankCuts(ranking *ModelRanking) []ClientRankCut {
+	if ranking == nil || len(ranking.Tasks) == 0 {
+		return nil
+	}
+	var cuts []ClientRankCut
+	for i := range c.Clients {
+		client := &c.Clients[i]
+		highest := c.HighestRank(client)
+		above := func(task string) bool {
+			rank := ranking.Tasks[task].Rank
+			return rank != nil && *rank > highest
+		}
+		tasks := slices.DeleteFunc(slices.Sorted(maps.Keys(ranking.Tasks)), func(task string) bool { return !above(task) })
+		if client.AnyModel != "" || len(tasks) < len(ranking.Tasks) {
+			standIn := cmp.Or(client.AnyModel, c.DefaultModel, DefaultModelName)
+			tasks = slices.DeleteFunc(tasks, func(task string) bool { return task != standIn })
+		}
+		for _, task := range tasks {
+			cuts = append(cuts, ClientRankCut{Client: client.Name, Task: task, Rank: *ranking.Tasks[task].Rank, Highest: highest})
+		}
+	}
+	return cuts
 }
 
 const clientsKey = "clients"

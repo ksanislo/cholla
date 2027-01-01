@@ -29,7 +29,7 @@ func TestCreateProxyConfiguration_RetryPolicy(t *testing.T) {
 			t.Parallel()
 
 			cfg := appconfig.DefaultConfig()
-			cfg.Proxy.Retry = tt.in
+			cfg.Proxy.Retry, cfg.Proxy.ContextFit.Enabled = tt.in, false
 			got := NewProxyServiceWrapper(&cfg.Proxy, newTestLogger()).createProxyConfiguration().GetRetryPolicy()
 			if got != tt.want {
 				t.Errorf("policy = %+v, want %+v", got, tt.want)

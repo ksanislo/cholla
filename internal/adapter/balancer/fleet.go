@@ -75,6 +75,10 @@ func (p *PrioritySelector) Fleet(ctx context.Context, endpoints []*domain.Endpoi
 			}
 			served = true
 			c := p.swapCandidate(offerCtx, l, endpoint, now)
+			if c.hot && !l.loadsAlongside(c.model) && l.leaves(l.host(endpoint.URLString), endpoint, now) {
+				// The other Olla would go on sending what needs no more than the default model.
+				c.hot, c.occupied = false, true
+			}
 			l.addEndpoint(&model, c, l.host(endpoint.URLString).known(now), overflow)
 			p.addOvertaking(ctx, &model, &c)
 			places := noLimit

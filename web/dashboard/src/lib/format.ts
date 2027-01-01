@@ -127,6 +127,11 @@ export function fmtUntil(iso: string | null | undefined, nowMs: number = Date.no
   return `in ${fmtDuration(diff)}`;
 }
 
+/** The time of day where the browser is, such as 14:30. */
+export function fmtClock(iso: string): string {
+  return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+}
+
 /**
  * Uptime compact form mirroring pkg/format.Duration2: "<1m -> Xs",
  * "<1h -> Xm", "<24h -> Xh Ym", else "Xd Yh". The herd runs for days so

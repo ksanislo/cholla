@@ -187,7 +187,7 @@ func TestSaguaroRequestID(t *testing.T) {
 	}
 	saguaro := &domain.Endpoint{Name: "s", Type: domain.ProfileSaguaro}
 	first, second := send(saguaro, "swift-grazing-12ab"), send(saguaro, "swift-grazing-12ab")
-	assert.Regexp(t, `^swift-grazing-12ab\.[A-Za-z0-9]{16}$`, first)
+	assert.Regexp(t, `^swift-grazing-12ab\.[A-Za-z0-9]{22}$`, first)
 	assert.NotEqual(t, first, second, "every attempt has its own")
 	assert.Regexp(t, `^[A-Za-z0-9._-]{1,64}$`, send(saguaro, strings.Repeat("ä long id/", 50)), "what the host accepts")
 	assert.Empty(t, send(&domain.Endpoint{Name: "v", Type: "vllm"}, "x"), "other hosts get none, not even the client's")

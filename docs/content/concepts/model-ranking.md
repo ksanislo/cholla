@@ -9,9 +9,6 @@ keywords: model ranking, tasks, model levels, downgrade, model swapping, ranking
 > :memo: **Configuration**
 > ```yaml
 > model_ranking_file: "ranking.yaml"   # next to this file, or an absolute path
->
-> quality:
->   downgrade_after: 0s                # off
 > ```
 > ```yaml
 > # ranking.yaml
@@ -28,7 +25,7 @@ keywords: model ranking, tasks, model levels, downgrade, model swapping, ranking
 >
 > - Clients ask for a task by using its name as the model
 > - Changes to the file take effect within seconds, without a restart
-> - Off until `model_ranking_file` is set. Needs the `priority` balancer
+> - Off until `model_ranking_file` is set. That one line is enough: what it needs beside it is [on by default](../configuration/reference.md#together)
 
 A host that can hold one large model at a time spends minutes swapping when each client insists on its own. Most of them only need a model that is good enough. The ranking says which models are better than others, and a task names the least one that will do.
 
@@ -53,7 +50,7 @@ tasks:
     context: 262144           # only where a request may be this long, in tokens
     aliases: ["old-model:7b"] # more names for this task
     prefer_hosts: [gpu-2]     # use these first
-    rank: 8                   # how important its requests are, 0 to 9, whatever they claim
+    rank: 8                   # how important its requests are, 0 to 9, whatever they claim, up to the client's max_rank
     set: {temperature: 0.2}   # request fields, see below
 
 lacks:                        # models that cannot do something
@@ -67,15 +64,24 @@ lacks:                        # models that cannot do something
 
 ### Context Size {#context-size}
 
-A chat that outgrows its host has to move or be cut short. With `context`, a task is only answered where a request of that length surely fits, so a client can rely on it from the first message:
+A chat that outgrows its host has to move or be cut short. Add one of these endings to the name of any task, or of one of its aliases, and it is only answered where a request of that length surely fits. A client can then rely on it from the first message:
+
+| Ending | Tokens | For example |
+|--------|--------|-------------|
+| `-256` | 262144 | `coding-256` |
+| `-512` | 524288 | `coding-512` |
+| `-1024` | 1048576 | `coding-1024` |
+
+Nothing has to be written for them. A name that means something by itself comes first: a task, an alias (also one with a `*`), a model of the ranking, or one that a host here has. They are only listed where a host has the room.
+
+For another length, or as the normal case, a task can say it itself:
 
 ```yaml
 tasks:
-  coding-256:  {at_least: medium-coder, context: 262144}
-  coding-1024: {at_least: medium-coder, context: 1048576}
+  reading: {at_least: medium-chat, context: 2097152}
 ```
 
-The names are free, the number is what counts. `/olla/proxy/v1/models` gives it as `context_length`.
+The name is free there, the number is what counts. `/olla/proxy/v1/models` gives it as `context_length`.
 
 A host qualifies with a model if the context it [reports](load-balancing.md#limits-from-the-host) for that model is large enough, or else its `context_size`. When both are known the smaller one counts. What a Saguaro declares counts at once, also for a model that it has never loaded: if less turns out to fit, the host says so after the first load and no longer qualifies. Set `context_size` on
 
@@ -101,7 +107,9 @@ aliases: ["old-model:7b", "old-*"]
 - Patterns only apply to chats and completions. Embedding, reranking and audio requests keep their `404`, so that no chat model gets them.
 - Patterns are not in model lists. Through a [peer](peers.md), the first Olla settles the name.
 
-`*` alone is an error. It would answer every client's typing mistakes with the wrong model instead of a `404`. For the programs that need it, give their client [`any_model`](../configuration/clients.md#any-model) instead.
+`*` alone is an error. It would answer every client's typing mistakes with the wrong model instead of a `404`. To allow just that, set a [`default_model`](../configuration/reference.md#default-model), or for some programs only, give their client [`any_model`](../configuration/clients.md#any-model).
+
+A task called `default` is the default model by itself: it answers every chat with an unknown name, or with none.
 
 The log has a line for the first use of each such name, and `/internal/status/endpoints` counts them per client under `model_ranking.wildcard_names`, up to 256 since the start.
 
@@ -154,15 +162,31 @@ A request for a real model gets that model. A request for a task gets, in order:
 3. With a [queue](queueing.md), a free place on a host where a suitable model is loaded, however long that takes within `max_wait`.
 4. In place of another model that nobody is using.
 
-A model with running requests, or with a chat that was active within `swap_protect`, is not replaced while there is another way, which includes waiting. When `max_wait` is over a recent chat no longer protects a model, but running requests always do, and the client gets a `503` with `Retry-After`. Without a queue there is no waiting, so a request shares a suitable model beyond its limit, and replaces one in use only if there is none.
+A model with running requests, or with a chat that was active within `swap_protect`, is not replaced while there is another way, which includes waiting. The turns of a chat itself do not count once that model [cannot answer it any more](load-balancing.md#avoid-swapping-models-that-are-in-use). When `max_wait` is over a recent chat no longer protects a model, but running requests always do, and the client gets a `503` with `Retry-After`. Without a queue there is no waiting, so a request shares a suitable model beyond its limit, and replaces one in use only if there is none.
 
 If only better models would do and none of them is loaded, the request waits in the queue for one in case another request loads it, and otherwise gets a `503`. Set `load_better` for a task whose own level no host has.
 
 **Chats keep their model** while it is loaded, even if a nearer one appears. Afterwards they get another that is good enough, never a worse one. The exception is `degrade`.
 
-### Clients That Name Real Models
+### Naming a Model {#names}
 
-[`clients[].or_better: true`](../configuration/clients.md) treats every ranked model that a client names as a task of that model. This helps with programs whose model name cannot be changed.
+A chat that names a ranked model gets that one first. Olla looks for, in this order:
+
+1. a free place where the model is loaded
+2. a host that can load it, because it is empty or nobody is using what it has
+3. a free place with a better model that is loaded
+4. otherwise the request waits
+
+So a name always gets its model loaded, and nobody waits while a better one is free. `X-Olla-Model` says which one has answered. A task is different: it takes a better model that is loaded before it loads anything.
+
+- If a better model is in use all the time, it does not keep the named one away for ever. When the name is asked for again after 30 seconds, its model is loaded even so, as soon as the host allows it.
+- A name that is asked for only now and then is remembered as well. Once one of its hosts is free, with nothing running and no chat within `swap_protect`, Olla loads the model there by itself, with a request for one token. It forgets the name when the model has been loaded anywhere, or when nobody has asked for it for 4 hours. If the load fails, or somebody else takes the host back at once, it tries there again after 5 minutes, then 10, and so on. While the better model is busy without a pause, that one goes on answering.
+- A conversation that a better model has answered gets the named one as soon as that is possible.
+- If all hosts with the model are off, a better one that is loaded answers. Otherwise the client gets a `503`.
+- A name that no host has is [unknown](../configuration/reference.md#default-model), even if it is in the ranking.
+- Embeddings, requests with [`X-Olla-Min-Quality`](quality-tiers.md) and those from a [linked gateway](peers.md) get what they name.
+
+To give a client exactly what it names, set [`or_better: false`](../configuration/clients.md) for it.
 
 ### Asking for a Level
 
@@ -170,22 +194,36 @@ If only better models would do and none of them is loaded, the request waits in 
 
 ## Making Room Again
 
-Hosts usually unload a model that is idle. A better model that gets lesser work never is, so it stays loaded although the lesser one would be faster. `quality.downgrade_after` ends that:
+A better model that nothing needs any more makes room after `quality.downgrade_after`. That is 30 minutes with a ranking file; `0s` switches it off:
 
 ```yaml
 quality:
   downgrade_after: 20m
 ```
 
-The next request for a lesser task then loads that task's model in place of the better one, if
+The time runs from when something last **needed** the better model, or from when it was loaded. A request needs it if **the lesser model could not have answered it on that host**:
 
-- the better model has been loaded for this long, and nothing has **needed** it since. Being used by a request that would have accepted the lesser model is not a need
-- the host is running nothing, including requests that bypass Olla if it [can see them](queueing.md)
-- no chat used the model within `swap_protect`
+- It names the better model, or its task asks for more than the lesser one.
+- It has pictures or tools, and the lesser one cannot do that there.
+- The lesser one has less context there than the task, the [ending](#context-size) of its name or the length of the chat takes.
 
-Olla never unloads a model by itself. A chat that already has the better model keeps it.
+A running answer counts until its end. A chat that the lesser model could have answered as well does not count, even if it landed on the better one, and the same goes for one from a linked gateway. After a start of Olla, or a change of the ranking, the time begins anew.
 
-`swap_protect` is the task's if set, else the [client's](../configuration/clients.md), else `proxy.model_affinity.swap_protect`. A steady stream of new chats keeps a model protected, so choose a short one for clients whose chats are brief.
+**What others do with the model counts as need too,** since Olla cannot know what would have been good enough for them: programs that use the host directly, its own page, or another gateway with the same host. A Saguaro lists such requests, or says when it was last used. Other servers only show them in their slots while they run, so short ones may go unseen. Of a host that says nothing about others, Olla knows only its own requests, and may unload a model that somebody else is using between two requests. If such a host is shared, set `downgrade_after: 0s`.
+
+If the better model is loaded again soon after it was replaced, within the time that it had been kept for, that time is doubled for this host, up to 4 hours. It is normal again once the host has stayed with the lesser model for as long. The log says both.
+
+**With a [`default_model`](../configuration/reference.md#default-model), or a task called `default`,** the host then goes back to that model by itself, even if nobody asks:
+
+1. Requests that need no more than the default model go past the better one from then on, and wait if there is no other place.
+2. What is running there goes on to its end.
+3. Olla sends a request for one token, which loads the default model. That one is in no statistics.
+
+Anything that needs the better model before the load has begun puts it off for the whole time again. Olla also gives up if the host has loaded something for somebody else meanwhile. One host loads at a time. One that waits for a long answer does not keep another from its turn, and a held one gives up its turn at once. After a failed load a host is left alone for 5 minutes, as after any other, and if it has the better model again by then, for the whole time. The request is not repeated when somebody else has taken the host back. Requests that waited for the load use what the host has then, as soon as it has said that the load came to nothing. Of a host that does not say so, Olla waits up to 30 seconds for it. `swap_protect` does not count here: a chat goes on with the default model, which reads it anew once. If its next turn is more than that model can do, it gets the better one again.
+
+These never go back: hosts with nothing loaded, held ones, those with `only_when_loaded`, models in `alongside_models`, models that are not in the ranking, and hosts behind a linked gateway, which has its own rule. The dashboard says when a host goes back and to what, and the log why.
+
+**Without a default model** Olla does not change a better model by itself, except for one that [was named](#names). Then, and for a task below the default one, it takes the next request for a lesser task to load that task's model. In that case the host must be running nothing, and no chat may have used the model within `swap_protect`, which is the task's if set, else the [client's](../configuration/clients.md), else `proxy.model_affinity.swap_protect`. A chat that already has the better model keeps it then.
 
 ## Changing the File
 
@@ -198,6 +236,7 @@ A file that is missing or has an error is **not used**: the last good version st
 - a task or alias with the name of a model or of a [model alias](model-aliases.md)
 - a negative `context`
 - an alias with a `*` anywhere but at its end, or nothing else
+- a task called `default` while [`default_model`](../configuration/reference.md#default-model) is set to something else
 - no task with the name that a client's `any_model` has
 - an unknown setting
 
@@ -220,6 +259,6 @@ Olla only needs permission to read the file. In a container, mount its directory
 }]
 ```
 
-`tier` is the level, named after its first model. `last_needed` is when a request last needed that level. Clients with a key do not see this. The log has a line with the reason whenever a request replaces a loaded model.
+`tier` is the level, named after its first model. `last_needed` is when a request last needed that level. `goes_back_at` and `goes_back_to` say when the [default model](#making-room-again) takes its place, and which that is. Clients with a key do not see this. The log has a line with the reason whenever a request replaces a loaded model.
 
 Tasks are listed by `/olla/proxy/v1/models` like [aliases](model-aliases.md), and `X-Olla-Model` names the model that answered.

@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/domain"
@@ -151,6 +152,31 @@ func TestInstalled_AliasesInsideTheirModel(t *testing.T) {
 	assert.False(t, endpoint.Availability.MayLoad("other"))
 	assert.Len(t, endpoint.Availability.NotLoaded(), 1, "an alias is no model of its own")
 	assert.Equal(t, []string{"nick"}, endpoint.Availability.ModelNames().AliasesOf("BIG"))
+}
+
+// Names for whatever is loaded are no models, in both forms of the list. A model that really has
+// such a name is one.
+func TestLearnInstalled_LeavesOutNamesForAnyModel(t *testing.T) {
+	for list, want := range map[string][]string{
+		`{"id":"Big","loaded":true,"aliases":["nick","*/*","DEFAULT","gpt-*"]}`:                                       {"Big", "nick"},
+		`{"id":"Big"},{"id":"nick","alias_of":"Big"},{"id":"*/*","alias_of":"Big"},{"id":"Default","alias_of":"Big"}`: {"Big", "nick"},
+		`{"id":"default","loaded":true,"aliases":["nick"]}`:                                                           {"default", "nick"},
+		`{"id":"default"},{"id":"nick","alias_of":"default"}`:                                                         {"default", "nick"},
+	} {
+		endpoint := &domain.Endpoint{LoadedModelsFormat: domain.LoadedModelsSaguaro, Availability: domain.NewAvailability(nil, false, 0)}
+		var models []*domain.ModelInfo
+		for _, entry := range gjson.Get("["+list+"]", "#.id").Array() {
+			models = append(models, &domain.ModelInfo{Name: entry.Str})
+		}
+		var names []string
+		for _, model := range learnInstalled(endpoint, models, []byte(`{"data":[`+list+`]}`), 0) {
+			names = append(names, model.Name)
+		}
+		assert.Equal(t, want, names, list)
+
+		other := learnInstalled(&domain.Endpoint{}, []*domain.ModelInfo{{Name: "*/*"}}, []byte(`{"data":[{"id":"*/*","alias_of":"m"}]}`), 0)
+		assert.Len(t, other, 1, "another kind of backend is believed")
+	}
 }
 
 func TestHostClock(t *testing.T) {

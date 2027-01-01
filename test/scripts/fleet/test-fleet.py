@@ -215,7 +215,10 @@ class Fleet:
 
     def start_olla(self, endpoints, proxy=None, key=None, port=None, wait=True, server=None, listing="1m", **extra):
         """key is that of a client who may use every endpoint, when clients are configured.
-        listing is how often the models of each endpoint are read."""
+        listing is how often the models of each endpoint are read.
+
+        Most scenarios are about one thing, so what is on by default is off here until they ask
+        for it. Scenario defaults is about a config that leaves it all out."""
         self.port = port or free_port()
         config = {
             "server": {
@@ -230,6 +233,7 @@ class Fleet:
                     "enabled": True, "idle_ttl_seconds": 14400, "max_sessions": 100000,
                     "key_sources": ["session_header", "conversation"],
                 },
+                "queue": {"enabled": False}, "context_fit": {"enabled": False},
                 "model_affinity": {"hot_overflow": 2, "swap_protect": "10m"},
                 **(proxy or {}),
             },
@@ -242,6 +246,13 @@ class Fleet:
             "logging": {"level": "debug", "format": "json"},
             **extra,
         }
+        config["proxy"]["model_affinity"] = {"load_empty_at_percent": 0, **config["proxy"]["model_affinity"]}
+        config["quality"] = {"downgrade_after": "0s", **config.get("quality", {})}
+        self.start_with(config, endpoints, key, wait)
+
+    def start_with(self, config, endpoints, key=None, wait=True):
+        """Starts Olla with config as it is, and waits for its endpoints."""
+        self.port = config["server"]["port"]
         path = self.dir / "olla.yaml"
         path.write_text(json.dumps(config, indent=2))  # JSON is valid YAML
         self.proc = self.spawn([self.olla_bin, "-c", str(path)], "olla")
@@ -572,6 +583,61 @@ def scenario_burst(f):
     f.check("the whole burst succeeds", all(r.status == 200 for r in got), [r.status for r in got])
 
 
+def scenario_or_better(f):
+    """A name gets its model loaded, and a better one only answers while that is not possible. Nothing is set for it."""
+    a, b = Mock(f, "a", ["big", "small"], "big"), Mock(f, "b", ["big"], "big")
+    plain, exact = "alice-key-0123456789", "bob-key-0123456789"
+    clients = [{"name": "alice", "key": plain, "hosts": "all"}, {"name": "bob", "key": exact, "hosts": "all", "or_better": False}]
+    f.start_olla([endpoint(a, 100, 2, ["big", "small"]), endpoint(b, 90, 2, ["big"])], key=plain, clients=clients, proxy={"queue": QUEUE},
+                 model_ranking_file=ranking_file(f, "ranking: [big, small]\n"))
+
+    def ask(model="small", key=plain, **extra):
+        r = f.send([user("hello")], model, headers=bearer(key), **extra)
+        return r.status, r.endpoint, r.model
+
+    def holds(mock, model):
+        wait_for(lambda: mock.stats()["loaded"] == model, 10, f"{mock.name} to have {model}")
+        time.sleep(1.5)  # the gateway looks every second
+
+    f.check("an idle host with a better model loads the one that is named", ask() == (200, "a", "small"), ask())
+    f.check("and a better one is left alone where it is", b.stats()["swaps"] == 0, b.stats())
+    holds(a, "small")
+    b.stop()
+    wait_for(lambda: "b" not in f.healthy(), 15, "b to be off")
+    ask("big", stream=True)
+    holds(a, "big")
+    began = time.monotonic()
+    f.check("while that is in use it answers itself, at once", ask() == (200, "a", "big") and time.monotonic() - began < 2, time.monotonic() - began)
+    with ThreadPoolExecutor(1) as pool:
+        waits = pool.submit(ask, key=exact)
+        time.sleep(3)
+        f.check("one that wants nothing else waits", not waits.done())
+        f.close_streams()
+        f.check("and gets it", waits.result(20) == (200, "a", "small"), waits.result())
+
+    holds(a, "small")
+    ask("big", stream=True)
+    holds(a, "big")
+    got = [ask()]
+    time.sleep(31)
+    got.append(ask())
+    f.check("somebody who always uses the better one cannot keep the other away", got == [(200, "a", "big"), (200, "a", "small")], got)
+    f.close_streams()
+
+    b = Mock(f, "b", ["big"], "big", port=b.port)
+    wait_for(lambda: "b" in f.healthy(), 30, "b to be back")
+    a.stop()
+    wait_for(lambda: "a" not in f.healthy(), 15, "a to be off")
+    f.check("with its host off, a better one that is loaded answers", ask() == (200, "b", "big"), ask())
+    b.stop()
+    wait_for(lambda: "b" not in f.healthy(), 15, "b to be off")
+    Mock(f, "b", ["big"], port=b.port)
+    wait_for(lambda: "b" in f.healthy(), 30, "b to be back with nothing loaded")
+    time.sleep(1.5)
+    began, got = time.monotonic(), ask()
+    f.check("and if none is, the client hears it at once", got[0] == 503 and time.monotonic() - began < 2, got)
+
+
 def scenario_default_model(f):
     # A group any member of which may answer; "Main" is preferred, so it is the primary.
     models = ["Main", "Spare", "other"]
@@ -769,18 +835,22 @@ def scenario_peers_down(f):
     wait_for(lambda: fleet_report(y)[1]["m2"]["step"] == "loaded", 10, "loaded models reported")
     time.sleep(2.2)
 
+    # A check every 2 s, looked at once a second, comes after 3 s at the latest. A host of one's own
+    # is down with the first that fails, a peer with the third (offline_after).
+    check, margin = 3, 2
+    peer_down = 3 * check
     c.proc.kill()
     c.proc.wait(5)
     r = f.send([user("retry at home")], model="m2")
     f.check("a request the peer had no host for is retried", (r.status, r.endpoint) == (200, "a"), (r.status, r.endpoint, r.body[:200]))
-    took = wait_for(lambda: "peer" not in f.healthy(), 10, "peer without hosts seen as down")
-    f.check(f"a peer without hosts goes down ({took:.1f}s)", took < 8)
+    took = wait_for(lambda: "peer" not in f.healthy(), peer_down + margin, "peer without hosts seen as down")
+    f.check(f"a peer without hosts goes down ({took:.1f}s)", took < peer_down + 1)
     f.check("it reports 503", fleet_report(y) == (503, {}), fleet_report(y))
     r = y.send([user("borrow a host")], model="m2")
     f.check("its own users still reach the other side", (r.status, r.endpoint) == (200, "peer"), (r.status, r.endpoint))
 
     a.proc.kill()
-    wait_for(lambda: not f.healthy() and not y.healthy(), 10, "both sides down")
+    wait_for(lambda: not f.healthy() and not y.healthy(), check + peer_down + margin, "both sides down")
     time.sleep(3)
     f.check("two Ollas without hosts do not keep each other up", not f.healthy() and not y.healthy())
     start = time.monotonic()
@@ -1104,7 +1174,7 @@ def scenario_peers_rank(f):
                                                        {"name": "y", "key": back, "keychain": {"a": {"shared": True}}}],
                      "model_ranking_file": str(f.dir / "ranking.yaml")},
              y_side={"peer_key": back, "proxy": {"queue": QUEUE}, "clients": [{"name": "x", "key": away, "keychain": {"s": {"shared": True}}, "max_rank": 5},
-                                                            {"name": "local", "key": home, "keychain": {"s": {"shared": True}}}]})
+                                                            {"name": "local", "key": home, "keychain": {"s": {"shared": True}}, "max_rank": 9}]})
     wait_for(lambda: "far" in listed(f, home), 20, "models listed across peers")
     time.sleep(2.2)
 
@@ -1167,6 +1237,84 @@ def scenario_peers_rank_plain(f):
     ]:
         got = rank_there(headers, extra)
         f.check(f"{label} arrives within the limit", got == (200, want), got)
+
+
+def scenario_defaults(f):
+    """A config with only addresses works as designed, and what it switches off stays off."""
+    a = Mock(f, "a", ["big", "small"], "big")
+
+    def start(**kw):
+        host = endpoint(a, 100, 1, ["big"])
+        for name in ("check_interval", "check_timeout", "priority"):
+            del host[name]
+        f.start_with({"server": {"port": free_port()}, "discovery": {"static": {"endpoints": [host]}},
+                      "model_ranking_file": ranking_file(f, "ranking: [big, small]\ntasks: {chat: small}\n"), **kw}, [host])
+        return [json.loads(line) for line in (f.dir / "olla.log").read_text().splitlines() if '"Requests are shared out by these settings"' in line][-1]
+
+    said = start()
+    want = {"load_balancer": "priority", "context_fit": "on", "sticky_sessions": "on", "load_empty_at_percent": 50}
+    f.check("the log says what is in force", {k: said.get(k) for k in want} == want, said)
+    stats = queue_stats(f)
+    f.check("requests wait, for longer than a load takes", (stats["enabled"], stats.get("max_wait")) == (True, "20m0s"), stats)
+    hold = f.send([user("holds the only place")], "chat", stream=True, path="/v1/chat/completions")
+    f.check("the usual path works without a prefix", hold.status == 200, hold.status)
+    waiting = Later(f, [user("comes second")], model="chat")
+    wait_for(lambda: queue_stats(f)["waiting"] == 1, 10, "the second to wait")
+    hold.close()
+    waiting.thread.join(30)
+    f.check("the second got its turn", ran_on([a], "comes second") == "a")
+    f.close_streams()
+    f.proc.terminate()
+    f.proc.wait(40)
+
+    said = start(proxy={"queue": {"enabled": False}, "context_fit": {"enabled": False}}, quality={"downgrade_after": "0s"})
+    got = {k: said.get(k) for k in ("downgrade_after", "context_fit", "queue_max_wait", "load_empty_at_percent")}
+    f.check("what the config switches off is off, the rest is not",
+            got == {"downgrade_after": "off", "context_fit": "off", "queue_max_wait": "off", "load_empty_at_percent": 50}, got)
+    f.check("without the queue nobody waits", queue_stats(f)["enabled"] is False)
+
+
+def scenario_default_name(f):
+    """What answers names that nothing knows: a line in the config, changed while it runs, or the ranking's own task."""
+    a, b = Mock(f, "a", ["big", "small"], "big"), Mock(f, "b", ["far"], "far")
+    chat, messages, ollama = "/v1/chat/completions", "/v1/messages", "/olla/proxy/api/chat"
+    ranking = ranking_file(f, "ranking: [big, small]\ntasks: {coding: big}\n")
+    f.start_olla([endpoint(a, 100, 4, ["big", "small"]), endpoint(b, 90, 4, ["far"])], server={"root_routes": True},
+                 default_model="far", model_ranking_file=ranking)
+    unknown = lambda: get_json(f.port, "/internal/status/endpoints")[1]["unknown_names"]
+
+    def ask(model, path=chat):
+        r = f.send([user("hello")], model, path=path, max_tokens=5)
+        return r.status, r.headers.get("X-Olla-Model")
+
+    nameless = lambda path=chat: ask(None, path)
+
+    for path in (chat, messages, ollama):
+        f.check(f"an unknown name is answered at {path}", ask("gone:7b", path) == (200, "far"), ask("gone:7b", path))
+        f.check(f"and none at all at {path}", nameless(path) == (200, "far"), nameless(path))
+    f.check("known names keep their meaning", [ask(m)[1] for m in ("big", "small", "coding")] == ["big", "small", "big"])
+    r = f.send([], "gone", path="/v1/embeddings", input="x")
+    f.check("no chat model gets embeddings", r.status == 404, r.status)
+    f.check("the status says what answers", unknown().get("answered_by") == "far" and {n["name"] for n in unknown()["names"]} == {"gone:7b", ""}, unknown())
+
+    f.change(lambda c: c.update(default_model="coding"))
+    wait_for(lambda: unknown().get("answered_by") == "coding", 10, "the change")
+    f.check("it changes while Olla runs", ask("gone:7b") == (200, "big"), ask("gone:7b"))
+    f.check("without a restart", not f.config_status().get("needs_restart"), f.config_status())
+    b.stop()
+    wait_for(lambda: "b" not in f.healthy(), 15, "b to be off")
+    f.check("a model whose host is off is no unknown name", ask("far")[0] == 503, ask("far"))
+
+    pathlib.Path(ranking).write_text("ranking: [big, small]\ntasks: {coding: big, default: small}\n")
+    status = lambda: get_json(f.port, "/internal/status/endpoints")[1]["model_ranking"]
+    wait_for(lambda: status().get("error"), 10, "the clash to show")
+    f.check("two places for it are an error, and the last good state stays", "default_model" in status()["error"] and ask("gone")[1] == "big", status())
+    f.change(lambda c: c.pop("default_model"))
+    wait_for(lambda: not status().get("error") and unknown().get("answered_by") == "default", 15, "the ranking's task")
+    f.check("the task called default does it alone", ask("gone")[0] == 200 and not f.config_status().get("error"), (ask("gone"), f.config_status()))
+    pathlib.Path(ranking).write_text("ranking: [big, small]\ntasks: {coding: big}\n")
+    wait_for(lambda: not unknown().get("answered_by"), 10, "the default to go")
+    f.check("without one it is an error", ask("gone")[0] == 404 and nameless()[0] == 400, (ask("gone"), nameless()))
 
 
 def scenario_peers_names(f):
@@ -1290,7 +1438,7 @@ def scenario_peers_context(f):
         # None says what it advises, as before a model has been loaded for the first time.
         host.set(settle=False, capacity=True, context=size)
     hold = f.dir / "large.hold"
-    tasks = "".join(f"  coding-{k}: {{at_least: m, context: {k * 1024}}}\n" for k in (256, 512, 1024))
+    tasks = "  coding: m\n"  # the sizes need no line of their own
     y = pair(f, [saguaro_endpoint(near, 100, 0, ["m"])],
              [saguaro_endpoint(small, 100, 0, ["m"]), saguaro_endpoint(large, 50, 0, ["m"], hold_files=[str(hold)])],
              x_side={"model_ranking_file": ranking_file(f, "ranking: [m]\ntasks:\n" + tasks)})
@@ -1378,11 +1526,12 @@ def scenario_peers_rank_hosts(f):
     far, plain, fixed = Mock(f, "far", ["far"], "far"), Mock(f, "plain", ["m"], "m"), Mock(f, "fixed", ["n"], "n")
     y, port = f.sibling("y"), free_port()
     y.start_olla([endpoint(far, 100, 0, ["far"])], port=port)
-    keys = {n: f"{n}-olla-key-0123456789" for n in ("low", "free")}
+    keys = {n: f"{n}-olla-key-0123456789" for n in ("low", "free", "usual")}
     chain = {n: {"shared": True} for n in ("peer", "plain", "fixed")}
     f.start_olla([{"name": "peer", "url": f"http://127.0.0.1:{port}", "peer": True, "priority": 50, "check_interval": "2s", "check_timeout": "1s", "_models": ["far"]},
                   endpoint(plain, 100, 0, ["m"]), endpoint(fixed, 100, 0, ["n"], headers={"X-Saguaro-Priority": "low"})], key=keys["free"],
-                 clients=[{"name": "low", "key": keys["low"], "keychain": chain, "max_rank": 2}, {"name": "free", "key": keys["free"], "keychain": chain}])
+                 clients=[{"name": "low", "key": keys["low"], "keychain": chain, "max_rank": 2}, {"name": "free", "key": keys["free"], "keychain": chain, "max_rank": 9},
+                          {"name": "usual", "key": keys["usual"], "keychain": chain}])
     names = {"low": 1, "normal": 5, "high": 9}
 
     def said(mock, who, model, headers, body, path):
@@ -1406,7 +1555,11 @@ def scenario_peers_rank_hosts(f):
                 got = said(fixed, who, "n", headers, body, path)
                 f.check(f"{path}: {label} of {who} gives way to the endpoint's header", got == (200, {"X-Saguaro-Priority": "low"}), got)
     got = said(plain, "free", "m", {"X-Saguaro-Priority": "high"}, {"priority": "high"}, OPENAI)
-    f.check("without a limit or an own header nothing changes", got == (200, {"X-Saguaro-Priority": "high", "priority": "high"}), got)
+    f.check("with a limit of 9 nothing is lowered", got == (200, {"X-Saguaro-Priority": "high", "X-Saguaro-Rank": "9", "priority": "high"}), got)
+    got = said(plain, "usual", "m", {"X-Saguaro-Priority": "high"}, {"priority": "high"}, OPENAI)
+    f.check("without a max_rank it is 5", got == (200, {"X-Saguaro-Priority": "normal", "X-Saguaro-Rank": "5", "priority": "normal"}), got)
+    got = said(plain, "usual", "m", {}, {}, OPENAI)
+    f.check("and who claims nothing says nothing", got == (200, {}), got)
 
 
 def scenario_overtake(f):
@@ -2185,7 +2338,7 @@ def scenario_clients(f):
         proxy={"rank_routing": {"enabled": True}}, key=keys["admin"],
         clients=[
             client("admin", {h: {"shared": True} for h in "abc"}),
-            client("alice", {"a": {"key": "alice-on-a"}, "b": {"shared": True}}),
+            client("alice", {"a": {"key": "alice-on-a"}, "b": {"shared": True}}, max_rank=9),
             client("bob", {"a": {"key": "bob-on-a"}, "c": {"key": "bob-on-c"}}, max_rank=3),
             client("guest", {}, requests_per_minute=2),
         ])
@@ -2246,7 +2399,7 @@ def scenario_clients(f):
     f.check("max_rank caps the rank used and forwarded", got == ("3", ["low"], 3), got)
     r = f.send([user("claims")], headers={**alice, **high}, priority=9)
     got = r.rank, *forwarded(a)
-    f.check("other users are not capped", got == ("9", ["high"], 9), got)
+    f.check("one with a higher max_rank may claim more", got == ("9", ["high"], 9), got)
 
     def raw(path, headers, method="POST", body=b""):
         """Sends exactly these bytes. Returns (status, body, headers) and whether a, bob's only host for m, saw it."""
@@ -2602,7 +2755,7 @@ def scenario_saguaro_clients(f):
         model_aliases={"chat": ["m"]},
         translators={"anthropic": {"enabled": True, "passthrough_enabled": True}},
         clients=[
-            {"name": "alice", "key": keys["alice"], "keychain": {"s": {"key": "alice-on-s"}, "w": {"key": "alice-on-w"}}},
+            {"name": "alice", "key": keys["alice"], "keychain": {"s": {"key": "alice-on-s"}, "w": {"key": "alice-on-w"}}, "max_rank": 9},
             {"name": "bob", "key": keys["bob"], "keychain": {"s": {"key": "bob-on-s"}}, "max_rank": 3},
         ])
     alice, bob = {"X-Api-Key": keys["alice"]}, {"X-Api-Key": keys["bob"]}
@@ -2926,7 +3079,7 @@ def scenario_capacity_report(f):
     a.set(settle=False, capacity=True, models={"big": {"slots": 3, "context": 1048576}, "small": {"slots": 1, "context": 262144}})
     c.set(settle=False, capacity=True, advised_slots=2, context=1048576, advised_context=262144, context_total=300000)
     hold = f.dir / "a.hold"
-    tasks = "".join(f"  coding-{k}: {{at_least: big, context: {k * 1024}}}\n" for k in (256, 1024, 4096))
+    tasks = "  coding: big\n  coding-4096: {at_least: big, context: 4194304}\n"  # the usual sizes need no line
     f.start_olla([endpoint(a, 100, 0, ["big", "small"], model_slots=True, reserved_slots=1, hold_files=[str(hold)]),
                   saguaro_endpoint(c, 90, 0, ["big"]), saguaro_endpoint(old, 80, 0, ["big"])],
                  proxy={"queue": QUEUE, "context_fit": {"enabled": True},
@@ -3632,7 +3785,8 @@ def unable_host(f, state):
         got = {m: timed(m) for m in ("coding", "mid", "chat", "big")}
         f.check(f"another host answers {label}", first == "a" and all(g[:2] == ("b", 200) and g[2] < 4 for g in got.values()), (first, got))
         got = {m: timed(m) for m in ("only-a", "small")}
-        f.check(f"a model that only such a host has is refused {label}", all(g[1] == 503 and g[2] < 3 for g in got.values()), got)
+        f.check(f"a model that only such a host has is refused {label}", got["only-a"][1] == 503 and got["only-a"][2] < 3, got)
+        f.check(f"or answered by a better one {label}", got["small"][:2] == ("b", 200) and got["small"][2] < 3, got)
     got = chat.say()
     f.check("a chat that was there goes on elsewhere", (got.endpoint, got.status) == ("b", 200), (got.endpoint, got.status))
     f.close_streams()
@@ -4122,6 +4276,296 @@ def scenario_downgrade(f):
     f.check("the log says why", "nothing has needed the better model" in log)
     got = ask("best"), ask("any")
     f.check("the better one comes back and stays", got == ("Big", "Big"), got)
+
+
+def scenario_go_back(f):
+    """A host goes back to the default model by itself, once nothing has needed its better one."""
+    def has(*names, **extra):
+        return {n: {"slots": 2, "context": 131072, "load_ms": 1500, **extra.get(n, {})} for n in names}
+
+    a, empty = Saguaro(f, "a", ["big"]), Saguaro(f, "empty", ["small"])
+    a.set(settle=False, capacity=True, installed=has("big", "small"))
+    empty.set(settle=False, capacity=True, installed=has("small"), unloaded=True)
+    after = 6
+    f.start_olla([saguaro_endpoint(a, 100, 0, ["big", "small"]), saguaro_endpoint(empty, 50, 0, ["small"])],
+                 proxy={"queue": QUEUE, "model_affinity": {"swap_protect": "10m"}}, quality={"downgrade_after": f"{after}s"}, default_model="any",
+                 model_ranking_file=ranking_file(f, "ranking: [big, small]\ntasks: {any: small, best: big}\n"))
+    log = lambda: (f.dir / "olla.log").read_text()
+
+    def card(name):
+        return next(e for e in get_json(f.port, "/internal/status/endpoints")[1]["endpoints"] if e["name"] == name)
+
+    def loaded(name="a"):
+        return [m["model"] for m in card(name).get("loaded_models") or []]
+
+    def ask(model):
+        r = f.send([user(f"{model} {time.monotonic()}")], model)
+        return r.endpoint, r.status, r.model
+
+    def times(text):
+        return log().count(text)
+
+    wait_for(lambda: loaded() == ["big"], 10, "big to be known")
+    said = card("a")["loaded_models"][0]
+    f.check("the status says when and to what", said.get("goes_back_to") == "small" and said.get("goes_back_at"), said)
+    wait_for(lambda: loaded() == ["small"], after + 12, "small to be loaded")
+    f.check("nobody has to ask for it", a.stats()["swaps"] == 1 and wait_for(lambda: times("Endpoint has gone back to the default model") == 1, 5, "the log") is not None, a.stats())
+    f.check("the log says why", times("for long enough no request has needed the better one") == 1)
+    requests = get_json(f.port, "/internal/stats/requests?recent=10")[1]
+    f.check("it is in no statistics", not requests.get("recent"), requests.get("recent"))
+    f.check("a host with nothing loaded is left alone", loaded("empty") == [] and empty.stats()["requests"] == 0, (loaded("empty"), empty.stats()))
+
+    # A general answer is running when the time has come, and a call by name comes during that.
+    got = ask("big")
+    f.check("the better one comes when it is named", got == ("a", 200, "big"), got)
+    running = f.send([user("a long one")], "any", stream=True)
+    f.check("a general chat uses it while it is there", running.endpoint == "a", running.endpoint)
+    wait_for(lambda: times("for long enough no request has needed the better one") == 2, after + 12, "its turn")
+    time.sleep(3)
+    f.check("a running answer goes on to its end", loaded() == ["big"], loaded())
+    general = Later(f, [user("general")], model="any", stream=False)
+    f.check("what needs no better one does not go there", general.result(10) == ("empty", 200), general.result(0))
+    f.check("a call by name does", ask("big") == ("a", 200, "big"))
+    f.close_streams()
+    time.sleep(after - 3)
+    f.check("and ends it", loaded() == ["big"], loaded())
+    wait_for(lambda: loaded() == ["small"], after + 12, "small, once that is over too")
+
+    # A load that fails: the host is as after any other failed load, and is left alone for a while.
+    f.check("named again", ask("big") == ("a", 200, "big"))
+    a.set(settle=False, installed=has("big", "small", small={"fails": True}))
+    # Twice now the better one was wanted again at once, so it is kept for four times as long.
+    wait_for(lambda: times("could not go back to the default model") == 1, 4 * after + 15, "the load to fail")
+    f.check("it was kept for longer, as it has come back at once twice", f'"after":"{4 * after}s"' in log())
+    a.set(settle=False, status="ok")
+    wait_for(lambda: not card("a").get("paused"), 10, "the host to take requests again")
+    got = ask("big")
+    f.check("after a failed load the next request gets its model", got == ("a", 200, "big"), got)
+    time.sleep(after + 4)
+    f.check("and it is not tried again at once", times("for long enough no request has needed the better one") <= 4 and times("could not go back") == 1)
+
+
+def scenario_go_back_needs(f):
+    """What the default model cannot do on a host counts as need of the better one, whatever the reason."""
+    usual, far = 131072, 1048576
+    picture = [{"role": "user", "content": [{"type": "text", "text": "what"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}}]}]
+    tool = [{"type": "function", "function": {"name": "look", "parameters": {"type": "object"}}}]
+    kinds = {  # what small and big are like there, what is asked for, and how a linked gateway would say it
+        "general": ({}, {}, "any", {}),
+        "pictures": ({"no_images": True}, {}, "any", {"messages": picture}),
+        "tools": ({"extra": {"abilities": {"images": True, "tools": False}}}, {}, "any", {"tools": tool}),
+        "task": ({}, {"context": far}, "long", {}),
+        "ending": ({}, {"context": far}, "any-512", {}),
+        "length": ({"context": 8192}, {}, "any", {"messages": [user("word " * 12000)]}),
+    }
+    hosts, period = {}, 6
+    for kind, (small, big, _, _) in kinds.items():
+        hosts[kind] = Saguaro(f, kind, ["big"])
+        base = {"slots": 2, "context": usual, "load_ms": 500}
+        hosts[kind].set(settle=False, capacity=True, installed={"big": {**base, **big}, "small": {**base, **small}})
+    key = {kind: f"key-of-{kind}-0123456789" for kind in [*kinds, "all"]}
+    f.start_olla([saguaro_endpoint(h, 100, 0, ["big", "small"]) for h in hosts.values()], key=key["all"],
+                 proxy={"queue": QUEUE, "context_fit": {"enabled": True}}, quality={"downgrade_after": f"{period}s"}, default_model="any",
+                 model_ranking_file=ranking_file(f, "ranking: [big, small]\ntasks: {any: small, long: {at_least: small, context: 300000}}\n"),
+                 clients=[{"name": kind, "key": key[kind], "keychain": {kind: {"shared": True}}} for kind in kinds] + [{"name": "all", "key": key["all"], "hosts": "all"}])
+
+    def work(kind, linked, got):
+        _, _, model, body = kinds[kind]
+        headers = bearer(key[kind])
+        if linked:
+            headers |= {"Via": "1.1 olla/v1", "X-Olla-Task": model, "X-Olla-Min-Context": {"task": "300000", "ending": "524288"}.get(kind, "0")}
+        end = time.monotonic() + 3 * period
+        while time.monotonic() < end:
+            r = f.send(body.get("messages") or [user("hi")], "big" if linked else model, headers=headers, **({"tools": body["tools"]} if "tools" in body else {}))
+            got.append((r.status, r.model))
+            time.sleep(1)
+
+    for linked in (False, True):
+        answers = {kind: [] for kind in kinds if not (linked and kind == "general")}
+        threads = [threading.Thread(target=work, args=(kind, linked, got)) for kind, got in answers.items()]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        for kind, got in answers.items():
+            swaps, want = hosts[kind].stats()["swaps"], int(kind == "general")
+            f.check(f"{kind}{' through a link' if linked else ''}: {want} loads in three periods", swaps == want and {s for s, _ in got} == {200},
+                    (swaps, [(k, len(list(g))) for k, g in itertools.groupby(got)]))
+    wait_for(lambda: all(h.stats()["swaps"] == 1 for h in hosts.values()), 3 * period + 10, "all to go back once nobody asks")
+    f.check("and then each goes back once", True)
+
+
+def scenario_go_back_others(f):
+    """What others do with a host's model keeps it there, as far as the host tells of it."""
+    period, listed, idle = 6, {"request_state": "real", "idle_s": -1}, {"idle_s": -1}
+    kinds = {  # what the host says, who asks, and how many loads that makes while they do
+        "others-list": (listed, "others", 0), "others-idle": (idle, "others", 0),
+        "ours-list": (listed, "ours", 1), "ours-idle": (idle, "ours", 1), "both": (listed, "both", 0),
+    }
+    hosts = {kind: Saguaro(f, kind, ["big"]) for kind in kinds}
+    for kind, (says, _, _) in kinds.items():
+        hosts[kind].set(settle=False, capacity=True, installed={n: {"slots": 4, "context": 131072, "load_ms": 1500} for n in ("big", "small")}, **says)
+    key = {kind: f"key-of-{kind}-0123456789" for kind in [*kinds, "all"]}
+    f.start_olla([saguaro_endpoint(h, 100, 0, ["big", "small"]) for h in hosts.values()], key=key["all"],
+                 proxy={"queue": QUEUE}, quality={"downgrade_after": f"{period}s"}, default_model="any",
+                 model_ranking_file=ranking_file(f, "ranking: [big, small]\ntasks: {any: small}\n"),
+                 clients=[{"name": kind, "key": key[kind], "keychain": {kind: {"shared": True}}} for kind in kinds] + [{"name": "all", "key": key["all"], "hosts": "all"}])
+    got = {kind: [] for kind in kinds}
+
+    def directly(kind):
+        conn = http.client.HTTPConnection("127.0.0.1", hosts[kind].port, timeout=30)
+        conn.request("POST", "/v1/chat/completions", json.dumps({"model": "big", "messages": [user("x")], "stream": False}), {"Content-Type": "application/json"})
+        answer = conn.getresponse()
+        answer.read()
+        got[kind].append(answer.status)
+
+    def work(kind, who):
+        end = time.monotonic() + 3 * period
+        while time.monotonic() < end:
+            if who != "ours":
+                directly(kind)
+            if who != "others":
+                got[kind].append(f.send([user("hi")], "any", headers=bearer(key[kind])).status)
+            time.sleep(1)
+
+    threads = [threading.Thread(target=work, args=(kind, who)) for kind, (_, who, _) in kinds.items()]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    for kind, (_, _, want) in kinds.items():
+        f.check(f"{kind}: {want} loads in three periods", hosts[kind].stats()["swaps"] == want and set(got[kind]) == {200}, (hosts[kind].stats()["swaps"], got[kind]))
+    wait_for(lambda: all(h.stats()["swaps"] == 1 for h in hosts.values()), 3 * period + 10, "all to go back once nobody asks")
+    f.check("and then each goes back once", True)
+
+
+def scenario_go_back_unseen(f):
+    """Others take a host back at once and it says nothing about them: that is one try, which does not go on."""
+    a = Saguaro(f, "a", ["big"])
+    a.set(settle=False, capacity=True, installed={n: {"slots": 2, "context": 131072, "load_ms": 1000} for n in ("big", "small")})
+    f.start_olla([saguaro_endpoint(a, 100, 0, ["big", "small"])], proxy={"queue": {**QUEUE, "max_wait": "4s"}}, quality={"downgrade_after": "5s"}, default_model="any",
+                 model_ranking_file=ranking_file(f, "ranking: [big, small]\ntasks: {any: small}\n"))
+    log = lambda: (f.dir / "olla.log").read_text()
+    end = time.monotonic() + 30
+    while time.monotonic() < end:
+        with contextlib.suppress(OSError):
+            conn = http.client.HTTPConnection("127.0.0.1", a.port, timeout=30)
+            conn.request("POST", "/v1/chat/completions", json.dumps({"model": "big", "messages": [user("x")], "stream": False}), {"Content-Type": "application/json"})
+            conn.getresponse().read()
+        time.sleep(0.5)
+    f.check("its turn comes once, not each time the host is free", log().count("for long enough no request has needed the better one") == 1)
+    f.check("that costs the load of the other and the one back", a.stats()["swaps"] == 2, a.stats())
+    f.check("the log says that it has given up, and waits longer", len(re.findall("somebody has had it loaded again at once|could not go back to the default model", log())) == 1 and log().count("How long an endpoint keeps a better model") == 1)
+
+
+def scenario_go_back_chat(f):
+    """A chat that the default model cannot go on with has the better one loaded, and is not kept waiting by its own turns. By those of others it is, and that can be seen."""
+    waits = {"queue": {"enabled": True}, "context_fit": {"enabled": True}}  # as by default
+    a = Saguaro(f, "a", ["big"])
+    a.set(settle=False, capacity=True, installed={"big": {"slots": 2, "context": 131072, "load_ms": 1000}, "small": {"slots": 2, "context": 8192, "load_ms": 1000, "no_images": True}})
+    # Nothing but the times of the timer differs from the defaults.
+    f.start_olla([saguaro_endpoint(a, 100, 0, ["big", "small"])], proxy=waits, quality={"downgrade_after": "6s"}, default_model="any",
+                 model_ranking_file=ranking_file(f, "ranking: [big, small]\ntasks: {any: small}\n"))
+    log = lambda: (f.dir / "olla.log").read_text()
+    picture = [{"type": "text", "text": "what is this"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]
+    chats = {}
+
+    def say(name, content, timeout=30):
+        chat = chats.setdefault(name, [])
+        chat.append(user(content))
+        began = time.monotonic()
+        r = f.send(list(chat), "any", timeout=timeout)
+        chat.append({"role": "assistant", "content": "ok"})
+        return r.status, r.model, time.monotonic() - began
+
+    for n, (name, more) in enumerate({"picture": picture, "length": "word " * 9000}.items()):
+        wait_for(lambda: log().count("Endpoint has gone back to the default model") == n + 1, 40, "small to be loaded")
+        got = [say(name, text) for text in (f"begin with {name}", "go on")]
+        f.check("the default model answers", [r[:2] for r in got] == [(200, "small")] * 2, got)
+        got = say(name, more)
+        f.check("the chat goes on with the better one at once: " + name, got[:2] == (200, "big") and got[2] < 15, got)
+
+    wait_for(lambda: log().count("Endpoint has gone back to the default model") == 3, 60, "small to be loaded again")
+    say("other", "somebody else")
+    say("mine", "begin")
+    chats["mine"].append(user(picture))
+    waiting = Later(f, list(chats["mine"]), model="any")
+    wait_for(lambda: "Request waits for recent chats with another model" in log(), 6, "the request to wait")
+    live = get_json(f.port, "/internal/stats/requests")[1]["live"]
+    f.check("another chat protects its model, and the request says so", live[0]["state"] == "waiting" and {k: live[0].get("waits_for", {}).get(k) for k in ("host", "model")} == {"host": "a", "model": "small"}, live)
+    f.check("the log says so once", log().count("Request waits for recent chats with another model") == 1)
+
+
+def scenario_go_back_held(f):
+    """A host that is held while it goes back does not keep the others from theirs."""
+    waits = {"queue": {"enabled": True}}  # as by default
+    hosts = {n: Saguaro(f, n, ["big"]) for n in "ab"}
+    for host in hosts.values():
+        host.set(settle=False, capacity=True, installed={n: {"slots": 2, "context": 131072, "load_ms": 4000} for n in ("big", "small")})
+    holds = {n: f.dir / f"{n}.hold" for n in hosts}
+    f.start_olla([saguaro_endpoint(hosts[n], 100, 0, ["big", "small"], hold_files=[str(holds[n])]) for n in hosts], proxy=waits, quality={"downgrade_after": "6s"},
+                 default_model="any", model_ranking_file=ranking_file(f, "ranking: [big, small]\ntasks: {any: small}\n"))
+    log = lambda: (f.dir / "olla.log").read_text()
+    wait_for(lambda: '"reason":"loading"' in log() or '"reason":"switching"' in log(), 30, "a load")
+    first = re.search(r'"endpoint":"([ab])"[^\n]*"reason":"(?:loading|switching)"', log()).group(1)
+    other = "b" if first == "a" else "a"
+    f.check("one host loads at a time", hosts[other].stats()["swaps"] == 0)
+    holds[first].touch()
+    wait_for(lambda: log().count("Endpoint has gone back to the default model") == 1, 20, "the other to have its turn")
+    f.check("the other has its turn while the first is held", hosts[other].stats()["swaps"] == 1, hosts[other].stats())
+    f.check("the hold is no failure", "could not go back to the default model" not in log() and log().count("Endpoint is held, so its turn to load a model has to come again") == 1)
+
+
+def scenario_go_back_taken(f):
+    """Others take the host back during its load, while requests wait here that either model would do for."""
+    waits = {"queue": {"enabled": True}, "context_fit": {"enabled": True}}  # as by default
+    a = Saguaro(f, "a", ["big"])
+    a.set(settle=False, capacity=True, installed={n: {"slots": 2, "context": 131072, "load_ms": 2000} for n in ("big", "small")})
+    f.start_olla([saguaro_endpoint(a, 100, 0, ["big", "small"])], proxy=waits, quality={"downgrade_after": "6s"}, default_model="any",
+                 model_ranking_file=ranking_file(f, "ranking: [big, small]\ntasks: {any: small}\n"))
+    end, slowest = time.monotonic() + 40, 0
+
+    def others():
+        while time.monotonic() < end:
+            with contextlib.suppress(OSError, http.client.HTTPException):
+                conn = http.client.HTTPConnection("127.0.0.1", a.port, timeout=30)
+                conn.request("POST", "/v1/chat/completions", json.dumps({"model": "big", "messages": [user("x")], "stream": False}), {"Content-Type": "application/json"})
+                conn.getresponse().read()
+            time.sleep(0.5)
+
+    thread = threading.Thread(target=others)
+    thread.start()
+    answers = []
+    while time.monotonic() < end:
+        began = time.monotonic()
+        r = f.send([user(f"hi {began}")], "any", timeout=60)
+        answers.append(r.status)
+        slowest = max(slowest, time.monotonic() - began)
+        time.sleep(1)
+    thread.join()
+    f.check("every request is answered", set(answers) == {200}, answers)
+    # One that still waited for the other model would have it loaded again and again for 30 s.
+    f.check("nobody goes on loading the one that was given up", 2 <= a.stats()["swaps"] <= 4, a.stats())
+    f.check("and nobody waits for it", slowest < 15, slowest)
+
+
+def scenario_named_later(f):
+    """A model that is named while a better one is busy is loaded once its host is free, without another request."""
+    a = Saguaro(f, "a", ["big"])
+    a.set(settle=False, capacity=True, installed={n: {"slots": 2, "context": 131072, "load_ms": 1000} for n in ("big", "small")}, request_state="real")
+    f.start_olla([saguaro_endpoint(a, 100, 0, ["big", "small"])], proxy={"queue": QUEUE, "model_affinity": {"swap_protect": "2s"}},
+                 quality={"downgrade_after": "20s"}, model_ranking_file=ranking_file(f, "ranking: [big, small]\ntasks: {any: small}\n"))
+    log = lambda: (f.dir / "olla.log").read_text()
+    f.send([user("a long one")], "big", stream=True)
+    r = f.send([user("hi")], "small")
+    f.check("the better one answers while it is busy", (r.status, r.model) == (200, "big"), (r.status, r.model))
+    time.sleep(8)
+    f.check("it is left alone as long as that runs", a.stats()["swaps"] == 0, a.stats())
+    f.close_streams()
+    wait_for(lambda: a.stats()["swaps"] == 1, 15, "small to be loaded")
+    wait_for(lambda: log().count("Endpoint is free and will load a model that was asked for by its name") == 1, 5, "the log")
+    r = f.send([user("hi again")], "small")
+    f.check("nobody had to ask for it again", (r.status, r.model, a.stats()["swaps"]) == (200, "small", 1), (r.status, r.model, a.stats()))
+    f.check("and big is loaded when it is named", f.send([user("x")], "big").model == "big")
+    time.sleep(8)
+    f.check("it is loaded once and not each time", a.stats()["swaps"] == 2, a.stats())
+    f.check("the program's own request is in no statistics", len(get_json(f.port, "/internal/stats/requests?recent=10")[1]["recent"]) == 4)
 
 
 def scenario_live_keys(f):

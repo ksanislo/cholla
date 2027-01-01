@@ -1,0 +1,58 @@
+# A config as people wrote them for 0.16: long, with what was needed then. Names are invented.
+server:
+  host: "0.0.0.0"
+  port: 8080
+  root_routes: false
+  require_clients: true
+  shutdown_timeout: 25s
+  write_timeout: 0s
+  read_timeout: 5m
+  request_limits: {max_body_size: 268435456}
+  rate_limits: {global_requests_per_minute: 600, per_ip_requests_per_minute: 60}
+dashboard:
+  title: "Gateway"
+  access_policy: {allowed_cidrs: ["192.0.2.0/24"], allowed_hosts: ["gateway.example"]}
+proxy:
+  engine: "olla"
+  load_balancer: "priority"
+  connection_timeout: 5s
+  response_header_timeout: 20m
+  response_timeout: 30m
+  read_timeout: 25m
+  queue: {enabled: true, max_wait: 10m, retry_after: 30s}
+  context_fit: {enabled: false}
+  model_affinity: {hot_overflow: 1, swap_protect: 45m, load_empty_at_percent: 0}
+  sticky_sessions:
+    enabled: true
+    idle_ttl_seconds: 7200
+    key_sources: ["session_header", "prefix_hash"]
+  rank_routing: {headers: ["X-Priority-Rank"]}
+quality_tiers:
+  - {name: high, models: [big-model]}
+  - {name: low, models: [small-model]}
+quality: {degrade: reject, downgrade_after: 0s}
+discovery:
+  type: "static"
+  health_tick_interval: 2s
+  model_discovery: {enabled: true, interval: 3m}
+  static:
+    endpoints:
+      - name: one
+        url: "http://192.0.2.10:8080"
+        type: "saguaro"
+        priority: 100
+        max_active: 2
+        context_size: 262144
+        check_interval: 4s
+        check_timeout: 3s
+        offline_after: 1
+      - name: two
+        url: "http://192.0.2.11:8000"
+        type: "vllm"
+        priority: 60
+        join_at_percent: 50
+        max_active: 8
+clients:
+  - {name: alice, key: alice-key-0123456789, max_rank: 7, or_better: false, keychain: {one: {shared: true}, two: {shared: true}}}
+  - {name: bob, key: bob-key-0123456789, or_better: false, max_rank: 2}
+logging: {level: "warn", format: "text"}
