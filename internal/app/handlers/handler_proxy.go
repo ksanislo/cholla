@@ -25,6 +25,8 @@ import (
 
 type proxyRequest struct {
 	requestLogger logger.StyledLogger
+	// lists is what the hosts had said before the model was looked up.
+	lists         hostLists
 	stats         *ports.RequestStats
 	progress      *domain.RequestProgress // nil unless the request is recorded
 	profile       *domain.RequestProfile
@@ -578,15 +580,14 @@ func (a *Application) acceptingEndpoints(ctx context.Context, pr *proxyRequest, 
 		pending := a.firstLooksPending(ctx)
 		endpoints, err := a.acceptingNow(ctx, pr, choose)
 		if err == nil && pr.oldLists {
-			if held.mayWait() && a.awaitLists(ctx, deadline) {
+			if pr.lists.settled(endpoints) {
+				return endpoints, nil
+			}
+			if held.mayWait() && a.awaitLists(ctx, pr.lists, deadline) {
 				continue
 			}
-			// Meanwhile another host may have turned out to have the model.
-			endpoints, err = a.acceptingNow(ctx, pr, choose)
-			if err == nil && pr.oldLists {
-				endpoints = pr.withoutAwaited(endpoints)
-			}
-			return endpoints, err
+			pr.askAgain()
+			return nil, nil
 		}
 		if err != nil || len(endpoints) > 0 || pending == 0 || pr.pausedWhy != newHostError {
 			return endpoints, err
@@ -641,35 +642,6 @@ func (h *heldBody) release() {
 	}
 }
 
-// awaitLists waits until one of the hosts that the client may use has said which models it has
-// now, and reports whether it has. Any of them may have got the model since the last run.
-func (a *Application) awaitLists(ctx context.Context, deadline time.Time) bool {
-	awaited := func() (n int) {
-		if a.repository == nil {
-			return 0
-		}
-		endpoints, err := a.repository.GetAll(ctx)
-		if err != nil {
-			return 0
-		}
-		for _, endpoint := range usableEndpoints(ctx, endpoints) {
-			said := endpoint.Availability
-			if (said.ListAwaited() || said.FirstLookPending()) && (endpoint.LastChecked.IsZero() || endpoint.Status.IsRoutable()) {
-				n++
-			}
-		}
-		return n
-	}
-	before := awaited()
-	for now := before; now > 0 && now == before; now = awaited() {
-		if ctx.Err() != nil || time.Now().After(deadline) {
-			return false
-		}
-		time.Sleep(firstLookPoll)
-	}
-	return before > 0
-}
-
 // chatListWait is how long a conversation from before a restart waits for the hosts to say which
 // of them has it. A healthy host has said so within a moment, and to read a long conversation
 // again on another one takes longer than this.
@@ -721,7 +693,7 @@ func (a *Application) firstLooksPending(ctx context.Context) (pending int) {
 // the model first and must not. If that leaves none, it notes whether the reason is a pause,
 // so that the client is told to come back rather than that there is no such model.
 func (a *Application) acceptingNow(ctx context.Context, pr *proxyRequest, choose func(context.Context) ([]*domain.Endpoint, error)) ([]*domain.Endpoint, error) {
-	pr.oldLists = false
+	pr.oldLists, pr.lists = false, a.readLists(ctx)
 	choose = a.withNeededContext(ctx, pr, choose)
 	if floor := qualityFloorOf(pr.profile); floor != nil && floor.rule != nil && !floor.named && a.pinnedModelFn != nil {
 		floor.kept = a.pinnedModelFn(ctx)
@@ -733,7 +705,7 @@ func (a *Application) acceptingNow(ctx context.Context, pr *proxyRequest, choose
 	if err != nil {
 		return nil, err
 	}
-	endpoints = a.preferNewLists(pr, domain.AcceptingRequests(endpoints, pr.wantedModels))
+	endpoints = pr.preferNewLists(domain.AcceptingRequests(endpoints, pr.wantedModels))
 	if len(endpoints) == 0 && a.mayTurnUp(ctx, pr) {
 		pr.askAgain()
 		return nil, nil
@@ -762,28 +734,16 @@ func (a *Application) acceptingNow(ctx context.Context, pr *proxyRequest, choose
 
 // preferNewLists leaves out the endpoints of which it is only known from before the start that
 // they have the model, if others surely have it.
-func (a *Application) preferNewLists(pr *proxyRequest, endpoints []*domain.Endpoint) []*domain.Endpoint {
+func (pr *proxyRequest) preferNewLists(endpoints []*domain.Endpoint) []*domain.Endpoint {
 	if pr.model == "" || pr.profile == nil {
 		return endpoints
 	}
-	sure := slices.DeleteFunc(slices.Clone(endpoints), (*domain.Endpoint).MayLackModels)
+	sure := pr.lists.withNew(endpoints)
 	if len(sure) == 0 {
 		pr.oldLists = len(endpoints) > 0
 		return endpoints
 	}
 	return sure
-}
-
-// withoutAwaited leaves out the endpoints that are still to say which models they have now: one
-// may answer that it has no such model, and a client gives up then. If nothing is left, the client
-// is told to come back. One that was asked and did not say may be used, as it would otherwise stay
-// out of use for as long as its list fails.
-func (pr *proxyRequest) withoutAwaited(endpoints []*domain.Endpoint) []*domain.Endpoint {
-	endpoints = slices.DeleteFunc(slices.Clone(endpoints), func(e *domain.Endpoint) bool { return e.Availability.ListAwaited() })
-	if len(endpoints) == 0 {
-		pr.askAgain()
-	}
-	return endpoints
 }
 
 // askAgain makes the answer one that asks the client to come back.

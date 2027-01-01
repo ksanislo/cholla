@@ -34,7 +34,7 @@ func (a *Application) endpointsToWaitFor(ctx context.Context, pr *proxyRequest, 
 		// Which models may answer depends on which endpoints are up. One that is loading a
 		// model is, in a moment, and no other should load the same one meanwhile.
 		endpoints, err := choose(domain.WithArrivingEndpoints(ctx))
-		endpoints = slices.DeleteFunc(endpoints, (*domain.Endpoint).MayLackModels)
+		endpoints = pr.lists.withNew(endpoints)
 		if err != nil || !slices.ContainsFunc(endpoints, func(e *domain.Endpoint) bool { return e.Availability.Arriving() != "" }) {
 			return nil
 		}
@@ -46,7 +46,7 @@ func (a *Application) endpointsToWaitFor(ctx context.Context, pr *proxyRequest, 
 	}
 	// One that has not said what it has since the start may say while the request waits that it
 	// no longer has the model.
-	endpoints = slices.DeleteFunc(endpoints, (*domain.Endpoint).MayLackModels)
+	endpoints = pr.lists.withNew(endpoints)
 	// One that is down may stay down for days, so it is no reason to keep a client waiting.
 	// Nor is one that would have to load the model and must not.
 	if !slices.ContainsFunc(endpoints, func(e *domain.Endpoint) bool {

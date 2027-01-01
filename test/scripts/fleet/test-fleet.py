@@ -3895,6 +3895,7 @@ class PlainHost:
 
     def __init__(self, name, models, port=None):
         self.name, self.models, self.list_takes, self.asked = name, list(models), 0, []
+        self.lists = True  # or it says that it has no such address
         self.port = port or free_port()
         self.start()
 
@@ -3917,6 +3918,8 @@ class PlainHost:
                 if self.path != "/v1/models":
                     return self.answer(200, {"status": "ok"})
                 time.sleep(host.list_takes)
+                if not host.lists:
+                    return self.answer(404, {"error": {"message": "not here"}})
                 self.answer(200, {"object": "list", "data": [{"id": m, "object": "model"} for m in host.models]})
 
             def do_POST(self):
@@ -4002,21 +4005,25 @@ def scenario_old_lists(f):
         f.check(f"{how}: and it is used again", ask("y") == ("s", 200))
         stop()
         # Too many bytes for all to wait, then a list that takes longer than any request waits.
-        def old(s_has, s_takes, b_has, b_takes):
+        def told_or_b(answer):
+            return answer[:2] == (200, "b") or answer[0] == 503 and bool(answer[2])
+
+        def old(s_has, s_takes, b_has, b_takes, lists=True):
             s.models, s.list_takes, b.models, b.list_takes = ["x", "y"], 0, s_has, 0
             start()
             wait_for(lambda: ask("x") == ("s", 200), 10, "the lists")
             stop()
-            s.models, s.list_takes, b.models, b.list_takes = ["y"], s_takes, b_has, b_takes
+            s.models, s.list_takes, s.lists, b.models, b.list_takes = ["y"], s_takes, lists, b_has, b_takes
             start()
 
         old(["x"], 4.5, ["x"], 4.5)
+        # How many may wait depends on how fast the bodies are read, so only what holds at any speed.
         with ThreadPoolExecutor(16) as pool:
             got = list(pool.map(lambda _: f.send([user("z" * (8 << 20))], "x"), range(16)))
         status = [(r.status, r.headers.get("X-Olla-Endpoint"), r.headers.get("Retry-After")) for r in got]
         f.close_streams()
-        f.check(f"{how}: those that may not wait are told to come back", all(g[:2] == (200, "b") or g[0] == 503 and g[2] for g in status)
-                and {g[0] for g in status} == {200, 503}, status)
+        f.check(f"{how}: those that may not wait are told to come back", all(told_or_b(g) for g in status), status)
+        f.check(f"{how}: and get it once the lists are there", wait_for(lambda: ask("x") == ("b", 200), 15, "b to be known for x") is not None)
         stop()
         old(["y"], 12, ["x"], 1)
         began, got = time.monotonic(), ask("x")
@@ -4027,6 +4034,19 @@ def scenario_old_lists(f):
         f.check(f"{how}: with no new list in time it is told to come back", r.status == 503 and r.headers.get("Retry-After"), r.status)
         f.close_streams()
         stop()
+        # One whose list fails is used for what it had, but not while another is still to say.
+        old(["y"], 0, ["x"], 4, lists=False)
+        ends, got = time.monotonic() + 7, []
+        while time.monotonic() < ends:
+            r = f.send([user("hello")], "x")
+            got.append((r.status, r.headers.get("X-Olla-Endpoint"), r.headers.get("Retry-After")))
+            f.close_streams()
+            time.sleep(0.02)
+        f.check(f"{how}: one whose list fails does not answer for the others", all(told_or_b(g) for g in got) and got[-1][:2] == (200, "b"), sorted(set(got), key=str))
+        began = time.monotonic()
+        f.check(f"{how}: and is used for what it has, without a wait", ask("y") == ("s", 200) and time.monotonic() - began < 3, time.monotonic() - began)
+        stop()
+        s.lists = True
         s.stop()
         b.stop()
 

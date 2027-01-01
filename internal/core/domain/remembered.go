@@ -40,6 +40,9 @@ func (a *Availability) ListFailed() {
 	}
 }
 
+// HasListFailed reports whether that has happened.
+func (a *Availability) HasListFailed() bool { return a != nil && a.listFailed.Load() }
+
 // ListAwaited reports whether what is known of the endpoint's models is from before this Olla was
 // started and the endpoint is still to be asked.
 func (a *Availability) ListAwaited() bool {
