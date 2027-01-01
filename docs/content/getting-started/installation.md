@@ -24,6 +24,8 @@ Get Cholla running on your system. The binary is called `olla`, and so are its s
     curl -fsSL https://github.com/ksanislo/cholla/releases/latest/download/deploy.sh | sudo bash -s -- install
     ```
 
+    Needs a full release from 0.17.0 on. For a beta see [A beta or a release candidate](upgrading.md#beta), and if a Cholla runs on the machine already, [Taking over an installation from before](upgrading.md#take-over).
+
 === "From Source"
 
     ```bash

@@ -6,6 +6,16 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 
 - **Cholla installs itself as a service, and an upgrade is tested before it goes live.** On Linux with systemd, `deploy.sh` from the release installs Cholla in `/opt/cholla`. Every later change, of the version or only of the settings, goes the same way: `stage` puts it into `/opt/cholla-staging`, `test` runs it beside the live one and compares the two, `activate` swaps the folders, and `revert` swaps them back. If the new one does not work, the one before comes back by itself, also after a power cut. `activate --take-over` replaces a service that was set up by hand, and nothing from before is deleted unless you have allowed it. To upgrade, the tool needs a host that reports a model as loaded. See [Installing and upgrading as a service](docs/content/getting-started/upgrading.md).
 
+  A beta or a candidate has to be named, because "latest" on GitHub is always the newest full release, and those up to 0.16.2 have no `deploy.sh`:
+
+  ```bash
+  curl -fsSL https://github.com/ksanislo/cholla/releases/download/cholla-v0.17.0-beta.1/deploy.sh | sudo bash -s -- stage 0.17.0-beta.1
+  ```
+
+  This only sets it up in `/opt/cholla-staging`. If a Cholla runs on the machine already, read [how to take it over](docs/content/getting-started/upgrading.md#take-over) before you go on: its settings and keys have to be copied first.
+
+- **The program in the release archives is called `cholla` now, no longer `olla`.** A service or a script of your own that starts `./olla` from such an archive has to be changed to `./cholla`. The options and the settings are the same.
+
 - **No connection is refused during a restart**, if the service comes from `deploy.sh`: the open port stays with systemd meanwhile, and requests wait in it until the new process takes over. Linked gateways are told that this one is being changed.
 
 - **Each Saguaro's own page through Cholla.** The card of every own Saguaro links to `/NAME/` on the address that the dashboard was opened with, and the whole page works there: chats, models, settings. Nothing has to be set, and the host may be one that only Cholla can reach. The key for the host stays in Cholla. See [The hosts' own pages](docs/content/configuration/dashboard.md#machine-pages).

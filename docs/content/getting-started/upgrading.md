@@ -21,6 +21,16 @@ sudo /opt/cholla-staging/deploy.sh test --nothing-live
 sudo /opt/cholla-staging/deploy.sh activate
 ```
 
+### A beta or a release candidate {#beta}
+
+"Latest" on GitHub is always the newest full release, never a beta or a candidate. So name the version, in the address and after `stage`:
+
+```bash
+curl -fsSL https://github.com/ksanislo/cholla/releases/download/cholla-v0.17.0-beta.1/deploy.sh | sudo bash -s -- stage 0.17.0-beta.1
+```
+
+`stage --pre` takes the newest of all releases, betas and candidates instead. Releases before 0.17.0 have no `deploy.sh` and cannot be staged. [Versions](../about/versions.md) has what a beta and a candidate are.
+
 ## Three folders
 
 Each holds a complete release: the program, its settings and its keys. There are no others.
@@ -36,6 +46,7 @@ Each holds a complete release: the program, its settings and its keys. There are
 ## Every change goes the same way
 
 ```bash
+sudo /opt/cholla/deploy.sh status             # what is where, and whether it runs. Look before each step
 sudo /opt/cholla/deploy.sh stage              # the latest release, with the live settings
                                               # or: stage 0.17.0, stage --pre, stage --settings
 nano /opt/cholla-staging/settings/cholla.yaml # if something is to change
@@ -49,6 +60,9 @@ sudo /opt/cholla/deploy.sh revert             # back, if you do not like it
 `activate` needs a test that passed within the last 4 hours and since the last start of the machine. It does not go ahead while a linked gateway is down or is being changed itself. After the change the new one has to become healthy and to pass on an answer. If only the hosts are busy, it gets up to a minute and then stays all the same.
 
 After a power cut in the middle of a change, the release that worked before runs again. `status` shows what is where.
+
+!!! warning "Never replace files of the live release by hand"
+    Not the program in `/opt/cholla` either, and not with the same file from a backup. The tool then takes the running one for another release, and its next call, whichever it is, restarts the gateway. If the new file does not run, the gateway is down until you `revert`. If `status` says that the live release does not run although the gateway answers, find out why before you call anything else.
 
 ## What the test compares
 
@@ -72,7 +86,26 @@ It finds the live one by itself, or you give `--live URL`. If there is none to c
 
 Cholla's usual port, 40114, lies in the range from which Linux takes ports for outgoing connections. If any program happens to get it, Cholla cannot start until that connection ends: it keeps trying every 2 seconds, and a change that `deploy.sh` makes waits for 30 seconds before it gives up. An upgrade hands the open port over, so this concerns the first start, a take-over and a boot. `stage`, `test` and `status` warn about it and show the line for `/etc/sysctl.d/90-cholla.conf` that keeps the port free.
 
-## Taking over an installation from before
+## Taking over an installation from before {#take-over}
+
+`stage` does not know the settings of a service that was set up by hand, and puts the default ones into the staging folder. Copy yours there before the test. Here the old one is in `/srv/gateway`, its service is called `cholla`, and it listens on port 40114:
+
+```bash
+sudo cp /srv/gateway/config.yaml /opt/cholla-staging/settings/cholla.yaml
+sudo cp /srv/gateway/ranking.yaml /opt/cholla-staging/settings/   # if there is one
+sudo cp /srv/gateway/keys/* /opt/cholla-staging/keys/
+sudo nano /opt/cholla-staging/settings/cholla.yaml                # the paths, see below
+sudo /opt/cholla-staging/deploy.sh status
+sudo /opt/cholla-staging/deploy.sh test --live http://127.0.0.1:40114
+sudo /opt/cholla-staging/deploy.sh activate --take-over cholla
+```
+
+- Paths of keys become `keys/NAME`, as seen from the release's folder. Whole paths into the old folder would fail or keep you tied to it. The ranking file is looked for beside `cholla.yaml`, so its name is enough.
+- Settings in the old service file, such as `Environment=OLLA_SERVER_PORT=...`, are not taken along. Put them into `cholla.yaml`.
+- The copies become readable for the service only, whoever owned the files before.
+
+!!! warning "If something listens on the port already, give `--take-over`"
+    With the name of its service. Without it `activate` may go ahead, fail because the port is taken, and leave a service that tries again every 2 seconds. A program that is not a service cannot be taken over: end it after the test, right before `activate`.
 
 `activate --take-over cholla other-service` replaces services that were not made by this tool. Their service files and the folder that was there go to `/opt/cholla-old`, and `revert` brings them back. The services from before hand no port over, so connections are refused for a second or two, both ways.
 

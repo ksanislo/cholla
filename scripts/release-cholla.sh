@@ -60,6 +60,8 @@ if [[ $kind == rc && -n $candidates ]]; then
   new=$(comm -13 <(section "$(tail -1 <<<"$candidates")" | grep '^- ' | sort) <(grep '^- ' <<<"$notes" | sort))
   [[ -z $new ]] || printf 'WARNING: new in the changelog since %s. Something that is added belongs into a beta:\n%s\n' "$(tail -1 <<<"$candidates")" "$new" >&2
 fi
+# On GitHub's page of a release, links into the repository only work as whole addresses.
+notes=$(sed "s|](docs/|](https://github.com/ksanislo/cholla/blob/$tag/docs/|g" <<<"$notes")
 case $kind in
   beta) notes=$'This is a beta: more is to come before '"$base"$'.\n\n'"$notes" ;;
   rc) notes=$'This is a release candidate: it becomes '"$base"$' if nothing is found.\n\n'"$notes" ;;
