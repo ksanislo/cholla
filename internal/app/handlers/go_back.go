@@ -26,7 +26,7 @@ const (
 // ModelsToLoad has the balancer say which endpoint is to load the default model again, or one that
 // was asked for by its name.
 type ModelsToLoad interface {
-	GoBack(ctx context.Context, endpoints []*domain.Endpoint) balancer.GoingBack
+	GoBack(ctx context.Context, endpoints []*domain.Endpoint, asked ...*domain.Endpoint) balancer.GoingBack
 	IsNeeded(endpoint *domain.Endpoint) bool
 	GoBackFailed(endpoint *domain.Endpoint)
 	ForgetLoad(endpoint *domain.Endpoint, model string)
@@ -113,7 +113,11 @@ func (w *modelWatch) look(ctx context.Context) (soon bool) {
 		w.check(load)
 		loading = loading || !load.ended && w.models.IsComing(load.endpoint, load.model)
 	}
-	next := w.app.nextToGoBack(ctx, w.models)
+	asked := make([]*domain.Endpoint, 0, len(w.running))
+	for _, load := range w.running {
+		asked = append(asked, load.endpoint)
+	}
+	next := w.app.nextToGoBack(ctx, w.models, asked...)
 	if loading || next.State == balancer.GoingBackLoading {
 		return true
 	}
@@ -255,7 +259,7 @@ func (a *Application) requestForOne(ctx context.Context, model string) (*http.Re
 
 // nextToGoBack tells the balancer which endpoints could answer for the default model, and with
 // what, as they would for any request.
-func (a *Application) nextToGoBack(ctx context.Context, models ModelsToLoad) balancer.GoingBack {
+func (a *Application) nextToGoBack(ctx context.Context, models ModelsToLoad, asked ...*domain.Endpoint) balancer.GoingBack {
 	none := func() balancer.GoingBack { return models.GoBack(ctx, nil) }
 	if a.naming(context.Background()).fallback == "" {
 		return none()
@@ -274,7 +278,7 @@ func (a *Application) nextToGoBack(ctx context.Context, models ModelsToLoad) bal
 	if err != nil {
 		return none()
 	}
-	return models.GoBack(constants.WithModelChoice(ctx, pr.modelChoice()), withoutClientKeys(domain.WithoutPeers(endpoints)))
+	return models.GoBack(constants.WithModelChoice(ctx, pr.modelChoice()), withoutClientKeys(domain.WithoutPeers(endpoints)), asked...)
 }
 
 // askForOne sends endpoint a request for model, which makes it load that. It goes the way of all

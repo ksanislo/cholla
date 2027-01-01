@@ -117,11 +117,18 @@ type GoingBack struct {
 	State      GoingBackState
 }
 
+// before compares two whose turn could come: one that can go now is first, then the one that has
+// waited the longest.
+func (g *GoingBack) before(other *GoingBack) bool {
+	return cmp.Or(cmp.Compare(other.State, g.State), g.LastNeeded.Compare(other.LastNeeded)) < 0
+}
+
 // GoBack looks for an endpoint whose better model nothing has needed for long enough. ctx is that
 // of a request for the default model, which may go to endpoints. From then on requests that need
 // no more than the default model do not go to the better one there. Only one endpoint at a time
-// has its turn, so that not all of them load at once.
-func (p *PrioritySelector) GoBack(ctx context.Context, endpoints []*domain.Endpoint) GoingBack {
+// has its turn, so that not all of them load at once. Those in asked have such a request already,
+// and do not get another before it is known what came of that.
+func (p *PrioritySelector) GoBack(ctx context.Context, endpoints []*domain.Endpoint, asked ...*domain.Endpoint) GoingBack {
 	l := p.loadedModels
 	if l == nil {
 		return GoingBack{}
@@ -152,8 +159,12 @@ func (p *PrioritySelector) GoBack(ctx context.Context, endpoints []*domain.Endpo
 			host.back.leaving = false
 			continue
 		}
+		has := slices.ContainsFunc(asked, func(e *domain.Endpoint) bool { return e.URLString == endpoint.URLString })
+		if has && !host.back.leaving {
+			continue
+		}
 		state := GoingBackReady
-		if active > 0 || endpoint.Availability.Queued() > 0 {
+		if has || active > 0 || endpoint.Availability.Queued() > 0 {
 			state = GoingBackWaiting
 		}
 		found := GoingBack{Endpoint: endpoint, Model: host.back.name, State: state, LastNeeded: last}
@@ -165,29 +176,33 @@ func (p *PrioritySelector) GoBack(ctx context.Context, endpoints []*domain.Endpo
 			}
 			continue
 		}
-		// One that can go now comes first, then the one that has waited the longest.
-		if sooner := cmp.Compare(state, next.State); next.Endpoint == nil || sooner > 0 || sooner == 0 && last.Before(next.LastNeeded) {
+		if next.Endpoint == nil || found.before(&next) {
 			next = found
 		}
 	}
-	if ready.Endpoint != nil {
+	switch {
+	case ready.Endpoint != nil:
 		return ready // only now, as another may be loading
-	}
-	// While one waits for its running answers, which may take long, another may go that has none.
-	// Two that wait would be two with places that nobody gets.
-	if waiting.Endpoint != nil && next.State != GoingBackReady {
+	case waiting.Endpoint != nil && next.State != GoingBackReady:
+		// While one waits for its running answers, which may take long, another may go that has
+		// none. Two that wait would be two with places that nobody gets.
 		return waiting
-	}
-	if next.Endpoint != nil {
-		host := l.host(next.Endpoint.URLString)
-		host.back.leaving, host.back.left, host.back.had = true, now, host.loaded
-		if p.logger != nil {
-			p.logger.Info("Endpoint will go back to the default model: for long enough no request has needed the better one",
-				"endpoint", next.Endpoint.Name, "model", next.Model, "replaces", slices.Sorted(maps.Keys(host.loaded)),
-				"last_needed", next.LastNeeded.Format(time.RFC3339), "after", l.waitOf(host).String())
-		}
+	case next.Endpoint != nil:
+		p.beginTurn(next, now)
 	}
 	return next
+}
+
+// beginTurn notes that the turn of an endpoint has come. The caller holds the lock.
+func (p *PrioritySelector) beginTurn(next GoingBack, now time.Time) {
+	l := p.loadedModels
+	host := l.host(next.Endpoint.URLString)
+	host.back.leaving, host.back.left, host.back.had = true, now, host.loaded
+	if p.logger != nil {
+		p.logger.Info("Endpoint will go back to the default model: for long enough no request has needed the better one",
+			"endpoint", next.Endpoint.Name, "model", next.Model, "replaces", slices.Sorted(maps.Keys(host.loaded)),
+			"last_needed", next.LastNeeded.Format(time.RFC3339), "after", l.waitOf(host).String())
+	}
 }
 
 // IsNeeded reports whether something has asked for the better model of an endpoint whose turn had

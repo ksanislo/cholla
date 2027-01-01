@@ -66,7 +66,7 @@ func TestTaskFromAnotherOlla(t *testing.T) {
 
 type countedGoBack struct{ endpoints [][]*domain.Endpoint }
 
-func (c *countedGoBack) GoBack(_ context.Context, endpoints []*domain.Endpoint) balancer.GoingBack {
+func (c *countedGoBack) GoBack(_ context.Context, endpoints []*domain.Endpoint, _ ...*domain.Endpoint) balancer.GoingBack {
 	c.endpoints = append(c.endpoints, endpoints)
 	return balancer.GoingBack{}
 }
@@ -94,7 +94,7 @@ type loadsInTest struct {
 	said   []string
 }
 
-func (l *loadsInTest) GoBack(_ context.Context, endpoints []*domain.Endpoint) balancer.GoingBack {
+func (l *loadsInTest) GoBack(context.Context, []*domain.Endpoint, ...*domain.Endpoint) balancer.GoingBack {
 	return balancer.GoingBack{}
 }
 func (l *loadsInTest) IsComing(e *domain.Endpoint, _ string) bool { return l.coming[e.Name] }

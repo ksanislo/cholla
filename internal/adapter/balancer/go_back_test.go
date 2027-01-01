@@ -504,7 +504,10 @@ func TestGoBack_GivenUpIsNotWaitedFor(t *testing.T) {
 		f.selector.GoBackFailed(f.endpoint("a"))
 		assert.Equal(t, "a:big", f.askFor("a", wantSmall...))
 
-		require.Equal(t, "a:small ready", f.after(61*time.Minute, "big", "small", "small").look())
+		f.after(61*time.Minute, "big", "small", "small")
+		ctx, _ := f.atLeast(t.Context(), nil, wantSmall...)
+		assert.Equal(t, GoingBackNone, f.selector.GoBack(ctx, f.endpoints, f.endpoint("a")).State, "its last request has not ended yet")
+		require.Equal(t, "a:small ready", f.look())
 		assert.Equal(t, "a:small", f.askFor("a", wantSmall...))
 		f.after(time.Second, "big", "small", "small")
 		f.models.NoteOthers(f.endpoint("a").URLString, "big", time.Now())

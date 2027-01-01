@@ -252,9 +252,9 @@ func (s *ProxyServiceWrapper) ModelsOn(endpoint *domain.Endpoint) []balancer.Mod
 }
 
 // GoBack returns an endpoint that is to load the default model in place of a better one.
-func (s *ProxyServiceWrapper) GoBack(ctx context.Context, endpoints []*domain.Endpoint) balancer.GoingBack {
+func (s *ProxyServiceWrapper) GoBack(ctx context.Context, endpoints []*domain.Endpoint, asked ...*domain.Endpoint) balancer.GoingBack {
 	if priority, ok := s.innerBalancer.(*balancer.PrioritySelector); ok {
-		return priority.GoBack(ctx, endpoints)
+		return priority.GoBack(ctx, endpoints, asked...)
 	}
 	return balancer.GoingBack{}
 }
