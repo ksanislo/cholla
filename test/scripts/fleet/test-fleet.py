@@ -1486,7 +1486,8 @@ def scenario_saguaro_line(f):
     f.start_olla([saguaro_endpoint(s, 100, 0, ["m"])], proxy={"queue": {**QUEUE, "max_wait": "1s"}})
 
     def live():
-        return sorted(r["state"] for r in get_json(f.port, "/internal/stats/requests")[1]["live"])
+        # Without a host it still waits for a place here, which is called "waiting" too.
+        return sorted(r["state"] for r in get_json(f.port, "/internal/stats/requests")[1]["live"] if r.get("host"))
 
     def becomes(label, want):
         try:
