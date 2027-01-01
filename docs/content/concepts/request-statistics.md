@@ -64,7 +64,7 @@ For each group there are, over 24 hours, 7 or 30 days:
 - where the time of a mean turn went: **waiting here**, **waiting at the host**, **reading**, **writing** and **paused**. What no host and no answer tells is **not known**
 - how the requests ended, and how many were refused and why, tried again on another host, [went ahead](queueing.md#overtake) or were paused. Unlike above, requests count that never got to a host. They are under "no host"
 
-**Changes** compares the running hour and the one before it with the week before. It names a group that is clearly slower, such as "p90 2.1 s, before 0.9 s, mostly reading", or that fails or is refused more often. It needs 20 requests now and 50 before, and a difference that chance does not explain, so a group with little to do is never named. The last day before is left out if the others say enough, since a change that began yesterday would otherwise soon look normal. Nobody is notified.
+**Changes** compares the running hour and the one before it with the week before. It names a group that is clearly slower, such as "p90 2.1 s, before 0.9 s, mostly reading", or that fails or is refused more often. It needs 20 requests now and 50 before, at least four that failed if it is about failures, and a difference that chance gives in hardly one of 700 looks. So a group with little to do is never named. The last day before is left out if the others say enough, since a change that began yesterday would otherwise soon look normal. Nobody is notified.
 
 Times are counted in steps of 9 %, so a median or 90 % is off by less than a tenth, also over many days.
 
@@ -80,7 +80,7 @@ There is usually nothing to set. Olla uses the first of these:
 
 If it may not write in the last one, the history is in memory only and is lost at a restart. The log says so once, and how to change it.
 
-- Files are kept for 90 days and 64 MB in all, the oldest go first. A group takes 1 to 2 KB for each hour in which it has requests, so with more than some 20 groups in every hour, day and night, it is less than 90 days.
+- Files are kept for 90 days and 64 MB in all. The oldest go first, one at a time, and the days count from the last one before today: a clock that is wrong for a day deletes next to nothing. A group takes 1 to 2 KB for each hour in which it has requests, so with more than some 20 groups in every hour, day and night, it is less than 90 days.
 - It is written every two minutes and at the end, so a crash loses little. A damaged line is skipped, the rest counts.
 - With a full disk or a folder that it cannot write to, Olla warns once, goes on in memory, and writes again when it can. No request waits for it.
 - Two Ollas never share a folder. The second one warns and keeps its own in memory.
