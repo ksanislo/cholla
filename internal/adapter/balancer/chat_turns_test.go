@@ -345,7 +345,11 @@ func TestChatKeys_AreAsTheOldComparison(t *testing.T) {
 		}
 	}
 	t.Logf("2,000 cases: %d hits, %d misses", hits, misses)
-	assert.Greater(t, hits, 0, "the cases must reach the chat's keys, or they prove nothing")
+	// Both counts are asked for in some measure, not merely above zero: a shape that stopped
+	// matching altogether, or that matched everything, would otherwise still pass. The fixed
+	// seed gives 463 hits and 1,537 misses.
+	assert.Greater(t, hits, 200, "the cases must reach the chat's keys often, or they prove nothing")
+	assert.Greater(t, misses, 200, "and they must miss too, or they prove nothing")
 }
 
 // chatTurnBench is the balancer's view at the moment it weighs a host: a request from a client
