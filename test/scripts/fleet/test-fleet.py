@@ -3909,7 +3909,8 @@ class PlainHost:
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
-                self.wfile.write(body)
+                with contextlib.suppress(OSError):  # a gateway that was stopped does not wait for it
+                    self.wfile.write(body)
 
             def do_GET(self):
                 if self.path != "/v1/models":
@@ -3999,6 +4000,32 @@ def scenario_old_lists(f):
         f.check(f"{how}: one that comes back later without it is not asked", set(got) == {("b", 200)} and "x" not in s.asked, got)
         f.check(f"{how}: and it is used again", ask("y") == ("s", 200))
         stop()
+        # Too many bytes for all to wait, then a list that takes longer than any request waits.
+        def old(s_has, s_takes, b_has, b_takes):
+            s.models, s.list_takes, b.models, b.list_takes = ["x", "y"], 0, s_has, 0
+            start()
+            wait_for(lambda: ask("x") == ("s", 200), 10, "the lists")
+            stop()
+            s.models, s.list_takes, b.models, b.list_takes = ["y"], s_takes, b_has, b_takes
+            start()
+
+        old(["x"], 4.5, ["x"], 4.5)
+        with ThreadPoolExecutor(16) as pool:
+            got = list(pool.map(lambda _: f.send([user("z" * (8 << 20))], "x"), range(16)))
+        status = [(r.status, r.headers.get("X-Olla-Endpoint"), r.headers.get("Retry-After")) for r in got]
+        f.close_streams()
+        f.check(f"{how}: those that may not wait are told to come back", all(g[:2] == (200, "b") or g[0] == 503 and g[2] for g in status)
+                and {g[0] for g in status} == {200, 503}, status)
+        stop()
+        old(["y"], 12, ["x"], 1)
+        began, got = time.monotonic(), ask("x")
+        f.check(f"{how}: it goes to the host that has it since", got == ("b", 200) and time.monotonic() - began < 3, (got, time.monotonic() - began))
+        stop()
+        old(["x"], 12, ["x"], 12)
+        r = f.send([user("hello")], "x")
+        f.check(f"{how}: with no new list in time it is told to come back", r.status == 503 and r.headers.get("Retry-After"), r.status)
+        f.close_streams()
+        stop()
         s.stop()
         b.stop()
 
@@ -4018,19 +4045,27 @@ def scenario_shared_state_folder(f):
         g.proc.send_signal(signal.SIGTERM)
         g.proc.wait(40)
 
-    f.start_olla([a.endpoint(100), off.endpoint(50)], wait=False, **folder)
+    f.start_olla([a.endpoint(100), off.endpoint(50)], wait=False, listing="5s", **folder)
     wait_for(lambda: saved.exists() and "far" in saved.read_text(), 25, "the lists to be saved")
     other = f.sibling("other")
-    other.start_olla([a.endpoint(100)], wait=False, **folder)
+    other.start_olla([a.endpoint(100)], wait=False, listing="5s", **folder)
     wait_for(lambda: other.healthy() >= {"a"}, 10, "the other gateway")
     time.sleep(17)  # it looks every 15 s whether there is something to save
     stop(other)
     said = (other.dir / "olla.log").read_text()
     f.check("the other one says once that it does not save", said.count("Another Olla uses the folder of the history") == 1)
     f.check("and has left the file alone", "far" in saved.read_text(), saved.read_text())
-    off.stop()
+    other.start_olla([a.endpoint(100), off.endpoint(50)], wait=False, listing="5s", **folder)
+    wait_for(lambda: other.healthy() >= {"a", "off"}, 10, "the other gateway")
+    a.models = ["m", "since"]
     stop(f)
-    f.start_olla([a.endpoint(100), off.endpoint(50)], wait=False, **folder)
+    wait_for(lambda: "since" in saved.read_text(), 90, "the other one to save after the first has ended")
+    f.check("it saves once the first one has ended", "far" in saved.read_text(), saved.read_text())
+    stop(other)
+    off.stop()
+    f.start_olla([a.endpoint(100), off.endpoint(50)], wait=False, listing="5s", **folder)
+    stop(f)
+    f.start_olla([a.endpoint(100), off.endpoint(50)], wait=False, listing="5s", **folder)
     wait_for(lambda: f.healthy() >= {"a"}, 10, "the gateway again")
     f.check("the host that is off is still known", status(f, "far") == 503)
     a.stop()
