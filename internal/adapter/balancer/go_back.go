@@ -30,7 +30,8 @@ type goingBack struct {
 // had been replaced. Whatever the reason is that nobody has thought of, it then costs a few loads
 // and not one each time.
 type returnGuard struct {
-	// replaced is when a worse one of tier took its place, until it is known what came of that.
+	// replaced is when a worse one of tier took its place, or was sent for as long as it is not
+	// there, until it is known what came of that.
 	replaced time.Time
 	name     string // of the endpoint, for the log
 	// wait replaces downgradeAfter if it is longer.
@@ -62,7 +63,11 @@ func (l *LoadedModels) noteReplaced(c *swapCandidate, now time.Time) {
 func (l *LoadedModels) noteReturn(h *hostModels, model string, now time.Time) {
 	guard := &h.back.guard
 	tier, ranked := l.tierOf(model)
-	if guard.replaced.IsZero() || !ranked || tier >= guard.tier {
+	if guard.replaced.IsZero() || !ranked || tier > guard.tier {
+		return
+	}
+	if tier == guard.tier {
+		guard.replaced = now // the time that the load took does not count
 		return
 	}
 	if wait := l.waitOf(h); now.Sub(guard.replaced) <= wait {

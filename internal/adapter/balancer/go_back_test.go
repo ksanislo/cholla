@@ -436,3 +436,17 @@ func TestLevels_DowngradeWaitsLongerAfterAReturn(t *testing.T) {
 		}
 	})
 }
+
+// However long the loads take, the better model is back soon if it is back soon after they ended.
+func TestGoBack_TheLoadDoesNotCount(t *testing.T) {
+	inGoBackFleet(t, func(t *testing.T, f *goBackFleet) {
+		f.report("big", "small", "small")
+		require.Equal(t, "a:small ready", f.after(31*time.Minute, "big", "small", "small").look())
+		assert.Equal(t, "a:small", f.askFor("a", wantSmall...))
+		f.running("a", 1) // the one that waits for it
+		f.after(15*time.Minute, "", "small", "small")
+		f.after(time.Minute, "small", "small", "small")
+		f.after(20*time.Minute, "big", "small", "small")
+		assert.Equal(t, time.Hour, f.models.waitOf(f.models.host(f.endpoint("a").URLString)))
+	})
+}
