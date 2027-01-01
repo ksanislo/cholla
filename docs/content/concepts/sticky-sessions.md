@@ -56,7 +56,7 @@ sequenceDiagram
 
 ## Key sources
 
-The `key_sources` list is evaluated in order; the first source that produces a non-empty value wins. All keys are scoped to the model name so the same client talking to different models maintains independent session state.
+The `key_sources` list is evaluated in order; the first source that produces a non-empty value wins. All keys are scoped to the model name so the same client talking to different models maintains independent session state. A [context size](model-ranking.md#context-size) after the name of a task does not count, so `coding-256` and `coding-512` are one conversation.
 
 | Source | How the key is derived | When to prefer it | Caveats |
 |---|---|---|---|

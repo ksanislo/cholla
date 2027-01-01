@@ -107,6 +107,9 @@ func (w *rankingWatch) use(ranking *config.ModelRanking) {
 	for _, tier := range ranking.Tiers {
 		w.status.Ranking = append(w.status.Ranking, tier.Models)
 	}
+	if beside := ranking.SizesBesideTask(); len(beside) > 0 {
+		w.app.logger.Info("Names with a context size are written beside their task and do not follow it", "names", beside)
+	}
 }
 
 func (w *rankingWatch) poll(ctx context.Context) {

@@ -96,6 +96,8 @@ type ModelRoutingDecision struct {
 	Action     string // routed, fallback, rejected
 	Reason     string // human-readable reason
 	StatusCode int    // suggested HTTP status for failures
+	// LargestContext is the most tokens that a host for this client has, if that was too little.
+	LargestContext int64
 }
 
 type RegistryStats struct {

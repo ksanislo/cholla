@@ -20,7 +20,17 @@ type AliasResolver struct {
 	// a model has the name.
 	yielding map[string]struct{}
 	isModel  func(name string) bool
-	logger   logger.StyledLogger
+	// derive gives names that are not in aliases a meaning. They yield like those in yielding.
+	derive func(name string) (canonical string, models []string)
+	logger logger.StyledLogger
+}
+
+// Derive has derive say what a name stands for that is no alias, with an empty canonical name for
+// nothing. It is for before the first use of r.
+func (r *AliasResolver) Derive(derive func(name string) (canonical string, models []string)) {
+	if r != nil {
+		r.derive = derive
+	}
 }
 
 // YieldTo has the aliases in names give way to models of the same name. It is for before the first
@@ -73,6 +83,12 @@ func (r *AliasResolver) PreserveModelNameCase(name string) bool {
 
 // CanonicalAliasName returns the configured spelling of an unambiguous alias.
 func (r *AliasResolver) CanonicalAliasName(name string) (string, bool) {
+	canonical, _, ok := r.resolve(name)
+	return canonical, ok
+}
+
+// ListedAliasName is CanonicalAliasName without the names that Derive gives a meaning.
+func (r *AliasResolver) ListedAliasName(name string) (string, bool) {
 	original := name
 	if _, exists := r.aliases[name]; !exists {
 		original = r.nameIndex[strings.ToLower(name)]
@@ -83,13 +99,26 @@ func (r *AliasResolver) CanonicalAliasName(name string) (string, bool) {
 	return original, true
 }
 
-// aliasModels uses the canonical alias so lookup and endpoint resolution agree.
-func (r *AliasResolver) aliasModels(name string) ([]string, bool) {
-	original, ok := r.CanonicalAliasName(name)
-	if !ok {
-		return nil, false
+// resolve is the one place that says what name stands for, so lookup and endpoint resolution agree.
+func (r *AliasResolver) resolve(name string) (canonical string, models []string, ok bool) {
+	if canonical, ok = r.ListedAliasName(name); ok {
+		return canonical, r.aliases[canonical], true
 	}
-	return r.aliases[original], true
+	_, listed := r.aliases[name]
+	if r.derive == nil || listed || r.PreserveModelNameCase(name) {
+		return "", nil, false // one that yields, or is ambiguous
+	}
+	canonical, models = r.derive(name)
+	if canonical == "" || r.isModel != nil && r.isModel(name) {
+		return "", nil, false
+	}
+	return canonical, models, true
+}
+
+// aliasModels returns what the alias called name stands for.
+func (r *AliasResolver) aliasModels(name string) ([]string, bool) {
+	_, models, ok := r.resolve(name)
+	return models, ok
 }
 
 // IsAlias returns true if the given model name resolves to a configured alias.

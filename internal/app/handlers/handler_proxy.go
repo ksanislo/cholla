@@ -315,11 +315,13 @@ func (a *Application) canonicalModelName(ctx context.Context, name string) strin
 }
 
 // stickyModelName keeps case variants of one alias on the same endpoint without
-// changing the native model names used for backend requests or statistics.
+// changing the native model names used for backend requests or statistics. A size after the name
+// of a task is left out: a chat that grows stays where it is, as long as there is room.
 func (a *Application) stickyModelName(ctx context.Context, name string) string {
-	if resolver := a.naming(ctx).resolver; resolver != nil {
-		if alias, ok := resolver.CanonicalAliasName(name); ok {
-			return alias
+	named := a.naming(ctx)
+	if named.resolver != nil {
+		if alias, ok := named.resolver.CanonicalAliasName(name); ok {
+			return named.withoutSize(alias)
 		}
 	}
 	return a.canonicalModelName(ctx, name)

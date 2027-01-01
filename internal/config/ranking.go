@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -375,6 +376,16 @@ func (r *ModelRanking) TaskNames() []string {
 	return names
 }
 
+// SizesBesideTask lists the names that are written with a size although the task without it is there
+// too. Each goes by its own line, so the two can drift apart.
+func (r *ModelRanking) SizesBesideTask() []string {
+	names := r.TaskNames()
+	return slices.DeleteFunc(slices.Clone(names), func(name string) bool {
+		task, _, ok := CutContextSize(name)
+		return !ok || !containsFold(names, task)
+	})
+}
+
 // Lacking reports whether model is listed as unable to do any of needs.
 func (r *ModelRanking) Lacking(model string, needs []string) bool {
 	return slices.ContainsFunc(needs, func(need string) bool { return containsModel(r.Lacks[need], model) })
@@ -435,8 +446,8 @@ func (r *ModelRanking) Rule(task ModelTask) *LevelRule {
 	return rule
 }
 
-// ContextEndings are what may follow the name of any task for a context of at least that many
-// tokens. They need not be written anywhere.
+// ContextEndings are those sizes after the name of a task that are listed. CutContextSize takes
+// any other as well.
 var ContextEndings = []struct {
 	Ending string
 	Tokens int64
@@ -452,10 +463,33 @@ func HasContextEnding(name string) bool {
 	return false
 }
 
-// WithContext returns the rule for the same task called name, where a request may have tokens.
-func (l *LevelRule) WithContext(name string, tokens int64) *LevelRule {
+// maxContextDigits keeps dates such as -20270101 from passing for a size, and the tokens far from
+// an overflow.
+const maxContextDigits = 5
+
+// CutContextSize splits a name such as coding-384 into the task and the context that it is to have,
+// which the number gives in units of 1024 tokens. It does not know whether there is such a task.
+func CutContextSize(name string) (task string, tokens int64, ok bool) {
+	at := strings.LastIndexByte(name, '-')
+	if at <= 0 {
+		return name, 0, false
+	}
+	digits := name[at+1:]
+	if digits == "" || len(digits) > maxContextDigits || digits[0] == '0' || strings.Trim(digits, "0123456789") != "" {
+		return name, 0, false
+	}
+	size, err := strconv.ParseInt(digits, 10, 64)
+	if err != nil {
+		return name, 0, false
+	}
+	return name[:at], size << 10, true
+}
+
+// WithContext returns the rule for the same task where a request may have tokens. The task keeps
+// its name, so that it is one in the statistics and for linked gateways, whatever the size.
+func (l *LevelRule) WithContext(tokens int64) *LevelRule {
 	rule, task := *l, *l.Task
-	task.Name, task.Context = name, tokens
+	task.Context = tokens
 	rule.Task, rule.Context = &task, tokens
 	return &rule
 }

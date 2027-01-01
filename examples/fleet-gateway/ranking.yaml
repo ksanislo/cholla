@@ -8,13 +8,10 @@ ranking:                  # best first; equals on one line
 
 tasks:                    # any names; each accepts this model or a better one
   default: medium-chat
-  coding: medium-coder
+  coding: medium-coder    # coding-256, coding-384 and so on need no line of their own
   # agentic:              # the longer form
   #   at_least: medium-chat
   #   swap_protect: 45m   # keep a model this long after a chat used it
-  # coding-256:           # only where a chat may grow this long, in tokens
-  #   at_least: medium-coder
-  #   context: 262144
   # house:                # for programs that cannot be set up otherwise
   #   at_least: small-chat
   #   aliases: ["old-model:7b-instruct", "older-*"]

@@ -64,24 +64,32 @@ lacks:                        # models that cannot do something
 
 ### Context Size {#context-size}
 
-A chat that outgrows its host has to move or be cut short. Add one of these endings to the name of any task, or of one of its aliases, and it is only answered where a request of that length surely fits. A client can then rely on it from the first message:
+A chat that outgrows its host has to move or be cut short. Add a size to the name of any task, or of one of its aliases, and it is only answered where a request of that length surely fits. A client can then rely on it from the first message. The number counts in units of 1024 tokens:
 
-| Ending | Tokens | For example |
-|--------|--------|-------------|
-| `-256` | 262144 | `coding-256` |
-| `-512` | 524288 | `coding-512` |
-| `-1024` | 1048576 | `coding-1024` |
+| Name | Tokens |
+|------|--------|
+| `coding` | any host will do |
+| `coding-256` | 262144 |
+| `coding-384` | 393216 |
+| `coding-1024` | 1048576 |
 
-Nothing has to be written for them. A name that means something by itself comes first: a task, an alias (also one with a `*`), a model of the ranking, or one that a host here has. They are only listed where a host has the room.
+**Use the context limit that is set in the client**, and the same name for the whole session. A chat with a limit of 512K then begins as `coding-512`, and its first short message already goes to a host where it can grow that far, even if a smaller one is free. It never has to move for its length, so what the host has in its cache stays useful.
 
-For another length, or as the normal case, a task can say it itself:
+Nothing has to be written for them: the line for `coding` counts for every size, also after you change it. The size only decides which hosts have the room. The models are the same, a chat that goes from one size to another stays on its host if that has enough, and the statistics count all of them as `coding`.
+
+- Any whole number from 1 to 99999 works, without zeros in front. Model lists only show `-256`, `-512` and `-1024`, and only where a host has the room.
+- A name that means something by itself comes first: a task, an alias (also one with a `*`), a model of the ranking, or one that a host here has.
+
+A task can also say itself how much it always needs. The name is free there:
 
 ```yaml
 tasks:
   reading: {at_least: medium-chat, context: 2097152}
 ```
 
-The name is free there, the number is what counts. `/olla/proxy/v1/models` gives it as `context_length`.
+`/olla/proxy/v1/models` gives the number as `context_length`.
+
+**Do not write a line for `coding-256` beside one for `coding`**, unless it is to be something else. Such a line still works, but it is then a task of its own: it does not follow when you change `coding`, and a chat that goes from one to the other may change its host. Cholla names such lines in its log when it reads the file.
 
 A host qualifies with a model if the context it [reports](load-balancing.md#limits-from-the-host) for that model is large enough, or else its `context_size`. When both are known the smaller one counts. What a Saguaro declares counts at once, also for a model that it has never loaded: if less turns out to fit, the host says so after the first load and no longer qualifies. Set `context_size` on
 
@@ -90,7 +98,7 @@ A host qualifies with a model if the context it [reports](load-balancing.md#limi
 
 A [linked gateway](peers.md) needs no `context_size`. It says how long a request may be on the best of its hosts, and is told the length with each request for such a task, so that only a host with that much answers there. If one of its hosts does not say how much it has, set `context_size` to what that one takes: it then counts even if the others report less, and only such a host gets the requests that are too long for them. It is also an upper limit for the whole gateway, so it must not be less than the most that any of its hosts reports. Better: set `context_size` for that host at its own gateway, and none here. One before 0.15.0 does neither: set `context_size` to what all of its hosts have.
 
-If every host that qualifies is full, held or down, the request waits or gets a `503` as usual. If none qualifies at all it gets a `404` with the code `context_unavailable` at once, and the task is not listed.
+If every host that qualifies is full, held or down, the request waits or gets a `503` as usual. If none qualifies at all it gets a `404` with the code `context_unavailable` at once, which names the largest size that this client can have, and the task is not listed.
 
 ### Several Names for One Task {#aliases}
 

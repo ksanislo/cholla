@@ -347,7 +347,11 @@ func qualityUnavailable(decision *domain.ModelRoutingDecision) error {
 		return nil
 	}
 	if decision.Reason == qualityCodeNoContext {
-		return errors.New("no host can give this model name the context size it stands for")
+		const message = "no host can give this model name the context size it stands for"
+		if most := decision.LargestContext; most >= 1024 {
+			return fmt.Errorf("%s, the largest is %d (%d tokens)", message, most>>10, most)
+		}
+		return errors.New(message)
 	}
 	return errors.New("no healthy endpoint serves a model of the requested quality")
 }

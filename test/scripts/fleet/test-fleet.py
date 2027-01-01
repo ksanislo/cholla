@@ -1472,6 +1472,34 @@ def scenario_peers_context(f):
     f.check("and comes back with it", got == (200, "peer", [0, 0, 1]), got)
 
 
+def scenario_sized_chats(f):
+    """The size after a task is the client's own limit, so it decides from a short first message on where a chat goes."""
+    near, large, small = (Saguaro(f, n, ["m"], slots=4) for n in ("near", "large", "small"))
+    for host, size in ((near, 262144), (large, 1048576), (small, 262144)):
+        host.set(settle=False, capacity=True, context=size)
+    hold = f.dir / "near.hold"
+    pair(f, [saguaro_endpoint(near, 200, 0, ["m"], hold_files=[str(hold)]), saguaro_endpoint(large, 1, 0, ["m"])],
+         [saguaro_endpoint(small, 100, 0, ["m"])], x_side={"model_ranking_file": ranking_file(f, "ranking: [m]\ntasks: {coding: m}\n")})
+    wait_for(lambda: "coding-1024" in listed(f), 20, "the hosts to say what they have")
+    busy = [f.send([user(f"fill {i}")], "coding-1024", stream=True) for i in range(2)]
+    f.check("the large host is the busier one", [r.endpoint for r in busy] == ["large"] * 2, [r.endpoint for r in busy])
+
+    def stays(name, first, turns=5):
+        chat = Chat(f, f"short {name} {hold.exists()}", name)
+        hosts, _, status = run_turns(chat, turns)
+        f.check(f"{name} goes to {first} at once and stays" + (" while near is held" if hold.exists() else ""),
+                hosts == [first] * turns and set(status) == {200}, (hosts, status))
+        return chat
+
+    for name, first in (("coding", "near"), ("coding-256", "near"), ("coding-384", "large"), ("coding-512", "large")):
+        stays(name, first)
+    hold.touch()
+    time.sleep(3)
+    for name, first in (("coding-256", "peer"), ("coding-384", "large"), ("coding-512", "large")):
+        stays(name, first)
+    f.close_streams()
+
+
 def scenario_peers_context_silent(f):
     """One host behind the peer says how long a request may be, another does not. The context_size set for the peer stands for the second."""
     for name, size in (("without", None), ("with", 524288)):
@@ -3100,6 +3128,11 @@ def scenario_capacity_report(f):
             (listed.get("coding-256"), listed.get("coding-1024")) == (262144, 1048576) and "coding-4096" not in listed, listed)
     r = f.send([user("x")], "coding-4096", timeout=5)
     f.check("a size that no host has is refused at once", r.status == 404 and b"context size" in r.body, (r.status, r.body))
+    f.check("and the answer names the largest", b"1024 (1048576 tokens)" in r.body, r.body)
+    r = f.send([user("x")], "coding-384", timeout=5)
+    f.check("any other size works, without a line for it", (r.status, r.endpoint) == (200, "a") and "coding-384" not in listed, (r.status, r.endpoint))
+    r = f.send([user("x")], "coding-4095", timeout=5)
+    f.check("or is refused like a written one", r.status == 404 and b"1024 (1048576 tokens)" in r.body, (r.status, r.body))
 
     hold.touch()
     time.sleep(0.7)

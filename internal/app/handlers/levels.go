@@ -81,11 +81,46 @@ func newModelNaming(cfg *config.Config, ranking *config.ModelRanking, log logger
 	named.setDefault(cfg.DefaultModel)
 	named.addContextEndings() // of default
 	named.resolver = registry.NewAliasResolverWithUnification(named.aliases, log, cfg.ModelRegistry.EnableUnifier)
+	named.resolver.Derive(func(name string) (string, []string) {
+		if canonical, rule := named.sized(name); rule != nil {
+			return canonical, rule.Models
+		}
+		return "", nil
+	})
 	return named
 }
 
-// addContextEndings gives every task and its aliases the names for a longer context, unless such a
-// name means something else already.
+// sized returns the rule for the name of a task, or of an alias of one, with any size after it, and
+// that name as the task is written. Without a rule name means nothing of the kind.
+func (n *modelNaming) sized(name string) (canonical string, rule *config.LevelRule) {
+	base, tokens, ok := config.CutContextSize(name)
+	if !ok || n.quality == nil || config.HasContextEnding(base) || n.meansOther(name) {
+		return "", nil
+	}
+	alias, ok := n.resolver.ListedAliasName(base)
+	if !ok || n.quality.rules[alias] == nil {
+		return "", nil
+	}
+	return alias + name[len(base):], n.quality.rules[alias].WithContext(tokens)
+}
+
+// meansOther reports whether the ranking gives name a meaning in which a size has no part.
+func (n *modelNaming) meansOther(name string) bool {
+	_, ranked := n.quality.modelRank[config.QualityModelKey(name)]
+	return ranked || n.quality.patternTask(name) != ""
+}
+
+// withoutSize returns the alias that alias stands for with a size, or itself if it was written so.
+func (n *modelNaming) withoutSize(alias string) string {
+	_, listed := n.aliases[alias]
+	if _, generated := n.generated[alias]; !listed || generated {
+		alias, _, _ = config.CutContextSize(alias)
+	}
+	return alias
+}
+
+// addContextEndings gives every task and its aliases those names for a longer context that are
+// listed, unless such a name means something else already.
 func (n *modelNaming) addContextEndings() {
 	if n.quality == nil {
 		return
@@ -104,11 +139,10 @@ func (n *modelNaming) addContextEndings() {
 		for _, size := range config.ContextEndings {
 			long := name + size.Ending
 			_, used := taken[strings.ToLower(long)]
-			_, ranked := n.quality.modelRank[config.QualityModelKey(long)]
-			if used || ranked || n.quality.patternTask(long) != "" {
+			if used || n.meansOther(long) {
 				continue
 			}
-			sized := rule.WithContext(rule.Task.Name+size.Ending, size.Tokens)
+			sized := rule.WithContext(size.Tokens)
 			n.quality.rules[long], n.aliases[long] = sized, sized.Models
 			n.generated[long] = struct{}{}
 		}
@@ -150,6 +184,16 @@ func (n *modelNaming) setDefault(target string) {
 			n.quality.rules[config.DefaultModelName] = n.quality.rules[alias]
 		}
 		return
+	}
+	if base, tokens, ok := config.CutContextSize(target); ok && n.quality != nil && !config.HasContextEnding(base) && !n.meansOther(target) {
+		if alias, known := canonical(base); known && n.quality.rules[alias] != nil {
+			rule := n.quality.rules[alias].WithContext(tokens)
+			for _, name := range []string{target, config.DefaultModelName} {
+				n.quality.rules[name], n.aliases[name] = rule, rule.Models
+			}
+			n.fallback, n.generated[target] = target, struct{}{}
+			return
+		}
 	}
 	n.fallback = config.DefaultModelName
 	n.aliases[n.fallback] = []string{target}
@@ -215,7 +259,11 @@ func (n *modelNaming) levelRuleFor(name string) *config.LevelRule {
 	}
 	if n.resolver != nil {
 		if alias, ok := n.resolver.CanonicalAliasName(name); ok {
-			return n.quality.rules[alias]
+			if _, listed := n.aliases[alias]; listed {
+				return n.quality.rules[alias]
+			}
+			_, rule := n.sized(name)
+			return rule
 		}
 	}
 	return nil
@@ -332,8 +380,7 @@ func (a *Application) linkedRule(r *http.Request) *config.LevelRule {
 	if name == "" || !domain.IsViaOlla(r.Context()) || named.quality == nil || named.resolver == nil || len(named.quality.tiers) == 0 {
 		return nil
 	}
-	name, _ = named.resolver.CanonicalAliasName(name)
-	if rule := named.quality.rules[name]; rule != nil {
+	if rule := named.levelRuleFor(name); rule != nil {
 		return rule
 	}
 	worst := named.quality.tiers[len(named.quality.tiers)-1]
@@ -488,6 +535,7 @@ func (a *Application) resolveLevelEndpoints(ctx context.Context, profile *domain
 		// Waiting would not help, so the client is not told to come back.
 		profile.RoutingDecision.Reason = qualityCodeNoContext
 		profile.RoutingDecision.StatusCode = http.StatusNotFound
+		profile.RoutingDecision.LargestContext = room.largest
 	}
 	return []*domain.Endpoint{}
 }
@@ -501,6 +549,7 @@ type contextRoom struct {
 	tokens   int64 // 0 is any
 	enough   bool  // one has it, or may have it once it is back
 	tooSmall bool  // one has the model, but not the context
+	largest  int64 // the most that such a one has
 }
 
 // anything reports whether every host with the model will do.
@@ -536,7 +585,7 @@ func (a *Application) modelsWithRoom(ctx context.Context, models []string, room 
 			if size >= room.tokens || (size == 0 && mayStillSay(endpoint)) {
 				has, room.enough = true, true
 			} else {
-				room.tooSmall = true
+				room.tooSmall, room.largest = true, max(room.largest, size)
 			}
 		}
 		return !has && (unable || room.tokens > 0 || lacking(model))
