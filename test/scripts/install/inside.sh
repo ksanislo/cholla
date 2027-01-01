@@ -463,6 +463,11 @@ part_down() { # a way to a release that works, whatever is broken
   runuser -u alice -- sh -c 'flock -n /run/lock/cholla-deploy.lock sleep 5' & sleep 0.3
   ok "nobody else can hold the lock" tool stage 1.0.1 --replace
   no "nor open it for writing" "Permission denied" runuser -u alice -- sh -c ': >>/run/cholla-deploy.lock'
+  no "nor for reading, which is enough to hold it" "Permission denied" runuser -u alice -- sh -c ': </run/cholla-deploy.lock'
+  chmod 0644 /run/cholla-deploy.lock # as an earlier version has left it
+  runuser -u alice -- sh -c 'exec 9</run/cholla-deploy.lock; flock 9; touch /tmp/holds; exec sleep 300' & for _ in $(seq 50); do [[ ! -e /tmp/holds ]] || break; sleep 0.1; done
+  no "who has opened it before is named" "alice keeps /run/cholla-deploy.lock open" tool test
+  kill "$(pgrep -u alice -x sleep)"; ok "after that it works" tool test; ok "and is for root only" mode /run/cholla-deploy.lock "600 root root"
   runuser -u cholla -- mkdir -p /run/cholla/changing/x
   ok "nor be in the way" tool test; ok "activate" tool activate; ok "1.0.1 runs" runs 1.0.1
   ok "stage" tool stage --settings

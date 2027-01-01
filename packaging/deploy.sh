@@ -1182,8 +1182,20 @@ end_job() {
 }
 
 take_lock() {
+  local file pid
+  # Whoever can open it for reading can hold it, so that is for root only. An earlier version made it
+  # readable for all.
+  (umask 077; : >>"$lock")
+  chmod 0600 "$lock"
   exec 9>"$lock"
-  flock -n 9 || { action=; fail "another run is at work, or what was broken off is being put right. That takes up to two minutes. See: status"; }
+  if flock -n 9; then return; fi
+  action=
+  while IFS= read -r file; do
+    pid=${file#/proc/} pid=${pid%%/*}
+    [[ $(stat -c %u "/proc/$pid" 2>/dev/null || echo 0) == 0 ]] ||
+      fail "$(stat -c %U "/proc/$pid") keeps $lock open with the process $pid ($(cat "/proc/$pid/comm")), since a time when everybody could. End that process and call again"
+  done < <(find /proc/[0-9]*/fd -lname "$lock" 2>/dev/null || true)
+  fail "another run is at work, or what was broken off is being put right. That takes up to two minutes. See: status"
 }
 
 main() {
