@@ -49,14 +49,14 @@ type proxyRequest struct {
 	client        string // the client's name; empty without client keys
 	// pausedWhy is what to say then, if not that every host is paused.
 	pausedWhy string
-	// hostsOff is set if the model is known, but only on hosts that do not answer.
-	hostsOff bool
 	// refusal is a word for why Olla itself turned the request away, if it did.
 	refusal       string
 	contentLength int64
 	// upstreamStatus is the HTTP status the client received for a request that reached the
 	// proxy engine; 0 when unknown. Logged so a backend's own 4xx/5xx is visible per request.
 	upstreamStatus int
+	// hostsOff is set if the model is known, but only on hosts that do not answer.
+	hostsOff bool
 	// notForTask is set when a wildcard would have sent the unknown name to a chat model, but
 	// the request is not a chat.
 	notForTask bool

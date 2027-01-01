@@ -75,12 +75,7 @@ func (a *Application) RequireClientKey(mux *http.ServeMux) http.Handler {
 
 		client := clients.Authenticate(r.Header)
 		if client == nil && isClientRoute(pattern) && pattern != domain.FleetPath {
-			var wrongKey bool
-			client, wrongKey = clients.FromNetwork(r)
-			if client != nil && wrongKey && wrongKeyNoted.CompareAndSwap(false, true) {
-				a.logger.Info("A request with an unknown key is let in for its network, others will not be logged",
-					"client", client.Client.Name, "remote_addr", r.RemoteAddr)
-			}
+			client = a.clientByNetwork(clients, r, &wrongKeyNoted)
 		}
 		if client == nil {
 			if a.isDashboardRead(r, pattern) {
@@ -111,6 +106,17 @@ func (a *Application) RequireClientKey(mux *http.ServeMux) http.Handler {
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// clientByNetwork returns the client whose network the request comes from, or nil. noted is set
+// once the log has one with a wrong key.
+func (a *Application) clientByNetwork(clients *security.ClientRegistry, r *http.Request, noted *atomic.Bool) *security.AuthenticatedClient {
+	client, wrongKey := clients.FromNetwork(r)
+	if client != nil && wrongKey && noted.CompareAndSwap(false, true) {
+		a.logger.Info("A request with an unknown key is let in for its network, others will not be logged",
+			"client", client.Client.Name, "remote_addr", r.RemoteAddr)
+	}
+	return client
 }
 
 // forNamedHosts confines a request to the hosts that it names, if client may do that. It returns

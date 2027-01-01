@@ -153,7 +153,6 @@ type Application struct {
 	stickyStatsFn    func() *balancer.StickyStats
 	fleetFn          FleetFn
 	occupancyFn      func() <-chan struct{}
-	fleetWaits       fleetWaits
 	peerFreeFn       PeerFreeFn
 	giveBackFn       GiveBackFn
 	roomForFn        RoomForFn
@@ -165,7 +164,6 @@ type Application struct {
 	// liveNaming replaces aliasResolver and quality, and changes with the ranking file and the
 	// aliases in the config.
 	liveNaming    atomic.Pointer[modelNaming]
-	renaming      sync.Mutex                    // held to replace liveNaming
 	members       atomic.Pointer[Members]       // nil until SetMembers
 	configStatus  atomic.Pointer[ConfigStatus]  // nil without a config file
 	rankingStatus atomic.Pointer[RankingStatus] // nil without a ranking file
@@ -179,12 +177,14 @@ type Application struct {
 	throttles *logger.ThrottleSet
 	server    *http.Server
 	errCh     chan error
-	wildcards wildcardLog
 	machines  *machinePages // nil without a dashboard
 	// requestLog is nil when nothing records what requests took.
 	requestLog *stats.RequestLog
 	history    *history.History // nil when none is kept
+	wildcards  wildcardLog
 	counts     tokenCounts
+	fleetWaits fleetWaits
+	renaming   sync.Mutex // held to replace liveNaming
 }
 
 // NewApplication creates a new Application instance with all required dependencies

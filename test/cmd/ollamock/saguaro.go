@@ -47,8 +47,6 @@ type saguaroState struct {
 	Fail *mockFailure `json:"fail"`
 	// RankCeiling is the highest rank that any key may have, nil for no limit.
 	RankCeiling *int `json:"rank_ceiling"`
-	// SlowMS is how long the answer to every GET takes, those about its health included.
-	SlowMS int `json:"slow_ms"`
 	// Status is what /health reports. Anything but "ok" also turns requests away.
 	Status string `json:"status"`
 	// Refuse is one of the constants above, or empty.
@@ -57,6 +55,8 @@ type saguaroState struct {
 	// run, such as "writing" or "paused", or with "real" to each its own.
 	RequestState string `json:"request_state"`
 	mockCapacity
+	// SlowMS is how long the answer to every GET takes, those about its health included.
+	SlowMS int `json:"slow_ms"`
 	// ExpiresIn is the seconds until the idle unload that /api/ps reports, 0 for never.
 	ExpiresIn int `json:"expires_in"`
 	// Busy is how many slots are taken by requests this mock did not receive.

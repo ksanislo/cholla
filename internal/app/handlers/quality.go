@@ -27,9 +27,6 @@ const (
 	qualityCodeUnavailable = "quality_unavailable"
 	qualityCodeNoContext   = "context_unavailable"
 
-	// anthropicErrorEnvelope is the envelope type of every Anthropic error response.
-	anthropicErrorEnvelope = "error"
-
 	// inspectionMetaQualityFloor carries the parsed *qualityFloor to endpoint filtering.
 	inspectionMetaQualityFloor = "quality_floor"
 )
@@ -349,11 +346,11 @@ func qualityUnavailable(decision *domain.ModelRoutingDecision) error {
 }
 
 type apiErrorDetail struct {
-	Message string `json:"message"`
-	Type    string `json:"type"`
 	// OpenAI's schema requires both, with null for nothing.
-	Param *string `json:"param"`
-	Code  *string `json:"code"`
+	Param   *string `json:"param"`
+	Code    *string `json:"code"`
+	Message string  `json:"message"`
+	Type    string  `json:"type"`
 }
 
 type apiErrorBody struct {

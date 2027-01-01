@@ -42,23 +42,21 @@ const (
 // cataloguing. At the start it looks at all endpoints before the proxy accepts traffic, but waits
 // only for a moment for those that do not answer.
 type DiscoveryService struct {
+	statsCollector ports.StatsCollector
+	logger         logger.StyledLogger
+	registry       domain.ModelRegistry
+	endpointRepo   domain.EndpointRepository
+	// running ends with the service.
+	running        context.Context
 	config         *config.DiscoveryConfig
 	registryConfig *config.ModelRegistryConfig
 	healthChecker  *health.HTTPHealthChecker
-	statsCollector ports.StatsCollector
 	statsService   *StatsService
-	logger         logger.StyledLogger
 	modelDiscovery *discovery.ModelDiscoveryService
-	registry       domain.ModelRegistry
-	endpointRepo   domain.EndpointRepository
 	// staticRepo is endpointRepo as the one whose endpoints can be changed.
 	staticRepo *discovery.StaticEndpointRepository
 	// remembered is nil if nothing is to be kept on disk.
 	remembered *discovery.Remembered
-	saves      sync.Mutex // held to use remembered
-	saveFailed bool
-	// running ends with the service.
-	running context.Context
 	// purgeDeadFn, when set, is called with the endpoints that are not dead
 	// whenever a backend has died. Wired by the proxy layer so sticky
 	// session entries for dead backends are evicted promptly rather than waiting for TTL.
@@ -66,7 +64,9 @@ type DiscoveryService struct {
 	// while the health-check goroutine may concurrently invoke the callback.
 	purgeDeadFn atomic.Pointer[func([]*domain.Endpoint)]
 	// askSoonFn, when set, is called with each endpoint that has just come up.
-	askSoonFn atomic.Pointer[func(*domain.Endpoint)]
+	askSoonFn  atomic.Pointer[func(*domain.Endpoint)]
+	saves      sync.Mutex // held to use remembered
+	saveFailed bool
 }
 
 // NewDiscoveryService creates a new discovery service

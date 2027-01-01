@@ -683,7 +683,7 @@ func TestLive_AliasesAndLinks(t *testing.T) {
 		return resp.StatusCode
 	}
 	links := func() string {
-		req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, g.url+"/internal/ui/settings.json", http.NoBody)
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, g.url+"/internal/ui/settings.json", http.NoBody)
 		resp, err := g.client.Do(req)
 		if err != nil {
 			return ""

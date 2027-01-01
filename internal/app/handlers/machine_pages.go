@@ -108,7 +108,7 @@ func newMachinePages(a *Application) *machinePages {
 	m := &machinePages{app: a, taken: taken}
 	m.stopping, m.stop = context.WithCancel(context.Background())
 	if a.Config.Dashboard.Enabled {
-		addresses, login := "none", "none"
+		addresses, login := "nobody", "nobody"
 		if a.Config.Dashboard.MachinePages.ForAddresses() {
 			addresses = strings.Join(a.Config.Dashboard.AccessPolicy.AllowedCIDRs, ", ")
 		}
@@ -229,7 +229,7 @@ func (m *machinePages) serve(w http.ResponseWriter, r *http.Request) bool {
 	}
 	// Another site's page may lead to this one, but not read or change anything with the
 	// visitor's login.
-	if !(rest == "" && isRead(r)) && !fromOwnPage(r) {
+	if (rest != "" || !isRead(r)) && !fromOwnPage(r) {
 		m.app.noteRejected(r, "", http.StatusForbidden, "not from the machine's own page")
 		writeMachineError(w, http.StatusForbidden, "this request did not come from the machine's own page")
 		return true
