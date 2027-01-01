@@ -597,7 +597,7 @@ def scenario_or_better(f):
 
     def holds(mock, model):
         wait_for(lambda: mock.stats()["loaded"] == model, 10, f"{mock.name} to have {model}")
-        time.sleep(1.5)  # the gateway looks every second
+        time.sleep(2.5)  # the gateway looks every 2 seconds, and until then it may expect an earlier load
 
     f.check("an idle host with a better model loads the one that is named", ask() == (200, "a", "small"), ask())
     f.check("and a better one is left alone where it is", b.stats()["swaps"] == 0, b.stats())
