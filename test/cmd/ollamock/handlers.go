@@ -167,6 +167,9 @@ func (srv *mockServer) wrap(inner http.HandlerFunc) http.HandlerFunc {
 		if !srv.applyBehaviour(w, r) {
 			return
 		}
+		if srv.saguaro != nil {
+			srv.saguaro.slowGet(r)
+		}
 		inner(w, r)
 	}
 }

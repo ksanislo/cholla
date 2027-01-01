@@ -163,6 +163,7 @@ func (s *HTTPService) Start(ctx context.Context) error {
 		s.application.SetSharesFn(s.proxySvc.Shares)
 		s.application.SetModelsOnFn(s.proxySvc.ModelsOn)
 		s.application.SetPinnedModelFn(s.proxySvc.PinnedModel)
+		s.application.SetSeeksChatFn(s.proxySvc.SeeksChat)
 		s.application.SetRequestLog(s.proxySvc.RequestLog())
 		s.startHistory(ctx, s.proxySvc.RequestLog())
 	}

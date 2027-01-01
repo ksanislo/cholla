@@ -127,3 +127,33 @@ func TestFewestLost(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 }
+
+// Only a chat with earlier turns that nobody has listed or pinned has a reason to wait for
+// another list after a restart.
+func TestSeeksChat(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		affinity domain.StickyAffinity
+		setup    func(g *gate)
+		want     bool
+	}{
+		{"an unknown one", domain.StickyAffinity{Lookup: []string{"k", "older"}}, nil, true},
+		{"a new chat", domain.StickyAffinity{Lookup: []string{}}, nil, false},
+		{"one without a history", domain.StickyAffinity{}, nil, false},
+		{"a listed one", domain.StickyAffinity{Lookup: []string{"k", "older"}}, func(g *gate) { g.keeps("b", domain.ChatOnCard, 5, "older") }, false},
+		{"only its beginning is listed", domain.StickyAffinity{Lookup: []string{"k", "older", "first"}}, func(g *gate) { g.keeps("b", domain.ChatOnCard, 5, "first") }, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				g := newGate(t, queueConfig(), true, 2, 2, 2)
+				if tt.setup != nil {
+					tt.setup(g)
+				}
+				tt.affinity.Key, tt.affinity.Source, tt.affinity.Tags = "next", "test", tagsOf("next")
+				if got := g.sticky.SeeksChat(constants.WithStickyAffinity(modelCtx(t, "m"), tt.affinity), g.endpoints); got != tt.want {
+					t.Errorf("%v, want %v", got, tt.want)
+				}
+			})
+		})
+	}
+}

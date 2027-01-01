@@ -65,6 +65,8 @@ type DiscoveryService struct {
 	// Stored atomically because SetPurgeDeadEndpointsFn is called from the main goroutine
 	// while the health-check goroutine may concurrently invoke the callback.
 	purgeDeadFn atomic.Pointer[func([]*domain.Endpoint)]
+	// askSoonFn, when set, is called with each endpoint that has just come up.
+	askSoonFn atomic.Pointer[func(*domain.Endpoint)]
 }
 
 // NewDiscoveryService creates a new discovery service
@@ -188,6 +190,8 @@ func (s *DiscoveryService) Start(ctx context.Context) error {
 				"endpoint", endpoint.Name,
 				"url", endpoint.GetURLString())
 
+			s.askSoon(endpoint)
+
 			// Discover models for the recovered endpoint
 			if err := s.modelDiscovery.DiscoverEndpoint(ctx, endpoint); err != nil {
 				s.logger.Warn("Failed to discover models for recovered endpoint",
@@ -206,6 +210,9 @@ func (s *DiscoveryService) Start(ctx context.Context) error {
 		}
 		for _, endpoint := range endpoints {
 			endpoint.Availability.AwaitFirstLook()
+			if endpoint.LoadedModelsFormat == domain.LoadedModelsSaguaro {
+				endpoint.Availability.AwaitChats()
+			}
 		}
 		s.recallModels(ctx, endpoints)
 	}
@@ -312,6 +319,9 @@ func (s *DiscoveryService) lookFirst(endpoint *domain.Endpoint) {
 		return
 	}
 	failed := 0
+	if checked.Status == domain.StatusHealthy {
+		s.askSoon(checked)
+	}
 	if checked.Status == domain.StatusHealthy && !s.askFirst(checked, &failed) {
 		return
 	}
@@ -517,6 +527,15 @@ func (s *DiscoveryService) SetStatsService(statsService *StatsService) {
 // to evict sticky session entries for dead backends without waiting for TTL expiry.
 func (s *DiscoveryService) SetPurgeDeadEndpointsFn(fn func([]*domain.Endpoint)) {
 	s.purgeDeadFn.Store(&fn)
+}
+
+// SetAskSoonFn registers a function to call with each endpoint that has just come up.
+func (s *DiscoveryService) SetAskSoonFn(fn func(*domain.Endpoint)) { s.askSoonFn.Store(&fn) }
+
+func (s *DiscoveryService) askSoon(endpoint *domain.Endpoint) {
+	if fn := s.askSoonFn.Load(); fn != nil {
+		(*fn)(endpoint)
+	}
 }
 
 // SetOwnNames says which names mean something here, whatever peers call theirs.

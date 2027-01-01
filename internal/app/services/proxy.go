@@ -166,6 +166,9 @@ func (s *ProxyServiceWrapper) Start(ctx context.Context) error {
 			s.loadedModelsPoller.CountOwnRequests(s.statsCollector.GetConnectionCount)
 		}
 		s.loadedModelsPoller.ReportRequests(s.requestLog)
+		if s.discoverySvc != nil {
+			s.discoverySvc.SetAskSoonFn(s.loadedModelsPoller.AskSoon) // before the first round, which has those that are up already
+		}
 		s.loadedModelsPoller.Start()
 	}
 
@@ -225,6 +228,11 @@ func (s *ProxyServiceWrapper) SetModelRanking(ranking *config.ModelRanking, down
 		return
 	}
 	s.modelRanks, s.taskModels, s.downgradeAfter = ranks, tasks, downgradeAfter
+}
+
+// SeeksChat reports whether another list of chats may tell where the request's conversation is.
+func (s *ProxyServiceWrapper) SeeksChat(ctx context.Context, endpoints []*domain.Endpoint) bool {
+	return s.stickyWrapper != nil && s.stickyWrapper.SeeksChat(ctx, endpoints)
 }
 
 // PinnedModel returns the model that a request's conversation has had so far, if known.

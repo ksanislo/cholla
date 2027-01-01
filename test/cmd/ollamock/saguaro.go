@@ -47,6 +47,8 @@ type saguaroState struct {
 	Fail *mockFailure `json:"fail"`
 	// RankCeiling is the highest rank that any key may have, nil for no limit.
 	RankCeiling *int `json:"rank_ceiling"`
+	// SlowMS is how long the answer to every GET takes, those about its health included.
+	SlowMS int `json:"slow_ms"`
 	// Status is what /health reports. Anything but "ok" also turns requests away.
 	Status string `json:"status"`
 	// Refuse is one of the constants above, or empty.
@@ -620,6 +622,20 @@ func (s *saguaro) set(change func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	change()
+}
+
+// slowGet holds up a question about the host, as a slow or busy one does.
+func (s *saguaro) slowGet(r *http.Request) {
+	s.mu.Lock()
+	wait := time.Duration(s.state.SlowMS) * time.Millisecond
+	s.mu.Unlock()
+	if r.Method != http.MethodGet || wait <= 0 {
+		return
+	}
+	select {
+	case <-time.After(wait):
+	case <-r.Context().Done():
+	}
 }
 
 // current returns the state with the numbers of the loaded model, and its name. busy counts the

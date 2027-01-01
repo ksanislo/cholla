@@ -14,6 +14,8 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 
 - **A failure inside no longer shows addresses to anybody.** With `clients` a `500`, `502` or `503` already said only that the request could not be completed, with the request ID for the log. Now it does so without `clients` too. What went wrong is in the log under that ID.
 
+- **Chats find their hosts right after a start too.** Cholla asks a host for the chats that it keeps as soon as it is up, and a turn of an older chat that comes before the answer waits for it, 3 seconds at most. Until now such turns went to any host, which then had to read the whole chat again. New chats do not wait.
+
 - A host that comes up within the first minute after a start is used within about three seconds. It could take ten and more.
 
 - **A stop no longer waits 5 seconds for connections that never sent a request**, such as those that browsers keep ready. They are closed at once. Running requests are finished as before.

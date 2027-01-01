@@ -557,6 +557,7 @@ const firstLookWait = 5 * time.Second
 
 // acceptingEndpoints is acceptingNow, and while that finds none and may yet, it waits for a while.
 func (a *Application) acceptingEndpoints(ctx context.Context, pr *proxyRequest, choose func(context.Context) ([]*domain.Endpoint, error)) ([]*domain.Endpoint, error) {
+	a.awaitChatLists(ctx)
 	for deadline := time.Now().Add(firstLookWait); ; {
 		// Before the choice, or one that is asked in between would be missed.
 		pending := a.firstLooksPending(ctx)
@@ -571,6 +572,33 @@ func (a *Application) acceptingEndpoints(ctx context.Context, pr *proxyRequest, 
 			time.Sleep(firstLookPoll)
 		}
 		pr.paused, pr.pausedWhy, pr.profile.RoutingDecision = false, "", nil
+	}
+}
+
+// chatListWait is how long a conversation from before a restart waits for the hosts to say which
+// of them has it. A healthy host has said so within a moment, and to read a long conversation
+// again on another one takes longer than this.
+const chatListWait = 3 * time.Second
+
+// awaitChatLists waits while a host that has just been found, or is being looked for, may be the
+// one that keeps the request's conversation. New conversations wait for nothing, and no host is
+// waited for twice.
+func (a *Application) awaitChatLists(ctx context.Context) {
+	if a.seeksChatFn == nil || a.repository == nil {
+		return
+	}
+	for deadline := time.Now().Add(chatListWait); time.Now().Before(deadline) && ctx.Err() == nil; time.Sleep(firstLookPoll) {
+		all, err := a.repository.GetAll(ctx)
+		if err != nil || !slices.ContainsFunc(all, func(e *domain.Endpoint) bool { return e.Availability.ChatsAwaited() }) {
+			return // this is so for all but the first moments, so nothing else is looked at
+		}
+		all = usableEndpoints(ctx, all)
+		awaited := slices.ContainsFunc(all, func(e *domain.Endpoint) bool {
+			return e.Availability.ChatsAwaited() && (e.LastChecked.IsZero() || e.Status.IsRoutable()) && len(e.Availability.Holds()) == 0
+		})
+		if !awaited || !a.seeksChatFn(ctx, all) {
+			return
+		}
 	}
 }
 

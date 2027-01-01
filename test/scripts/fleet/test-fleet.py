@@ -3237,6 +3237,62 @@ def scenario_saguaro_chats(f):
     f.check("but decides between equals", r.endpoint == "b", r.endpoint)
 
 
+def scenario_restart_slow_hosts(f):
+    """The turns that come right after a restart find their hosts, although those take a while to say anything."""
+    hosts = [Saguaro(f, n, ["m"], 8) for n in "abc"]
+    for h in hosts:
+        h.set(settle=False, capacity=True, keeps_chats=True)
+    # Nothing answers at this address, which must hold up nobody.
+    gone = {**saguaro_endpoint(hosts[0], 100, 0, ["m"]), "name": "gone", "url": f"http://127.0.0.1:{free_port()}"}
+    endpoints = [{k: v for k, v in e.items() if k != "_models"} for e in [*(saguaro_endpoint(h, 100, 0, ["m"]) for h in hosts), gone]]
+
+    def start():
+        f.start_olla(endpoints, proxy={"queue": QUEUE, "sticky_sessions": {
+            "enabled": True, "key_sources": ["session_header", "conversation"]}}, wait=False)
+
+    def ready():
+        wait_for(lambda: {"a", "b", "c"} <= f.healthy(), 15, "all to be healthy")
+        time.sleep(3)
+
+    def at_once(work):
+        with ThreadPoolExecutor(len(work)) as pool:
+            return [x.result() for x in [pool.submit(w) for w in work]]
+
+    def listening():
+        try:
+            return get_json(f.port, "/internal/health")[0] == 200
+        except OSError:
+            return False
+
+    start()
+    ready()
+    chats = [Chat(f, f"chat {i}") for i in range(12)]
+    at_once([c.say for c in chats])
+    f.close_streams()
+    for slow in (0, 100, 400, 700):
+        before = [r.endpoint for r in at_once([c.say for c in chats])]
+        f.close_streams()
+        for h in hosts:
+            h.set(settle=False, slow_ms=slow)
+        f.proc.send_signal(signal.SIGTERM)
+        f.proc.wait(40)
+        start()
+        wait_for(listening, 10, "Olla to listen")
+        began = time.monotonic()
+        after = [r.endpoint for r in at_once([c.say for c in chats])]
+        took = time.monotonic() - began
+        f.close_streams()
+        f.check(f"with {slow} ms for each answer every chat stays", before == after and len(set(before)) > 1, list(zip(before, after)))
+        f.check(f"with {slow} ms nobody waits for long", took < 3.5, round(took, 1))
+        began = time.monotonic()
+        new = f.send([user(f"new, {slow}")])
+        f.check(f"with {slow} ms a new chat waits for nothing", new.status == 200 and time.monotonic() - began < 0.5, (new.status, round(time.monotonic() - began, 2)))
+        f.close_streams()
+        for h in hosts:
+            h.set(settle=False, slow_ms=0)
+        ready()
+
+
 def scenario_request_stats(f):
     """What requests do and took: from the host where it says so, and each client its own only."""
     s, old, b = Saguaro(f, "s", ["m"], 2), Saguaro(f, "old", ["o"], 2), Mock(f, "b", ["x"], "x")

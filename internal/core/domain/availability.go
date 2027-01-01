@@ -152,6 +152,7 @@ type Availability struct {
 	swapMu        sync.Mutex // held to change swap
 	listingWanted atomic.Bool
 	removed       atomic.Bool
+	chatsAwaited  atomic.Bool
 }
 
 // pauseRules is what the configuration says about pauses. It is replaced as a whole, so that

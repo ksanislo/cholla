@@ -144,6 +144,27 @@ func tagsOf(keys ...string) []string {
 	return tags
 }
 
+// SeeksChat reports whether the request goes on with a conversation that is neither pinned nor
+// on any of the lists that the endpoints have given, so that one more list may change where it
+// belongs.
+func (s *StickySessionWrapper) SeeksChat(ctx context.Context, endpoints []*domain.Endpoint) bool {
+	affinity := constants.GetStickyAffinity(ctx)
+	// Only earlier turns give keys to look up, see conversationAffinity.
+	if len(affinity.Lookup) == 0 || len(affinity.Tags) == 0 || slices.ContainsFunc(lookupKeys(affinity), s.store.Has) {
+		return false
+	}
+	// The deepest two are the last turn itself and the one before it. Others may also be those of
+	// a conversation that only began in the same way.
+	for _, tag := range tagsOf(affinity.Lookup[:min(2, len(affinity.Lookup))]...) {
+		for _, endpoint := range endpoints {
+			if _, ok := endpoint.Availability.Chat(tag); ok {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 type keptBy struct {
 	endpoint *domain.Endpoint
 	model    string // as the request may ask for it

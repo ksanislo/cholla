@@ -82,6 +82,19 @@ func (a *Availability) SetChats(list *ChatList) {
 	}
 }
 
+// AwaitChats notes that nobody has asked the backend since the start which chats it keeps.
+func (a *Availability) AwaitChats() { a.chatsAwaited.Store(true) }
+
+// ChatsAsked notes that somebody has, whatever came of it.
+func (a *Availability) ChatsAsked() {
+	if a != nil {
+		a.chatsAwaited.Store(false)
+	}
+}
+
+// ChatsAwaited reports whether nobody has asked yet.
+func (a *Availability) ChatsAwaited() bool { return a != nil && a.chatsAwaited.Load() }
+
 // ConfirmChats says that no chat was added or dropped until asOf.
 func (a *Availability) ConfirmChats(asOf time.Time) {
 	if a == nil {

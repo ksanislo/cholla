@@ -85,6 +85,9 @@ type LoadedModelsPoller struct {
 	known map[string]*domain.Endpoint
 	// kick starts the next round at once.
 	kick chan struct{}
+	// newly are endpoints that have just come up, which are asked beside the rounds: one of those
+	// may be waiting for a slow host.
+	newly chan *domain.Endpoint
 	// revisions remembers which report of a peer was read last, by endpoint URL.
 	revisions sync.Map
 	// aliases remembers the names of a Saguaro's model by endpoint URL.
@@ -139,6 +142,7 @@ func NewLoadedModelsPoller(repo domain.EndpointRepository, sink LoadedModelsSink
 		paused:      make(map[string]string),
 		known:       make(map[string]*domain.Endpoint),
 		kick:        make(chan struct{}, 1),
+		newly:       make(chan *domain.Endpoint, 16),
 		ownRequests: func(string) int64 { return 0 },
 	}
 }
@@ -162,8 +166,14 @@ func (p *LoadedModelsPoller) Start() {
 	ctx, cancel := context.WithCancel(context.Background())
 	p.cancel = cancel
 	p.done = make(chan struct{})
+	comers := make(chan struct{})
+	go func() {
+		defer close(comers)
+		p.askNewly(ctx)
+	}()
 	go func() {
 		defer close(p.done)
+		defer func() { <-comers }()
 		ticker := time.NewTicker(LoadedModelsPollInterval)
 		defer ticker.Stop()
 		for {
@@ -179,6 +189,30 @@ func (p *LoadedModelsPoller) Start() {
 			}
 		}
 	}()
+}
+
+// AskSoon has an endpoint that has just come up asked at once. It does not wait for that.
+func (p *LoadedModelsPoller) AskSoon(endpoint *domain.Endpoint) {
+	select {
+	case p.newly <- endpoint:
+	default: // the next round is soon enough
+	}
+}
+
+func (p *LoadedModelsPoller) askNewly(ctx context.Context) {
+	var asking sync.WaitGroup
+	defer asking.Wait()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case endpoint := <-p.newly:
+			// What peers say is read in order, by the rounds alone.
+			if endpoint.LoadedModelsFormat == domain.LoadedModelsSaguaro && !endpoint.Peer && !endpoint.Availability.Removed() {
+				asking.Go(func() { _ = p.poll(ctx, endpoint) }) // the rounds log what fails
+			}
+		}
+	}
 }
 
 // MembersChanged makes the poller look at once at which endpoints there are.
@@ -262,6 +296,7 @@ func (p *LoadedModelsPoller) poll(ctx context.Context, endpoint *domain.Endpoint
 		// One limit for all the questions, so that a slow host cannot delay the next poll.
 		limited, cancel := context.WithTimeout(ctx, loadedModelsTimeout)
 		defer cancel()
+		defer endpoint.Availability.ChatsAsked() // also if it fails: requests must not wait for it again
 		if err := p.pollSaguaro(limited, endpoint, asOf); err != nil {
 			return err
 		}

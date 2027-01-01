@@ -168,8 +168,10 @@ type Application struct {
 	configStatus  atomic.Pointer[ConfigStatus]  // nil without a config file
 	rankingStatus atomic.Pointer[RankingStatus] // nil without a ranking file
 	pinnedModelFn func(ctx context.Context) string
-	ownNamesFn    func(useOf func(name string) domain.NameUse)
-	rejectLog     *rejectLogs
+	// seeksChatFn tells whether another list of chats may say where a conversation belongs.
+	seeksChatFn func(ctx context.Context, endpoints []*domain.Endpoint) bool
+	ownNamesFn  func(useOf func(name string) domain.NameUse)
+	rejectLog   *rejectLogs
 	// throttles holds every rejection-log throttle the application created, so shutdown
 	// can report the tail of a flood that stopped just before it.
 	throttles *logger.ThrottleSet
@@ -361,6 +363,11 @@ func (a *Application) SetModelsOnFn(fn ModelsOnFn) {
 // SetPinnedModelFn wires in which model a conversation has had so far.
 func (a *Application) SetPinnedModelFn(fn func(ctx context.Context) string) {
 	a.pinnedModelFn = fn
+}
+
+// SetSeeksChatFn wires in whether another list of chats may tell where a conversation is.
+func (a *Application) SetSeeksChatFn(fn func(ctx context.Context, endpoints []*domain.Endpoint) bool) {
+	a.seeksChatFn = fn
 }
 
 // WatchOwnNames tells fn how to know the names that mean something here, now and whenever they
