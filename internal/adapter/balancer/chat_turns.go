@@ -34,9 +34,9 @@ func chatOf(ctx context.Context) (affinity domain.StickyAffinity, client string,
 	return affinity, client, len(affinity.Tags) > 0
 }
 
-// chatKeys is the keys of one chat, put together once per call so that looking each recent
-// chat over is then a single look-up instead of a walk over the whole history. The history
-// keys are kept as they were given, without the client glued on: a recent chat is this
+// chatKeys is the keys of one chat, put together once per call so that looking each recent chat
+// over is then one look-up, or one walk over the history when a set would not pay for itself. The
+// history keys are kept as they were given, without the client glued on: a recent chat is this
 // chat's when its key carries the client's prefix and what follows is one of them.
 type chatKeys struct {
 	// lookup holds the history keys as they were given, for the turns weighing that are many
