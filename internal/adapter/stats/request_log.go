@@ -1,6 +1,7 @@
 package stats
 
 import (
+	"cmp"
 	"hash/maphash"
 	"strconv"
 	"strings"
@@ -22,6 +23,10 @@ const (
 	hostRowWait = 30 * time.Second
 	maxAwaited  = 1000
 
+	// maxSettled is how many finished records wait to be collected. More than that only come
+	// together while whoever collects them hangs.
+	maxSettled = 50_000
+
 	// minWriteTime is the shortest writing time that says something about speed.
 	minWriteTime = 50 * time.Millisecond
 )
@@ -40,10 +45,13 @@ type RequestLog struct {
 	// that the host knows them by.
 	awaited map[string]awaitedReport
 	// ended is a ring once it is full, with the oldest at next.
-	ended     []endedRequest
-	next      int
-	seed      maphash.Seed
-	limit     int
+	ended []endedRequest
+	next  int
+	seed  maphash.Seed
+	limit int
+	// settled are the records that nothing will change any more, for whoever calls Settled.
+	settled   []*domain.RequestRecord
+	settles   bool
 	summaryMu sync.Mutex
 	mu        sync.Mutex
 }
@@ -186,6 +194,9 @@ func (l *RequestLog) Finish(progress *domain.RequestProgress, outcome domain.Req
 	delete(l.live, progress)
 	if at.Attempts == 0 {
 		l.forgetKeys(entry.keys)
+		if !outcome.ViaOlla {
+			l.settle(notStarted(&at, now, outcome))
+		}
 		return
 	}
 	record := newRecord(&at, now, outcome)
@@ -195,9 +206,65 @@ func (l *RequestLog) Finish(progress *domain.RequestProgress, outcome domain.Req
 		record = withHostReport(record, entry.report)
 	}
 	place := l.file(endedRequest{record: record, keys: entry.keys})
-	if at.HostID != "" && !reported {
-		l.await(at.HostID, awaitedReport{record: record, rank: at.Rank, place: place})
+	if at.HostID == "" || reported || !l.await(at.HostID, awaitedReport{record: record, rank: at.Rank, place: place}) {
+		l.settle(record)
 	}
+}
+
+// Refuse notes a request that was turned away before Begin.
+func (l *RequestLog) Refuse(about domain.RequestAbout, code string) {
+	if l == nil {
+		return
+	}
+	about.Client, about.Task, about.Model = recordedName(about.Client), recordedName(about.Task), recordedName(about.Model)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.settle(notStarted(&domain.RequestSnapshot{RequestAbout: about}, time.Now(), domain.RequestOutcome{Refused: code}))
+}
+
+// notStarted is the record of a request that no host got. The log itself leaves it out.
+func notStarted(at *domain.RequestSnapshot, now time.Time, outcome domain.RequestOutcome) *domain.RequestRecord {
+	took := now.Sub(at.Started).Seconds()
+	record := &domain.RequestRecord{
+		Started: at.Started, Ended: now, Model: at.Model, Client: at.Client, Task: at.Task, Rank: at.RequestAbout.Rank,
+		End: domain.EndRefused, Refusal: cmp.Or(outcome.Refused, domain.RefusedOther), TotalS: took, LineS: domain.Known(took),
+	}
+	if outcome.ClientGone {
+		record.End, record.Refusal = domain.EndClientGone, ""
+	}
+	return record
+}
+
+// KeepSettled has the log collect finished records for Settled.
+func (l *RequestLog) KeepSettled() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.settles = true
+}
+
+// settle notes that record is final. The caller holds the lock.
+func (l *RequestLog) settle(record *domain.RequestRecord) {
+	if l.settles && len(l.settled) < maxSettled {
+		l.settled = append(l.settled, record)
+	}
+}
+
+// Settled returns the requests that have ended since the last call, in no order, those that no
+// host got included. One that its host may still report comes later, unless all is set. The
+// records must not be changed.
+func (l *RequestLog) Settled(all bool) []*domain.RequestRecord {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.dropOldAwaited()
+	if all {
+		for id, awaited := range l.awaited {
+			delete(l.awaited, id)
+			l.settle(awaited.record)
+		}
+	}
+	settled := l.settled
+	l.settled = nil
+	return settled
 }
 
 // file adds an ended request in place of the oldest, and returns where it is. The caller holds the lock.
@@ -222,9 +289,10 @@ func newRecord(at *domain.RequestSnapshot, now time.Time, outcome domain.Request
 		Started: at.Started, Ended: now, ID: at.ID, Model: recordedName(at.Model), Host: at.Host, Client: at.Client, Task: at.Task,
 		End: outcome.End(answer.End), TotalS: now.Sub(at.Started).Seconds(), Attempts: at.Attempts, Stream: at.Stream,
 		PromptTokens: answer.Prompt, CachedTokens: answer.Cached, OutputTokens: answer.Output, ThinkingTokens: answer.Thinking,
+		Rank: at.RequestAbout.Rank, WentAhead: at.WentAhead, Refusal: outcome.Refused,
 	}
 	waited := at.Sent.Sub(at.Started).Seconds()
-	record.WaitS = domain.Known(waited)
+	record.WaitS, record.LineS = domain.Known(waited), domain.Known(waited)
 	switch {
 	case !at.FirstToken.IsZero():
 		read := at.FirstToken.Sub(at.Sent).Seconds()

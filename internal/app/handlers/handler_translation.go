@@ -550,6 +550,7 @@ func (a *Application) rejectUnroutableTranslation(w http.ResponseWriter, r *http
 
 	a.logRequestStart(pr, 0)
 	a.logRequestRejected(pr, status, reason)
+	a.noteRefused(r, pr, pr.stats.RoutingDecision)
 
 	clientErr := qualityUnavailable(decision)
 	if clientErr == nil {

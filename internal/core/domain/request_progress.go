@@ -51,6 +51,8 @@ const (
 	EndClientGone RequestEnd = "client_gone"
 	// EndUnknown is for an answer that arrived but does not say why it stopped.
 	EndUnknown RequestEnd = "unknown"
+	// EndRefused is for a request that Olla turned away. The log of requests has none of those.
+	EndRefused RequestEnd = "refused"
 )
 
 // Completed reports whether the model came to an end of its own, so that the request's
@@ -79,6 +81,8 @@ type RequestAbout struct {
 	Client  string
 	Task    string // the task or alias that was asked for, if any
 	Model   string // the model that was asked for
+	// Rank is what a host is told that does not limit it, if the request has one.
+	Rank Maybe[int64]
 }
 
 // RequestProgress follows one request through all its attempts. A nil one ignores every
@@ -96,6 +100,7 @@ type RequestProgress struct {
 	hostStatus int
 	stream     bool
 	mayPause   bool
+	wentAhead  bool
 	inLine     bool // in a peer's queue, as far as is known here
 	mu         sync.Mutex
 }
@@ -119,6 +124,8 @@ type RequestSnapshot struct {
 	InLine bool
 	// MayPause is set when the host may let the answer wait for a more important request.
 	MayPause bool
+	// WentAhead is set once the request was sent to a full host, ahead of others.
+	WentAhead bool
 }
 
 // NewRequestProgress begins to follow a request.
@@ -169,6 +176,16 @@ func (p *RequestProgress) SendsRank(rank *SentRank) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.rank = rank
+}
+
+// GoAhead notes that the request goes to a full host, where another one makes way for it.
+func (p *RequestProgress) GoAhead() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.wentAhead = true
 }
 
 const (
@@ -285,5 +302,6 @@ func (p *RequestProgress) Snapshot() RequestSnapshot {
 	return RequestSnapshot{
 		RequestAbout: about, Sent: p.sent, FirstToken: p.firstToken, Host: p.host, HostID: p.hostID, Rank: p.rank,
 		Answer: p.answer, Attempts: p.attempts, Stream: p.stream, HostStatus: p.hostStatus, MayPause: p.mayPause, InLine: p.inLine,
+		WentAhead: p.wentAhead,
 	}
 }

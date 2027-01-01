@@ -52,7 +52,7 @@ func (a *Admission) obsolete(w *waiter, now time.Time) error {
 		return nil
 	}
 	return &domain.AdmissionError{
-		Status: http.StatusServiceUnavailable, RetryAfter: limitRetryAfter, Waited: w.ticket.Waited + now.Sub(w.since), Reason: hostsRemoved,
+		Status: http.StatusServiceUnavailable, RetryAfter: limitRetryAfter, Waited: w.ticket.Waited + now.Sub(w.since), Code: domain.RefusedHostsRemoved, Reason: hostsRemoved,
 	}
 }
 

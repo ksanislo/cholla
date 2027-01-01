@@ -1,8 +1,10 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -26,12 +28,47 @@ func (a *Application) followRequest(ctx context.Context, r *http.Request, pr *pr
 		return ctx, r
 	}
 	if pr.progress == nil {
-		pr.progress = a.requestLog.Begin(domain.RequestAbout{
-			Started: pr.stats.StartTime, ID: pr.stats.RequestID, Client: pr.client, Model: pr.model, Task: a.taskName(r, pr),
-		}, constants.GetStickyAffinity(ctx))
+		pr.progress = a.requestLog.Begin(a.aboutRequest(ctx, r, pr), constants.GetStickyAffinity(ctx))
 	}
 	ctx = domain.WithRequestProgress(ctx, pr.progress)
 	return ctx, r.WithContext(ctx)
+}
+
+func (a *Application) aboutRequest(ctx context.Context, r *http.Request, pr *proxyRequest) domain.RequestAbout {
+	about := domain.RequestAbout{
+		Started: pr.stats.StartTime, ID: pr.stats.RequestID, Client: pr.client, Model: pr.model, Task: a.taskName(r, pr),
+	}
+	if rank, _ := constants.GetRequestRank(ctx); rank.Claimed {
+		about.Rank = domain.Known(int64(rank.Sent()))
+	}
+	return about
+}
+
+// noteRefused counts a request that no host here can serve. Only the history has it, by the
+// reason that decision gives. One from another Olla counts there, where it may go elsewhere.
+func (a *Application) noteRefused(r *http.Request, pr *proxyRequest, decision *domain.ModelRoutingDecision) {
+	if a.requestLog == nil || domain.IsViaOlla(r.Context()) || !core.Generates(r.Method, r.URL.Path) {
+		return
+	}
+	code := domain.RefusedOther
+	switch {
+	case pr.paused:
+		code = domain.RefusedOnHold
+	case decision != nil && decision.Reason != "":
+		code = decision.Reason
+	}
+	a.requestLog.Refuse(a.aboutRequest(r.Context(), r, pr), code)
+}
+
+// refusalCode names in one word why Olla itself did not serve a request, or returns "".
+func refusalCode(err error) string {
+	if refused, ok := errors.AsType[*domain.AdmissionError](err); ok {
+		return cmp.Or(refused.Code, domain.RefusedOther)
+	}
+	if errors.Is(err, core.ErrEndpointsPaused) {
+		return domain.RefusedOnHold
+	}
+	return ""
 }
 
 // finishRequest records how a request that was followed has ended.
@@ -40,7 +77,8 @@ func (a *Application) finishRequest(ctx context.Context, pr *proxyRequest) {
 		return
 	}
 	a.requestLog.Finish(pr.progress, domain.RequestOutcome{
-		Status: pr.upstreamStatus, Failed: pr.abortStream || pr.hadError, ClientGone: ctx.Err() != nil,
+		Status: pr.upstreamStatus, Failed: pr.abortStream || pr.hadError, ClientGone: ctx.Err() != nil, Refused: pr.refusal,
+		ViaOlla: domain.IsViaOlla(ctx),
 	})
 }
 

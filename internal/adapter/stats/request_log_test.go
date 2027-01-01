@@ -188,3 +188,49 @@ func TestRequestLog_Nil(t *testing.T) {
 	log.Finish(progress, answered)
 	assert.Empty(t, log.Recent(nil, 5))
 }
+
+func TestRequestLog_Settled(t *testing.T) {
+	t.Parallel()
+	log := newRequestLog(1)
+	end := func(name string, endpoint *domain.Endpoint, outcome domain.RequestOutcome) *domain.RequestProgress {
+		progress := log.Begin(domain.RequestAbout{Started: time.Now(), ID: name, Client: name, Rank: domain.Known[int64](7)}, domain.StickyAffinity{})
+		if endpoint != nil {
+			progress.GoAhead()
+			progress.Attempt(endpoint, "m")
+		}
+		log.Finish(progress, outcome)
+		return progress
+	}
+	end("before", host("h"), answered)
+	assert.Empty(t, log.Settled(true), "nobody asked for them")
+	log.KeepSettled()
+
+	end("plain", host("h"), answered)
+	reported := end("reported", saguaro("s"), answered)
+	end("silent", saguaro("s"), answered)
+	end("full", nil, domain.RequestOutcome{Status: 503, Refused: domain.RefusedBusy})
+	end("left", nil, domain.RequestOutcome{ClientGone: true})
+	end("elsewhere", nil, domain.RequestOutcome{Status: 503, Refused: domain.RefusedBusy, ViaOlla: true})
+	log.Refuse(domain.RequestAbout{Started: time.Now(), Client: "unknown"}, "model_not_found")
+	log.NoteHostRequests("s", domain.HostRequests{Ended: []domain.HostRequest{{ID: reported.HostID(), PausedS: domain.Known(3.0)}}})
+
+	byClient := func(records []*domain.RequestRecord) map[string]domain.RequestRecord {
+		got := make(map[string]domain.RequestRecord)
+		for _, record := range records {
+			got[record.Client] = *record
+		}
+		return got
+	}
+	got := byClient(log.Settled(false))
+	assert.Len(t, got, 5, "all but the one that its host may still report, and the one that another Olla has")
+	assert.Equal(t, domain.Known(3.0), got["reported"].PausedS, "although it has left the log")
+	assert.True(t, got["plain"].WentAhead)
+	assert.Equal(t, domain.Known[int64](7), got["plain"].Rank)
+	assert.Equal(t, domain.EndRefused, got["full"].End)
+	assert.Equal(t, domain.RefusedBusy, got["full"].Refusal)
+	assert.Equal(t, domain.EndClientGone, got["left"].End)
+	assert.Equal(t, "model_not_found", got["unknown"].Refusal)
+	assert.Len(t, byClient(log.Settled(true)), 1)
+	assert.Empty(t, log.Settled(true))
+	assert.Len(t, log.Recent(nil, 9), 1, "refused ones are not in the log")
+}

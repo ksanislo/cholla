@@ -99,27 +99,33 @@ func (l *RequestLog) NoteHostRequests(endpoint string, report domain.HostRequest
 		}
 		delete(l.awaited, id)
 		noteRank(awaited.rank, row)
+		record := withHostReport(awaited.record, row)
 		if ended := &l.ended[awaited.place]; ended.record == awaited.record {
-			ended.record = withHostReport(awaited.record, row)
+			ended.record = record
 		}
+		l.settle(record)
 	}
 	return lowered
 }
 
-// await keeps in mind that a host may still report an ended request. The caller holds the lock.
-func (l *RequestLog) await(id string, awaited awaitedReport) {
+// await keeps in mind that a host may still report an ended request, and returns false if too
+// many do already. The caller holds the lock.
+func (l *RequestLog) await(id string, awaited awaitedReport) bool {
 	if len(l.awaited) >= maxAwaited {
 		l.dropOldAwaited()
 	}
-	if len(l.awaited) < maxAwaited {
-		l.awaited[id] = awaited
+	if len(l.awaited) >= maxAwaited {
+		return false
 	}
+	l.awaited[id] = awaited
+	return true
 }
 
 func (l *RequestLog) dropOldAwaited() {
 	for id, awaited := range l.awaited {
 		if time.Since(awaited.record.Ended) > hostRowWait {
 			delete(l.awaited, id)
+			l.settle(awaited.record)
 		}
 	}
 }

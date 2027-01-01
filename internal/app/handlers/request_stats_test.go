@@ -310,8 +310,13 @@ func TestRequestStats_Failures(t *testing.T) {
 func TestRequestStats_OnlyWhatReachesAHost(t *testing.T) {
 	t.Parallel()
 	h, log := recordingHarness(t, "olla", statusRoutes()[0], answeringBackend(t, "stop", true).URL)
+	log.KeepSettled()
 	h.post("no-such-model", false)
 	assert.Empty(t, log.Recent(nil, 10), "a wrong name must not push out real requests")
+	settled := log.Settled(true)
+	require.Len(t, settled, 1, "the history counts it")
+	assert.Equal(t, domain.EndRefused, settled[0].End)
+	assert.Equal(t, constants.RoutingReasonModelNotFound, settled[0].Refusal)
 }
 
 func TestRequestStats_RefusedByTheQueue(t *testing.T) {
@@ -319,10 +324,14 @@ func TestRequestStats_RefusedByTheQueue(t *testing.T) {
 	for _, route := range statusRoutes() {
 		h, log := recordingHarness(t, "olla", route, answeringBackend(t, "stop", true).URL)
 		h.fleet.app.proxyService = &fullProxy{}
+		log.KeepSettled()
 		w := h.post(tagBareChat, true)
 		assert.Equal(t, http.StatusServiceUnavailable, w.Code, route.name)
 		assert.Empty(t, log.Recent(nil, 10), "%s: the queue counts it", route.name)
 		assert.Empty(t, log.Live(nil), route.name)
+		settled := log.Settled(true)
+		require.Len(t, settled, 1, route.name)
+		assert.Equal(t, domain.EndRefused, settled[0].End, route.name)
 	}
 }
 

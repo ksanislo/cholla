@@ -502,7 +502,7 @@ func (p *PrioritySelector) selectAvoidingSwaps(ctx context.Context, routable []*
 func errNothingSuitable() error {
 	return &domain.AdmissionError{
 		Status: http.StatusServiceUnavailable, RetryAfter: nothingSuitableRetryAfter,
-		Reason: "no host has a suitable model loaded, and none may load one for this request",
+		Code: domain.RefusedNotLoaded, Reason: "no host has a suitable model loaded, and none may load one for this request",
 	}
 }
 

@@ -182,6 +182,7 @@ func (p *PrioritySelector) overtake(ctx context.Context, endpoints []*domain.End
 // holds the lock of the loaded models.
 func (p *PrioritySelector) goAhead(ctx context.Context, candidates []swapCandidate, chosen *domain.Endpoint, lowest int, now time.Time) {
 	p.commit(ctx, candidates, chosen, now)
+	domain.RequestProgressFrom(ctx).GoAhead()
 	if choice := constants.GetModelChoice(ctx); choice != nil && chosen.Peer {
 		// commit goes by where a place is free.
 		choice.Pick(chosen.URLString, chosenModel(candidates)(chosen))

@@ -464,24 +464,24 @@ func (a *Admission) number(w *waiter) {
 // refusal says why w may not wait, or returns nil. The caller holds the lock.
 func (a *Admission) refusal(w *waiter, left time.Duration) error {
 	busy := &domain.AdmissionError{
-		Status: http.StatusServiceUnavailable, RetryAfter: a.cfg.RetryAfter, Waited: w.ticket.Waited,
+		Status: http.StatusServiceUnavailable, RetryAfter: a.cfg.RetryAfter, Waited: w.ticket.Waited, Code: domain.RefusedBusy,
 		Reason: "every host for this request is busy, try again later",
 	}
 	switch {
 	case a.closed:
-		busy.Reason, busy.RetryAfter = shuttingDown, limitRetryAfter
+		busy.Reason, busy.Code, busy.RetryAfter = shuttingDown, domain.RefusedShuttingDown, limitRetryAfter
 	case w.passes:
 		// The other Olla has the client and its other hosts, so the waiting is done there.
 		busy.RetryAfter = peerRetryAfter
 	case w.ticket.NoWait:
 	case left <= 0:
-		busy.KeepsTurn = w.peerWait != nil
+		busy.KeepsTurn, busy.Code = w.peerWait != nil, domain.RefusedTimedOut
 		a.timedOut(w)
 	case a.clientCrowded(w):
-		busy.Status = http.StatusTooManyRequests
+		busy.Status, busy.Code = http.StatusTooManyRequests, domain.RefusedClientWaiting
 		busy.Reason = "this API key has too many requests waiting"
 	case a.crowded():
-		busy.Reason = "too many requests are waiting, try again later"
+		busy.Reason, busy.Code = "too many requests are waiting, try again later", domain.RefusedQueueFull
 	default:
 		return nil
 	}
@@ -603,7 +603,7 @@ func (a *Admission) wait(w *waiter, left time.Duration) (*domain.Place, error) {
 	a.timedOut(w)
 	return nil, &domain.AdmissionError{
 		Status: http.StatusServiceUnavailable, RetryAfter: a.cfg.RetryAfter, Waited: w.ticket.Waited + time.Since(w.since),
-		Reason: "no host for this request became free in time, try again later", KeepsTurn: w.peerWait != nil,
+		Code: domain.RefusedTimedOut, Reason: "no host for this request became free in time, try again later", KeepsTurn: w.peerWait != nil,
 	}
 }
 
@@ -703,7 +703,7 @@ func (a *Admission) dispatch(live []*domain.Endpoint) {
 			if w.hopeless(live) {
 				a.refuse(w, &domain.AdmissionError{
 					Status: http.StatusServiceUnavailable, RetryAfter: a.cfg.RetryAfter, Waited: w.ticket.Waited + now.Sub(w.since),
-					Reason: "the model could not be loaded, and no other host has it",
+					Code: domain.RefusedLoadFailed, Reason: "the model could not be loaded, and no other host has it",
 				})
 			}
 			continue
@@ -1207,7 +1207,7 @@ func (a *Admission) admitNow(ctx context.Context, endpoints []*domain.Endpoint) 
 	if load.full(nil) || (len(allowed) == 0 && len(endpoints) > 0) {
 		return nil, &domain.AdmissionError{
 			Status: http.StatusTooManyRequests, RetryAfter: limitRetryAfter,
-			Reason: "this API key has as many requests running as it may",
+			Code: domain.RefusedClientRunning, Reason: "this API key has as many requests running as it may",
 		}
 	}
 	endpoint, err := a.Select(ctx, allowed)
@@ -1240,7 +1240,7 @@ func (a *Admission) Close() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.closed = true
-	refusal := &domain.AdmissionError{Status: http.StatusServiceUnavailable, RetryAfter: limitRetryAfter, Reason: shuttingDown}
+	refusal := &domain.AdmissionError{Status: http.StatusServiceUnavailable, RetryAfter: limitRetryAfter, Code: domain.RefusedShuttingDown, Reason: shuttingDown}
 	a.shutDown(refusal) // for those that wait at a peer
 	for _, w := range slices.Clone(a.waiting) {
 		a.refuse(w, refusal)

@@ -47,7 +47,9 @@ type proxyRequest struct {
 	sessionID     string
 	client        string // the client's name; empty without client keys
 	// pausedWhy is what to say then, if not that every host is paused.
-	pausedWhy     string
+	pausedWhy string
+	// refusal is a word for why Olla itself turned the request away, if it did.
+	refusal       string
 	contentLength int64
 	// upstreamStatus is the HTTP status the client received for a request that reached the
 	// proxy engine; 0 when unknown. Logged so a backend's own 4xx/5xx is visible per request.
@@ -195,6 +197,7 @@ func (a *Application) writeNoRoutableEndpoints(w http.ResponseWriter, r *http.Re
 	a.logRequestStart(pr, 0)
 	pr.captureStickyOutcome(r.Context(), r)
 	a.logRequestRejected(pr, status, reason)
+	a.noteRefused(r, pr, pr.stats.RoutingDecision)
 
 	// Headers must be set before http.Error, which calls WriteHeader.
 	a.setStickyResponseHeadersFromRequest(w, r)
@@ -742,6 +745,7 @@ func (a *Application) logRequestRejected(pr *proxyRequest, status int, reason st
 var errStreamAborted = errors.New("response aborted after bytes were sent to the client")
 
 func (a *Application) logRequestResult(pr *proxyRequest, err error) {
+	pr.refusal = refusalCode(err)
 	// A chunked body over the size cap fails mid-read and is answered 413 by handleProxyError.
 	// It is a client rejection, so it takes the sampled path rather than an ERROR per request.
 	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {

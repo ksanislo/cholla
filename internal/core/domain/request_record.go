@@ -16,10 +16,15 @@ type RequestRecord struct {
 	Task   string     `json:"task,omitempty"`
 	Chat   string     `json:"chat,omitempty"`
 	End    RequestEnd `json:"end"`
+	// Refusal says in one word why Olla turned the request away, after a host had declined it.
+	Refusal string `json:"refusal,omitempty"`
 	// CachedFrom says where the host had the cached part: card, ram or file.
 	CachedFrom string `json:"cached_from,omitempty"`
 	// WaitS is the time until a host began with the request.
-	WaitS          Maybe[float64] `json:"wait_s,omitzero"`
+	WaitS Maybe[float64] `json:"wait_s,omitzero"`
+	// LineS is the part of WaitS before the request was sent to the host that got it last:
+	// waiting for a place here or at a peer, and what earlier attempts took.
+	LineS          Maybe[float64] `json:"line_s,omitzero"`
 	ReadS          Maybe[float64] `json:"read_s,omitzero"`
 	WriteS         Maybe[float64] `json:"write_s,omitzero"`
 	PausedS        Maybe[float64] `json:"paused_s,omitzero"`
@@ -28,6 +33,7 @@ type RequestRecord struct {
 	CachedTokens   Maybe[int64]   `json:"cached_tokens,omitzero"`
 	OutputTokens   Maybe[int64]   `json:"output_tokens,omitzero"`
 	ThinkingTokens Maybe[int64]   `json:"thinking_tokens,omitzero"`
+	Rank           Maybe[int64]   `json:"rank,omitzero"`
 	// OthersRunning is how many requests ran beside it on the host, on average.
 	OthersRunning Maybe[float64] `json:"others_running,omitzero"`
 	TotalS        float64        `json:"total_s"`
@@ -38,7 +44,9 @@ type RequestRecord struct {
 	// WriteMayPause is set when the host may have paused the answer and did not say so. WriteS
 	// is then the time from the first token to the end, pauses included.
 	WriteMayPause bool `json:"write_may_pause,omitempty"`
-	Stream        bool `json:"stream"`
+	// WentAhead is set if it was sent to a full host, where another one made way for it.
+	WentAhead bool `json:"went_ahead,omitempty"`
+	Stream    bool `json:"stream"`
 }
 
 // UncachedTokens is the part of the prompt that the host had to read.
@@ -54,8 +62,13 @@ type RequestOutcome struct {
 	Status     int // of the answer, 0 if there was none
 	Failed     bool
 	ClientGone bool
+	// Refused says in one word why Olla turned the request away, if it did.
+	Refused string
 	// HostStatus is what the host answered with, 0 if it did not. RequestLog sets it.
 	HostStatus int
+	// ViaOlla is set for a request from another Olla. That one counts it if no host here gets
+	// it, and may try it here again.
+	ViaOlla bool
 }
 
 // End combines the outcome with what the answer said of its own end.

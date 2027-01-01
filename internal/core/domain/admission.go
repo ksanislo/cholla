@@ -212,7 +212,9 @@ func TicketFrom(ctx context.Context) *Ticket {
 // AdmissionError means that a request was not started because there is no place for it. It
 // is safe to send again.
 type AdmissionError struct {
-	Reason     string
+	Reason string
+	// Code names the reason for the statistics, in one word.
+	Code       string
 	Status     int
 	RetryAfter time.Duration
 	Waited     time.Duration
@@ -221,10 +223,28 @@ type AdmissionError struct {
 	KeepsTurn bool
 }
 
+// Codes of an AdmissionError.
+const (
+	RefusedBusy          = "busy"
+	RefusedTimedOut      = "waited_too_long"
+	RefusedQueueFull     = "queue_full"
+	RefusedClientWaiting = "client_waiting_limit"
+	RefusedClientRunning = "client_running_limit"
+	RefusedNotLoaded     = "model_not_loaded"
+	RefusedLoadFailed    = "load_failed"
+	RefusedHostsRemoved  = "hosts_removed"
+	RefusedKeyRemoved    = "key_removed"
+	RefusedShuttingDown  = "shutting_down"
+	// RefusedOnHold is for when every host that could have taken the request is paused.
+	RefusedOnHold = "hosts_on_hold"
+	// RefusedOther is for a request that never got to a host for another reason.
+	RefusedOther = "other"
+)
+
 // ErrClientRemoved refuses a request whose client has been taken out of the configuration
 // since it came in.
 func ErrClientRemoved() *AdmissionError {
-	return &AdmissionError{Status: http.StatusUnauthorized, Reason: "this API key is no longer valid"}
+	return &AdmissionError{Status: http.StatusUnauthorized, Code: RefusedKeyRemoved, Reason: "this API key is no longer valid"}
 }
 
 func (e *AdmissionError) Error() string {
