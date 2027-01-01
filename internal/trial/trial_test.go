@@ -1,6 +1,7 @@
 package trial
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,12 +38,13 @@ type gateway struct {
 	gone    string   // a name that is not there
 	clients []string // who may use host-1, default: agents and home
 	full    bool
+	state   string // of host-1, default: healthy
 }
 
 // status is that of every endpoint. A second host is the same with another name.
 func (g gateway) status() string {
 	loaded := map[bool]string{false: `{"model":"small-chat"}`}[g.loaded == "-"]
-	hosts := fmt.Sprintf(`{"name":"host-1","status":"healthy","peer":%t,"model_count":%d,"loaded_models":[%s]}`, g.peer, g.models, loaded)
+	hosts := fmt.Sprintf(`{"name":"host-1","status":%q,"peer":%t,"model_count":%d,"loaded_models":[%s]}`, cmp.Or(g.state, healthy), g.peer, g.models, loaded)
 	if g.more != "" {
 		hosts += fmt.Sprintf(`,{"name":"host-2","status":%q,"model_count":1,"loaded_models":[]}`, g.more)
 	}
@@ -275,6 +277,14 @@ func TestTrial_Compare(t *testing.T) {
 			assert.Contains(t, strings.Join(c.left, "\n"), tt.left)
 		})
 	}
+	// A client with a new key that the live one does not know, and then nobody it knows.
+	trial, _ := prepared(t, with(two, func(g *gateway) { g.gone = "old-name" }), two)
+	trial.Config.Clients = append([]config.ClientConfig{{Name: "changed"}}, trial.Config.Clients...)
+	trial.keys["changed"] = "another-key-00000000000000"
+	assert.Contains(t, trial.compare(t.Context()).wrong, "the name old-name is gone")
+	delete(trial.keys, "agents")
+	assert.Contains(t, strings.Join(trial.compare(t.Context()).wrong, "\n"), "names, places and contexts: cannot be compared")
+
 	trial, out := prepared(t, with(one, func(g *gateway) { g.gone = "old-name" }), two)
 	trial.Local.Accept = []string{"host-2 is gone", "no model large-chat"}
 	assert.Equal(t, 1, trial.Run(t.Context()), out.String())
@@ -294,6 +304,22 @@ func TestTrial_Ranks(t *testing.T) {
 	trial.Local.Accept = []string{"the rank of agents: a 9 counts as 5"}
 	trial.ranks(t.Context())
 	assert.Equal(t, 1, trial.faults, "a difference that is wanted")
+
+	// One that was just installed has no host that answers, so no rank can be lost.
+	down := func(r *http.Request) int {
+		return map[string]int{domain.FleetPath: http.StatusServiceUnavailable}[r.URL.Path]
+	}
+	trial, out = prepared(t, gateway{models: 1, rank: "5"}, gateway{refuses: down, state: "offline"})
+	trial.Config.Proxy.Queue.Enabled = true
+	require.NoError(t, trial.findLoaded(t.Context()))
+	trial.ranks(t.Context())
+	assert.Zero(t, trial.faults, out.String())
+	assert.Contains(t, strings.Join(trial.left, "\n"), "the rank of agents: the live one has no host that works")
+	trial, _ = prepared(t, gateway{models: 1, rank: "5"}, gateway{refuses: down})
+	trial.Config.Proxy.Queue.Enabled = true
+	require.NoError(t, trial.findLoaded(t.Context()))
+	trial.ranks(t.Context())
+	assert.Equal(t, 1, trial.faults, "but one whose hosts are only busy has a rank to lose")
 }
 
 func TestTrial_Finds(t *testing.T) {

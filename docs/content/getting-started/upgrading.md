@@ -12,6 +12,15 @@ On Linux with systemd, `deploy.sh` installs a release and keeps it up to date. I
 curl -fsSL https://github.com/ksanislo/cholla/releases/latest/download/deploy.sh | sudo bash -s -- install
 ```
 
+That starts with the default settings, which look for hosts on this machine and ask nobody for a key. To begin with your own instead, set it up before it goes live:
+
+```bash
+curl -fsSL https://github.com/ksanislo/cholla/releases/latest/download/deploy.sh | sudo bash -s -- stage
+nano /opt/cholla-staging/settings/cholla.yaml
+sudo /opt/cholla-staging/deploy.sh test --nothing-live
+sudo /opt/cholla-staging/deploy.sh activate
+```
+
 ## Three folders
 
 Each holds a complete release: the program, its settings and its keys. There are no others.

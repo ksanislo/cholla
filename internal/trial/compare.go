@@ -185,7 +185,11 @@ func (c *comparison) offers(now, before *offers, stage map[string]host) {
 // compareNames compares what each name that a request may use can count on.
 func (t *Trial) compareNames(ctx context.Context, c *comparison, now, before *offers) {
 	var stage, live domain.FleetReport
-	key := bearer(t.anyKey())
+	key, known := t.sharedKey(ctx)
+	if !known {
+		c.wrongf("names, places and contexts: cannot be compared, the live one knows no key of a client here")
+		return
+	}
 	if err := t.read(ctx, t.Live+domain.FleetPath, key, &live); err != nil {
 		c.leftf("names, places and contexts: the live one does not tell, %v", err)
 		return
@@ -216,6 +220,23 @@ func (t *Trial) compareNames(ctx context.Context, c *comparison, now, before *of
 			c.wrongf("%s has %d places with a context of %d, live %d with %d", l.ID, m.Places, m.Context, l.Places, l.Context)
 		}
 	}
+}
+
+// sharedKey returns a client's key that the live one knows too. Some may be new.
+func (t *Trial) sharedKey(ctx context.Context) (http.Header, bool) {
+	keys := []string{t.anyKey()}
+	for i := range t.Config.Clients {
+		if key := t.keys[t.Config.Clients[i].Name]; key != "" && key != keys[0] {
+			keys = append(keys, key)
+		}
+	}
+	for _, key := range keys {
+		a, err := t.ask(ctx, t.Live+domain.FleetPath, bearer(key), nil)
+		if err != nil || a.status != http.StatusUnauthorized {
+			return bearer(key), true
+		}
+	}
+	return nil, false
 }
 
 // apartWith names a host that explains another number for a name, or is "". Which models a task

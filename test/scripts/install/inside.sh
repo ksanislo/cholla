@@ -91,7 +91,7 @@ part_release() { # 8: only what was released
   no "a folder in a home" "not a place for a service" piped stage --dir /home/alice/cholla
   latest 1.0.0
   ok "the latest full release" piped stage; ok "is 1.0.0" folders 1.0.0 - -
-  ok "--pre takes the newest" piped stage --pre --replace; ok "is 1.0.7" folders 1.0.7 - -
+  ok "--pre takes the newest" piped stage --pre --replace; ok "is the newest" folders 1.0.9 - -
   ok "a beta by name" piped stage cholla-v1.0.1-beta.10 --replace
   ok "status names kind and commit" bash -c "bash /www/deploy.sh status >/tmp/st; grep commit /tmp/st | tail -1 >&2; grep -qF '1.0.1-beta.10  beta, more is to come  commit abcdef01' /tmp/st"
   no "staging is not thrown away silently" "holds 1.0.1-beta.10 already" piped stage
@@ -243,7 +243,9 @@ part_peers() { # 3
   ok "1.0.0 is ready" ready 1.0.0
   systemctl stop peer
   no "the linked gateway is down" "is not well" tool activate
-  ok "a revert does not ask for it" tool revert; ok "1.0.0 runs" runs 1.0.0
+  (sleep 4; systemctl start peer) &
+  ok "it is back after 4 s" tool activate; ok "1.0.0 runs" runs 1.0.0; wait; systemctl stop peer
+  ok "a revert does not ask for it" tool revert; ok "1.0.1 runs" runs 1.0.1
 }
 
 part_live() { # the running one reads its own files between the renames and the restart
@@ -251,6 +253,8 @@ part_live() { # the running one reads its own files between the renames and the 
   ok "other settings" tool stage --settings
   sed -i 's/old-name/new-name/' $D-staging/settings/ranking.yaml
   echo "another-key-of-the-test-00000000000000" >$D-staging/keys/agents.key
+  no "what cannot be compared with a new key has to be wanted" "has not passed" tool test; grep '^BAD' /tmp/out | sed 's/^/      /'
+  echo 'accept: ["names, places and contexts: cannot be compared", "the rank of agents: cannot be compared"]' >>$D-staging/settings/trial.yaml
   ok "test" tool test
   before=$(pid)
   ok "renamed, not restarted" until_paused 3 tool activate
@@ -286,7 +290,7 @@ part_apart() { # the staged one cannot touch anything of the live one
     sed -i '/^history_folder/d' $D-staging/settings/cholla.yaml
     echo "history_folder: $folder" >>$D-staging/settings/cholla.yaml
     printf '[Service]\nReadWritePaths=/srv/hist /tmp\n' >$D-staging/settings/service.conf
-    tool test >/tmp/test.out 2>&1 &
+    tool test --nothing-live >/tmp/test.out 2>&1 & # it is stopped
     for _ in $(seq 200); do s=$(systemctl show cholla-staging -p MainPID --value); [[ $s != 0 && /proc/$s/exe -ef $D-staging/cholla ]] && break; sleep 0.05; done
     in_staged() { nsenter -t "$s" -m -- "$@"; }
     no "the staged one sees none of the history in $folder" "No such file" in_staged ls $folder/hosts-v1.json

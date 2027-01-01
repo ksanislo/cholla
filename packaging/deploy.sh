@@ -47,6 +47,7 @@ changing=/run/cholla/changing       # the service tells linked gateways about it
 copy=/run/cholla-deploy.sh          # the folder this script is in moves while it works
 command=/usr/local/bin/cholla
 proof=15                            # seconds for the new one to become healthy, and again to answer
+peer_patience=12                    # seconds for a linked gateway to be well
 port_patience=30                    # seconds if something else has its port
 patience=60                         # seconds to answer if it is only the hosts that are busy
 watched=5                           # seconds that it has to stay up after that
@@ -85,7 +86,7 @@ port_note() {
 port_taken() {
   local run
   run=$(property InvocationID)
-  [[ -n $run ]] && journalctl "_SYSTEMD_INVOCATION_ID=$run" -n 50 --no-pager -o cat 2>/dev/null | grep -q 'address already in use'
+  [[ -n $run ]] && grep -q 'address already in use' < <(journalctl "_SYSTEMD_INVOCATION_ID=$run" -n 50 --no-pager -o cat 2>/dev/null)
 }
 in_container() { systemd-detect-virt --container --quiet; }
 
@@ -246,7 +247,7 @@ unpack() {
   rm -rf "${keep:?}/download"
   {
     echo "version=$version"
-    echo "commit=$(runuser -u cholla -- "$dir-staging/cholla" --version 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g' | grep -oiE 'commit[: ]+[0-9a-f]{7,40}' | grep -oE '[0-9a-f]{7,40}$' | head -1)"
+    echo "commit=$(runuser -u cholla -- "$dir-staging/cholla" --version 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g' | grep -oiE 'commit[: ]+[0-9a-f]{7,40}' | grep -oE '[0-9a-f]{7,40}$' | sed -n 1p)"
     echo "checksum=$checksum"
     echo "from=$site"
   } >"$dir-staging/release"
@@ -257,7 +258,7 @@ stage() {
   one_disk
   if [[ -e $dir-staging ]]; then
     [[ -n $replace ]] || fail "$dir-staging holds $(name_of "$dir-staging") already. Go on with it, or throw it away with --replace"
-    names=$(foreign "$dir-staging" | head -4 | xargs)
+    names=$(foreign "$dir-staging" | sed -n 1,4p | xargs)
     [[ -z $names || -e $dir-staging/unfinished ]] || fail "$dir-staging has files that this tool has not put there: $names. Take them away first"
   fi
   id -u cholla >/dev/null 2>&1 ||
@@ -553,10 +554,13 @@ prove() {
   began=$(now)
   while :; do
     code=0
-    limit=$((began + patience - $(now))) program "$dir" --trial answer 2>/run/cholla-deploy.answer || code=$?
+    last=$((began + patience - $(now)))
+    limit=$((last > 0 ? last : 1)) program "$dir" --trial answer 2>/run/cholla-deploy.answer || code=$?
     [[ $code != 0 ]] || break
     [[ $(property MainPID) == "$pid" ]] || { say "it has crashed since it became healthy"; return 1; }
-    if ((code == 2 || code == 124)); then
+    # 2 is the program's word for it. And if time is up, the request was still waiting, whatever
+    # signal it took to end it.
+    if ((code == 2 || (code > 2 && $(now) >= began + patience))); then
       (($(now) < began + patience)) || { say "it is healthy, but no host has answered within $patience seconds: $(tail -1 /run/cholla-deploy.answer)"; break; }
     elif (($(now) >= began + proof)); then
       say "no host answers through it: $(tail -1 /run/cholla-deploy.answer)"
@@ -771,7 +775,7 @@ foreign() (
 not_ours() {
   local names print
   if [[ -d $1/before-cholla ]]; then echo "it is from before this tool, with the services $(before "$1" | xargs)"; return; fi
-  names=$(foreign "$1" | head -4 | xargs -r -d '\n' printf '%q ')
+  names=$(foreign "$1" | sed -n 1,4p | xargs -r -d '\n' printf '%q ')
   if [[ -n $names ]]; then echo "it has files that this tool has not put there: $names"; return; fi
   complete "$1" || [[ -f $1/activated ]] || { echo "it is not from this tool"; return; }
   ! complete "$1" || genuine "$1" || { echo "files of the release were changed in it"; return; }
@@ -863,7 +867,7 @@ ready_to_activate() {
   fi
   may_go "$dir-old"
   if [[ -d $dir-staging/replaced && -n $(foreign "$dir-staging/replaced") ]]; then
-    fail "$dir-staging/replaced would be deleted, and it has files that this tool has not put there: $(foreign "$dir-staging/replaced" | head -4 | xargs)"
+    fail "$dir-staging/replaced would be deleted, and it has files that this tool has not put there: $(foreign "$dir-staging/replaced" | sed -n 1,4p | xargs)"
   fi
   if ((${#take_over[@]})); then
     :
@@ -883,10 +887,23 @@ ready_to_activate() {
   [[ -z $fresh ]] || return 0
   if [[ -n $up ]]; then address=$(program "$dir" --trial address); else address=$live_at; fi
   if [[ -n $address ]]; then program "$dir-staging" --trial loaded "$address" || fail "later $version could not show that it works. Nothing was changed"; fi
-  if ! program "$dir-staging" --trial peers; then
+  if ! peers_well; then
     [[ -n $was_down ]] || fail "while this one restarts, the linked gateway has to be there. Nothing was changed"
     say "NOTE: the linked gateway is no help, but this one is down already"
   fi
+}
+
+# peers_well: the linked gateways can stand in for this one. One that misses a single check of its
+# hosts says for some seconds that it has none, so it is asked again, but not while this one is
+# down: then that time is better spent.
+peers_well() {
+  local said end
+  end=$(($(now) + peer_patience))
+  until said=$(program "$dir-staging" --trial peers 2>&1); do
+    if [[ $said == *"being changed"* || -n ${was_down:-} ]] || (($(now) >= end)); then echo "$said" >&2; return 1; fi
+    sleep 1
+  done
+  [[ -n ${1:-} ]] || echo "$said"
 }
 
 # answers_before notes whether a host answers through the one that is to go.
@@ -907,7 +924,7 @@ activate() {
   answers_before
   begin_changing
   # Both sides mark themselves before they look at the other, so that they cannot both go on.
-  if [[ -z $fresh && -z $was_down ]] && ! program "$dir-staging" --trial peers >/dev/null; then done_changing; fail "the linked gateway is not there any more, see above. Nothing was changed"; fi
+  if [[ -z $fresh && -z $was_down ]] && ! peers_well quiet; then done_changing; fail "the linked gateway is not there any more, see above. Nothing was changed"; fi
   rights "$dir-staging" # from here on nobody edits it
   if [[ $(fingerprint "$dir-staging") != "$print" ]]; then done_changing; fail "$dir-staging was changed just now. Test again"; fi
   if ((${#take_over[@]})); then mkdir -p "$dir"; keep_before "${take_over[@]}"; fi
@@ -1039,7 +1056,7 @@ uninstall() {
   local name
   may_go "$dir-old"
   if [[ -d $dir-staging ]]; then
-    name=$(foreign "$dir-staging" | head -4 | xargs)
+    name=$(foreign "$dir-staging" | sed -n 1,4p | xargs)
     [[ -z $name ]] || fail "$dir-staging has files that this tool has not put there: $name. Take them away first"
   fi
   if ours; then
@@ -1143,7 +1160,7 @@ main() {
   for first in curl tar sha256sum runuser useradd flock systemd-run awk; do command -v "$first" >/dev/null || fail "$first is missing, install it first"; done
 
   if ours; then
-    dir=$(sed -n 's|^WorkingDirectory=-||p' "$unit" | head -1)
+    dir=$(sed -n 's|^WorkingDirectory=-||p' "$unit" | sed -n 1p)
   elif [[ -n $here && -f $here/release ]]; then
     dir=${here%-staging}; dir=${dir%-old}
   fi
