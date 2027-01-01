@@ -48,13 +48,13 @@ type Trial struct {
 	viewer string
 	Local  Local
 	loaded []string // models that are loaded somewhere now
+	left   []string // what was not compared or tried
 	faults int
 	// settling is for the health checks and model lists of a gateway that has just started.
 	settling time.Duration
 	// freeWait is for a place at a host that is busy.
 	freeWait time.Duration
-	ownHost  bool     // one that is no linked gateway is healthy, if there is any
-	left     []string // what was not compared or tried
+	ownHost  bool // one that is no linked gateway is healthy, if there is any
 }
 
 // Local is what matters in one place only, from the file trial.yaml beside the config.
