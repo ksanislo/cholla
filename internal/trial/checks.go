@@ -29,8 +29,9 @@ type host struct {
 	LoadedModels []struct {
 		Model string `json:"model"`
 	} `json:"loaded_models"`
-	ModelCount int  `json:"model_count"`
-	Peer       bool `json:"peer"`
+	Hosts      []host `json:"hosts"` // behind a linked gateway
+	ModelCount int    `json:"model_count"`
+	Peer       bool   `json:"peer"`
 }
 
 const healthy = "healthy"
@@ -41,13 +42,151 @@ func (t *Trial) read(ctx context.Context, url string, header http.Header, into a
 	if err != nil {
 		return err
 	}
+	return decode(a, url, into)
+}
+
+func decode(a *answer, url string, into any) error {
 	if a.status != http.StatusOK {
 		return fmt.Errorf("%s answers %d", url, a.status)
 	}
-	if err = json.Unmarshal(a.body, into); err != nil {
+	if err := json.Unmarshal(a.body, into); err != nil {
 		return fmt.Errorf("%s: %w", url, err)
 	}
 	return nil
+}
+
+// findLoaded notes what answers at once. Names are in lower case, as hosts differ in them.
+func (t *Trial) findLoaded(ctx context.Context) error {
+	hosts, err := t.status(ctx, t.Stage)
+	if err != nil {
+		return err
+	}
+	// What a linked gateway has is not always for this one to use, but without hosts of its own
+	// there is nothing else.
+	own := slices.ContainsFunc(t.Config.Discovery.Static.Endpoints, func(e config.EndpointConfig) bool { return !e.Peer })
+	found := map[string]bool{}
+	t.ownHost = !own
+	for _, h := range hosts {
+		if h.Status != healthy || h.Peer && own {
+			continue
+		}
+		t.ownHost = true
+		for _, m := range h.LoadedModels {
+			found[strings.ToLower(m.Model)] = true
+		}
+		for _, behind := range h.Hosts {
+			for _, m := range behind.LoadedModels {
+				found[strings.ToLower(m.Model)] = true
+			}
+		}
+	}
+	t.loaded = slices.Sorted(maps.Keys(found))
+	return nil
+}
+
+// hosts compares hosts, models, clients, names, places and contexts with the live one. The new
+// one may need a while until it knows them.
+func (t *Trial) hosts(ctx context.Context) {
+	var c *comparison
+	for end := time.Now().Add(t.settling); ; {
+		c = t.compare(ctx)
+		if !slices.ContainsFunc(c.wrong, func(text string) bool { return !t.accepted(text) }) || time.Now().After(end) || ctx.Err() != nil {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	if t.Live == "" {
+		t.verdict("the hosts are healthy", c.wrong)
+		t.leftOut("everything: there is no live one")
+	} else {
+		t.verdict("hosts, clients, models, names, places and contexts are as live", c.wrong)
+	}
+	for _, text := range c.left {
+		t.leftOut(text)
+	}
+	if err := t.findLoaded(ctx); err != nil {
+		t.badf("%v", err)
+	}
+}
+
+// ranks asks with the highest rank as each client, and compares what is left of it.
+func (t *Trial) ranks(ctx context.Context) {
+	if t.Live == "" {
+		return
+	}
+	for i := range t.Config.Clients {
+		name := t.Config.Clients[i].Name
+		if t.keys[name] == "" {
+			t.leftOut("the rank of " + name + ": its key cannot be read here")
+			continue
+		}
+		stage, err := t.rankOf(ctx, t.Stage, name)
+		live, liveErr := t.rankOf(ctx, t.Live, name)
+		switch {
+		case err != nil && liveErr != nil && err.Error() == liveErr.Error() && !errors.Is(err, errBusy):
+			t.leftOut(fmt.Sprintf("the rank of %s: %v, and the live one the same", name, err))
+		case err != nil:
+			t.badf("the rank of %s: %v", name, err)
+		case liveErr != nil:
+			t.badf("the rank of %s: cannot be compared, the live one: %v", name, liveErr)
+		case stage != live:
+			t.badf("the rank of %s: a 9 counts as %s, live as %s", name, stage, live)
+		case stage == noRank:
+			t.leftOut("the rank of " + name + ": ranks are not in use")
+		default:
+			t.okf("the rank of %s: a 9 counts as %s as live", name, stage)
+		}
+	}
+}
+
+// noRank is the rank where none is told.
+const noRank = "none"
+
+// rankOf returns the rank with which a request of the client that claims 9 is treated.
+func (t *Trial) rankOf(ctx context.Context, base, name string) (string, error) {
+	model, err := t.freeModel(ctx, base, t.keys[name])
+	if err != nil {
+		return "", err
+	}
+	body := chat(model)
+	body["max_tokens"] = 1
+	header := bearer(t.keys[name])
+	for _, h := range t.Config.RankHeaders()[:1] {
+		header.Set(h, "9")
+	}
+	a, err := t.ask(ctx, base+chatPath, header, body)
+	if err != nil {
+		return "", err
+	}
+	if a.status != http.StatusOK {
+		return "", fmt.Errorf("a request for %s was answered with %d", model, a.status)
+	}
+	if rank := a.header.Get(constants.HeaderXOllaRank); rank != "" {
+		return rank, nil
+	}
+	var said struct {
+		Recent []struct {
+			Rank *int   `json:"rank"`
+			ID   string `json:"id"`
+		} `json:"recent"`
+	}
+	// It is written down just after the answer has ended.
+	for range 10 {
+		if err = t.read(ctx, base+"/internal/stats/requests?recent=50", t.asReader(), &said); err != nil {
+			return "", err
+		}
+		for _, r := range said.Recent {
+			if r.ID == "" || r.ID != a.header.Get(constants.HeaderXOllaRequestID) {
+				continue
+			}
+			if r.Rank == nil {
+				return noRank, nil
+			}
+			return strconv.Itoa(*r.Rank), nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return "", errors.New("the statistics do not have the request")
 }
 
 func (t *Trial) status(ctx context.Context, base string) (map[string]host, error) {
@@ -62,131 +201,6 @@ func (t *Trial) status(ctx context.Context, base string) (map[string]host, error
 		hosts[h.Name] = h
 	}
 	return hosts, nil
-}
-
-func (t *Trial) findLoaded(ctx context.Context) error {
-	hosts, err := t.status(ctx, t.Stage)
-	if err != nil {
-		return err
-	}
-	found := map[string]bool{}
-	t.ownHost, t.loadsKnown = false, false
-	for _, h := range hosts {
-		t.ownHost = t.ownHost || !h.Peer && h.Status == healthy
-		t.loadsKnown = t.loadsKnown || !h.Peer && h.LoadedModels != nil
-		// What a linked gateway has is not always for this one to use.
-		for _, m := range h.LoadedModels {
-			if !h.Peer && h.Status == healthy {
-				found[m.Model] = true
-			}
-		}
-	}
-	t.loaded = slices.Sorted(maps.Keys(found))
-	return nil
-}
-
-// hosts compares hosts, models, places and contexts with the live one. The new one may need a
-// while until it knows them.
-func (t *Trial) hosts(ctx context.Context) {
-	var wrong, changed []string
-	for end := time.Now().Add(t.settling); ; {
-		if wrong, changed = t.compare(ctx); len(wrong) == 0 || time.Now().After(end) || ctx.Err() != nil {
-			break
-		}
-		time.Sleep(time.Second)
-	}
-	t.verdict("hosts are healthy, with models, places and contexts as live", wrong)
-	for _, c := range changed {
-		t.notef("by the settings: %s", c)
-	}
-	if err := t.findLoaded(ctx); err != nil {
-		t.badf("%v", err)
-	}
-}
-
-// compare returns what is wrong, and what differs because the settings do.
-func (t *Trial) compare(ctx context.Context) (wrong, changed []string) {
-	stage, err := t.status(ctx, t.Stage)
-	if err != nil {
-		return []string{err.Error()}, nil
-	}
-	live := map[string]host{}
-	if t.Live != "" {
-		if live, err = t.status(ctx, t.Live); err != nil {
-			return []string{"the live one: " + err.Error()}, nil
-		}
-	}
-	up := 0
-	for name, h := range stage {
-		l, known := live[name]
-		switch {
-		case h.Status == healthy:
-			up++
-			if known && l.Status == healthy && !h.Peer && h.ModelCount != l.ModelCount {
-				wrong = append(wrong, fmt.Sprintf("%s has %d models, live %d", name, h.ModelCount, l.ModelCount))
-			}
-		case !known || l.Status == healthy || h.Peer:
-			wrong = append(wrong, name+" is "+h.Status)
-		default:
-			changed = append(changed, name+" is "+h.Status+", for the live one too") // nothing of this version
-		}
-		if !known && t.Live != "" {
-			changed = append(changed, name+" is new")
-		}
-	}
-	if up == 0 {
-		wrong = append(wrong, "no host is healthy")
-	}
-	for name := range live {
-		if _, ok := stage[name]; !ok {
-			changed = append(changed, name+" is gone")
-		}
-	}
-	if t.Live != "" && len(changed) == 0 {
-		// With other hosts other numbers are to be expected.
-		wrong = append(wrong, t.compareNames(ctx)...)
-	}
-	slices.Sort(wrong)
-	slices.Sort(changed)
-	return wrong, changed
-}
-
-// compareNames compares what each name that a request may use can count on.
-func (t *Trial) compareNames(ctx context.Context) (wrong []string) {
-	var stage, live domain.FleetReport
-	key := bearer(t.anyKey())
-	if err := t.read(ctx, t.Live+domain.FleetPath, key, &live); err != nil {
-		return nil // it may be another program, or have no host free: nothing to compare with
-	}
-	if err := t.read(ctx, t.Stage+domain.FleetPath, key, &stage); err != nil {
-		return []string{err.Error()}
-	}
-	now := map[string]domain.FleetModel{}
-	for _, m := range stage.Models {
-		now[strings.ToLower(m.ID)] = m
-	}
-	for _, l := range live.Models {
-		m, ok := now[strings.ToLower(l.ID)]
-		switch {
-		case !ok && l.Kind == domain.FleetKindModel:
-			wrong = append(wrong, "no model "+l.ID)
-		case !ok:
-			// An alias or a task goes with the settings, and who uses it is not known here.
-			t.noteOnce("the name " + l.ID + " is gone")
-		case m.Places != l.Places || m.Context != l.Context:
-			if l.Kind == domain.FleetKindModel {
-				wrong = append(wrong, fmt.Sprintf("%s has %d places with a context of %d, live %d with %d", l.ID, m.Places, m.Context, l.Places, l.Context))
-			}
-		}
-	}
-	return wrong
-}
-
-func (t *Trial) noteOnce(text string) {
-	if !t.answered["note "+text] {
-		t.answered["note "+text] = true
-		t.notef("%s", text)
-	}
 }
 
 // access tries every key that can be read, a wrong one and none.
@@ -209,7 +223,7 @@ func (t *Trial) access(ctx context.Context) {
 	}
 	t.verdict(fmt.Sprintf("the keys of %d clients are accepted", len(t.keys)), wrong)
 	if len(untried) > 0 {
-		t.notef("without a key that can be read here, so not tried: %s", strings.Join(untried, ", "))
+		t.leftOut("without a key that can be read here, so not tried: " + strings.Join(untried, ", "))
 	}
 	for what, key := range map[string]string{"no key": "", "a wrong key": "not-a-key-of-anybody"} {
 		t.asLive(ctx, what, modelsPath, bearer(key))
@@ -273,7 +287,7 @@ func (t *Trial) names(ctx context.Context) {
 	}
 	try := func(name string, models []string) {
 		if !usable(models) {
-			t.notef("%s: not tried, no model for it is loaded", name)
+			t.leftOut(name + ": not tried, no model for it is loaded")
 			return
 		}
 		t.try(ctx, name, t.anyKey(), chatPath, chat(name), answered)
@@ -296,7 +310,7 @@ func (t *Trial) names(ctx context.Context) {
 	}
 	const unknown = "a-name-that-nothing-knows"
 	if stands, models := t.standsFor(unknown); stands != "" && !usable(models) {
-		t.notef("an unknown name: not tried, it stands for %s, and no model for that is loaded", stands)
+		t.leftOut("an unknown name: not tried, it stands for " + stands + ", and no model for that is loaded")
 		return
 	}
 	body := chat(unknown)
@@ -309,13 +323,17 @@ func (t *Trial) names(ctx context.Context) {
 		})
 		return
 	}
+	if !t.tasksAreFree(ctx) {
+		t.badf("an unknown name: cannot be compared, the live one would have to load a model or wait for a place")
+		return
+	}
 	live, err := t.ask(ctx, t.Live+chatPath, bearer(t.anyKey()), body)
 	if err != nil {
 		t.badf("an unknown name: the live one: %v", err)
 		return
 	}
 	if live.status == http.StatusUnauthorized || live.status >= http.StatusInternalServerError {
-		t.notef("an unknown name: not compared, the live one answers %d with this key", live.status)
+		t.leftOut(fmt.Sprintf("an unknown name: the live one answers %d with this key", live.status))
 		return
 	}
 	t.try(ctx, fmt.Sprintf("an unknown name: %d as live", live.status), t.anyKey(), chatPath, body, func(a *answer) string {
@@ -348,79 +366,9 @@ func (t *Trial) standsFor(name string) (task string, models []string) {
 	return task, nil
 }
 
-// ranks asks with the highest rank as each client, and compares what is left of it.
-func (t *Trial) ranks(ctx context.Context) {
-	if t.Live == "" || !t.Config.UsesRank() && !t.Config.SendsRank() {
-		return
-	}
-	for i := range t.Config.Clients {
-		name := t.Config.Clients[i].Name
-		if t.keys[name] == "" {
-			continue
-		}
-		stage, err := t.rankOf(ctx, t.Stage, name)
-		if err != nil {
-			t.notef("the rank of %s: not compared, %v", name, err)
-			continue
-		}
-		live, err := t.rankOf(ctx, t.Live, name)
-		switch {
-		case err != nil:
-			t.notef("the rank of %s: not compared, the live one: %v", name, err)
-		case stage != live:
-			t.badf("the rank of %s: a 9 counts as %s, live as %s", name, stage, live)
-		default:
-			t.okf("the rank of %s: a 9 counts as %s as live", name, stage)
-		}
-	}
-}
-
-// rankOf returns the rank with which a request of the client that claims 9 is treated.
-func (t *Trial) rankOf(ctx context.Context, base, name string) (string, error) {
-	model, err := t.aModel(ctx)
-	if err != nil {
-		return "", err
-	}
-	body := chat(model)
-	body["max_tokens"] = 1
-	header := bearer(t.keys[name])
-	for _, h := range t.Config.RankHeaders()[:1] {
-		header.Set(h, "9")
-	}
-	a, err := t.ask(ctx, base+chatPath, header, body)
-	if err != nil {
-		return "", err
-	}
-	if rank := a.header.Get(constants.HeaderXOllaRank); rank != "" {
-		return rank, nil
-	}
-	if a.status != http.StatusOK {
-		return "", fmt.Errorf("a request for %s was answered with %d", model, a.status)
-	}
-	var said struct {
-		Recent []struct {
-			Rank *int   `json:"rank"`
-			ID   string `json:"id"`
-		} `json:"recent"`
-	}
-	// It is written down just after the answer has ended.
-	for range 10 {
-		if err = t.read(ctx, base+"/internal/stats/requests?recent=50", t.asReader(), &said); err != nil {
-			return "", err
-		}
-		for _, r := range said.Recent {
-			if r.ID == a.header.Get(constants.HeaderXOllaRequestID) && r.Rank != nil {
-				return strconv.Itoa(*r.Rank), nil
-			}
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	return "", errors.New("its statistics do not say it")
-}
-
 // kinds tries the ways to ask: streamed, Anthropic, with a tool and with a picture.
 func (t *Trial) kinds(ctx context.Context) {
-	model, err := t.aModel(ctx)
+	model, err := t.aModel()
 	if err != nil {
 		t.badf("%v", err)
 		return

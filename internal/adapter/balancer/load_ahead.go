@@ -147,7 +147,7 @@ func (p *PrioritySelector) mayLoadAhead(ctx context.Context, c, chosen *swapCand
 		return false
 	case !host.known(now) || host.triedAhead(now) || p.loadedModels.loadsAlongside(c.model):
 		return false
-	case said.OnlyWhenLoaded() || !said.MayLoad(c.model) || said.DeclinedLoadSince(c.model, now.Add(-domain.FailedLoadPause)):
+	case said.NeedsLoaded() || !said.MayLoad(c.model) || said.DeclinedLoadSince(c.model, now.Add(-domain.FailedLoadPause)):
 		return false
 	}
 	if c.endpoint.Peer {

@@ -123,7 +123,7 @@ func (p *PrioritySelector) considerDowngrade(ctx context.Context, c *swapCandida
 	choice := constants.GetModelChoice(ctx)
 	levels := choice.Levels()
 	if l.downgradeAfter <= 0 || levels == nil || !c.hot || c.inUse || c.endpoint.Peer ||
-		l.loadsAlongside(c.model) || c.endpoint.Availability.OnlyWhenLoaded() {
+		l.loadsAlongside(c.model) || c.endpoint.Availability.NeedsLoaded() {
 		return
 	}
 	if choice.IsKept(c.model) {

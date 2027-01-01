@@ -2,6 +2,7 @@ package trial
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -32,6 +33,53 @@ type gateway struct {
 	peer    bool
 	loaded  string // "-" for none
 	rank    string
+	more    string   // a second host, with the model large-chat
+	gone    string   // a name that is not there
+	clients []string // who may use host-1, default: agents and home
+	full    bool
+}
+
+// status is that of every endpoint. A second host is the same with another name.
+func (g gateway) status() string {
+	loaded := map[bool]string{false: `{"model":"small-chat"}`}[g.loaded == "-"]
+	hosts := fmt.Sprintf(`{"name":"host-1","status":"healthy","peer":%t,"model_count":%d,"loaded_models":[%s]}`, g.peer, g.models, loaded)
+	if g.more != "" {
+		hosts += fmt.Sprintf(`,{"name":"host-2","status":%q,"model_count":1,"loaded_models":[]}`, g.more)
+	}
+	return `{"endpoints":[` + hosts + `]}`
+}
+
+func (g gateway) catalogue() string {
+	clients := g.clients
+	if clients == nil {
+		clients = []string{"agents", "home"}
+	}
+	list, _ := json.Marshal(clients)
+	hosts, second, models := fmt.Sprintf(`{"name":"host-1","clients":%s}`, list), "", ""
+	if g.more != "" {
+		hosts += `,{"name":"host-2","clients":["agents"]}`
+		second = `,{"state":"absent"}`
+		models = `,{"name":"large-chat","marks":[{"state":"absent"},{"state":"installed"}]}`
+	}
+	if g.gone != "spare" {
+		models += `,{"name":"spare","marks":[{"state":"installed"}` + second + `]}`
+	}
+	return fmt.Sprintf(`{"catalogue":{"hosts":[%s],"models":[{"name":"small-chat","marks":[{"state":"loaded"}%s]}%s]}}`, hosts, second, models)
+}
+
+func (g gateway) fleet() domain.FleetReport {
+	step := domain.FleetStepLoaded
+	if g.full {
+		step = domain.FleetStepIdleSwap
+	}
+	report := domain.FleetReport{Models: []domain.FleetModel{{ID: "small-chat", Kind: domain.FleetKindModel, Places: g.places, Context: 1000, Step: step}}}
+	if g.more == healthy {
+		report.Models = append(report.Models, domain.FleetModel{ID: "large-chat", Kind: domain.FleetKindModel, Places: 3, Context: 9000, Step: domain.FleetStepIdleSwap})
+	}
+	if g.gone != "old-name" {
+		report.Models = append(report.Models, domain.FleetModel{ID: "old-name", Kind: domain.FleetKindQuality, Places: g.places, Context: 1000, Step: step})
+	}
+	return report
 }
 
 func (g gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -49,11 +97,15 @@ func (g gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case endpointsPath:
-		fmt.Fprintf(w, `{"endpoints":[{"name":"host-1","status":"healthy","peer":%t,"model_count":%d,"loaded_models":[%s]}]}`, g.peer, g.models, map[bool]string{false: `{"model":"small-chat"}`}[g.loaded == "-"])
+		fmt.Fprint(w, g.status())
+	case catalogPath:
+		fmt.Fprint(w, g.catalogue())
 	case modelsPath:
 		fmt.Fprint(w, `{"data":[{"id":"small-chat"}]}`)
+	case "/internal/stats/requests":
+		fmt.Fprint(w, `{"recent":[{"id":""},{"id":"another","rank":1},{"id":"its-own"}]}`)
 	case domain.FleetPath:
-		_ = json.NewEncoder(w).Encode(domain.FleetReport{Models: []domain.FleetModel{{ID: "small-chat", Kind: domain.FleetKindModel, Places: g.places, Context: 1000}}})
+		_ = json.NewEncoder(w).Encode(g.fleet())
 	case chatPath, messagesPath:
 		var body struct{ Model string }
 		_ = json.NewDecoder(r.Body).Decode(&body)
@@ -62,6 +114,7 @@ func (g gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set(constants.HeaderXOllaEndpoint, "host-1")
+		w.Header().Set(constants.HeaderXOllaRequestID, "its-own")
 		if g.rank != "" {
 			w.Header().Set(constants.HeaderXOllaRank, g.rank)
 		}
@@ -88,7 +141,7 @@ func prepared(t *testing.T, stage, live gateway) (*Trial, *strings.Builder) {
 	}}
 	cfg.Dashboard.ViewerKeyFile = filepath.Join(keys, "viewer")
 	out := &strings.Builder{}
-	trial := &Trial{Config: cfg, Out: out, Stage: serve(t, stage), Live: serve(t, live), settling: time.Millisecond}
+	trial := &Trial{Config: cfg, Out: out, Stage: serve(t, stage), Live: serve(t, live), settling: time.Millisecond, freeWait: time.Millisecond}
 	trial.Prepare()
 	return trial, out
 }
@@ -118,15 +171,101 @@ func TestTrial_AnswerOfALinkedGatewayIsNotEnough(t *testing.T) {
 func TestTrial_LoadsNothing(t *testing.T) {
 	t.Parallel()
 	asked := false
-	g := gateway{models: 1, places: 2, loaded: "-", refuses: func(r *http.Request) int {
+	watch := func(r *http.Request) int {
 		asked = asked || r.Method == http.MethodPost
 		return 0
-	}}
-	trial, out := prepared(t, g, gateway{models: 1, places: 2})
-	require.ErrorContains(t, trial.One(t.Context()), "must not make one load it")
+	}
+	trial, out := prepared(t, gateway{models: 1, places: 2, loaded: "-", refuses: watch}, gateway{models: 1, places: 2, refuses: watch})
+	err := trial.One(t.Context())
+	require.ErrorContains(t, err, "Load a model first")
+	require.ErrorIs(t, err, ErrHosts)
+	require.Error(t, trial.Loaded(t.Context()))
 	assert.NotZero(t, trial.Run(t.Context()), out.String())
-	trial.Config.Clients[0].AnyModel = "default"
-	assert.False(t, asked && strings.Contains(out.String(), "the model "), out.String())
+	assert.False(t, asked, "it does not guess either, though models are listed")
+	trial.Local.Accept = []string{"Load a model first"}
+	assert.NotZero(t, trial.Run(t.Context()), "nobody can do without an answer")
+
+	// The live one has the model loaded, but no place: it might load it at another host.
+	full := gateway{models: 1, places: 2, full: true, refuses: watch}
+	trial, out = prepared(t, gateway{models: 1, places: 2}, full)
+	assert.NotZero(t, trial.Run(t.Context()))
+	assert.False(t, asked, out.String())
+	assert.Contains(t, out.String(), "the rank of agents: cannot be compared")
+}
+
+func TestTrial_OneTellsWhoseFaultItIs(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		header string
+		status int
+		hosts  bool
+	}{
+		"not now":            {"Retry-After", http.StatusServiceUnavailable, true},
+		"without a time":     {"", http.StatusServiceUnavailable, false},
+		"by the host":        {constants.HeaderXOllaEndpoint, http.StatusInternalServerError, true},
+		"by the gateway":     {"", http.StatusInternalServerError, false},
+		"it knows no key":    {"", http.StatusUnauthorized, false},
+		"too many at a time": {"", http.StatusTooManyRequests, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			trial, _ := prepared(t, gateway{}, gateway{})
+			good := gateway{models: 1, places: 1}
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != chatPath {
+					good.ServeHTTP(w, r)
+					return
+				}
+				if tt.header != "" {
+					w.Header().Set(tt.header, "1")
+				}
+				w.WriteHeader(tt.status)
+			}))
+			defer s.Close()
+			trial.Stage = s.URL
+			err := trial.One(t.Context())
+			require.Error(t, err)
+			assert.Equal(t, tt.hosts, errors.Is(err, ErrHosts), err)
+		})
+	}
+}
+
+// What differs at one host must not hide what is wrong at another.
+func TestTrial_Compare(t *testing.T) {
+	t.Parallel()
+	one, two := gateway{models: 1, places: 2}, gateway{models: 1, places: 2, more: healthy}
+	with := func(g gateway, change func(*gateway)) gateway { change(&g); return g }
+	for name, tt := range map[string]struct {
+		stage, live gateway
+		wrong       []string
+		left        string
+	}{
+		"the same": {two, two, nil, ""},
+		"a host is gone": {with(one, func(g *gateway) { g.gone = "old-name" }), two,
+			[]string{"no model large-chat", "the host host-2 is gone", "the name old-name is gone"}, "the host host-2: it is gone"},
+		"a host is new, another one has less": {with(two, func(g *gateway) { g.gone = "spare" }), one,
+			[]string{"host-1 has no model spare"}, "the host host-2: it is new"},
+		"a host is new, and fewer places": {with(two, func(g *gateway) { g.places = 1 }), one,
+			[]string{"small-chat has 1 places with a context of 1000, live 2 with 1000"}, "places and context of old-name: host-2 may have it"},
+		"down on both sides": {with(two, func(g *gateway) { g.more = "offline"; g.clients = []string{"agents"} }), with(two, func(g *gateway) { g.more = "offline" }),
+			[]string{"the client home is gone"}, "the host host-2: it is offline for the live one"},
+		"down here only": {with(two, func(g *gateway) { g.more = "offline" }), two, []string{"host-2 is offline", "no model large-chat"}, ""},
+		"a client may use less": {with(two, func(g *gateway) { g.clients = []string{"home"} }), two,
+			[]string{"the client agents may not use host-1 any more"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			trial, _ := prepared(t, tt.stage, tt.live)
+			c := trial.compare(t.Context())
+			assert.Equal(t, tt.wrong, c.wrong)
+			assert.Contains(t, strings.Join(c.left, "\n"), tt.left)
+		})
+	}
+	trial, out := prepared(t, with(one, func(g *gateway) { g.gone = "old-name" }), two)
+	trial.Local.Accept = []string{"host-2 is gone", "no model large-chat"}
+	assert.Equal(t, 1, trial.Run(t.Context()), out.String())
+	assert.Contains(t, out.String(), "BAD   the name old-name is gone", "accepting one thing hides no other")
+	assert.Contains(t, out.String(), "sum   NOT compared or tried: the host host-2: it is gone")
 }
 
 func TestTrial_Ranks(t *testing.T) {

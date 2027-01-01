@@ -258,6 +258,9 @@ func (r *StaticEndpointRepository) build(configs []config.EndpointConfig) (map[s
 			Pauses:                pauseSettings(&cfg),
 		}
 
+		if cfg.NoLoads {
+			newEndpoint.Availability.WithoutLoads()
+		}
 		if cfg.Auth != nil {
 			newEndpoint.AuthHeaderName, newEndpoint.AuthHeaderValue = precomputeAuthHeaders(resolved)
 			newEndpoint.ForwardClientKey = cfg.Auth.ForwardClientKey

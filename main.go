@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -22,6 +23,7 @@ import (
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/env"
 	"github.com/thushan/olla/internal/logger"
+	"github.com/thushan/olla/internal/trial"
 	"github.com/thushan/olla/internal/util"
 	"github.com/thushan/olla/internal/version"
 	"github.com/thushan/olla/pkg/format"
@@ -98,6 +100,9 @@ func main() {
 	if trialFlag != "" {
 		if err := runTrial(trialFlag, configFile, flag.Args()); err != nil {
 			fmt.Fprintln(os.Stderr, err)
+			if errors.Is(err, trial.ErrHosts) {
+				os.Exit(2) // not this program's fault
+			}
 			os.Exit(1)
 		}
 		return

@@ -31,6 +31,7 @@ const (
 	messagesPath  = "/olla/anthropic/v1/messages"
 	endpointsPath = "/internal/status/endpoints"
 	placesPath    = "/olla/places"
+	catalogPath   = "/internal/status/models"
 )
 
 // Trial is one run. The exported fields say what to try.
@@ -49,9 +50,10 @@ type Trial struct {
 	faults int
 	// settling is for the health checks and model lists of a gateway that has just started.
 	settling time.Duration
-	// loadsKnown is set if a host says what it has loaded, be it nothing.
-	loadsKnown bool
-	ownHost    bool // at least one that is no linked gateway is healthy
+	// freeWait is for a place at a host that is busy.
+	freeWait time.Duration
+	ownHost  bool     // one that is no linked gateway is healthy, if there is any
+	left     []string // what was not compared or tried
 }
 
 // Local is what matters in one place only, from the file trial.yaml beside the config.
@@ -99,6 +101,7 @@ func (t *Trial) Prepare() {
 	}
 	t.viewer = secret("", t.Config.Dashboard.ViewerKeyFile)
 	t.settling = cmp.Or(t.settling, 45*time.Second)
+	t.freeWait = cmp.Or(t.freeWait, 30*time.Second)
 }
 
 func secret(value, file string) string {
@@ -117,9 +120,13 @@ func (t *Trial) sayf(kind, format string, args ...any) {
 }
 func (t *Trial) okf(format string, args ...any)   { t.sayf("ok", format, args...) }
 func (t *Trial) notef(format string, args ...any) { t.sayf("note", format, args...) }
+func (t *Trial) accepted(text string) bool {
+	return slices.ContainsFunc(t.Local.Accept, func(part string) bool { return part != "" && strings.Contains(text, part) })
+}
+
 func (t *Trial) badf(format string, args ...any) {
 	text := fmt.Sprintf(format, args...)
-	if slices.ContainsFunc(t.Local.Accept, func(part string) bool { return part != "" && strings.Contains(text, part) }) {
+	if t.accepted(text) {
 		t.sayf("note", "accepted in trial.yaml: %s", text)
 		return
 	}
@@ -127,13 +134,22 @@ func (t *Trial) badf(format string, args ...any) {
 	t.sayf("BAD", "%s", text)
 }
 
-// verdict reports a check by the list of what is wrong.
+// verdict reports a check by the list of what is wrong, each by itself, since accepting one must
+// not hide another.
 func (t *Trial) verdict(what string, wrong []string) {
 	if len(wrong) == 0 {
 		t.okf("%s", what)
-		return
 	}
-	t.badf("%s: %s", what, strings.Join(wrong, "; "))
+	for _, text := range wrong {
+		t.badf("%s", text)
+	}
+}
+
+// leftOut notes a check that was not made, for the end of the run.
+func (t *Trial) leftOut(text string) {
+	if !slices.Contains(t.left, text) {
+		t.left = append(t.left, text)
+	}
 }
 
 type answer struct {
@@ -227,8 +243,10 @@ func chat(model string) map[string]any {
 // Run tries everything and returns how many faults it found.
 func (t *Trial) Run(ctx context.Context) int {
 	t.hosts(ctx)
-	if t.faults > 0 {
-		return t.faults // without its hosts all the rest would fail for the same reason
+	if _, err := t.aModel(); err != nil {
+		t.badf("%v", err)
+		t.sum()
+		return max(1, t.faults) // without an answer all the rest would fail for the same reason
 	}
 	t.access(ctx)
 	t.pages(ctx)
@@ -237,54 +255,82 @@ func (t *Trial) Run(ctx context.Context) int {
 	t.ranks(ctx)
 	t.extras(ctx)
 	t.eachHost(ctx)
+	t.sum()
 	return t.faults
 }
 
-// One sends a single small request and returns nil if a host has answered it.
+// sum says last what the result rests on.
+func (t *Trial) sum() {
+	if t.Live != "" {
+		t.sayf("sum", "compared with %s: the hosts with their models and clients, the names with places and contexts, the ranks, and who may see what", t.Live)
+	}
+	for _, text := range t.left {
+		t.sayf("sum", "NOT compared or tried: %s", text)
+	}
+	if len(t.left) == 0 {
+		t.sayf("sum", "nothing was left out")
+	}
+}
+
+// One sends a single small request and returns nil if a host has answered it. An error that wraps
+// ErrHosts is no fault of this program.
 func (t *Trial) One(ctx context.Context) error {
 	if err := t.findLoaded(ctx); err != nil {
 		return err
 	}
 	// A linked gateway would answer too, and hide that no host can be reached from here.
-	if !t.ownHost && slices.ContainsFunc(t.Config.Discovery.Static.Endpoints, func(e config.EndpointConfig) bool { return !e.Peer }) {
+	if !t.ownHost {
 		return errors.New("none of its own hosts is healthy")
 	}
-	model, err := t.aModel(ctx)
+	model, err := t.aModel()
 	if err != nil {
 		return err
 	}
+	// One that is free answers sooner.
+	wait := t.freeWait
+	t.freeWait = 0
+	if free, busy := t.freeModel(ctx, t.Stage, t.anyKey()); busy == nil {
+		model = free
+	}
+	t.freeWait = wait
 	a, err := t.ask(ctx, t.Stage+chatPath, bearer(t.anyKey()), chat(model))
-	if err != nil {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("%w: a request for %s has waited for an answer all the time", ErrHosts, model)
+	case err != nil:
 		return err
+	case a.status == http.StatusOK:
+		return nil
 	}
-	if a.status != http.StatusOK {
-		return fmt.Errorf("a request for %s was answered with %d", model, a.status)
+	err = fmt.Errorf("a request for %s was answered with %d", model, a.status)
+	// A host's own refusal has its name, and "not now" has a time to come back.
+	if a.header.Get(constants.HeaderXOllaEndpoint) != "" || a.status == http.StatusTooManyRequests ||
+		a.status == http.StatusServiceUnavailable && a.header.Get("Retry-After") != "" {
+		return fmt.Errorf("%w: %w", ErrHosts, err)
 	}
-	return nil
+	return err
 }
 
-// aModel is one that answers at once. No host is made to load one for a trial, so that only if
-// none of them says what it has loaded, the first one of the list has to do.
-func (t *Trial) aModel(ctx context.Context) (string, error) {
-	if len(t.loaded) > 0 {
-		return t.loaded[0], nil
+// ErrHosts is why there is no answer if it is the hosts, and not this program.
+var ErrHosts = errors.New("the hosts")
+
+// aModel is one that answers at once. No host is made to load one for a trial, and none is
+// guessed, since a wrong guess would do just that.
+func (t *Trial) aModel() (string, error) {
+	if len(t.loaded) == 0 {
+		return "", fmt.Errorf("%w: none says that it has a model loaded, so no real answer can be checked, and a trial makes no host load one. Load a model first", ErrHosts)
 	}
-	if t.loadsKnown {
-		return "", errors.New("no host has a model loaded, and a trial must not make one load it")
+	return t.loaded[0], nil
+}
+
+// Loaded returns an error if the instance at t.Stage says that no host has a model loaded. If it does
+// not say anything, neither does this.
+func (t *Trial) Loaded(ctx context.Context) error {
+	if t.findLoaded(ctx) != nil {
+		return nil //nolint:nilerr // there is another check for whether it works
 	}
-	a, err := t.ask(ctx, t.Stage+modelsPath, bearer(t.anyKey()), nil)
-	if err != nil {
-		return "", err
-	}
-	var list struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-	if a.status != http.StatusOK || json.Unmarshal(a.body, &list) != nil || len(list.Data) == 0 {
-		return "", fmt.Errorf("no model is known at any host, %s answers %d", modelsPath, a.status)
-	}
-	return list.Data[0].ID, nil
+	_, err := t.aModel()
+	return err
 }
 
 func (t *Trial) extras(ctx context.Context) {
@@ -299,7 +345,11 @@ func (t *Trial) extras(ctx context.Context) {
 		t.try(ctx, fmt.Sprintf("trial.yaml: %s as %q", e.Model, e.Client), key, chatPath, chat(e.Model), func(a *answer) string {
 			from := a.header.Get(constants.HeaderXOllaEndpoint)
 			if a.status != want || e.Endpoint != "" && from != e.Endpoint {
-				return fmt.Sprintf("%d from %q, wanted %d from %q", a.status, from, want, e.Endpoint)
+				hint := ""
+				if a.status == http.StatusServiceUnavailable {
+					hint = ". It may not be loaded there, and a trial makes no host load a model"
+				}
+				return fmt.Sprintf("%d from %q, wanted %d from %q%s", a.status, from, want, e.Endpoint, hint)
 			}
 			return ""
 		})

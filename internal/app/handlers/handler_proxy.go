@@ -653,7 +653,7 @@ func (a *Application) mayTurnUp(ctx context.Context, pr *proxyRequest) bool {
 func (a *Application) anyRestricted(ctx context.Context) bool {
 	endpoints, err := a.discoveryService.GetHealthyEndpoints(domain.WithPausedEndpoints(ctx))
 	return err == nil && slices.ContainsFunc(usableEndpoints(ctx, endpoints), func(e *domain.Endpoint) bool {
-		return e.Availability.OnlyWhenLoaded() || e.Availability.Paused() != ""
+		return e.Availability.NeedsLoaded() || e.Availability.Paused() != ""
 	})
 }
 
