@@ -5,6 +5,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/domain"
@@ -52,6 +53,8 @@ type CatalogueHost struct {
 	Status      string               `json:"status"`
 	// Paused is why the endpoint takes no new requests, if it does not.
 	Paused string `json:"paused,omitempty"`
+	// ModelsFrom is the day of its list of models, if that is from before the start.
+	ModelsFrom *time.Time `json:"models_from,omitempty"`
 	// Lists is what its list of models covers, and empty if it has not sent any.
 	Lists string `json:"lists,omitempty"`
 	// Via names the peer that the host is behind, and ViaID is that one's ID.
@@ -300,6 +303,9 @@ func (a *Application) catalogueHost(ctx context.Context, entry *catalogueEntry, 
 	host := CatalogueHost{
 		Name: endpoint.Name, ID: endpointIDs[endpoint.URLString], Status: endpoint.Status.String(), Paused: endpoint.Availability.Paused(),
 		Lists: entry.lists, Peer: endpoint.Peer, OnlyWhenLoaded: endpoint.Availability.OnlyWhenLoaded(),
+	}
+	if seen := endpoint.Availability.RememberedFrom(); !seen.IsZero() {
+		host.ModelsFrom = &seen
 	}
 	if !unrestricted {
 		return host

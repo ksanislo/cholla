@@ -93,6 +93,8 @@ export interface StatusResponse {
 // --- handler_status_endpoints.go --------------------------------------
 
 export interface EndpointSummary {
+  // The day on which it last listed its models, if it has not since the start.
+  models_from?: string;
   avg_latency_ms?: number;
   next_check_at?: string;
   health_check_at?: string;
@@ -306,6 +308,8 @@ export interface CatalogueHost {
   paused_by?: string;
   // What its list of models covers: absent if it has not sent any.
   lists?: 'installed' | 'loaded' | 'offered';
+  // The day of that list, if the host has sent none since the start.
+  models_from?: string;
   // Names. Absent when no keys are needed, and for a client's key.
   clients?: string[];
   // These are all clients that there are.

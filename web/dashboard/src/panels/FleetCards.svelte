@@ -7,7 +7,7 @@
   import { overview } from '../lib/stores/overview.svelte';
   import { queue } from '../lib/stores/queue.svelte';
   import { settings } from '../lib/stores/settings.svelte';
-  import { allowedText, cardsText, clientLabel, hardwareText, hostCards, installedText, levelText, loadText, looseLinks, modelStateText, nameVia, partyOf, partyText, pausedText, places, rankingLevels, shortWait, unansweredTasks, versionWarning, viaText } from '../lib/fleet';
+  import { allowedText, cardsText, clientLabel, hardwareText, hostCards, installedText, levelText, loadText, looseLinks, modelStateText, nameVia, partyOf, partyText, pausedText, places, rankingLevels, shortWait, unansweredTasks, versionWarning, dayText, viaText } from '../lib/fleet';
   import { fmtAgo, fmtDuration, fmtInt } from '../lib/format';
   import { issueList } from '../lib/herd';
   import { jumpToEndpoint } from '../lib/jump-to-endpoint';
@@ -140,6 +140,10 @@
                 <li class="card-dim">no model loaded</li>
               {/each}
             </ul>
+          {/if}
+
+          {#if e.models_from && !linkOnly}
+            <div class="card-dim" title="Its models are those that it listed then">not seen since this Cholla was started, last on {dayText(e.models_from)}</div>
           {/if}
 
           {#if e.installed_models?.length && !linkOnly}

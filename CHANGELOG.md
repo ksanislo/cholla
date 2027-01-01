@@ -6,13 +6,15 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 
 - **Each Saguaro's own page through Cholla.** The card of every own Saguaro links to `/NAME/` on the address that the dashboard was opened with, and the whole page works there: chats, models, settings. Nothing has to be set, and the host may be one that only Cholla can reach. The key for the host stays in Cholla. See [The hosts' own pages](docs/content/configuration/dashboard.md#machine-pages).
 
-- **Only models that a host really has are shown.** A name that is only in the ranking file no longer has a row on the Models page or a line in the ranking, and no warning in the log for each. It appears by itself once a host reports it, and goes again when none does. A host that is only off keeps its models. `ranked_on_no_host` is gone from `/internal/status/models`.
+- **Only models that a host really has are shown.** A name that is only in the ranking file no longer has a row on the Models page or a line in the ranking, and no warning in the log for each. It appears by itself once a host reports it, and goes again when none does. A host that is only off keeps its models, [also over a restart of Cholla](docs/content/concepts/health-checking.md#at-the-start): what each host last listed is remembered in the folder of the history, and its card says when it was last seen. So a request for such a model gets a `503` with `Retry-After`, not a `404`, after which programs give up. `ranked_on_no_host` is gone from `/internal/status/models`.
 
 - **Errors have the format of the API that was asked.** An unknown model was answered with the bare text `model_not_found`, which programs that parse errors could not show. OpenAI paths now get `{"error": {"message", "type", "param", "code"}}` with the code `model_not_found`, Anthropic paths a `not_found_error`, and Ollama's own paths `{"error": "model 'NAME' not found"}`, all with `404` and with the name that was asked for. The same holds for the other refusals there: no host at the moment, paused hosts, too large, too many requests, an unreachable host. The status codes are as before.
 
 - **A Saguaro that could not load its model says so on its card**: "load failed: NAME" with the host's own reason, instead of only "unhealthy". It is asked at the usual pace, so it gets requests again within seconds of working. As before, nobody waits for it: requests go to another host at once, and one for a model that only it has gets a `503`.
 
 - **A failure inside no longer shows addresses to anybody.** With `clients` a `500`, `502` or `503` already said only that the request could not be completed, with the request ID for the log. Now it does so without `clients` too. What went wrong is in the log under that ID.
+
+- A host that comes up within the first minute after a start is used within about three seconds. It could take ten and more.
 
 - **A stop no longer waits 5 seconds for connections that never sent a request**, such as those that browsers keep ready. They are closed at once. Running requests are finished as before.
 

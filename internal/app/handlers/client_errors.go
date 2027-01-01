@@ -43,6 +43,8 @@ func (pr *proxyRequest) unroutableError(status int, reason string) (code, messag
 	switch {
 	case model == "":
 		return reason, "no host can answer this request at the moment"
+	case status == http.StatusServiceUnavailable && strings.HasPrefix(reason, constants.RoutingReasonModelUnavailable):
+		return reason, fmt.Sprintf("no host that has model '%s' can answer at the moment, its host may be off", model)
 	case status != http.StatusNotFound:
 		return reason, fmt.Sprintf("no host can answer for model '%s' at the moment", model)
 	case pr.notForTask:

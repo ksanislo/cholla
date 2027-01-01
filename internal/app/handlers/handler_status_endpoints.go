@@ -22,15 +22,18 @@ type EndpointSummary struct {
 	NextCheckAt     *time.Time `json:"next_check_at,omitempty"`
 	HealthCheckAt   *time.Time `json:"health_check_at,omitempty"`
 	LastModelSyncAt *time.Time `json:"last_model_sync_at,omitempty"`
-	Name            string     `json:"name"`
-	Type            string     `json:"type"`
-	Status          string     `json:"status"`
-	LastModelSync   string     `json:"last_model_sync,omitempty"`
-	HealthCheck     string     `json:"health_check"`
-	ResponseTime    string     `json:"response_time,omitempty"`
-	SuccessRate     string     `json:"success_rate"`
-	Issues          string     `json:"issues,omitempty"`
-	URL             string     `json:"url"`
+	// ModelsFrom is the day on which the endpoint last listed its models, if it has not since
+	// this Olla was started.
+	ModelsFrom    *time.Time `json:"models_from,omitempty"`
+	Name          string     `json:"name"`
+	Type          string     `json:"type"`
+	Status        string     `json:"status"`
+	LastModelSync string     `json:"last_model_sync,omitempty"`
+	HealthCheck   string     `json:"health_check"`
+	ResponseTime  string     `json:"response_time,omitempty"`
+	SuccessRate   string     `json:"success_rate"`
+	Issues        string     `json:"issues,omitempty"`
+	URL           string     `json:"url"`
 	// ID is a stable, opaque identifier derived from the SANITISED endpoint
 	// URL (scheme+host+port+path) via buildEndpointIDs, so credentials in the
 	// query string cannot influence it and credential rotation leaves it
@@ -187,6 +190,10 @@ func (a *Application) buildEndpointSummaryOptimised(endpoint *domain.Endpoint, s
 			latm := models.LastUpdated
 			summary.LastModelSyncAt = &latm
 		}
+	}
+	if seen := endpoint.Availability.RememberedFrom(); !seen.IsZero() {
+		summary.LastModelSync, summary.LastModelSyncAt = "", nil
+		summary.ModelsFrom = &seen
 	}
 
 	if !endpoint.LastChecked.IsZero() {

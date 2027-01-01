@@ -3619,6 +3619,75 @@ def scenario_listed_models(f):
     f.check("one that is removed takes them along", lists()[0] == ["big", "mid"], lists())
 
 
+def scenario_remembered_models(f):
+    """After a start the models of a host that is off are known from before."""
+    a, s = Mock(f, "a", ["m"], "m"), Saguaro(f, "s", ["big"])
+    s.set(settle=False, capacity=True, installed={"big": {"slots": 2, "context": 4096, "aliases": ["big-too"]}, "spare": {"slots": 2, "context": 4096},
+                                                  "secret": {"slots": 2, "context": 4096}})
+    keys = {"alice": "alice-key-0123456789", "bob": "bob-key-0123456789"}
+    clients = [{"name": "alice", "key": keys["alice"], "keychain": {"a": {"shared": True}, "s": {"shared": True}}},
+               {"name": "bob", "key": keys["bob"], "keychain": {"a": {"shared": True}}}]
+    hidden = {"model_filter": {"exclude": ["secret"]}}
+
+    def start(*endpoints):
+        for e in endpoints:
+            e.pop("_models", None)
+        f.start_olla(list(endpoints), wait=False, listing="2s", clients=clients)
+        wait_for(lambda: f.healthy() >= {"a"}, 10, "the gateway to listen")
+
+    def hosts():
+        catalogue = get_json(f.port, "/internal/status/models?catalogue=true")[1]["catalogue"]
+        marks = {m["name"]: {h["name"]: k["state"] for h, k in zip(catalogue["hosts"], m["marks"])} for m in catalogue["models"]}
+        return marks, {h["name"]: h.get("models_from") for h in catalogue["hosts"]}
+
+    def ask(model, who="alice", path="/olla/proxy/v1/chat/completions"):
+        began = time.monotonic()
+        r = f.send([user("hello")], model, path=path, headers=bearer(keys[who]))
+        return r.status, r.headers.get("Retry-After"), time.monotonic() - began, r.body.decode()
+
+    def stop(how=signal.SIGTERM):
+        f.proc.send_signal(how)
+        f.proc.wait(40)
+
+    start(endpoint(a, 100, 2, ["m"]), saguaro_endpoint(s, 90, 2, [], **hidden))
+    wait_for(lambda: "spare" in hosts()[0], 15, "the list of s")
+    f.check("one that has answered is not from before", hosts()[1] == {"a": None, "s": None}, hosts()[1])
+    stop()
+    saved = (f.dir / "olla-history" / "hosts-v1.json")
+    f.check("the list is saved for its owner alone, without addresses", saved.stat().st_mode & 0o777 == 0o600 and str(s.port) not in saved.read_text(), saved.read_text())
+    s.stop()
+
+    start(endpoint(a, 100, 2, ["m"]), saguaro_endpoint(s, 90, 2, [], **hidden))
+    marks, seen = hosts()
+    f.check("the models of the host that is off are listed", marks.get("big", {}).get("s") == marks.get("spare", {}).get("s") == "offline", marks)
+    f.check("and marked as from before", seen["a"] is None and seen["s"], seen)
+    for name in ("big", "big-too", "spare"):
+        for path in ("/olla/proxy/v1/chat/completions", ANTHROPIC):
+            status, retry, took, text = ask(name, path=path)
+            f.check(f"{name} at {path}: come back later", status == 503 and retry and took < 6 and "off" in text, (status, retry, took, text))
+    status, retry, took, text = ask("big")
+    f.check("once the host was looked for, that is said at once", status == 503 and took < 1, (status, took, text))
+    got = [ask(n, "bob") for n in ("big", "none")]
+    f.check("who may not use the host learns nothing", [g[:2] for g in got] == [(404, None)] * 2 and got[0][3].replace("big", "X") == got[1][3].replace("none", "X"), got)
+    stop(signal.SIGKILL)
+
+    start(endpoint(a, 100, 2, ["m"]), saguaro_endpoint(s, 90, 2, [], **hidden))
+    s.start()
+    s.set(settle=False, capacity=True, installed={"big": {"slots": 2, "context": 4096}})
+    wait_for(lambda: ask("big")[0] == 200, 30, "s to be used again")
+    wait_for(lambda: "spare" not in hosts()[0], 15, "what it no longer has to go")
+    f.check("what it says now counts", hosts()[1]["s"] is None, hosts())
+    wait_for(lambda: "spare" not in saved.read_text(), 20, "that to be saved without a stop")
+    stop()
+    s.stop()
+
+    clients[0]["keychain"].pop("s")
+    start(endpoint(a, 100, 2, ["m"]))
+    f.check("one that is no longer configured is not known", "big" not in hosts()[0] and ask("big")[0] == 404, hosts())
+    stop()
+    f.check("and is forgotten", "big" not in saved.read_text(), saved.read_text())
+
+
 def scenario_dashboard_at_root(f):
     """The address without a path shows the page to those who may see it, and nothing to others."""
     a = Mock(f, "a", ["m"], "m")

@@ -69,9 +69,11 @@ Endpoints can be in one of these states:
 
 ### At the Start
 
-Olla checks all endpoints at once and asks each for its models. It begins to serve when that is done, or after half a second. So an endpoint that is away or slow keeps no requests from the others. It is asked again in the background, first after a second and then at growing intervals for a minute, and after that by the usual schedule.
+Olla checks all endpoints at once and asks each for its models. It begins to serve when that is done, or after half a second. So an endpoint that is away or slow keeps no requests from the others. It is asked again in the background, first after a second and then every three seconds for a minute, and after that by the usual schedule.
 
-Until an endpoint has been asked, or that minute is over, it may have a model that no other has. A request for such a model waits for up to 5 seconds and then gets a `503` with `Retry-After`, not the `404` for an unknown model. Lists of models lack those of the endpoint meanwhile. A name that [a pattern or `any_model`](model-ranking.md) makes into a task is answered by another model at once.
+Until an endpoint has been asked, or that minute is over, it may have a model that no other has. A request for such a model waits for up to 5 seconds and then gets a `503` with `Retry-After`, not the `404` for an unknown model. A name that [a pattern or `any_model`](model-ranking.md) makes into a task is answered by another model at once.
+
+Olla remembers what each endpoint last listed, also over a restart. So an endpoint that is off when Olla starts keeps its models in the lists, and a request that names one of them gets a `503` with `Retry-After` as long as no other host has it. The dashboard says on which day the endpoint was last seen (`models_from` in the status). What the endpoint lists when it is back replaces that, and an endpoint that is taken out of the config is forgotten. This is kept in `hosts-v1.json` in the [folder of the history](request-statistics.md#history-folder), so there is nothing to set. With `history_folder: off`, or where Olla may not write, it is only known since the start.
 
 `/internal/health` says that Olla is running. It does not wait for the endpoints.
 

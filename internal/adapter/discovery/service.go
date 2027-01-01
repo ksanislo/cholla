@@ -220,6 +220,7 @@ func (s *ModelDiscoveryService) DiscoverEndpoint(ctx context.Context, endpoint *
 		return err
 	}
 	s.resetFailureCount(endpoint.URLString)
+	endpoint.Availability.Recalled()
 	endpoint.Availability.FirstLookDone()
 	return nil
 }

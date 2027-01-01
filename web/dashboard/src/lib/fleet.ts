@@ -272,6 +272,9 @@ export function unansweredTasks(ranking: ModelRanking): string[] {
   return Object.entries(ranking.tasks ?? {}).filter(([, atLeast]) => gone.has(modelKey(atLeast))).map(([name]) => name).sort((a, b) => a.localeCompare(b));
 }
 
+/** A day that the server names, which is one in UTC. */
+export const dayText = (at: string): string => at.slice(0, 10);
+
 /** 262144 as "256K", in the powers of two that context sizes come in. */
 export function contextText(tokens: number): string {
   if (tokens < 1024) return `${tokens}`;

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/thushan/olla/internal/adapter/balancer"
@@ -48,6 +49,8 @@ type proxyRequest struct {
 	client        string // the client's name; empty without client keys
 	// pausedWhy is what to say then, if not that every host is paused.
 	pausedWhy string
+	// hostsOff is set if the model is known, but only on hosts that do not answer.
+	hostsOff bool
 	// refusal is a word for why Olla itself turned the request away, if it did.
 	refusal       string
 	contentLength int64
@@ -561,7 +564,7 @@ func (a *Application) acceptingEndpoints(ctx context.Context, pr *proxyRequest, 
 		if err != nil || len(endpoints) > 0 || pending == 0 || pr.pausedWhy != newHostError {
 			return endpoints, err
 		}
-		for a.firstLooksPending(ctx) >= pending {
+		for a.firstLooksPending(ctx) >= pending && a.mayStillTurnUp(ctx, pr) {
 			if ctx.Err() != nil || time.Now().After(deadline) {
 				return endpoints, err
 			}
@@ -641,15 +644,29 @@ func (a *Application) mayTurnUp(ctx context.Context, pr *proxyRequest) bool {
 	if pr.profile == nil || a.repository == nil {
 		return false
 	}
+	pr.hostsOff = false
 	if decision := pr.profile.RoutingDecision; decision != nil && decision.StatusCode != http.StatusNotFound {
-		return false
+		if pr.hostsOff = strings.HasPrefix(decision.Reason, constants.RoutingReasonModelUnavailable); !pr.hostsOff {
+			return false
+		}
 	}
+	return a.mayStillTurnUp(ctx, pr)
+}
+
+// mayStillTurnUp is the part of mayTurnUp that changes while a request waits. If the model is
+// known to be on a host, a wait is only worth it until that one has been checked.
+func (a *Application) mayStillTurnUp(ctx context.Context, pr *proxyRequest) bool {
 	endpoints, err := a.repository.GetAll(a.present(ctx))
 	if err != nil {
 		return false
 	}
 	models := append(slices.Clone(a.modelsFor(ctx, pr.model)), pr.model)
-	return slices.ContainsFunc(endpoints, func(e *domain.Endpoint) bool { return e.Availability.MayStillHave(models, pr.stats.StartTime) })
+	return slices.ContainsFunc(endpoints, func(e *domain.Endpoint) bool {
+		if pr.hostsOff && (!e.Availability.FirstLookPending() || !e.LastChecked.IsZero() && e.Status != domain.StatusHealthy) {
+			return false
+		}
+		return e.Availability.MayStillHave(models, pr.stats.StartTime)
+	})
 }
 
 // anyRestricted reports whether an endpoint is out of use for a reason other than health.

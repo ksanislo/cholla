@@ -86,6 +86,8 @@ If it may not write in the last one, the history is in memory only and is lost a
 - Two Ollas never share a folder. The second one warns and keeps its own in memory.
 - An hour has at most 200 groups. Further ones are added up as `(other)`.
 
+The same folder has `hosts-v1.json`, with the names and the models that the hosts [last listed](health-checking.md#at-the-start). It has no addresses or keys.
+
 Delete the files to forget it all, with Olla stopped.
 
 ## Hosts that say more

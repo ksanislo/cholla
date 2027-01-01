@@ -31,9 +31,11 @@ const (
 
 	// firstLookFor is for how long after the start an endpoint that cannot be asked may have any
 	// model. That is long enough for one that is being restarted as well. firstLookPause is
-	// before the second try, and doubles with each.
+	// before the second try, and grows with each up to firstLookEvery, so that one that comes up
+	// late in that minute is used as soon as one that comes up early.
 	firstLookFor   = time.Minute
 	firstLookPause = time.Second
+	firstLookEvery = 3 * time.Second
 )
 
 // DiscoveryService orchestrates endpoint discovery, health monitoring, and model
@@ -51,6 +53,10 @@ type DiscoveryService struct {
 	endpointRepo   domain.EndpointRepository
 	// staticRepo is endpointRepo as the one whose endpoints can be changed.
 	staticRepo *discovery.StaticEndpointRepository
+	// remembered is nil if nothing is to be kept on disk.
+	remembered *discovery.Remembered
+	saves      sync.Mutex // held to use remembered
+	saveFailed bool
 	// running ends with the service.
 	running context.Context
 	// purgeDeadFn, when set, is called with the endpoints that are not dead
@@ -201,6 +207,7 @@ func (s *DiscoveryService) Start(ctx context.Context) error {
 		for _, endpoint := range endpoints {
 			endpoint.Availability.AwaitFirstLook()
 		}
+		s.recallModels(ctx, endpoints)
 	}
 
 	if err := s.healthChecker.StartChecking(ctx); err != nil {
@@ -213,6 +220,55 @@ func (s *DiscoveryService) Start(ctx context.Context) error {
 		"endpoints", len(endpoints))
 
 	return nil
+}
+
+// SetStateFolder says where to remember which models each endpoint has. Call it before Start.
+func (s *DiscoveryService) SetStateFolder(folder string) {
+	if folder != "" {
+		s.remembered = discovery.NewRemembered(folder)
+	}
+}
+
+// rememberEvery is between two looks whether what the endpoints list has changed.
+const rememberEvery = 15 * time.Second
+
+// recallModels tells what the endpoints had before the start, and keeps that up to date.
+func (s *DiscoveryService) recallModels(ctx context.Context, endpoints []*domain.Endpoint) {
+	if s.remembered == nil {
+		return
+	}
+	if err := s.remembered.Restore(ctx, s.modelDiscovery, endpoints); err != nil {
+		s.logger.Warn("Cannot read which models the hosts had, so those of hosts that are off are not known", "error", err)
+	}
+	go func() {
+		tick := time.NewTicker(rememberEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				s.saveModels(ctx)
+			}
+		}
+	}()
+}
+
+func (s *DiscoveryService) saveModels(ctx context.Context) {
+	if s.remembered == nil || s.modelDiscovery == nil {
+		return
+	}
+	endpoints, err := s.endpointRepo.GetAll(domain.WithClient(ctx, nil))
+	if err != nil {
+		return
+	}
+	s.saves.Lock()
+	defer s.saves.Unlock()
+	err = s.remembered.Save(s.modelDiscovery, endpoints)
+	if err != nil && !s.saveFailed {
+		s.logger.Warn("Cannot save which models the hosts have, so after a restart those of hosts that are off are not known", "error", err)
+	}
+	s.saveFailed = err != nil
 }
 
 // lookAtAll has every endpoint checked and asked for its models, each on its own. It returns when
@@ -282,7 +338,7 @@ func (s *DiscoveryService) askFirst(endpoint *domain.Endpoint, failed *int) (aga
 func (s *DiscoveryService) lookAgain(endpoint *domain.Endpoint, failed int) {
 	defer endpoint.Availability.FirstLookDone()
 	ends := time.After(firstLookFor)
-	for pause := firstLookPause; ; pause *= 2 {
+	for pause := firstLookPause; ; pause = min(pause+time.Second, firstLookEvery) {
 		select {
 		case <-s.running.Done():
 			return
@@ -372,6 +428,7 @@ func (s *DiscoveryService) Stop(ctx context.Context) error {
 		s.logger.ResetLine()
 		s.logger.InfoWithStatus("Stopping discovery service", "OK")
 	}()
+	s.saveModels(ctx)
 	if s.healthChecker != nil {
 		if err := s.healthChecker.StopChecking(ctx); err != nil {
 			s.logger.Warn("  Failed to stop health checker", "error", err)

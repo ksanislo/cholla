@@ -65,6 +65,7 @@ describe('what a host has', () => {
   it('describes the host', () => {
     expect([hostNote(on), hostNote({ ...on, status: 'offline' }), hostNote({ ...on, paused: 'held' }), hostNote({ ...on, status: 'offline', paused: 'loading' })]).toEqual(['', 'offline', 'paused from here', 'loading']);
     expect(coversText({ ...on, lists: undefined })).toBe('nothing so far');
+    expect(coversText({ ...on, lists: 'installed', models_from: '2026-05-04T00:00:00Z' })).toContain(', as of 2026-05-04: not seen since');
     expect(settingsText(on)).toBe('');
     expect(settingsText({ ...on, only_when_loaded: true, model_filter: { include: ['a*', 'b'], exclude: ['*x'] } })).toBe('only a*, b · not *x · never loads for a request');
   });

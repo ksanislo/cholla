@@ -1,6 +1,6 @@
 // Pure view logic for the Models page. Names and labels come from hosts, so they are only
 // ever rendered as text.
-import { contextText, installedText, pausedText } from './fleet';
+import { contextText, dayText, installedText, pausedText } from './fleet';
 import type { CatalogueHost, ModelHost, ModelMark, ModelSummary } from './types';
 
 /** "35B" as a number to sort by, 0 if unknown. A mixture such as "8x7B" is the product. */
@@ -145,7 +145,7 @@ const COVERS = {
   loaded: 'only the model it runs, not what else is installed',
   offered: 'what the linked gateway offers over all its hosts',
 };
-export const coversText = (h: CatalogueHost): string => (h.lists && COVERS[h.lists]) || 'nothing so far';
+export const coversText = (h: CatalogueHost): string => ((h.lists && COVERS[h.lists]) || 'nothing so far') + (h.models_from ? `, as of ${dayText(h.models_from)}: not seen since this Cholla was started` : '');
 
 /** The settings of a host that keep models from requests. */
 export function settingsText(h: CatalogueHost): string {
