@@ -30,26 +30,28 @@ func (p *LoadedModelsPoller) ReportRequests(sink RequestSink) {
 	p.requests = sink
 }
 
-// pollRequests reads what a Saguaro says about its requests, as long as some are ours, or
-// others have places there that they would leave to a more important one. An older one has no
-// such list and is left alone for a while. Without the list the statistics know less, and
-// nobody goes ahead of the others.
-func (p *LoadedModelsPoller) pollRequests(ctx context.Context, endpoint *domain.Endpoint) {
+// pollRequests reads what a Saguaro says about its requests, as long as some are ours, others have
+// places there that they would leave to a more important one, or its model stays for as long as
+// others use it. An older one has no such list and is left alone for a while: then listed is
+// false, the statistics know less, and nobody goes ahead of the others.
+func (p *LoadedModelsPoller) pollRequests(ctx context.Context, endpoint *domain.Endpoint) (listed bool) {
 	others := endpoint.Availability.Others() > 0 && endpoint.Availability.RanksRunning()
 	if !others {
 		endpoint.Availability.SetOtherRanks(nil)
 	}
-	if p.requests == nil || !others && !p.requests.ExpectsNews(endpoint.Name) {
-		return
+	watched := p.sink.WatchesOthers(endpoint.URLString)
+	if p.requests == nil || !others && !watched && !p.requests.ExpectsNews(endpoint.Name) {
+		return false
 	}
 	asOf := time.Now()
 	key := endpoint.URLString
 	if until, ok := p.noRequests.Load(key); ok {
 		if again, isTime := until.(time.Time); isTime && time.Now().Before(again) {
-			return
+			return false
 		}
 	}
 	url := strings.TrimSuffix(util.ResolveURLPath(key, "/"), "/") + requestsPath
+	_, asked := p.requestRevs.Load(key)
 	if rev, ok := p.requestRevs.Load(key); ok {
 		if after, isRev := rev.(int64); isRev {
 			url += "?after=" + strconv.FormatInt(after, 10)
@@ -57,7 +59,7 @@ func (p *LoadedModelsPoller) pollRequests(ctx context.Context, endpoint *domain.
 	}
 	got, err := p.getURL(ctx, endpoint, url)
 	if err != nil || got.status >= http.StatusInternalServerError {
-		return // the next poll asks again
+		return false // the next poll asks again
 	}
 	var answer struct {
 		domain.HostRequests
@@ -69,13 +71,16 @@ func (p *LoadedModelsPoller) pollRequests(ctx context.Context, endpoint *domain.
 	if got.status != http.StatusOK || err != nil {
 		p.logger.Debug("Endpoint has no usable list of requests", "endpoint", endpoint.Name, "status", got.status, "error", err)
 		p.noRequests.Store(key, time.Now().Add(capacityRetry))
-		return
+		return false
 	}
 	p.noRequests.Delete(key)
 	if answer.Rev.value != nil {
 		p.requestRevs.Store(key, *answer.Rev.value)
 	} else {
 		p.requestRevs.Delete(key)
+	}
+	if watched {
+		p.noteRows(key, &answer.HostRequests, asked)
 	}
 	if others {
 		// Ours are looked up after the answer, so that none that began in between is missing.
@@ -85,5 +90,22 @@ func (p *LoadedModelsPoller) pollRequests(ctx context.Context, endpoint *domain.
 	for _, lowered := range p.requests.NoteHostRequests(endpoint.Name, answer.HostRequests) {
 		p.logger.Warn("Host gives requests a lower rank than they ask for, so they go ahead of fewer others there. Set \"max_priority\": 9 for the key in the host's settings",
 			"endpoint", endpoint.Name, "client", lowered.Client, "sent_rank", lowered.Sent, "used_rank", lowered.Used)
+	}
+	return true
+}
+
+// noteRows says which model others use, or have used since the last time, which is now as far as
+// that matters. Without an earlier time nobody knows how old those are that have ended.
+func (p *LoadedModelsPoller) noteRows(url string, rows *domain.HostRequests, asked bool) {
+	note := func(rows []domain.HostRequest) {
+		for i := range rows {
+			if row := &rows[i]; row.Model != "" && !domain.IsOwnAttempt(row.ID) {
+				p.sink.NoteOthers(url, row.Model, time.Now())
+			}
+		}
+	}
+	note(rows.Live)
+	if asked {
+		note(rows.Ended)
 	}
 }

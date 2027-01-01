@@ -16,6 +16,7 @@ import (
 type ranking struct {
 	rankedAt time.Time      // needs from before then went by other tiers
 	tiers    map[string]int // by config.QualityModelKey, 0 for the best
+	worst    int            // the last of these
 	// tasks holds the models that may answer each task, by config.QualityModelKey.
 	tasks          []map[string]struct{}
 	downgradeAfter time.Duration
@@ -28,6 +29,9 @@ func (l *LoadedModels) SetRanking(tiers map[string]int, downgradeAfter time.Dura
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.ranking = ranking{tiers: tiers, tasks: l.tasks, downgradeAfter: downgradeAfter, rankedAt: time.Now()}
+	for _, tier := range tiers {
+		l.worst = max(l.worst, tier)
+	}
 	for _, host := range l.hosts {
 		clear(host.needs)
 		host.back = goingBack{rest: host.back.rest}
@@ -153,12 +157,71 @@ func (h *hostModels) noteLoaded(now time.Time) {
 	}
 	maps.DeleteFunc(h.since, func(model string, _ time.Time) bool { return gone(model) })
 	maps.DeleteFunc(h.needs, func(model string, _ map[string]*need) bool { return gone(model) })
+	maps.DeleteFunc(h.others, func(model string, _ time.Time) bool { return gone(model) })
+}
+
+// endTolerance is how far apart a host and this Olla may be about when a request has ended: the
+// host counts in whole seconds, and the answer is on its way for a moment.
+const endTolerance = 2 * time.Second
+
+// WatchesOthers reports whether the endpoint has a model that is kept for as long as it is used.
+func (l *LoadedModels) WatchesOthers(endpointURL string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	host, ok := l.hosts[endpointURL]
+	if !ok || l.downgradeAfter <= 0 {
+		return false
+	}
+	for model := range host.loaded {
+		if tier, ranked := l.tierOf(model); ranked && tier < l.worst {
+			return true
+		}
+	}
+	return false
+}
+
+// NoteOthers records that somebody who does not go through this Olla used model at that time, or
+// whatever the endpoint has loaded if model is empty. Another one is gone already.
+func (l *LoadedModels) NoteOthers(endpointURL, model string, at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	host, ok := l.hosts[endpointURL]
+	if !ok {
+		return
+	}
+	if _, loaded := host.loaded[normaliseModelName(model)]; model != "" && !loaded {
+		return
+	}
+	for name := range host.loaded {
+		host.noteOthers(name, at)
+	}
+}
+
+// NoteIdle does the same where the endpoint only says since when nobody has used it. If that is
+// later than the last request of ours, it was somebody else.
+func (l *LoadedModels) NoteIdle(endpointURL string, since time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	host, ok := l.hosts[endpointURL]
+	if !ok || since.Before(host.ended.Add(endTolerance)) || since.Before(host.touched.Add(endTolerance)) {
+		return
+	}
+	for name := range host.loaded {
+		host.noteOthers(name, since)
+	}
+}
+
+func (h *hostModels) noteOthers(model string, at time.Time) {
+	model = normaliseModelName(model)
+	h.others[model] = later(h.others[model], at)
 }
 
 // lastNeeded is when something last needed model where lesser would not have done, or when it was
-// loaded if nothing has since. ok is false when it is not known.
+// loaded if nothing has since. What others do with it counts, since nobody knows what would have
+// done for them. ok is false when it is not known.
 func (h *hostModels) lastNeeded(model, lesser string, now time.Time) (last time.Time, ok bool) {
 	last, ok = h.since[model]
+	last = later(last, h.others[model])
 	return later(last, h.lastUsed(model, now, func(n *need) bool {
 		_, would := n.enough[config.QualityModelKey(lesser)]
 		return !would
@@ -306,6 +369,7 @@ func (p *PrioritySelector) ModelsOn(endpoint *domain.Endpoint) []ModelStatus {
 		status.InUse = active > 0 || turn
 		if status.Tier, status.Ranked = l.tierOf(model); status.Ranked {
 			needed := host.lastUsed(model, now, func(n *need) bool { return n.floor <= status.Tier })
+			needed = later(needed, host.others[model])
 			if !needed.IsZero() {
 				status.LastNeeded = &needed
 			}

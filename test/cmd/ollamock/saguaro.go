@@ -110,7 +110,7 @@ func (f *mockFailure) UnmarshalJSON(data []byte) error {
 type mockCapacity struct {
 	// Extra is added to the answer as it is, for all that a router only passes on or reads.
 	Extra map[string]any `json:"extra"`
-	// IdleS is left out when it is not set.
+	// IdleS is left out when it is not set, and the real one if it is negative.
 	IdleS *float64 `json:"idle_s"`
 	// Target is the model that is coming, while the state is loading or switching.
 	Target         string `json:"target"`
@@ -147,6 +147,7 @@ type mockLoad struct {
 	busy, queued, paused int
 	slots, size          int
 	expiresIn            int
+	idle                 int // whole seconds since the last request, or 0 while one runs
 }
 
 func (c *mockCapacity) write(w http.ResponseWriter, l *mockLoad) {
@@ -173,6 +174,9 @@ func (c *mockCapacity) write(w http.ResponseWriter, l *mockLoad) {
 	}
 	if c.IdleS != nil {
 		body["idle_s"] = *c.IdleS
+		if *c.IdleS < 0 {
+			body["idle_s"] = l.idle
+		}
 	}
 	if c.Target != "" {
 		body["target"] = c.Target
@@ -210,6 +214,7 @@ type saguaro struct {
 	line        waitingLine
 	began       time.Time // the process
 	loadBegan   time.Time // the last load, or its failure
+	lastEnd     time.Time // of a request
 	model       string    // the loaded one
 	state       saguaroState
 	rev         int64 // of chats
@@ -386,6 +391,7 @@ func addProgress(row map[string]any, turn *mockTurn) {
 // other half into writing. The caller holds the lock.
 func (s *saguaro) endRow(turn *mockTurn, cancelled bool) {
 	row, now := s.runningRows[turn.number], time.Now()
+	s.lastEnd = now
 	delete(s.runningRows, turn.number)
 	delete(s.line.turns, turn.number)
 	if turn.begun() && !turn.runs {
@@ -786,6 +792,9 @@ func (srv *mockServer) handleSaguaroCapacity(w http.ResponseWriter, _ *http.Requ
 	load := mockLoad{
 		state: status, model: model, started: s.began, since: s.loadBegan, slots: state.Slots, size: state.Context, expiresIn: state.ExpiresIn,
 		busy: min(state.Slots, running+state.Busy), queued: queued, paused: paused,
+	}
+	if running+state.Busy+queued+paused == 0 {
+		load.idle = int(time.Since(slices.MaxFunc([]time.Time{s.began, s.loadBegan, s.lastEnd}, time.Time.Compare)).Seconds())
 	}
 	s.mu.Unlock()
 	state.write(w, &load)

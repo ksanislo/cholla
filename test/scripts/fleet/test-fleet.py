@@ -4300,7 +4300,6 @@ def scenario_go_back(f):
 
     def ask(model):
         r = f.send([user(f"{model} {time.monotonic()}")], model)
-        f.close_streams()
         return r.endpoint, r.status, r.model
 
     def times(text):
@@ -4316,17 +4315,18 @@ def scenario_go_back(f):
     f.check("it is in no statistics", not requests.get("recent"), requests.get("recent"))
     f.check("a host with nothing loaded is left alone", loaded("empty") == [] and empty.stats()["requests"] == 0, (loaded("empty"), empty.stats()))
 
-    # Somebody else's answer is running when the time has come, and a call by name comes during that.
+    # A general answer is running when the time has come, and a call by name comes during that.
     got = ask("big")
     f.check("the better one comes when it is named", got == ("a", 200, "big"), got)
-    a.set(settle=False, busy=1)
+    running = f.send([user("a long one")], "any", stream=True)
+    f.check("a general chat uses it while it is there", running.endpoint == "a", running.endpoint)
     wait_for(lambda: times("for long enough no request has needed the better one") == 2, after + 12, "its turn")
     time.sleep(3)
-    f.check("somebody else's answer goes on to its end", loaded() == ["big"], loaded())
+    f.check("a running answer goes on to its end", loaded() == ["big"], loaded())
     general = Later(f, [user("general")], model="any", stream=False)
     f.check("what needs no better one does not go there", general.result(10) == ("empty", 200), general.result(0))
     f.check("a call by name does", ask("big") == ("a", 200, "big"))
-    a.set(settle=False, busy=0)
+    f.close_streams()
     time.sleep(after - 3)
     f.check("and ends it", loaded() == ["big"], loaded())
     wait_for(lambda: loaded() == ["small"], after + 12, "small, once that is over too")
@@ -4387,6 +4387,48 @@ def scenario_go_back_needs(f):
             swaps, want = hosts[kind].stats()["swaps"], int(kind == "general")
             f.check(f"{kind}{' through a link' if linked else ''}: {want} loads in three periods", swaps == want and {s for s, _ in got} == {200},
                     (swaps, [(k, len(list(g))) for k, g in itertools.groupby(got)]))
+    wait_for(lambda: all(h.stats()["swaps"] == 1 for h in hosts.values()), 3 * period + 10, "all to go back once nobody asks")
+    f.check("and then each goes back once", True)
+
+
+def scenario_go_back_others(f):
+    """What others do with a host's model keeps it there, as far as the host tells of it."""
+    period, listed, idle = 6, {"request_state": "real", "idle_s": -1}, {"idle_s": -1}
+    kinds = {  # what the host says, who asks, and how many loads that makes while they do
+        "others-list": (listed, "others", 0), "others-idle": (idle, "others", 0),
+        "ours-list": (listed, "ours", 1), "ours-idle": (idle, "ours", 1), "both": (listed, "both", 0),
+    }
+    hosts = {kind: Saguaro(f, kind, ["big"]) for kind in kinds}
+    for kind, (says, _, _) in kinds.items():
+        hosts[kind].set(settle=False, capacity=True, installed={n: {"slots": 4, "context": 131072, "load_ms": 1500} for n in ("big", "small")}, **says)
+    key = {kind: f"key-of-{kind}-0123456789" for kind in [*kinds, "all"]}
+    f.start_olla([saguaro_endpoint(h, 100, 0, ["big", "small"]) for h in hosts.values()], key=key["all"],
+                 proxy={"queue": QUEUE}, quality={"downgrade_after": f"{period}s"}, default_model="any",
+                 model_ranking_file=ranking_file(f, "ranking: [big, small]\ntasks: {any: small}\n"),
+                 clients=[{"name": kind, "key": key[kind], "keychain": {kind: {"shared": True}}} for kind in kinds] + [{"name": "all", "key": key["all"], "hosts": "all"}])
+    got = {kind: [] for kind in kinds}
+
+    def directly(kind):
+        conn = http.client.HTTPConnection("127.0.0.1", hosts[kind].port, timeout=30)
+        conn.request("POST", "/v1/chat/completions", json.dumps({"model": "big", "messages": [user("x")], "stream": False}), {"Content-Type": "application/json"})
+        answer = conn.getresponse()
+        answer.read()
+        got[kind].append(answer.status)
+
+    def work(kind, who):
+        end = time.monotonic() + 3 * period
+        while time.monotonic() < end:
+            if who != "ours":
+                directly(kind)
+            if who != "others":
+                got[kind].append(f.send([user("hi")], "any", headers=bearer(key[kind])).status)
+            time.sleep(1)
+
+    threads = [threading.Thread(target=work, args=(kind, who)) for kind, (_, who, _) in kinds.items()]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    for kind, (_, _, want) in kinds.items():
+        f.check(f"{kind}: {want} loads in three periods", hosts[kind].stats()["swaps"] == want and set(got[kind]) == {200}, (hosts[kind].stats()["swaps"], got[kind]))
     wait_for(lambda: all(h.stats()["swaps"] == 1 for h in hosts.values()), 3 * period + 10, "all to go back once nobody asks")
     f.check("and then each goes back once", True)
 

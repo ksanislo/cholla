@@ -203,7 +203,17 @@ func attemptID(requestID string) string {
 		}
 		return -1
 	}, requestID)
-	return readable[:min(len(readable), maxAttemptPrefix)] + "." + rand.Text()[:attemptIDRandom]
+	return readable[:min(len(readable), maxAttemptPrefix)] + "." + attemptMark + rand.Text()[:attemptIDRandom]
+}
+
+// attemptMark is in the name of every attempt that this process makes.
+var attemptMark = rand.Text()[:6]
+
+// IsOwnAttempt reports whether a host's name for a request is one that this process has given it,
+// also if the request has gone elsewhere since.
+func IsOwnAttempt(id string) bool {
+	_, after, ok := strings.Cut(id, ".")
+	return ok && len(after) == len(attemptMark)+attemptIDRandom && strings.HasPrefix(after, attemptMark)
 }
 
 // HostID returns the name of the current attempt, or nothing if the host does not use it.

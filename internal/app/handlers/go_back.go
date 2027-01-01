@@ -89,7 +89,7 @@ func (a *Application) goBack(ctx context.Context, models DefaultModels) {
 		case <-time.After(goBackPoll):
 			if !given && models.IsNeeded(next.Endpoint) {
 				given = true
-				a.logger.Info("Endpoint keeps its better model, somebody has just asked for it", "endpoint", next.Endpoint.Name)
+				a.logger.Info("Endpoint keeps its better model, somebody has just asked for it or used it", "endpoint", next.Endpoint.Name)
 				cancel()
 			}
 		}

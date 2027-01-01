@@ -70,9 +70,11 @@ type hostModels struct {
 	// turns holds until when each model counts as in use after a pinned conversation's turn.
 	turns map[string]time.Time
 	// since holds when each loaded model was first seen, needs what requests have needed it for,
-	// by the models that would have done.
-	since map[string]time.Time
-	needs map[string]map[string]*need
+	// by the models that would have done, and others when somebody who does not go through this
+	// Olla last used it.
+	since  map[string]time.Time
+	needs  map[string]map[string]*need
+	others map[string]time.Time
 	// back is about its return to the default model.
 	back goingBack
 	// ahead is the last load that no client waited for.
@@ -198,6 +200,7 @@ func (l *LoadedModels) Forget(endpointURL string) {
 		clear(host.pending)
 		clear(host.since)
 		clear(host.needs)
+		clear(host.others)
 	}
 }
 
@@ -211,6 +214,7 @@ func (l *LoadedModels) NoteUse(endpointURL string, models []string) {
 			continue
 		}
 		host.turns[normaliseModelName(model)], host.touched = now.Add(l.swapProtect), now
+		host.noteOthers(model, now)
 	}
 }
 
@@ -224,7 +228,7 @@ func (l *LoadedModels) host(endpointURL string) *hostModels {
 	if !ok {
 		host = &hostModels{
 			pending: make(map[string]*pendingLoad), turns: make(map[string]time.Time),
-			since: make(map[string]time.Time), needs: make(map[string]map[string]*need),
+			since: make(map[string]time.Time), needs: make(map[string]map[string]*need), others: make(map[string]time.Time),
 		}
 		l.hosts[endpointURL] = host
 	}

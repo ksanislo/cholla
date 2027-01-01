@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -140,4 +141,62 @@ func TestPollRequests_RanksOfOthers(t *testing.T) {
 	poller.CountOwnRequests(func(string) int64 { return 1 })
 	poller.pollAll(t.Context())
 	assert.Equal(t, asked, fake.asked["GET /requests"], "an older one lets no running answer wait")
+}
+
+// What others do with a model that is only kept for as long as it is used is learnt from the best
+// source that the host has.
+func TestPollRequests_WorkOfOthers(t *testing.T) {
+	t.Parallel()
+	progress := domain.NewRequestProgress(domain.RequestAbout{ID: "r"})
+	progress.Attempt(&domain.Endpoint{Name: "s", Type: domain.ProfileSaguaro}, "M")
+	ours := progress.HostID()
+	require.NotEmpty(t, ours)
+	capacity := func(busy int, extra string) string {
+		return fmt.Sprintf(`{"format":1,"version":"1.4.5","model":"M","state":"ready","slots":{"total":2,"busy":%d,"advised":2},"context":{"advised":100000}%s}`, busy, extra)
+	}
+	rows := func(live, ended string) string { return `{"rev":7,"live":[` + live + `],"ended":[` + ended + `]}` }
+	row := func(id string) string { return `{"id":"` + id + `","model":"M"}` }
+	for name, tt := range map[string]struct {
+		capacity, before, requests string
+		own                        int64
+		want                       []string
+		idle                       int
+	}{
+		"nothing":                       {capacity: capacity(0, ""), requests: rows("", "")},
+		"one that runs":                 {capacity: capacity(1, ""), requests: rows(row("x"), ""), want: []string{"M"}},
+		"one without a name":            {capacity: capacity(1, ""), requests: rows(`{"model":"M"}`, ""), want: []string{"M"}},
+		"ours":                          {capacity: capacity(1, ""), requests: rows(row(ours), row(ours)), own: 1},
+		"ours that we have left":        {capacity: capacity(1, ""), requests: rows(row(ours), "")},
+		"one between two looks":         {capacity: capacity(0, `,"idle_s":1`), requests: rows("", row("x")), want: []string{"M"}},
+		"one from before the first":     {capacity: capacity(0, `,"idle_s":1`), before: "-", requests: rows("", row("x"))},
+		"without a list, one that runs": {capacity: capacity(2, ""), own: 1, want: []string{"*"}},
+		"without a list, one that ran":  {capacity: capacity(0, `,"idle_s":1`), idle: 1},
+		"without a list, ours":          {capacity: capacity(1, `,"idle_s":0`), own: 1},
+		"a host that says nothing":      {capacity: capacity(0, "")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeSaguaro{bodies: map[string]string{"/capacity": tt.capacity}}
+			if tt.requests != "" {
+				fake.bodies["/requests"] = rows("", row("old"))
+			}
+			poller, loaded, _ := saguaroPoller(t, fake, config.EndpointConfig{})
+			poller.ReportRequests(&recordingRequests{quiet: true})
+			poller.CountOwnRequests(func(string) int64 { return tt.own })
+			poller.pollAll(t.Context())
+			assert.Empty(t, loaded.others, "only where it matters")
+			assert.Empty(t, loaded.idle)
+			loaded.watches = true
+			if tt.before == "" && tt.requests != "" {
+				poller.pollAll(t.Context())
+				assert.Empty(t, loaded.others, "nobody knows when that was")
+			}
+			if tt.requests != "" {
+				fake.bodies["/requests"] = tt.requests
+			}
+			poller.pollAll(t.Context())
+			assert.Equal(t, tt.want, loaded.others)
+			assert.Len(t, loaded.idle, tt.idle)
+		})
+	}
 }

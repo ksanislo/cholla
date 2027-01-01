@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"cmp"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -19,6 +20,9 @@ type recordingSink struct {
 	loaded  map[string][]string
 	starts  []string
 	used    []string
+	others  []string // the models that others have used, "*" for whatever is loaded
+	idle    []time.Time
+	watches bool
 	forgets int
 	mu      sync.Mutex
 }
@@ -114,6 +118,20 @@ func TestLoadedModelsPoller_StopIsSafe(t *testing.T) {
 	poller.Start()
 	poller.Stop()
 	poller.Stop()
+}
+
+func (s *recordingSink) WatchesOthers(string) bool { return s.watches }
+
+func (s *recordingSink) NoteOthers(_, model string, _ time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.others = append(s.others, cmp.Or(model, "*"))
+}
+
+func (s *recordingSink) NoteIdle(_ string, since time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.idle = append(s.idle, since)
 }
 
 func (s *recordingSink) NoteUse(_ string, models []string) {

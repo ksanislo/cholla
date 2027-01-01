@@ -18,8 +18,11 @@ type goingBack struct {
 	// model is the default one there, name as the endpoint spells it, or "" if it cannot have it.
 	model, name string
 	tier        int
-	// leaving is set from when the turn of the endpoint has come.
+	// leaving is set from when the turn of the endpoint has come, which was at left. It had the
+	// models of had then.
 	leaving bool
+	left    time.Time
+	had     map[string]struct{}
 }
 
 // GoingBackState is how far the endpoint is whose turn it is.
@@ -88,7 +91,7 @@ func (p *PrioritySelector) GoBack(ctx context.Context, endpoints []*domain.Endpo
 	}
 	if next.Endpoint != nil {
 		host := l.host(next.Endpoint.URLString)
-		host.back.leaving = true
+		host.back.leaving, host.back.left, host.back.had = true, now, host.loaded
 		if p.logger != nil {
 			p.logger.Info("Endpoint will go back to the default model: for long enough no request has needed the better one",
 				"endpoint", next.Endpoint.Name, "model", next.Model, "replaces", slices.Sorted(maps.Keys(host.loaded)),
@@ -99,7 +102,9 @@ func (p *PrioritySelector) GoBack(ctx context.Context, endpoints []*domain.Endpo
 }
 
 // IsNeeded reports whether something has asked for the better model of an endpoint whose turn had
-// come. Once the load has begun it is too late for that.
+// come. Once the load has begun it is too late for that, unless the endpoint has gone on to answer
+// somebody else with the better one, or has loaded another for them: two that want different
+// models there would otherwise have it load in turns.
 func (p *PrioritySelector) IsNeeded(endpoint *domain.Endpoint) bool {
 	l := p.loadedModels
 	if l == nil {
@@ -108,10 +113,17 @@ func (p *PrioritySelector) IsNeeded(endpoint *domain.Endpoint) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	host, now := l.host(endpoint.URLString), time.Now()
-	if _, coming := host.pending[host.back.model]; coming || host.back.model == "" || !host.known(now) {
+	if _, done := host.loaded[host.back.model]; done || host.back.model == "" || !host.known(now) {
 		return false
 	}
+	_, coming := host.pending[host.back.model]
 	for model := range host.loaded {
+		if _, had := host.back.had[model]; !had || host.others[model].After(host.back.left) {
+			return true
+		}
+		if coming {
+			continue
+		}
 		tier, ranked := l.tierOf(plainName(endpoint, model))
 		if last, known := host.lastNeeded(model, host.back.model, now); ranked && known && tier < host.back.tier && now.Sub(last) < l.downgradeAfter {
 			return true

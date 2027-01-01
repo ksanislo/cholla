@@ -1,6 +1,7 @@
 package balancer
 
 import (
+	"cmp"
 	"context"
 	"testing"
 	"testing/synctest"
@@ -119,6 +120,18 @@ func TestGoBack_WhatCountsAsNeed(t *testing.T) {
 			f.after(0, "big", "small", "small")
 		}
 	}
+	others := func(model string, ago time.Duration) func(f *goBackFleet) {
+		return func(f *goBackFleet) { f.models.NoteOthers(f.endpoint("a").URLString, model, time.Now().Add(-ago)) }
+	}
+	// A general request of ours, after which the host has gone on for so long.
+	idle := func(after time.Duration) func(f *goBackFleet) {
+		return func(f *goBackFleet) {
+			f.askFor("a", wantSmall...)
+			f.running("a", 1)
+			f.selector.DecrementConnections(f.endpoint("a"))
+			f.models.NoteIdle(f.endpoint("a").URLString, time.Now().Add(after))
+		}
+	}
 	for name, tt := range map[string]struct {
 		ask  func(f *goBackFleet)
 		want string
@@ -135,6 +148,13 @@ func TestGoBack_WhatCountsAsNeed(t *testing.T) {
 		"through a link, for one that does":   {fromOlla(wantMid...), "none"},
 		"the default one by name":             {named(wantSmall...), "a:small ready"},
 		"a name that is better than it":       {named(wantMid...), "none"},
+		"somebody else":                       {others("", 0), "none"},
+		"somebody else, with that model":      {others("big", 0), "none"},
+		"somebody else, with one that left":   {others("small", 0), "a:small ready"},
+		"somebody else, a while ago":          {others("", 11*time.Minute), "none"},
+		"the host was busy with ours":         {idle(time.Second), "a:small ready"},
+		"the host was busy with others":       {idle(time.Minute), "none"},
+		"a server that others use":            {func(f *goBackFleet) { f.models.NoteUse(f.endpoint("a").URLString, []string{"big"}) }, "none"},
 		"an answer that takes long":           {long(10*time.Minute, wantBig...), "none"},
 		"a general one that takes long":       {long(10*time.Minute, wantSmall...), "a:small ready"},
 	} {
@@ -253,7 +273,8 @@ func TestGoBack_DoesNotAskForSwapProtect(t *testing.T) {
 	inGoBackFleet(t, func(t *testing.T, f *goBackFleet) {
 		f.report("big", "", "")
 		for range 31 {
-			f.models.NoteUse(f.endpoint("a").URLString, []string{"big"})
+			ctx, choice := f.atLeast(chatCtx(t, "any"), nil, wantSmall...)
+			assert.Equal(t, "a:big", f.send(ctx, "a", choice))
 			f.after(time.Minute, "big", "", "")
 		}
 		assert.Equal(t, "a:small ready", f.look())
@@ -318,4 +339,32 @@ func TestGoBack_TheStatusSaysWhen(t *testing.T) {
 		assert.Equal(t, "small", status[0].GoesBackTo)
 		assert.Nil(t, f.selector.ModelsOn(f.endpoint("b"))[0].GoesBackAt)
 	})
+}
+
+// Once its load has begun, somebody else may still have the host load something for them.
+func TestGoBack_GivesUpForOthers(t *testing.T) {
+	for name, tt := range map[string]struct {
+		use    string
+		loaded string
+		want   bool
+	}{
+		"nobody":                       {loaded: "big"},
+		"nothing loaded for now":       {},
+		"done":                         {loaded: "small"},
+		"the better one is used again": {loaded: "big", use: "big", want: true},
+		"another one is there":         {loaded: "mid", want: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inGoBackFleet(t, func(t *testing.T, f *goBackFleet) {
+				a := f.endpoint("a")
+				f.report("big", "small", "")
+				require.Equal(t, "a:small ready", f.after(31*time.Minute, "big", "small", "").look())
+				f.running("a", 1)
+				assert.Equal(t, "a:small", f.askFor("a", wantSmall...))
+				f.after(3*time.Second, tt.loaded, "small", "")
+				f.models.NoteOthers(a.URLString, cmp.Or(tt.use, "nothing"), time.Now())
+				assert.Equal(t, tt.want, f.selector.IsNeeded(a))
+			})
+		})
+	}
 }
