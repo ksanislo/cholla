@@ -518,12 +518,13 @@ is_up() { complete "$dir" && runs_live && program "$dir" --health >/dev/null 2>&
 
 # runs_another: the folders were renamed, and the restart did not come any more.
 # One that ends again and again is none: between two starts there is no process, or not yet this program.
+# So it is looked at only once, and the path says it all: that of a running program follows a rename.
 runs_another() {
   local pid exe
   ours && complete "$dir" || return 1
   pid=$(property MainPID)
   exe=$(readlink "/proc/$pid/exe" 2>/dev/null) || return 1
-  [[ $pid != 0 && ${exe% (deleted)} == */cholla ]] && ! [[ /proc/$pid/exe -ef $dir/cholla ]] && kill -0 "$pid" 2>/dev/null
+  [[ ${exe% (deleted)} == */cholla && $exe != "$(readlink -f "$dir/cholla")" ]]
 }
 
 # prove: it is healthy and stays so as the same process, and a host answers through it.
