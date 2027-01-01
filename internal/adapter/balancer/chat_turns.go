@@ -56,10 +56,12 @@ type chatKeys struct {
 
 // turnsForSet is how many recent chats have to be weighed for a set of the history keys to be
 // worth building. A set costs one insert per history key and then one look-up per recent chat; a
-// walk costs a comparison per pair of the two, so from the second recent chat up the walk is the
-// dearer of them. Weighing a single recent chat keeps the walk, and so costs no more than the
-// one-by-one comparison this replaced, however long the history is.
-const turnsForSet = 2
+// walk costs a comparison per pair of the two. An insert costs several comparisons, so the walk is
+// the dearer of them only once a few recent chats are there to weigh, and below that the walk is
+// also the cheaper of the two for a short history. Weighing one recent chat, the usual case of a
+// host with a single chat on it, keeps the walk whatever the history, and so costs no more than
+// the one-by-one comparison this replaced.
+const turnsForSet = 4
 
 // newChatKeys puts together the keys that affinity and client stand for, turns being how many
 // recent chats are to be weighed against them.
