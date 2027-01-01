@@ -34,7 +34,10 @@ type RequestTask struct {
 	Fields *RequestFields
 	// Rank replaces the rank that the request claims, unless it is nil.
 	Rank *int
-	Name string
+	// Floor is set for a request from another Olla, which has settled the model already. It is the
+	// worst tier that would do for the task that the client asked for there.
+	Floor *int
+	Name  string
 	// PreferHosts names the endpoints to use first, in this order.
 	PreferHosts []string
 	// Context is how long a request for the task may be, in tokens, or 0 if it does not say.

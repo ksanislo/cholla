@@ -184,22 +184,26 @@ To give a client exactly what it names, set [`or_better: false`](../configuratio
 
 ## Making Room Again
 
-Hosts usually unload a model that is idle. A better model that gets lesser work never is, so it stays loaded although the lesser one would be faster. `quality.downgrade_after` ends that. It is 30 minutes with a ranking file; `0s` switches it off:
+A better model that nothing needs any more makes room after `quality.downgrade_after`. That is 30 minutes with a ranking file; `0s` switches it off:
 
 ```yaml
 quality:
   downgrade_after: 20m
 ```
 
-The next request for a lesser task then loads that task's model in place of the better one, if
+The time runs from when something last **needed** the better model, or from when it was loaded. A request needs it if it names it, or if its task would not have been content with the lesser one. A chat for a lesser task that only landed on it does not count, nor does one from a linked gateway that came for such a task. After a start of Olla, or a change of the ranking, the time begins anew.
 
-- the better model has been loaded for this long, and nothing has **needed** it since. Being used by a request that would have accepted the lesser model is not a need
-- the host is running nothing, including requests that bypass Olla if it [can see them](queueing.md)
-- no chat used the model within `swap_protect`
+**With a [`default_model`](../configuration/reference.md#default-model), or a task called `default`,** the host then goes back to that model by itself, even if nobody asks:
 
-Olla never unloads a model by itself. A chat that already has the better model keeps it.
+1. Requests that need no more than the default model go past the better one from then on, and wait if there is no other place.
+2. What is running there goes on to its end, also work that Olla did not send, where it [can see that](queueing.md).
+3. Olla sends a request for one token, which loads the default model. That one is in no statistics.
 
-`swap_protect` is the task's if set, else the [client's](../configuration/clients.md), else `proxy.model_affinity.swap_protect`. A steady stream of new chats keeps a model protected, so choose a short one for clients whose chats are brief.
+Anything that needs the better model before the load has begun puts it off for the whole time again. One host goes back at a time. After a failed load a host is left alone for 5 minutes, as after any other. `swap_protect` does not count here: a chat goes on with the default model, which reads it anew once.
+
+These never go back: hosts with nothing loaded, held ones, those with `only_when_loaded`, models in `alongside_models`, models that are not in the ranking, and hosts behind a linked gateway, which has its own rule. The dashboard says when a host goes back and to what, and the log why.
+
+**Without a default model** Olla never changes a model by itself. Then, and for a task below the default one, it takes the next request for a lesser task to load that task's model. In that case the host must be running nothing, and no chat may have used the model within `swap_protect`, which is the task's if set, else the [client's](../configuration/clients.md), else `proxy.model_affinity.swap_protect`. A chat that already has the better model keeps it then.
 
 ## Changing the File
 
@@ -235,6 +239,6 @@ Olla only needs permission to read the file. In a container, mount its directory
 }]
 ```
 
-`tier` is the level, named after its first model. `last_needed` is when a request last needed that level. Clients with a key do not see this. The log has a line with the reason whenever a request replaces a loaded model.
+`tier` is the level, named after its first model. `last_needed` is when a request last needed that level. `goes_back_at` and `goes_back_to` say when the [default model](#making-room-again) takes its place, and which that is. Clients with a key do not see this. The log has a line with the reason whenever a request replaces a loaded model.
 
 Tasks are listed by `/olla/proxy/v1/models` like [aliases](model-aliases.md), and `X-Olla-Model` names the model that answered.

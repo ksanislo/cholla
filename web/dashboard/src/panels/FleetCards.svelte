@@ -8,7 +8,7 @@
   import { queue } from '../lib/stores/queue.svelte';
   import { settings } from '../lib/stores/settings.svelte';
   import { allowedText, cardsText, clientLabel, hardwareText, hostCards, installedText, levelText, loadText, looseLinks, modelStateText, nameVia, partyOf, partyText, pausedText, places, rankingLevels, shortWait, unansweredTasks, versionWarning, dayText, viaText } from '../lib/fleet';
-  import { fmtAgo, fmtDuration, fmtInt } from '../lib/format';
+  import { fmtAgo, fmtClock, fmtDuration, fmtInt } from '../lib/format';
   import { issueList } from '../lib/herd';
   import { jumpToEndpoint } from '../lib/jump-to-endpoint';
   import { getNow } from '../lib/clock.svelte';
@@ -134,7 +134,7 @@
                 <li>
                   <span class="model-name">{m.model}</span>
                   <span class="card-dim">
-                    {#if level}{level}{' · '}{/if}{m.in_use ? 'in use' : 'idle'}{#if m.loaded_since}{' · '}loaded {fmtAgo(m.loaded_since, now)}{/if}
+                    {#if level}{level}{' · '}{/if}{m.in_use ? 'in use' : 'idle'}{#if m.loaded_since}{' · '}loaded {fmtAgo(m.loaded_since, now)}{/if}{#if m.goes_back_to && m.goes_back_at}{' · '}goes back to {m.goes_back_to} {Date.parse(m.goes_back_at) > now ? `at ${fmtClock(m.goes_back_at)}` : 'once nobody uses it'}{/if}
                   </span>
                 </li>
               {:else}

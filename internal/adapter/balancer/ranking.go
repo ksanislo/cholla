@@ -29,6 +29,7 @@ func (l *LoadedModels) SetRanking(tiers map[string]int, downgradeAfter time.Dura
 	l.ranking = ranking{tiers: tiers, tasks: l.tasks, downgradeAfter: downgradeAfter, rankedAt: time.Now()}
 	for _, host := range l.hosts {
 		clear(host.needs)
+		host.back = goingBack{rest: host.back.rest}
 	}
 }
 
@@ -58,6 +59,9 @@ func (r *ranking) floorOf(ctx context.Context, served string) (floor int, ok boo
 	choice := constants.GetModelChoice(ctx)
 	if levels := choice.Levels(); levels != nil {
 		return levels.Floor, true
+	}
+	if floor := domain.RequestTaskFrom(ctx).Floor; floor != nil {
+		return *floor, true // the model is the other Olla's choice, and not what its client named
 	}
 	if choice == nil {
 		return r.tierOf(served)
@@ -188,6 +192,10 @@ type ModelStatus struct {
 	// LastNeeded is when a request last needed the model's own tier, not one below it.
 	LastNeeded *time.Time
 	Model      string
+	// GoesBackAt is when GoesBackTo takes its place unless something needs it by then. It is nil
+	// if nothing does.
+	GoesBackAt *time.Time
+	GoesBackTo string
 	Tier       int // only if Ranked
 	Ranked     bool
 	InUse      bool
@@ -213,9 +221,17 @@ func (p *PrioritySelector) ModelsOn(endpoint *domain.Endpoint) []ModelStatus {
 	if !host.known(now) {
 		return nil
 	}
+	var goesBackAt *time.Time
+	if last, goes := l.goesBack(host, endpoint, now); goes && endpoint.Availability.Paused() == "" {
+		at := last.Add(l.downgradeAfter)
+		goesBackAt = &at
+	}
 	models := make([]ModelStatus, 0, len(host.loaded))
 	for _, model := range slices.Sorted(maps.Keys(host.loaded)) {
-		status := ModelStatus{Model: model}
+		status := ModelStatus{Model: model, GoesBackAt: goesBackAt}
+		if goesBackAt != nil {
+			status.GoesBackTo = host.back.name
+		}
 		if since, known := host.since[model]; known {
 			status.LoadedSince = &since
 		}

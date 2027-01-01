@@ -1,0 +1,262 @@
+package balancer
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/thushan/olla/internal/core/domain"
+)
+
+// goBackFleet is three hosts with half an hour after which they go back to small. Time is that of
+// a bubble.
+type goBackFleet struct {
+	*swapFleet
+	t *testing.T
+}
+
+func inGoBackFleet(t *testing.T, test func(t *testing.T, f *goBackFleet)) {
+	t.Helper()
+	inBubble(t, func(t *testing.T) { test(t, &goBackFleet{swapFleet: newRankedFleet(30 * time.Minute), t: t}) })
+}
+
+// after lets time pass. The hosts go on reporting loaded.
+func (f *goBackFleet) after(d time.Duration, loaded ...string) *goBackFleet {
+	time.Sleep(d)
+	f.report(loaded...)
+	return f
+}
+
+// look is what the timer does: a request for the default model, which may not be sent yet.
+func (f *goBackFleet) look(endpoints ...*domain.Endpoint) string {
+	f.t.Helper()
+	if endpoints == nil {
+		endpoints = f.endpoints
+	}
+	ctx, _ := f.atLeast(f.t.Context(), nil, wantSmall...)
+	found := f.selector.GoBack(ctx, endpoints)
+	if found.Endpoint == nil {
+		return "none"
+	}
+	state := map[GoingBackState]string{GoingBackWaiting: "waiting", GoingBackReady: "ready", GoingBackLoading: "loading"}[found.State]
+	return found.Endpoint.Name + ":" + found.Model + " " + state
+}
+
+func TestGoBack_AfterHalfAnHour(t *testing.T) {
+	inGoBackFleet(t, func(t *testing.T, f *goBackFleet) {
+		f.report("big", "small", "")
+		assert.Equal(t, "none", f.look())
+		assert.Equal(t, "none", f.after(29*time.Minute, "big", "small", "").look())
+		assert.Equal(t, "a:small ready", f.after(2*time.Minute, "big", "small", "").look(), "since it was loaded")
+
+		// The request for it, and what the host says then.
+		assert.Equal(t, "a:small", f.askFor("a", wantSmall...))
+		assert.Equal(t, "a:small loading", f.look())
+		_, err := f.selector.Select(modelCtx(t, "big"), f.endpoints[:1])
+		require.NoError(t, err)
+		assert.False(t, f.selector.IsNeeded(f.endpoint("a")), "too late")
+		assert.Equal(t, "none", f.after(5*time.Second, "small", "small", "").look())
+	})
+}
+
+// askFor is a request that may only go to one host.
+func (f *goBackFleet) askFor(name string, models ...string) string {
+	f.t.Helper()
+	ctx, choice := f.atLeast(f.t.Context(), nil, models...)
+	endpoint, err := f.selector.Select(ctx, []*domain.Endpoint{f.endpoint(name)})
+	require.NoError(f.t, err)
+	model, _ := choice.Model(endpoint.URLString)
+	return endpoint.Name + ":" + model
+}
+
+func TestGoBack_WhatCountsAsNeed(t *testing.T) {
+	byName := func(f *goBackFleet) {
+		_, err := f.selector.Select(modelCtx(f.t, "big"), []*domain.Endpoint{f.endpoint("a")})
+		require.NoError(f.t, err)
+	}
+	worst, mid := 3, testTiers["mid"]
+	fromOlla := func(floor *int) func(f *goBackFleet) {
+		return func(f *goBackFleet) {
+			ctx := domain.WithRequestTask(modelCtx(f.t, "big"), &domain.RequestTask{Floor: floor})
+			_, err := f.selector.Select(ctx, []*domain.Endpoint{f.endpoint("a")})
+			require.NoError(f.t, err)
+		}
+	}
+	for name, tt := range map[string]struct {
+		ask  func(f *goBackFleet)
+		want string
+	}{
+		"nothing":                             {func(*goBackFleet) {}, "a:small ready"},
+		"a call by name":                      {byName, "none"},
+		"a task that needs it":                {func(f *goBackFleet) { f.askFor("a", wantBig...) }, "none"},
+		"a task that needs more than default": {func(f *goBackFleet) { f.askFor("a", wantMid...) }, "none"},
+		"a general chat":                      {func(f *goBackFleet) { f.askFor("a", wantSmall...) }, "a:small ready"},
+		"through a link, for a general task":  {fromOlla(&worst), "a:small ready"},
+		"through a link, for one that does":   {fromOlla(&mid), "none"},
+		"through a link, by name":             {fromOlla(nil), "none"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inGoBackFleet(t, func(t *testing.T, f *goBackFleet) {
+				f.report("big", "small", "small")
+				f.after(20*time.Minute, "big", "small", "small")
+				tt.ask(f)
+				f.after(11*time.Minute, "big", "small", "small")
+				assert.Equal(t, tt.want, f.look())
+				if tt.want == "none" {
+					assert.Equal(t, "a:small ready", f.after(20*time.Minute, "big", "small", "small").look(), "and half an hour after that")
+				}
+			})
+		})
+	}
+}
+
+func TestGoBack_WhoIsLeftAlone(t *testing.T) {
+	due := []string{"big", "big", "big"}
+	for name, tt := range map[string]struct {
+		change func(f *goBackFleet)
+		loaded []string
+		want   string
+	}{
+		"nothing loaded":         {loaded: []string{"", "", ""}, want: "none"},
+		"the default model":      {loaded: []string{"small", "small", "small"}, want: "none"},
+		"better than it":         {loaded: []string{"", "mid", ""}, want: "b:small ready"},
+		"a model without a rank": {loaded: []string{"other", "", ""}, want: "none"},
+		"held": {loaded: due, want: "b:small ready", change: func(f *goBackFleet) {
+			f.endpoint("a").Availability = domain.NewAvailability(func() []domain.Hold { return []domain.Hold{{}} }, false, 0)
+		}},
+		"only used when loaded": {loaded: due, want: "b:small ready", change: func(f *goBackFleet) {
+			f.endpoint("a").Availability = domain.NewAvailability(nil, true, 0)
+		}},
+		"behind a link": {loaded: due, want: "b:small ready", change: func(f *goBackFleet) { f.endpoint("a").Peer = true }},
+		"kept beside the others": {loaded: due, want: "none", change: func(f *goBackFleet) {
+			f.models.alongside["big"] = struct{}{}
+			f.report(due...)
+		}},
+		"its load has just failed": {loaded: due, want: "b:small ready", change: func(f *goBackFleet) { f.selector.GoBackFailed(f.endpoint("a")) }},
+		"not wanted":               {loaded: due, want: "none", change: func(f *goBackFleet) { f.models.SetRanking(testTiers, 0) }},
+		"another ranking":          {loaded: due, want: "none", change: func(f *goBackFleet) { f.models.SetRanking(testTiers, 30*time.Minute) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inGoBackFleet(t, func(t *testing.T, f *goBackFleet) {
+				f.report(tt.loaded...)
+				f.after(31*time.Minute, tt.loaded...)
+				if tt.change != nil {
+					tt.change(f)
+				}
+				assert.Equal(t, tt.want, f.look())
+			})
+		})
+	}
+}
+
+func TestGoBack_OneAfterTheOther(t *testing.T) {
+	inGoBackFleet(t, func(t *testing.T, f *goBackFleet) {
+		f.report("", "big", "")
+		f.after(time.Minute, "big", "big", "")
+		f.after(31*time.Minute, "big", "big", "")
+		assert.Equal(t, "b:small ready", f.look(), "the one that has waited longest")
+		assert.Equal(t, "b:small", f.askFor("b", wantSmall...))
+		assert.Equal(t, "b:small loading", f.look())
+		f.running("a", 1)
+		assert.Equal(t, "a:big", f.askFor("a", wantSmall...), "meanwhile the other goes on")
+		f.selector.DecrementConnections(f.endpoint("a"))
+		assert.Equal(t, "a:small ready", f.after(5*time.Second, "big", "small", "").look())
+
+		f.selector.GoBackFailed(f.endpoint("a"))
+		assert.Equal(t, "none", f.look())
+		f.after(domain.FailedLoadPause+time.Second, "big", "small", "")
+		assert.Equal(t, "a:small ready", f.look())
+	})
+}
+
+// Running answers go on, and what would do with the default model goes past the better one.
+func TestGoBack_WaitsForWhatIsRunning(t *testing.T) {
+	inGoBackFleet(t, func(t *testing.T, f *goBackFleet) {
+		f.report("big", "small", "")
+		f.after(31*time.Minute, "big", "small", "")
+		f.running("a", 1)
+		f.endpoint("b").MaxActive = 1
+		assert.Equal(t, "a:big", f.askFor("a", wantSmall...), "nothing changes before its turn")
+		assert.Equal(t, "a:small waiting", f.look())
+		assert.Equal(t, "b:small", f.ask(t, t.Context(), nil, wantSmall...))
+		f.running("b", 1)
+		assert.Equal(t, "c:small", f.ask(t, t.Context(), nil, wantSmall...), "rather loads it than uses the better one")
+
+		f.selector.DecrementConnections(f.endpoint("a"))
+		assert.Equal(t, "a:small ready", f.look())
+	})
+}
+
+// A chat that was there a moment ago is no reason to wait, and goes on with the default model.
+func TestGoBack_DoesNotAskForSwapProtect(t *testing.T) {
+	inGoBackFleet(t, func(t *testing.T, f *goBackFleet) {
+		f.report("big", "", "")
+		for range 31 {
+			f.models.NoteUse(f.endpoint("a").URLString, []string{"big"})
+			f.after(time.Minute, "big", "", "")
+		}
+		assert.Equal(t, "a:small ready", f.look())
+		ctx, choice := f.atLeast(t.Context(), nil, wantSmall...)
+		choice.Keep("big")
+		assert.False(t, f.selector.mayStay(ctx, f.endpoint("a")))
+		assert.Equal(t, "a:small", f.askFor("a", wantSmall...))
+	})
+}
+
+func TestGoBack_ACallByNameEndsIt(t *testing.T) {
+	for _, running := range []int{0, 2} {
+		inBubble(t, func(t *testing.T) {
+			g := newGate(t, queueConfig(), false, 2, 2, 2)
+			f := &goBackFleet{swapFleet: g.swapFleet, t: t}
+			g.models.SetRanking(testTiers, 30*time.Minute)
+			g.report("big", "", "")
+			f.after(31*time.Minute, "big", "", "")
+			f.running("a", running)
+			require.NotEqual(t, "none", f.look())
+			assert.False(t, f.selector.IsNeeded(f.endpoint("a")))
+
+			// It counts from when it asks, also while it has no place yet.
+			ctx, _ := f.atLeast(t.Context(), nil, wantBig...)
+			place, err := g.Admit(ctx, &domain.Ticket{NoWait: true}, f.endpoints[:1])
+			assert.Equal(t, running == 0, err == nil)
+			assert.True(t, f.selector.IsNeeded(f.endpoint("a")))
+			assert.Equal(t, "none", f.look())
+			if err == nil {
+				place.Release()
+			}
+		})
+	}
+}
+
+// Another Olla would go on sending what goes past the better model here.
+func TestGoBack_IsSeenByLinkedOnes(t *testing.T) {
+	inGoBackFleet(t, func(t *testing.T, f *goBackFleet) {
+		loaded := func() bool {
+			a := f.endpoint("a")
+			report := f.selector.Fleet(t.Context(), []*domain.Endpoint{a}, []FleetOffer{{ID: "big", Kind: domain.FleetKindModel, Candidates: map[string][]string{a.URLString: {"big"}}}})
+			require.Len(t, report.Models, 1)
+			return *report.Models[0].Loaded
+		}
+		f.report("big", "", "")
+		f.after(31*time.Minute, "big", "", "")
+		assert.True(t, loaded())
+		f.look()
+		assert.False(t, loaded())
+	})
+}
+
+func TestGoBack_TheStatusSaysWhen(t *testing.T) {
+	inGoBackFleet(t, func(t *testing.T, f *goBackFleet) {
+		f.report("big", "small", "")
+		began := time.Now()
+		f.after(10*time.Minute, "big", "small", "").look()
+		status := f.selector.ModelsOn(f.endpoint("a"))
+		require.Len(t, status, 1)
+		require.NotNil(t, status[0].GoesBackAt)
+		assert.Equal(t, began.Add(30*time.Minute), *status[0].GoesBackAt)
+		assert.Equal(t, "small", status[0].GoesBackTo)
+		assert.Nil(t, f.selector.ModelsOn(f.endpoint("b"))[0].GoesBackAt)
+	})
+}

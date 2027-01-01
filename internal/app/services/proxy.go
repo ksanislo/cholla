@@ -251,6 +251,27 @@ func (s *ProxyServiceWrapper) ModelsOn(endpoint *domain.Endpoint) []balancer.Mod
 	return nil
 }
 
+// GoBack returns an endpoint that is to load the default model in place of a better one.
+func (s *ProxyServiceWrapper) GoBack(ctx context.Context, endpoints []*domain.Endpoint) balancer.GoingBack {
+	if priority, ok := s.innerBalancer.(*balancer.PrioritySelector); ok {
+		return priority.GoBack(ctx, endpoints)
+	}
+	return balancer.GoingBack{}
+}
+
+// IsNeeded reports whether something has asked for the endpoint's better model meanwhile.
+func (s *ProxyServiceWrapper) IsNeeded(endpoint *domain.Endpoint) bool {
+	priority, ok := s.innerBalancer.(*balancer.PrioritySelector)
+	return ok && priority.IsNeeded(endpoint)
+}
+
+// GoBackFailed notes that the endpoint could not.
+func (s *ProxyServiceWrapper) GoBackFailed(endpoint *domain.Endpoint) {
+	if priority, ok := s.innerBalancer.(*balancer.PrioritySelector); ok {
+		priority.GoBackFailed(endpoint)
+	}
+}
+
 // newMetricsExtractor builds the metrics extractor, returning nil when the profile
 // factory or extractor cannot be created: the proxy runs fine without provider metrics.
 func (s *ProxyServiceWrapper) newMetricsExtractor() ports.MetricsExtractor {

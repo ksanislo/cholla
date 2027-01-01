@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tidwall/gjson"
 
@@ -281,10 +282,13 @@ func (a *Application) taskOf(r *http.Request, pr *proxyRequest) *domain.RequestT
 		return nil
 	}
 	name, _ = named.resolver.CanonicalAliasName(name)
-	if rule := named.quality.rules[name]; rule != nil && len(rule.Task.PreferHosts) > 0 {
-		return &domain.RequestTask{Name: rule.Task.Name, PreferHosts: rule.Task.PreferHosts}
+	if rule := named.quality.rules[name]; rule != nil {
+		floor := named.quality.worstRank(rule.Models)
+		return &domain.RequestTask{Name: rule.Task.Name, PreferHosts: rule.Task.PreferHosts, Floor: &floor}
 	}
-	return nil
+	// A task that only the other one knows. Nobody has named this model, so it is not kept for it.
+	worst := len(named.quality.tiers)
+	return &domain.RequestTask{Floor: &worst}
 }
 
 // needsOf reads what a request needs of a model beyond text, of the things that some models
@@ -543,7 +547,7 @@ func (a *Application) modelsLoadedOn(endpoint *domain.Endpoint) []domain.LoadedM
 	for _, model := range models {
 		status := domain.LoadedModelStatus{
 			Model: model.Model, LoadedSince: model.LoadedSince, LastNeeded: model.LastNeeded,
-			InUse: model.InUse, Downgradable: model.Downgradable, Quant: endpoint.Availability.Quant(model.Model),
+			InUse: model.InUse, Downgradable: model.Downgradable, GoesBackAt: model.GoesBackAt, GoesBackTo: model.GoesBackTo, Quant: endpoint.Availability.Quant(model.Model),
 		}
 		if model.Ranked && quality != nil {
 			status.Tier = quality.tierOf(model.Model)
@@ -556,11 +560,18 @@ func (a *Application) modelsLoadedOn(endpoint *domain.Endpoint) []domain.LoadedM
 // hashLoadedModels skips the time of the last need, which changes with every request.
 func hashLoadedModels(h hash.Hash, loaded []domain.LoadedModelStatus) {
 	hashEtagString(h, strconv.FormatBool(loaded == nil))
+	minute := func(at *time.Time) string {
+		if at == nil {
+			return ""
+		}
+		return at.Format("15:04") // as the page shows it
+	}
 	for i := range loaded {
 		model := &loaded[i]
 		hashEtagString(h, model.Model)
 		hashEtagString(h, model.Tier)
 		hashEtagString(h, model.Quant)
+		hashEtagString(h, model.GoesBackTo+minute(model.GoesBackAt))
 		hashEtagString(h, strconv.FormatBool(model.InUse)+strconv.FormatBool(model.Downgradable))
 	}
 }

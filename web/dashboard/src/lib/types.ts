@@ -203,6 +203,9 @@ export interface HoldStatus {
 export interface LoadedModel {
   loaded_since?: string;
   last_needed?: string;
+  /** When goes_back_to takes its place, unless something needs it by then. */
+  goes_back_at?: string;
+  goes_back_to?: string;
   model: string;
   tier?: string;
   in_use: boolean;

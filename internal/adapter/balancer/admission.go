@@ -389,6 +389,9 @@ func (a *Admission) countNotStarted(ctx context.Context, ticket *domain.Ticket, 
 }
 
 func (a *Admission) admit(ctx context.Context, ticket *domain.Ticket, endpoints []*domain.Endpoint) (*domain.Place, error) {
+	if a.priority != nil {
+		a.priority.noteAsked(ctx, endpoints)
+	}
 	ctx = namedFirst(ctx)
 	if !a.cfg.Enabled {
 		return a.admitNow(ctx, endpoints)

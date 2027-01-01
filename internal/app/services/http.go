@@ -184,6 +184,7 @@ func (s *HTTPService) Start(ctx context.Context) error {
 		s.application.WatchOwnNames(func(useOf func(name string) domain.NameUse) { s.discoverySvc.SetOwnNames(ctx, useOf) })
 	}
 	s.watchRanking(ctx)
+	s.watchDefaultModel(ctx)
 
 	// Before the first request, which would be refused without them.
 	if s.members, err = newMembers(s.fullConfig, s.application, s.discoverySvc, s.proxySvc, s.logger); err != nil {
@@ -279,6 +280,13 @@ func (s *HTTPService) watchRanking(ctx context.Context) {
 			s.proxySvc.SetModelRanking(ranking, s.fullConfig.Quality.DowngradeAfter)
 		}
 	})
+}
+
+// watchDefaultModel has hosts go back to the default model, unless that is switched off.
+func (s *HTTPService) watchDefaultModel(ctx context.Context) {
+	if after := s.fullConfig.Quality.DowngradeAfter; s.proxySvc != nil && after > 0 {
+		go s.application.WatchDefaultModel(ctx, s.proxySvc, after)
+	}
 }
 
 // printDashboardURL logs a standout line pointing at the admin dashboard once

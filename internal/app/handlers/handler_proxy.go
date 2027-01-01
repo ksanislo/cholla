@@ -95,7 +95,7 @@ func (a *Application) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	// Sticky session key must be computed after analyzeRequest so the model
 	// name is available; inject into context before endpoint selection.
 	// The outcome pointer is stored in context; the proxy engine reads it before WriteHeader.
-	if a.Config.Proxy.StickySessions.Enabled {
+	if a.Config.Proxy.StickySessions.Enabled && !isOwnRequest(ctx) {
 		ctx, r, _ = a.injectStickyKey(ctx, r, a.stickyModelName(ctx, pr.model))
 	}
 

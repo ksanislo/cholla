@@ -207,7 +207,7 @@ A config with only the addresses of the hosts already shares out requests in the
 | [`proxy.sticky_sessions`](../concepts/sticky-sessions.md) | on, by the chat itself, for 4 hours | A chat goes on where the host still has it in memory |
 | [`proxy.context_fit`](../concepts/load-balancing.md#context-fit) | on | A long request skips hosts with too small a context |
 | [`proxy.model_affinity.load_empty_at_percent`](../concepts/load-balancing.md#load-empty-hosts) | `50` | An empty host gets the model before the others are full |
-| [`quality.downgrade_after`](../concepts/model-ranking.md#making-room-again) | `30m` with a ranking, else `0s` | A better model that nobody needs any more makes room |
+| [`quality.downgrade_after`](../concepts/model-ranking.md#making-room-again) | `30m` with a ranking, else `0s` | A better model that nothing needs any more makes room, for the `default_model` also by itself |
 
 What your config says wins, also what switches off, such as `enabled: false` or `load_empty_at_percent: 0`. With another `load_balancer` in the config or in `OLLA_PROXY_LOAD_BALANCER`, all the others here are off unless you switch them on, and the queue cannot be. The log says at the start what is in force, in the line `Requests are shared out by these settings`.
 
@@ -819,7 +819,7 @@ Where the [history of requests](../concepts/request-statistics.md#history) is ke
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `model_ranking_file` | string | `""` | Path of the file. A relative one is relative to the main configuration |
-| `quality.downgrade_after` | duration | `30m` with a ranking | Replace a better model with a lesser task's own once nothing has needed the better one for this long. `0s`: never |
+| `quality.downgrade_after` | duration | `30m` with a ranking | Once nothing has needed a better model for this long, the host [goes back](../concepts/model-ranking.md#making-room-again) to the `default_model` by itself, or to a lesser task's model with the next request for it. `0s`: never |
 
 In that file:
 

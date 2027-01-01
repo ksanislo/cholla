@@ -231,6 +231,7 @@ func (a *Application) fleetHost(endpoint *domain.Endpoint, listed *domain.Endpoi
 			continue
 		}
 		loaded[i].LastNeeded, loaded[i].Tier, loaded[i].Downgradable = nil, "", false
+		loaded[i].GoesBackAt, loaded[i].GoesBackTo = nil, ""
 		host.LoadedModels = append(host.LoadedModels, loaded[i])
 	}
 

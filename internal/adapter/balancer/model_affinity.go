@@ -73,6 +73,8 @@ type hostModels struct {
 	// needed it, by the worst tier that would have done.
 	since map[string]time.Time
 	needs map[string]map[int]time.Time
+	// back is about its return to the default model.
+	back goingBack
 	// ahead is the last load that no client waited for.
 	ahead aheadLoad
 	// peer is set instead of the models above when the endpoint is another Olla.
@@ -606,6 +608,7 @@ func (p *PrioritySelector) swapCandidate(ctx context.Context, l *LoadedModels, e
 		}
 	}
 	host.noteAhead(&candidate, now)
+	p.makeRoom(ctx, &candidate, host, now)
 	return candidate
 }
 

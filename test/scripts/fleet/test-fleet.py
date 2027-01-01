@@ -4269,6 +4269,71 @@ def scenario_downgrade(f):
     f.check("the better one comes back and stays", got == ("Big", "Big"), got)
 
 
+def scenario_go_back(f):
+    """A host goes back to the default model by itself, once nothing has needed its better one."""
+    def has(*names, **extra):
+        return {n: {"slots": 2, "context": 131072, "load_ms": 1500, **extra.get(n, {})} for n in names}
+
+    a, empty = Saguaro(f, "a", ["big"]), Saguaro(f, "empty", ["small"])
+    a.set(settle=False, capacity=True, installed=has("big", "small"))
+    empty.set(settle=False, capacity=True, installed=has("small"), unloaded=True)
+    after = 6
+    f.start_olla([saguaro_endpoint(a, 100, 0, ["big", "small"]), saguaro_endpoint(empty, 50, 0, ["small"])],
+                 proxy={"queue": QUEUE, "model_affinity": {"swap_protect": "10m"}}, quality={"downgrade_after": f"{after}s"}, default_model="any",
+                 model_ranking_file=ranking_file(f, "ranking: [big, small]\ntasks: {any: small, best: big}\n"))
+    log = lambda: (f.dir / "olla.log").read_text()
+
+    def card(name):
+        return next(e for e in get_json(f.port, "/internal/status/endpoints")[1]["endpoints"] if e["name"] == name)
+
+    def loaded(name="a"):
+        return [m["model"] for m in card(name).get("loaded_models") or []]
+
+    def ask(model):
+        r = f.send([user(f"{model} {time.monotonic()}")], model)
+        f.close_streams()
+        return r.endpoint, r.status, r.model
+
+    def times(text):
+        return log().count(text)
+
+    wait_for(lambda: loaded() == ["big"], 10, "big to be known")
+    said = card("a")["loaded_models"][0]
+    f.check("the status says when and to what", said.get("goes_back_to") == "small" and said.get("goes_back_at"), said)
+    wait_for(lambda: loaded() == ["small"], after + 12, "small to be loaded")
+    f.check("nobody has to ask for it", a.stats()["swaps"] == 1 and wait_for(lambda: times("Endpoint has gone back to the default model") == 1, 5, "the log") is not None, a.stats())
+    f.check("the log says why", times("for long enough no request has needed the better one") == 1)
+    requests = get_json(f.port, "/internal/stats/requests?recent=10")[1]
+    f.check("it is in no statistics", not requests.get("recent"), requests.get("recent"))
+    f.check("a host with nothing loaded is left alone", loaded("empty") == [] and empty.stats()["requests"] == 0, (loaded("empty"), empty.stats()))
+
+    # Somebody else's answer is running when the time has come, and a call by name comes during that.
+    got = ask("big")
+    f.check("the better one comes when it is named", got == ("a", 200, "big"), got)
+    a.set(settle=False, busy=1)
+    wait_for(lambda: times("for long enough no request has needed the better one") == 2, after + 12, "its turn")
+    time.sleep(3)
+    f.check("somebody else's answer goes on to its end", loaded() == ["big"], loaded())
+    general = Later(f, [user("general")], model="any", stream=False)
+    f.check("what needs no better one does not go there", general.result(10) == ("empty", 200), general.result(0))
+    f.check("a call by name does", ask("big") == ("a", 200, "big"))
+    a.set(settle=False, busy=0)
+    time.sleep(after - 3)
+    f.check("and ends it", loaded() == ["big"], loaded())
+    wait_for(lambda: loaded() == ["small"], after + 12, "small, once that is over too")
+
+    # A load that fails: the host is as after any other failed load, and is left alone for a while.
+    f.check("named again", ask("big") == ("a", 200, "big"))
+    a.set(settle=False, installed=has("big", "small", small={"fails": True}))
+    wait_for(lambda: times("could not go back to the default model") == 1, after + 15, "the load to fail")
+    a.set(settle=False, status="ok")
+    wait_for(lambda: not card("a").get("paused"), 10, "the host to take requests again")
+    got = ask("big")
+    f.check("after a failed load the next request gets its model", got == ("a", 200, "big"), got)
+    time.sleep(after + 4)
+    f.check("and it is not tried again at once", times("for long enough no request has needed the better one") <= 4 and times("could not go back") == 1)
+
+
 def scenario_live_keys(f):
     a = Mock(f, "a", ["m"], "m")
     alice, bob, on_a = "alice-old-key-0123456789", "bob-old-key-0123456789", "token-on-a-0123456789"

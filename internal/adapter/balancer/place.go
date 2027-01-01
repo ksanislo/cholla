@@ -68,7 +68,7 @@ func (p *PrioritySelector) selectPlace(ctx context.Context, endpoints []*domain.
 		if candidate.unfit {
 			continue
 		}
-		candidate.blocked = opts.blocked(endpoint)
+		candidate.blocked = candidate.blocked || opts.blocked(endpoint)
 		p.considerDowngrade(ctx, &candidate, now)
 		candidates = append(candidates, candidate)
 	}
@@ -156,7 +156,7 @@ func (p *PrioritySelector) takePinned(ctx context.Context, endpoint *domain.Endp
 	defer l.mu.Unlock()
 	now := time.Now()
 	candidate := p.swapCandidate(ctx, l, endpoint, now)
-	if !candidate.under(0) {
+	if !candidate.under(0) || candidate.downgrade {
 		return false
 	}
 	if !look {
