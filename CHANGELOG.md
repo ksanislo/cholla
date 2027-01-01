@@ -4,6 +4,10 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 
 ## 0.17.0 - unreleased
 
+- **If your ranking has a task called `default`, it now answers every chat with an unknown model name**, where there was a `404` before, and also those without a name. To get the errors back, give the task another name. Without such a task, `default_model: NAME` in the config does the same, naming a task, an alias or a model, and no ranking is needed. It takes effect while Cholla runs, and the dashboard shows it. Names that a host has, even one that is off, keep their meaning. Embeddings, reranking and requests from linked gateways still get an error. See [Default Model](docs/content/configuration/reference.md#default-model).
+
+- **A chat that names no model gets a `400` if there are several to choose from** and no default. Until now Cholla picked one. With a single model nothing changes.
+
 - **A config with only the addresses of the hosts now works as designed.** What made Cholla suit large models had to be switched on line by line, and a [model ranking](docs/content/concepts/model-ranking.md) was even refused without `load_balancer: priority`. Now all of it [is the default](docs/content/configuration/reference.md#together): requests wait for a place, chats stay on their host, long requests skip small contexts, an empty host loads the model before the others are full, and a better model makes room after 30 minutes. **What your config says keeps its meaning.** What it does not mention changes like this:
 
 | Setting | until now | now |

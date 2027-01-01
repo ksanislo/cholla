@@ -38,6 +38,9 @@ type Config struct {
 	// ModelRankingFile ranks models and says which one each task needs at least. Changes to
 	// it take effect while running.
 	ModelRankingFile string `yaml:"model_ranking_file,omitempty"`
+	// DefaultModel is the task, alias or model that answers chats which name no model, or one
+	// that nothing here knows. Changes take effect while running.
+	DefaultModel string `yaml:"default_model,omitempty"`
 	// HistoryFolder is where the history of requests is kept, "off" for nowhere, or empty for
 	// a folder that suits. See HistoryPlace.
 	HistoryFolder string        `yaml:"history_folder,omitempty"`

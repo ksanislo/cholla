@@ -156,7 +156,8 @@ clients:
     any_model: default              # a task in the model_ranking_file
 ```
 
-- It applies to names that no task, alias or host of this client knows, and to requests without a model. Known names, including [aliases with `*`](../concepts/model-ranking.md#aliases), keep their meaning. Other clients still get a `404` for a typing mistake.
+- It comes before the [`default_model`](reference.md#default-model), which does the same for everybody.
+- It applies to names that no task, alias or host of this client knows, and to requests without a model. Known names, including [aliases with `*`](../concepts/model-ranking.md#aliases), keep their meaning. Other clients still get a `404` for a typing mistake, unless there is a default model.
 - It covers chats and completions, in the OpenAI, Anthropic and Ollama APIs. An embedding or reranking request with an unknown name gets a `404`.
 - A name that the client may not use counts as unknown.
 - [The log and the status](../concepts/model-ranking.md#aliases) show which names were asked for.

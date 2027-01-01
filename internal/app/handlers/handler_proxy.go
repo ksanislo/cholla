@@ -121,6 +121,12 @@ func (a *Application) dispatchToEndpoints(ctx context.Context, w http.ResponseWr
 		a.writeNoRoutableEndpoints(w, r, pr, providerType)
 		return
 	}
+	if a.severalModels(ctx, pr, endpoints) {
+		a.logRequestStart(pr, 0)
+		a.logRequestRejected(pr, http.StatusBadRequest, noModelNamed)
+		writeAPIError(w, pr.targetPath, http.StatusBadRequest, "model_required", noModelNamed)
+		return
+	}
 
 	// Strip the route prefix before forwarding to the backend.
 	// Without this, BuildTargetURL receives the full /olla/proxy/... path and
@@ -1589,6 +1595,22 @@ func (a *Application) extractRequiredCapabilities(caps *domain.ModelCapabilities
 // with a vision model and a separate tools model doesn't satisfy both).
 // uses nil return to signal "no capability support" vs empty map for "no matches"
 func (a *Application) findCapableModels(requiredCapabilities []string, logger logger.StyledLogger) map[string]bool {
+	capable := a.modelsCapableOf(requiredCapabilities, logger)
+	if capable == nil {
+		return nil
+	}
+	capableEndpoints := make(map[string]bool)
+	for _, model := range capable {
+		for _, sourceEndpoint := range model.SourceEndpoints {
+			capableEndpoints[sourceEndpoint.EndpointURL] = true
+		}
+	}
+	return capableEndpoints
+}
+
+// modelsCapableOf returns the models with all capabilities by their ID, or nil if the registry
+// knows none with any of them.
+func (a *Application) modelsCapableOf(requiredCapabilities []string, logger logger.StyledLogger) map[string]*domain.UnifiedModel {
 	ctx := context.Background()
 	hasCapabilitySupport := false
 	var capableByID map[string]*domain.UnifiedModel
@@ -1619,14 +1641,7 @@ func (a *Application) findCapableModels(requiredCapabilities []string, logger lo
 	if !hasCapabilitySupport {
 		return nil
 	}
-
-	capableEndpoints := make(map[string]bool)
-	for _, model := range capableByID {
-		for _, sourceEndpoint := range model.SourceEndpoints {
-			capableEndpoints[sourceEndpoint.EndpointURL] = true
-		}
-	}
-	return capableEndpoints
+	return capableByID
 }
 
 func (a *Application) filterEndpointsByCapableModels(endpoints []*domain.Endpoint, capableModels map[string]bool, requiredCapabilities []string, logger logger.StyledLogger) []*domain.Endpoint {

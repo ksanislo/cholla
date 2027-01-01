@@ -35,6 +35,7 @@
   const loose = $derived(looseLinks(links, cards));
   const ranking = $derived(endpoints.data?.model_ranking);
   const config = $derived(endpoints.data?.config);
+  const unknown = $derived(endpoints.data?.unknown_names);
   const levels = $derived(ranking ? rankingLevels(ranking, list) : []);
   const unanswered = $derived(ranking ? unansweredTasks(ranking) : []);
   const clients = $derived(queue.data?.clients ?? []);
@@ -225,6 +226,12 @@
         <article class="fleet-card card-dim">nothing has run since the start</article>
       {/each}
     </div>
+  </div>
+{/if}
+
+{#if unknown?.answered_by}
+  <div class="section card-dim" data-testid="fleet-default" title="default_model in the config, or the task called default in the ranking">
+    Unknown or missing model names are answered by <strong>{unknown.answered_by}</strong>{#if unknown.unavailable}, which no host has at the moment{/if}
   </div>
 {/if}
 

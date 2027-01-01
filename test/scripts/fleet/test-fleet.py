@@ -1215,6 +1215,49 @@ def scenario_defaults(f):
     f.check("without the queue nobody waits", queue_stats(f)["enabled"] is False)
 
 
+def scenario_default_model(f):
+    """What answers names that nothing knows: a line in the config, changed while it runs, or the ranking's own task."""
+    a, b = Mock(f, "a", ["big", "small"], "big"), Mock(f, "b", ["far"], "far")
+    chat, messages, ollama = "/v1/chat/completions", "/v1/messages", "/olla/proxy/api/chat"
+    ranking = ranking_file(f, "ranking: [big, small]\ntasks: {coding: big}\n")
+    f.start_olla([endpoint(a, 100, 4, ["big", "small"]), endpoint(b, 90, 4, ["far"])], server={"root_routes": True},
+                 default_model="far", model_ranking_file=ranking)
+    unknown = lambda: get_json(f.port, "/internal/status/endpoints")[1]["unknown_names"]
+
+    def ask(model, path=chat):
+        r = f.send([user("hello")], model, path=path, max_tokens=5)
+        return r.status, r.headers.get("X-Olla-Model")
+
+    nameless = lambda path=chat: ask(None, path)
+
+    for path in (chat, messages, ollama):
+        f.check(f"an unknown name is answered at {path}", ask("gone:7b", path) == (200, "far"), ask("gone:7b", path))
+        f.check(f"and none at all at {path}", nameless(path) == (200, "far"), nameless(path))
+    f.check("known names keep their meaning", [ask(m)[1] for m in ("big", "small", "coding")] == ["big", "small", "big"])
+    r = f.send([], "gone", path="/v1/embeddings", input="x")
+    f.check("no chat model gets embeddings", r.status == 404, r.status)
+    f.check("the status says what answers", unknown().get("answered_by") == "far" and {n["name"] for n in unknown()["names"]} == {"gone:7b", ""}, unknown())
+
+    f.change(lambda c: c.update(default_model="coding"))
+    wait_for(lambda: unknown().get("answered_by") == "coding", 10, "the change")
+    f.check("it changes while Olla runs", ask("gone:7b") == (200, "big"), ask("gone:7b"))
+    f.check("without a restart", not f.config_status().get("needs_restart"), f.config_status())
+    b.stop()
+    wait_for(lambda: "b" not in f.healthy(), 15, "b to be off")
+    f.check("a model whose host is off is no unknown name", ask("far")[0] == 503, ask("far"))
+
+    pathlib.Path(ranking).write_text("ranking: [big, small]\ntasks: {coding: big, default: small}\n")
+    status = lambda: get_json(f.port, "/internal/status/endpoints")[1]["model_ranking"]
+    wait_for(lambda: status().get("error"), 10, "the clash to show")
+    f.check("two places for it are an error, and the last good state stays", "default_model" in status()["error"] and ask("gone")[1] == "big", status())
+    f.change(lambda c: c.pop("default_model"))
+    wait_for(lambda: not status().get("error") and unknown().get("answered_by") == "default", 15, "the ranking's task")
+    f.check("the task called default does it alone", ask("gone")[0] == 200 and not f.config_status().get("error"), (ask("gone"), f.config_status()))
+    pathlib.Path(ranking).write_text("ranking: [big, small]\ntasks: {coding: big}\n")
+    wait_for(lambda: not unknown().get("answered_by"), 10, "the default to go")
+    f.check("without one it is an error", ask("gone")[0] == 404 and nameless()[0] == 400, (ask("gone"), nameless()))
+
+
 def scenario_peers_names(f):
     """What a peer calls its tasks and aliases never changes what a name means here."""
     a, c = Mock(f, "a", ["big", "small", "tiny"], "big"), Mock(f, "c", ["big", "far", "chat", "old-far"], "far")

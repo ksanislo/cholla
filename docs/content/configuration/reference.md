@@ -752,6 +752,32 @@ model_aliases:
 !!! note
     Alias names take priority over standard model routing. If no endpoints are found for the alias, Olla falls back to standard routing using the alias name as a regular model name, honouring the configured routing strategy. Under `strict` (the default) an alias whose targets are all unavailable is rejected (`404`/`503`), not proxied to a compatible-but-wrong backend. See [Model Aliases](../concepts/model-aliases.md) for details.
 
+### Default Model {#default-model}
+
+`default_model` names what answers a chat whose model name nothing here knows, or that names no model:
+
+```yaml
+default_model: coding      # a task, an alias or a model
+```
+
+| Request | With `default_model` | Without |
+|---------|----------------------|---------|
+| a model that a host has, also one that is off at the moment | that model; `503` with `Retry-After` while its host is off | same |
+| a task or alias | as defined | same |
+| an unknown name in a chat or completion | answered by the default; `X-Olla-Model` says which model it was | `404` in the format of the API |
+| no name in a chat or completion | answered by the default | the only model there is, or `400` if there are several |
+| an unknown name for embeddings, reranking or audio | `404` | same |
+| an unknown name from a [linked gateway](../concepts/peers.md) | `404`, so that it can go elsewhere | same |
+
+- A model that the client may not use counts as unknown, so the answer gives nothing away.
+- If the default is a model of your [ranking](../concepts/model-ranking.md), a better one that is loaded may answer too.
+- `default` is then also a name that clients can ask for.
+- **A task called `default` in the ranking file is the default by itself**, without this line. To have both is an error, unless they say the same (`default_model: default`).
+- [Aliases with `*`](../concepts/model-ranking.md#aliases) and a client's [`any_model`](clients.md#any-model) come first.
+- A change takes effect while Olla runs. If it makes the config invalid, the last good one stays in force and the dashboard says so.
+- Right after the start, a request with an unknown name waits for up to 5 seconds for hosts that have not listed their models yet.
+- The dashboard shows what the default is. The log names each unknown name once, and `/internal/status/endpoints` counts them under `unknown_names`.
+
 ## Quality Tiers Configuration
 
 Rank models so clients can ask for a minimum quality instead of a model. See [Quality Tiers](../concepts/quality-tiers.md).

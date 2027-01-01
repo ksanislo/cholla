@@ -237,6 +237,10 @@ dashboard:
   # /internal/* and /version.
   gate_internal_api: false
 
+# What answers a chat whose model name nothing here knows, or that names none: a task of the
+# ranking, an alias or a model. Without it such requests are errors. Takes effect while running.
+# default_model: coding
+
 # Model aliases allow mapping a single virtual model name to multiple actual model names
 # across different backends. When a request arrives with an alias, olla finds endpoints
 # serving any of the listed actual models and rewrites the model name in the request to

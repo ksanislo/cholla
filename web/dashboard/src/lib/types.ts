@@ -232,7 +232,14 @@ export interface ConfigStatus {
   needs_restart?: string[];
 }
 
+/** What becomes of chats whose model name nothing here knows. Absent for a client. */
+export interface UnknownNames {
+  answered_by?: string;
+  unavailable?: boolean;
+}
+
 export interface EndpointStatusResponse {
+  unknown_names?: UnknownNames;
   model_ranking?: ModelRanking;
   config?: ConfigStatus;
   timestamp: string;

@@ -500,7 +500,7 @@ func (c *Config) CheckRanking(data []byte) (*ModelRanking, error) {
 			}
 		}
 	}
-	return ranking, nil
+	return ranking, c.checkDefaultModel(ranking)
 }
 
 func (c *Config) readRanking() error {
@@ -537,7 +537,7 @@ func (c *Config) loadRanking() error {
 		return fmt.Errorf("model_ranking_file, quality.downgrade_after and clients[].or_better need proxy.load_balancer %q, got %q",
 			queueLoadBalancer, c.Proxy.LoadBalancer)
 	case c.ModelRankingFile == "":
-		return nil
+		return c.checkDefaultModel(nil)
 	}
 	if c.leaveRankingFile {
 		return nil

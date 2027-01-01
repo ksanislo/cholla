@@ -31,6 +31,8 @@ type modelNaming struct {
 	resolver *registry.AliasResolver
 	quality  *qualityRanking // nil without a ranking
 	aliases  map[string][]string
+	// fallback is the name that stands in for those that nothing here knows, or empty.
+	fallback string
 }
 
 type namingContextKey struct{}
@@ -62,16 +64,59 @@ func (a *Application) naming(ctx context.Context) *modelNaming {
 // newModelNaming adds the tasks of ranking to the configured aliases, so that they resolve,
 // are listed and are offered to other Ollas in the same way.
 func newModelNaming(cfg *config.Config, ranking *config.ModelRanking, log logger.StyledLogger) *modelNaming {
-	named := &modelNaming{aliases: cfg.ModelAliases, quality: newQualityRanking(ranking, cfg.Quality)}
-	if ranking != nil && len(ranking.Tasks) > 0 {
-		named.aliases = make(map[string][]string, len(cfg.ModelAliases)+len(ranking.Tasks))
-		maps.Copy(named.aliases, cfg.ModelAliases)
+	named := &modelNaming{aliases: make(map[string][]string, len(cfg.ModelAliases)+1), quality: newQualityRanking(ranking, cfg.Quality)}
+	maps.Copy(named.aliases, cfg.ModelAliases)
+	if named.quality != nil {
 		for name, rule := range named.quality.rules {
 			named.aliases[name] = rule.Models
 		}
 	}
+	named.setDefault(cfg.DefaultModel)
 	named.resolver = registry.NewAliasResolverWithUnification(named.aliases, log, cfg.ModelRegistry.EnableUnifier)
 	return named
+}
+
+// setDefault makes target, or the task called default, what answers for unknown names, and gives
+// it the name default as well.
+func (n *modelNaming) setDefault(target string) {
+	canonical := func(name string) (string, bool) {
+		if _, ok := n.aliases[name]; ok {
+			return name, true
+		}
+		for alias := range n.aliases {
+			if strings.EqualFold(alias, name) {
+				return alias, true
+			}
+		}
+		return "", false
+	}
+	own, taken := canonical(config.DefaultModelName)
+	if target == "" || taken {
+		isTask := n.quality != nil && n.quality.rules[own] != nil
+		if taken && (target != "" || isTask) {
+			n.fallback = own
+		}
+		return
+	}
+	if alias, ok := canonical(target); ok {
+		n.fallback = alias
+		n.aliases[config.DefaultModelName] = n.aliases[alias]
+		if n.quality != nil && n.quality.rules[alias] != nil {
+			n.quality.rules[config.DefaultModelName] = n.quality.rules[alias]
+		}
+		return
+	}
+	n.fallback = config.DefaultModelName
+	n.aliases[n.fallback] = []string{target}
+	if n.quality == nil {
+		return
+	}
+	if ranked := n.quality.ranked([]string{target}); len(ranked) > 0 {
+		// Nobody asked for just this model, so a better one that is loaded will do as well.
+		rule := n.quality.ranking.Rule(config.ModelTask{AtLeast: ranked[0]})
+		rule.Task.Name = n.fallback
+		n.quality.rules[n.fallback], n.aliases[n.fallback] = rule, rule.Models
+	}
 }
 
 // renameModels puts the aliases of the configuration in force and ranking in force together, or

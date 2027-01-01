@@ -77,6 +77,18 @@ describe('FleetCards', () => {
     expect(part('config')).toBeNull();
   });
 
+  it('says what answers unknown model names, if anything does', async () => {
+    const other = { enabled: false, clients: [], endpoints: [] };
+    await show({ endpoints: [base], unknown_names: { answered_by: EVIL, unavailable: true } }, other, {});
+    expect(part('default')!.textContent!.replace(/\s+/g, ' ')).toContain(`are answered by ${EVIL}, which no host has at the moment`);
+    expect(document.querySelector('img[onerror]')).toBeNull();
+
+    await show({ endpoints: [base], unknown_names: { answered_by: 'chat' } }, other, {});
+    expect(part('default')!.textContent).not.toContain('no host');
+    await show({ endpoints: [base], unknown_names: {} }, other, {});
+    expect(part('default')).toBeNull();
+  });
+
   it('shows versions, and warns of linked gateways from another release', async () => {
     const peer = { ...base, id: 'p', peer: true, type: 'openai-compatible' };
     await show(

@@ -98,7 +98,9 @@ aliases: ["old-model:7b", "old-*"]
 - Patterns only apply to chats and completions. Embedding, reranking and audio requests keep their `404`, so that no chat model gets them.
 - Patterns are not in model lists. Through a [peer](peers.md), the first Olla settles the name.
 
-`*` alone is an error. It would answer every client's typing mistakes with the wrong model instead of a `404`. For the programs that need it, give their client [`any_model`](../configuration/clients.md#any-model) instead.
+`*` alone is an error. It would answer every client's typing mistakes with the wrong model instead of a `404`. To allow just that, set a [`default_model`](../configuration/reference.md#default-model), or for some programs only, give their client [`any_model`](../configuration/clients.md#any-model).
+
+A task called `default` is the default model by itself: it answers every chat with an unknown name, or with none.
 
 The log has a line for the first use of each such name, and `/internal/status/endpoints` counts them per client under `model_ranking.wildcard_names`, up to 256 since the start.
 
@@ -195,6 +197,7 @@ A file that is missing or has an error is **not used**: the last good version st
 - a task or alias with the name of a model or of a [model alias](model-aliases.md)
 - a negative `context`
 - an alias with a `*` anywhere but at its end, or nothing else
+- a task called `default` while [`default_model`](../configuration/reference.md#default-model) is set to something else
 - no task with the name that a client's `any_model` has
 - an unknown setting
 
