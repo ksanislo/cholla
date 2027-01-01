@@ -394,6 +394,9 @@ part_down() { # a way to a release that works, whatever is broken
   echo "- nothing runs any more"
   ok "1.0.8 is ready" ready 1.0.8; ok "activate" tool activate
   touch /var/tmp/breaks; kill -9 "$(pid)"; sleep 3; echo x >>$D/LICENSE; rm -rf $D-old
+  # It ends and is started again all the time. At no moment of that is it a change that was broken off.
+  for _ in $(seq 120); do tool release-old 2>&1; done >/tmp/often || true
+  ok "a crash is not taken for a broken-off change" bash -c "! grep -m 3 'broken off' /tmp/often"
   ok "stage" tool stage 1.0.1
   no "there is nothing to compare with" "say --nothing-live" tool test
   ok "test" tool test --nothing-live
@@ -615,7 +618,7 @@ part_powertakeover-after() {
   old_functions
   for _ in $(seq 100); do old_runs >/dev/null 2>&1 && break; sleep 0.2; done
   ok "after $1: the old services run by themselves" old_runs
-  ok "only the three folders" only_three; sleep 5
+  ok "only the three folders" only_three; ok "the machine has put it right" settled # a call meanwhile is told to wait
   ok "the next call" bash /www/deploy.sh stage 1.0.1 --replace; nothing_open
   ok "they still run" old_runs; ok "nothing of it is left in the live folder" test ! -e $D/before-cholla
 }

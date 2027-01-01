@@ -517,7 +517,14 @@ runs_live() { local pid; pid=$(property MainPID); [[ $pid != 0 && /proc/$pid/exe
 is_up() { complete "$dir" && runs_live && program "$dir" --health >/dev/null 2>&1; }
 
 # runs_another: the folders were renamed, and the restart did not come any more.
-runs_another() { ours && systemctl is-active --quiet cholla && ! runs_live && complete "$dir"; }
+# One that ends again and again is none: between two starts there is no process, or not yet this program.
+runs_another() {
+  local pid exe
+  ours && complete "$dir" || return 1
+  pid=$(property MainPID)
+  exe=$(readlink "/proc/$pid/exe" 2>/dev/null) || return 1
+  [[ $pid != 0 && ${exe% (deleted)} == */cholla ]] && ! [[ /proc/$pid/exe -ef $dir/cholla ]] && kill -0 "$pid" 2>/dev/null
+}
 
 # prove: it is healthy and stays so as the same process, and a host answers through it.
 prove() {
@@ -688,7 +695,7 @@ go_forward() {
 
 # place_folders undoes what was broken off between two renames. Sets $repaired.
 place_folders() {
-  repaired=
+  repaired='' useless=''
   if [[ -d $dir/replaced && ! -e $dir-staging ]]; then
     mv -T "$dir/replaced" "$dir-staging"
     repaired="the revert had not begun, nothing is changed"
@@ -726,7 +733,7 @@ repair() {
       prove && settle
       repaired="the one before did not work, $(name_of "$dir") is live again"
     else
-      repaired="$repaired, but it does not work"
+      repaired="${repaired:-"$(name_of "$dir") is live"}, but it does not work" useless=1
     fi
   fi
   # Whatever is still not right, it is in its place, and systemd goes on trying it.
@@ -1186,7 +1193,9 @@ main() {
   if [[ -n $repaired ]]; then
     record "repaired: $repaired"
     say "an earlier run was broken off: $repaired"
-    [[ -z $job || $action == repair ]] || { [[ $action == activate && -f $dir/activated && ! -e $dir-staging ]]; return; }
+    # A job that was started again says how that ended. But if nothing works, go on: another release
+    # may be the way out, and whether it was tested is looked at again.
+    [[ -z $job || $action == repair || -n $useless ]] || { [[ $action == activate && -f $dir/activated && ! -e $dir-staging ]]; return; }
   fi
   [[ $action != repair ]] || return 0
   if [[ -z $self ]] && [[ $action != install && $action != stage ]]; then fail "from a pipe only install and stage work"; fi
