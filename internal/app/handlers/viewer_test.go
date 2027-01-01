@@ -34,6 +34,7 @@ func TestViewerKey(t *testing.T) {
 			f.app.Config.Dashboard.ViewerKeyFile = writeKey(t, viewerKey)
 		}
 		f.app.mountDashboard()
+		withHistory(f.app)
 		reg := f.app.routeRegistry
 		for _, path := range []string{"/internal/status", "/internal/status/endpoints", "/internal/status/models", "/internal/stats/sticky", "/internal/stats/translators", "/internal/stats/models", constants.DefaultMetricsEndpoint, "/version"} {
 			reg.RegisterWithMethod(path, func(http.ResponseWriter, *http.Request) {}, path, http.MethodGet)
@@ -59,7 +60,7 @@ func TestViewerKey(t *testing.T) {
 
 		dashboardPaths := []string{
 			"/", "/internal/ui/", "/internal/ui/settings.json", "/internal/status", "/internal/status/endpoints", "/internal/status/models",
-			"/internal/stats/queue", "/internal/stats/requests", "/internal/stats/sticky", "/internal/stats/translators", "/internal/process", placesPath,
+			"/internal/stats/queue", "/internal/stats/requests", historyPath, "/internal/stats/sticky", "/internal/stats/translators", "/internal/process", placesPath,
 		}
 		for _, path := range dashboardPaths {
 			w := get("GET", path, "", viewerKey)

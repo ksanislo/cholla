@@ -158,6 +158,7 @@ var viewerRoutes = map[string]struct{}{
 	"/internal/status/models":         {},
 	"/internal/stats/queue":           {},
 	"/internal/stats/requests":        {},
+	historyPath:                       {},
 	"/internal/stats/sticky":          {},
 	"/internal/stats/translators":     {},
 	"/internal/process":               {},

@@ -49,6 +49,9 @@ default.yml
 *.local.yaml
 *.local.yml
 *.local.json
+
+# What a local Olla keeps about requests, beside its config
+*-history/
 *.log
 /test/reports/
 

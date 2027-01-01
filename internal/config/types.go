@@ -37,9 +37,12 @@ type Config struct {
 	Logging     LoggingConfig `yaml:"logging"`
 	// ModelRankingFile ranks models and says which one each task needs at least. Changes to
 	// it take effect while running.
-	ModelRankingFile string        `yaml:"model_ranking_file,omitempty"`
-	Filename         string        `yaml:"-"`
-	Quality          QualityConfig `yaml:"quality,omitempty"`
+	ModelRankingFile string `yaml:"model_ranking_file,omitempty"`
+	// HistoryFolder is where the history of requests is kept, "off" for nowhere, or empty for
+	// a folder that suits. See HistoryPlace.
+	HistoryFolder string        `yaml:"history_folder,omitempty"`
+	Filename      string        `yaml:"-"`
+	Quality       QualityConfig `yaml:"quality,omitempty"`
 	// Clients are the users of Olla and their keys. Empty means no key is needed.
 	Clients []ClientConfig `yaml:"clients,omitempty"`
 	// QualityTiers ranks models, best tier first, for requests that name a minimum tier.

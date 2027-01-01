@@ -10,6 +10,7 @@ import (
 
 	"github.com/thushan/olla/internal/adapter/balancer"
 	"github.com/thushan/olla/internal/adapter/converter"
+	"github.com/thushan/olla/internal/adapter/history"
 	"github.com/thushan/olla/internal/adapter/inspector"
 	"github.com/thushan/olla/internal/adapter/registry"
 	"github.com/thushan/olla/internal/adapter/registry/profile"
@@ -177,6 +178,7 @@ type Application struct {
 	wildcards wildcardLog
 	// requestLog is nil when nothing records what requests took.
 	requestLog *stats.RequestLog
+	history    *history.History // nil when none is kept
 	counts     tokenCounts
 }
 

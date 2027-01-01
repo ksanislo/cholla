@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thushan/olla/internal/adapter/history"
+	"github.com/thushan/olla/internal/adapter/stats"
 	"github.com/thushan/olla/internal/app/handlers"
 	"github.com/thushan/olla/internal/app/handlers/dashboard"
 	"github.com/thushan/olla/internal/app/middleware"
@@ -48,6 +50,7 @@ type HTTPService struct {
 	securityChain    *ports.SecurityChain
 	logger           logger.StyledLogger
 	application      *handlers.Application
+	history          *history.History
 	discoveryService ports.DiscoveryService
 	repository       domain.EndpointRepository
 	statsService     *StatsService
@@ -161,6 +164,7 @@ func (s *HTTPService) Start(ctx context.Context) error {
 		s.application.SetModelsOnFn(s.proxySvc.ModelsOn)
 		s.application.SetPinnedModelFn(s.proxySvc.PinnedModel)
 		s.application.SetRequestLog(s.proxySvc.RequestLog())
+		s.startHistory(ctx, s.proxySvc.RequestLog())
 	}
 
 	// Wire real security adapters so non-proxy routes get size validation.
@@ -237,6 +241,18 @@ func (s *HTTPService) Start(ctx context.Context) error {
 	s.printWarnings()
 	s.printDashboardURL(addr)
 	return nil
+}
+
+// startHistory begins to keep what groups of requests took. Nothing that goes wrong with it
+// keeps Olla from starting.
+func (s *HTTPService) startHistory(ctx context.Context, log *stats.RequestLog) {
+	folder, chosen, off := s.fullConfig.HistoryPlace()
+	knows := func(model string) bool {
+		return s.modelRegistry != nil && s.modelRegistry.IsModelAvailable(context.WithoutCancel(ctx), model)
+	}
+	s.history = history.New(log, history.Place{Folder: folder, Chosen: chosen, Off: off}, knows, s.logger)
+	s.history.Start()
+	s.application.SetHistory(s.history)
 }
 
 // watchConfig follows the config file, if there is one.
@@ -388,6 +404,10 @@ func (s *HTTPService) Stop(ctx context.Context) error {
 		s.logger.ResetLine()
 		s.logger.InfoWithStatus("Stopping HTTP server", "OK")
 	}()
+
+	if s.history != nil {
+		defer s.history.Stop() // after the last request
+	}
 
 	// After the listener drains, so rejections that arrived during shutdown are counted.
 	if s.application != nil {
