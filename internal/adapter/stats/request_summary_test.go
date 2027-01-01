@@ -127,8 +127,8 @@ func BenchmarkSummaries(b *testing.B) {
 	}
 }
 
-// Some versions of Saguaro say of a request that stepped aside while its prompt was read that
-// all of it was cached and nothing was read. That must not look like a very fast host.
+// Some versions of Saguaro say of some requests that all of the prompt was cached and nothing
+// was read, although it was. That must not look like a very fast host.
 func TestSummaries_ReadingThatWasLost(t *testing.T) {
 	t.Parallel()
 	lost := turnRecord("m", "a", 60_000, 10, 0.001, 1)

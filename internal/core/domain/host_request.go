@@ -21,7 +21,7 @@ type HostRequest struct {
 	Output     Maybe[int64]   `json:"output_tokens"`
 	TPS        Maybe[float64] `json:"tok_s"` // of the last seconds while live, then of the whole answer without its pauses
 	PausedS    Maybe[float64] `json:"paused_s"`
-	ReadS      Maybe[float64] `json:"read_s"`  // without the queue and the pauses
+	ReadS      Maybe[float64] `json:"read_s"`  // without the queue and the pauses, except those that PausedS does not count
 	WriteS     Maybe[float64] `json:"write_s"` // as well
 	// WaitS is the time in the host's queue, and FirstTokenS the time from its arrival there to
 	// the first token.
@@ -38,10 +38,10 @@ type HostRequest struct {
 // for rounding and for what lies between the steps.
 const maxUnexplained = 5
 
-// SteppedAside reports whether the numbers for reading are wrong, as they are from a Saguaro
-// whose request made way for another while it was read: what had been read by then counts as
-// reused, and the time for it is missing.
-func (r *HostRequest) SteppedAside() bool {
+// ReadingContradictsTime reports whether the numbers for reading cannot be right: all of the
+// prompt was reused, and yet much of the time until the first token is not accounted for. Some
+// versions of Saguaro report only the last step of a request that they answer in several.
+func (r *HostRequest) ReadingContradictsTime() bool {
 	return r.Prompt.Known && r.Reused.Known && r.Reused.Value >= r.Prompt.Value &&
 		r.FirstTokenS.Value-r.WaitS.Value-r.ReadS.Value-max(0, r.PausedS.Value) > maxUnexplained
 }

@@ -10,7 +10,7 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 - Pages of other sites can no longer have a browser ask for the statistics or the status with an image or a link, where the dashboard is open to that browser without a key or behind a login. A script of such a page could not before either. Programs and the address bar are as before, and so are links to the dashboard itself.
 - **What the [ranks](docs/content/concepts/ranks.md) 0 to 9 mean** has a page of its own: 8 and 9 for answers that somebody is waiting for, 1 to 7 for normal work, and who decides if there are several.
 - A limit that a Saguaro has for the rank of a key is forgotten an hour after the last request that met it, so raising it there is noticed also on a full host. The warning about it no longer comes again because of requests that had been sent earlier.
-- What a Saguaro had read of a prompt before the request made room for another one no longer counts as cached in the statistics.
+- If a Saguaro says that it had all of a prompt already, but the time until the first token says otherwise, the statistics no longer count the prompt as cached.
 
 An older version can be started again at any time. It warns about `history_folder` if that is set, and leaves the files alone.
 

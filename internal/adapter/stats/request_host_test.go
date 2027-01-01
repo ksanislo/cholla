@@ -198,8 +198,8 @@ func TestOwnRequests(t *testing.T) {
 	assert.Equal(t, want, log.OwnRequests("s"), "the host may list one that has just ended")
 }
 
-// An older Saguaro counts what it read before a request made way as reused, and not the time.
-func TestWithHostReport_SteppedAside(t *testing.T) {
+// All of the prompt reused and hardly any time for it, while half a minute is missing.
+func TestWithHostReport_ReadingContradictsTime(t *testing.T) {
 	t.Parallel()
 	seconds, count := domain.Known[float64], domain.Known[int64]
 	record := turnRecord("m", "s", 40_000, 40_000, 40, 10)
