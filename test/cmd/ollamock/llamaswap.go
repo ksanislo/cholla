@@ -222,7 +222,7 @@ func (srv *mockServer) handleModelSlots(w http.ResponseWriter, r *http.Request) 
 	srv.swap.mu.Lock()
 	state, busy, model := srv.swap.slots, srv.swap.inFlight+srv.swap.slots.Busy, srv.swap.loaded
 	srv.swap.mu.Unlock()
-	if r.PathValue("model") != model {
+	if asked := r.PathValue("model"); asked != "" && asked != model {
 		panic(http.ErrAbortHandler) // closes the connection without an answer
 	}
 	if own, ok := state.Models[model]; ok {
