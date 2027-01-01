@@ -3,7 +3,9 @@ package balancer
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -260,6 +262,76 @@ func TestChatTurns_WithoutRecentChats(t *testing.T) {
 	assert.Zero(t, turns.until, "drop with no recent chats changes nothing")
 	turns.note(ctx, now.Add(time.Minute), now)
 	assert.Len(t, turns.named, 1, "note files the request's own turn")
+}
+
+// oldIsOf is the comparison this file replaced: every recent chat was walked over every key of
+// the request's history, with the client glued on anew for each. It is kept here so that the
+// randomised test below can check the new look-up answers exactly as it did.
+func oldIsOf(turn chatTurn, key string, affinity domain.StickyAffinity, client string) bool {
+	if affinity.Also != "" && turn.also == client+affinity.Also {
+		return true
+	}
+	if affinity.Lookup == nil {
+		return key == client+affinity.Key
+	}
+	return slices.ContainsFunc(affinity.Lookup, func(k string) bool { return key == client+k })
+}
+
+// The look-up must answer as the walk it replaced did, for every shape the keys can take: nil,
+// empty and long lookups, an Also or none, few words so that hits are frequent, and turns filed
+// under this chat's key, another's, or one without any client in front.
+func TestChatKeys_AreAsTheOldComparison(t *testing.T) {
+	t.Parallel()
+	random := rand.New(rand.NewPCG(3, 1)) // fixed, so the cases are the same every run
+	clients := []string{"", "alice\x00", "bob\x00", "carol\x00"}
+	wordPool := []string{"cur", "h1", "h2", "h3", "sess"}
+	pick := func(xs []string) string { return xs[random.IntN(len(xs))] }
+	hits, misses := 0, 0
+	for range 2000 {
+		client, affinity := pick(clients), domain.StickyAffinity{Key: pick(wordPool), Tags: []string{"cur"}}
+		switch random.IntN(4) {
+		case 0: // no Lookup at all
+		case 1:
+			affinity.Lookup = []string{}
+		case 2:
+			affinity.Lookup = make([]string, 1+random.IntN(9))
+			for i := range affinity.Lookup {
+				affinity.Lookup[i] = pick(wordPool)
+			}
+		default: // a long one
+			affinity.Lookup = make([]string, 10+random.IntN(55))
+			for i := range affinity.Lookup {
+				affinity.Lookup[i] = pick(wordPool)
+			}
+		}
+		if random.IntN(2) == 0 {
+			affinity.Also = pick(wordPool)
+		}
+		turn := chatTurn{}
+		if random.IntN(2) == 0 {
+			turn.also = pick(clients) + pick(wordPool)
+		}
+		var key string
+		switch random.IntN(3) {
+		case 0:
+			key = client + pick(wordPool) // this chat's own key
+		case 1:
+			key = pick(clients) + pick(wordPool) // another chat's, maybe another client's
+		default:
+			key = pick(wordPool) // no client in front at all
+		}
+		look := newChatKeys(affinity, client)
+		old, now := oldIsOf(turn, key, affinity, client), look.has(key, turn)
+		assert.Equalf(t, old, now, "client=%q key=%q lookup=%v also=%q turn.also=%q filed=%q",
+			client, affinity.Key, affinity.Lookup, affinity.Also, turn.also, key)
+		if old {
+			hits++
+		} else {
+			misses++
+		}
+	}
+	t.Logf("2,000 cases: %d hits, %d misses", hits, misses)
+	assert.Greater(t, hits, 0, "the cases must reach the chat's keys, or they prove nothing")
 }
 
 // chatTurnBench is the balancer's view at the moment it weighs a host: a request from a client
