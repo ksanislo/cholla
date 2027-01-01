@@ -31,7 +31,7 @@ const (
 	messagesPath  = "/olla/anthropic/v1/messages"
 	endpointsPath = "/internal/status/endpoints"
 	placesPath    = "/olla/places"
-	catalogPath   = "/internal/status/models"
+	catalogPath   = "/internal/status/models?catalogue=true"
 )
 
 // Trial is one run. The exported fields say what to try.

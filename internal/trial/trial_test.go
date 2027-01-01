@@ -98,7 +98,11 @@ func (g gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case endpointsPath:
 		fmt.Fprint(w, g.status())
-	case catalogPath:
+	case "/internal/status/models":
+		if r.URL.Query().Get("catalogue") != "true" {
+			fmt.Fprint(w, `{"total_models":1}`) // it is only there when it is asked for
+			return
+		}
 		fmt.Fprint(w, g.catalogue())
 	case modelsPath:
 		fmt.Fprint(w, `{"data":[{"id":"small-chat"}]}`)

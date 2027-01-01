@@ -533,12 +533,24 @@ func (a *Availability) idleUnload() time.Duration {
 // apart from any that it has just failed to load, unless it only takes requests for what it
 // has loaded. Whatever is not known for certain counts as not loaded.
 func (a *Availability) Loaded(models []string) []string {
-	if !a.NeedsLoaded() {
+	if !a.OnlyWhenLoaded() && a.noLoads() {
+		return a.loaded(a.Offered(models))
+	}
+	return a.Offered(models)
+}
+
+// Offered is Loaded for a report to others, in which a trial does not show.
+func (a *Availability) Offered(models []string) []string {
+	if !a.OnlyWhenLoaded() {
 		if slices.ContainsFunc(models, func(m string) bool { return !a.MayLoad(m) }) {
 			return slices.DeleteFunc(slices.Clone(models), func(m string) bool { return !a.MayLoad(m) })
 		}
 		return models
 	}
+	return a.loaded(models)
+}
+
+func (a *Availability) loaded(models []string) []string {
 	state := a.backendState(loadedMaxAge)
 	if state == nil && a.noLoads() {
 		// A peer reports in another way. It would load a model too, unless it has a place where

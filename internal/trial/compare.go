@@ -265,13 +265,14 @@ func (t *Trial) freeModel(ctx context.Context, base, key string) (string, error)
 	}
 }
 
-// tasksAreFree reports whether the live one could answer every task without a load.
-func (t *Trial) tasksAreFree(ctx context.Context) bool {
+// tasksAreFree reports whether the live one could answer a task without a load, or all of them
+// if none is given.
+func (t *Trial) tasksAreFree(ctx context.Context, task string) bool {
 	for end := time.Now().Add(t.freeWait); ; {
 		var report domain.FleetReport
 		err := t.read(ctx, t.Live+domain.FleetPath, bearer(t.anyKey()), &report)
 		if err == nil && !slices.ContainsFunc(report.Models, func(m domain.FleetModel) bool {
-			return m.Kind == domain.FleetKindQuality && m.Step != domain.FleetStepLoaded
+			return m.Kind == domain.FleetKindQuality && (task == "" || strings.EqualFold(m.ID, task)) && m.Step != domain.FleetStepLoaded
 		}) {
 			return true
 		}

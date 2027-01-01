@@ -309,7 +309,8 @@ func (t *Trial) names(ctx context.Context) {
 		t.try(ctx, "the model "+model, t.anyKey(), chatPath, chat(model), answered)
 	}
 	const unknown = "a-name-that-nothing-knows"
-	if stands, models := t.standsFor(unknown); stands != "" && !usable(models) {
+	stands, models := t.standsFor(unknown)
+	if stands != "" && !usable(models) {
 		t.leftOut("an unknown name: not tried, it stands for " + stands + ", and no model for that is loaded")
 		return
 	}
@@ -323,8 +324,8 @@ func (t *Trial) names(ctx context.Context) {
 		})
 		return
 	}
-	if !t.tasksAreFree(ctx) {
-		t.badf("an unknown name: cannot be compared, the live one would have to load a model or wait for a place")
+	if !t.tasksAreFree(ctx, stands) {
+		t.leftOut("an unknown name: the live one might have to load a model for it or wait for a place")
 		return
 	}
 	live, err := t.ask(ctx, t.Live+chatPath, bearer(t.anyKey()), body)
