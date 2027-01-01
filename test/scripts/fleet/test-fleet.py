@@ -14,6 +14,7 @@ import contextlib
 import datetime
 import gzip
 import http.client
+import itertools
 import json
 import os
 import pathlib
@@ -202,10 +203,12 @@ class Fleet:
         other.procs, other.logs, other.open = self.procs, self.logs, self.open
         return other
 
-    def spawn(self, args, name):
+    def spawn(self, args, name, env=None):
         log = open(self.dir / f"{name}.log", "ab")
         self.logs.append(log)
-        proc = subprocess.Popen(args, cwd=REPO, stdout=log, stderr=subprocess.STDOUT)
+        # Its history belongs beside the config, wherever this script is run from.
+        env = {**{k: v for k, v in os.environ.items() if k != "STATE_DIRECTORY"}, **(env or {})}
+        proc = subprocess.Popen(args, cwd=REPO, stdout=log, stderr=subprocess.STDOUT, env=env)
         self.procs.append(proc)
         return proc
 
@@ -3804,6 +3807,116 @@ def scenario_live_hosts(f):
     use(on_a)
     on("a", "a to be back")
     f.check("and come back", True)
+
+
+def history(f, query="by=task,host", headers=None):
+    return get_json(f.port, f"/internal/stats/history?{query}", headers=headers)
+
+
+def scenario_history(f):
+    """The hourly summaries outlive a restart and a kill, and nothing that is wrong with their
+    folder is in the way of a request."""
+    a = Mock(f, "a", ["m"], "m", tps=1000)
+    folder = f.dir / "olla-history"
+    f.start_olla([endpoint(a, 100, 8, ["m"])])
+
+    # An answer is kept for half a minute, so each look asks in another order.
+    orders = itertools.permutations(["task", "client", "rank", "host", "model"])
+
+    def count():
+        return sum(g["count"] for g in history(f, "by=" + ",".join(next(orders)))[1]["groups"])
+
+    def again(name, **kw):
+        f.proc = f.spawn([f.olla_bin, "-c", str(f.dir / "olla.yaml")], name, **kw)
+        wait_for(lambda: f.healthy() >= {"a"}, 20, f"{name} to be up")
+
+    def stop(how=signal.SIGTERM):
+        f.proc.send_signal(how)
+        f.proc.wait(20)
+
+    def warnings(name):
+        lines = [line for line in (f.dir / f"{name}.log").read_text().splitlines() if '"WARN"' in line and "history" in line.lower()]
+        return lines
+
+    def files():
+        return sorted(folder.glob("history-v1-*.jsonl"))
+
+    for i in range(3):
+        f.send([user(f"my secret plan {i}")], headers={"X-Session-Id": "secret-session"})
+    f.send([user("nobody has it")], "made-up-model")
+    got = history(f)[1]
+    f.check("it is on without a setting", wait_for(lambda: count() == 4, 15, "the summaries") < 15 and got["on_disk"], got)
+    stop()
+    text = "".join(p.read_text() for p in files())
+    f.check("the last hour is written at the end", len(files()) >= 1 and '"m"' in text, files())
+    f.check("without text, chats, addresses and unknown models", not [s for s in ("secret", "127.0.0.1", "made-up") if s in text], text[:500])
+
+    again("after-stop")
+    f.check("a restart keeps it", wait_for(lambda: count() == 4, 10, "the old numbers") < 10)
+    f.send([user("lost")])
+    wait_for(lambda: count() == 5, 15, "one more")
+    stop(signal.SIGKILL)
+    with open(files()[-1], "a") as out:
+        out.write('{"hour":"20')  # as a file system that lost the end would leave it
+    again("after-kill")
+    f.check("a kill loses only the last minutes, and half a line nothing", wait_for(lambda: count() == 4, 10, "the old numbers") < 10, count())
+    f.check("and the log says so once", len(warnings("after-kill")) == 1, warnings("after-kill"))
+
+    other = f.sibling("other")
+    other.start_olla([endpoint(a, 100, 8, ["m"])], history_folder=str(folder), clients=[{"name": "alice", "key": "alice-key-0123456789"}],
+                     key="alice-key-0123456789", dashboard={"enabled": True})
+    other.send([user("another gateway")], headers=bearer("alice-key-0123456789"))
+    time.sleep(1)
+    got = history(other)[1]
+    f.check("two gateways never share a folder", not got["on_disk"] and "another" in got.get("problem", "") and sum(g["count"] for g in got["groups"]) == 1, got)
+    got = history(other, headers=bearer("alice-key-0123456789"))
+    f.check("a client's key does not open it", got[0] == 403 and "groups" not in str(got[1]), got)
+    stop()
+
+    before = files()[-1].read_bytes()
+    folder.chmod(0o500)
+    try:
+        again("read-only")
+        r = f.send([user("read-only")])
+        f.check("requests go on with a folder that is read-only", r.status == 200 and wait_for(lambda: count() >= 1, 15, "the numbers in memory") < 15, r.status)
+        stop()
+        f.check("with one warning, and what was there stays", f.proc.returncode == 0 and len(warnings("read-only")) == 1 and files()[-1].read_bytes() == before,
+                (f.proc.returncode, warnings("read-only")))
+    finally:
+        folder.chmod(0o700)
+
+    state = f.dir / "state"
+    state.mkdir()
+    again("state", env={"STATE_DIRECTORY": str(state)})
+    f.send([user("for systemd")])
+    wait_for(lambda: count() == 1, 15, "the numbers")
+    stop()
+    f.check("the folder that systemd gives is used", bool(list(state.glob("olla-history/history-v1-*.jsonl"))), list(state.rglob("*")))
+
+
+def scenario_history_full_disk(f):
+    """A disk without any room, which is a small one in a mount namespace of its own."""
+    alone = ["unshare", "--user", "--map-root-user", "--mount"]
+    if not shutil.which("unshare") or subprocess.run([*alone, "mount", "-t", "tmpfs", "none", str(f.dir)], capture_output=True).returncode != 0:
+        f.check("needs mount namespaces for everybody", None)
+        return
+    a = Mock(f, "a", ["m"], "m", tps=1000)
+    disk, real = f.dir / "disk", f.olla_bin
+    disk.mkdir()
+    wrapper = f.dir / "full.sh"
+    wrapper.write_text(f"#!/bin/sh\nmount -t tmpfs -o size=64k none {disk} && mkdir {disk}/h && head -c 1M /dev/zero > {disk}/fill 2>/dev/null\n"
+                       f"exec {real} \"$@\"\n")
+    wrapper.chmod(0o700)
+    f.olla_bin = str(f.dir / "start.sh")
+    pathlib.Path(f.olla_bin).write_text(f"#!/bin/sh\nexec {' '.join(alone)} {wrapper} \"$@\"\n")
+    os.chmod(f.olla_bin, 0o700)
+    f.start_olla([endpoint(a, 100, 8, ["m"])], history_folder=str(disk / "h"))
+    ok = [f.send([user(f"full {i}")]).status for i in range(3)]
+    f.check("the numbers are there in memory", len(history(f)[1]["groups"]) == 1)
+    f.proc.send_signal(signal.SIGTERM)
+    f.proc.wait(20)
+    lines = [line for line in (f.dir / "olla.log").read_text().splitlines() if "no space left" in line]
+    f.check("requests go on with a full disk, with one warning", ok == [200] * 3 and len(lines) == 1 and f.proc.returncode == 0, (ok, lines, f.proc.returncode))
 
 
 SCENARIOS = {n.removeprefix("scenario_"): fn for n, fn in list(globals().items()) if n.startswith("scenario_")}
