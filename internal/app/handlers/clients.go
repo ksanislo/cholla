@@ -172,10 +172,11 @@ func (a *Application) serveViewer(w http.ResponseWriter, r *http.Request, mux ht
 		a.rejectClient(w, r, pattern, "", http.StatusUnauthorized, viewerKeyInvalid)
 		return
 	}
-	// With an Origin it is another site's script, using the visitor's login. The page's own
-	// files are no secret, and some browsers send one for them.
+	// With an Origin it is another site's script, using the visitor's login, and an image or a
+	// link there says so in another way. The page's own files are no secret, and some browsers
+	// send an Origin for them.
 	data := pattern != dashboard.RootRoute && pattern != dashboard.DashboardRoute || r.URL.Path == dashboard.SettingsPath
-	if _, ok := viewerRoutes[pattern]; !ok || !isRead(r) || data && r.Header.Get("Origin") != "" {
+	if _, ok := viewerRoutes[pattern]; !ok || !isRead(r) || data && (r.Header.Get("Origin") != "" || util.FromOtherSite(r.Header)) {
 		a.rejectClient(w, r, pattern, "", http.StatusForbidden, viewerPathRefused)
 		return
 	}
@@ -192,7 +193,8 @@ func (a *Application) isDashboardRead(r *http.Request, pattern string) bool {
 	if !strings.HasPrefix(pattern, "/internal/") && pattern != "/version" && pattern != dashboard.RootRoute {
 		return false
 	}
-	return dashboard.PermitsRead(a.Config.Dashboard, r)
+	// A link on another site may lead to the page, but to none of its data.
+	return dashboard.PermitsRead(a.Config.Dashboard, r) && (pattern == dashboard.RootRoute || !util.FromOtherSite(r.Header))
 }
 
 // rejectClient answers in the error format of the API the request was for.
