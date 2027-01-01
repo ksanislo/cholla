@@ -3,6 +3,7 @@ package balancer
 import (
 	"cmp"
 	"context"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -448,5 +449,66 @@ func TestGoBack_TheLoadDoesNotCount(t *testing.T) {
 		f.after(time.Minute, "small", "small", "small")
 		f.after(20*time.Minute, "big", "small", "small")
 		assert.Equal(t, time.Hour, f.models.waitOf(f.models.host(f.endpoint("a").URLString)))
+	})
+}
+
+// A host whose turn waits for a long answer does not keep the others from theirs, and neither does
+// one that is held, whatever it was loading.
+func TestGoBack_OneDoesNotHoldUpTheOthers(t *testing.T) {
+	inGoBackFleet(t, func(t *testing.T, f *goBackFleet) {
+		f.report("big", "small", "small")
+		f.after(31*time.Minute, "big", "small", "small")
+		f.running("a", 1)
+		require.Equal(t, "a:small waiting", f.look())
+		f.report("big", "big", "big")
+		f.after(31*time.Minute, "big", "big", "big")
+		f.running("b", 1)
+		assert.Equal(t, "c:small ready", f.look())
+		f.running("c", 1)
+		f.look()
+		assert.Equal(t, "a:big", f.askFor("a", wantBig...))
+		assert.Equal(t, "b:big", f.askFor("b", wantSmall...), "only those whose turn had come send others away")
+	})
+	inGoBackFleet(t, func(t *testing.T, f *goBackFleet) {
+		var held atomic.Bool
+		f.endpoint("a").Availability = domain.NewAvailability(func() []domain.Hold {
+			if held.Load() {
+				return []domain.Hold{{Note: "held"}}
+			}
+			return nil
+		}, false, 0)
+		f.report("big", "", "")
+		f.after(10*time.Minute, "big", "big", "")
+		f.after(21*time.Minute, "big", "big", "")
+		require.Equal(t, "a:small ready", f.look())
+		assert.Equal(t, "a:small", f.askFor("a", wantSmall...))
+		f.after(10*time.Second, "", "big", "")
+		assert.Equal(t, "a:small loading", f.look(), "one loads at a time")
+		held.Store(true)
+		f.after(10*time.Second, "", "big", "")
+		f.running("a", 1) // its request
+		assert.Equal(t, "none", f.look())
+		f.after(10*time.Minute, "", "big", "")
+		assert.Equal(t, "b:small ready", f.look())
+	})
+}
+
+// Requests do not go on having the model loaded that was given up.
+func TestGoBack_GivenUpIsNotWaitedFor(t *testing.T) {
+	inGoBackFleet(t, func(t *testing.T, f *goBackFleet) {
+		f.report("big", "small", "small")
+		require.Equal(t, "a:small ready", f.after(31*time.Minute, "big", "small", "small").look())
+		assert.Equal(t, "a:small", f.askFor("a", wantSmall...))
+		f.after(5*time.Second, "big", "small", "small")
+		assert.Equal(t, "a:small", f.askFor("a", wantSmall...), "it may not have begun yet")
+		f.selector.GoBackFailed(f.endpoint("a"))
+		assert.Equal(t, "a:big", f.askFor("a", wantSmall...))
+
+		require.Equal(t, "a:small ready", f.after(61*time.Minute, "big", "small", "small").look())
+		assert.Equal(t, "a:small", f.askFor("a", wantSmall...))
+		f.after(time.Second, "big", "small", "small")
+		f.models.NoteOthers(f.endpoint("a").URLString, "big", time.Now())
+		f.selector.ForgetLoad(f.endpoint("a"), "Small")
+		assert.Equal(t, "a:big", f.askFor("a", wantSmall...))
 	})
 }

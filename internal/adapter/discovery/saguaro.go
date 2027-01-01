@@ -135,7 +135,7 @@ func (p *LoadedModelsPoller) pollSaguaro(ctx context.Context, endpoint *domain.E
 	}
 	if cardsTaken {
 		// Only now: what the host says about itself still counts for what it is running.
-		state.Paused = pausedForCards
+		state.Paused = domain.PausedForCards
 	}
 	endpoint.Availability.SetBackend(state)
 	return nil

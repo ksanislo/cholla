@@ -1,6 +1,7 @@
 package balancer
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"slices"
@@ -131,7 +132,7 @@ func (p *PrioritySelector) GoBack(ctx context.Context, endpoints []*domain.Endpo
 	l.setTargets(ctx, endpoints)
 	p.settleReturns(now)
 
-	var next GoingBack
+	var next, ready, waiting GoingBack
 	for _, endpoint := range endpoints {
 		host := l.host(endpoint.URLString)
 		if endpoint.Peer || host.back.model == "" {
@@ -139,6 +140,10 @@ func (p *PrioritySelector) GoBack(ctx context.Context, endpoints []*domain.Endpo
 		}
 		active := p.activeRequests(endpoint)
 		host.expire(now, active, endpoint.Availability)
+		if endpoint.Availability.Withheld() {
+			host.back.leaving = false // it holds up none of the others
+			continue
+		}
 		if _, coming := host.pending[host.back.model]; host.back.leaving && coming {
 			return GoingBack{Endpoint: endpoint, Model: host.back.name, State: GoingBackLoading}
 		}
@@ -153,11 +158,25 @@ func (p *PrioritySelector) GoBack(ctx context.Context, endpoints []*domain.Endpo
 		}
 		found := GoingBack{Endpoint: endpoint, Model: host.back.name, State: state, LastNeeded: last}
 		if host.back.leaving {
-			return found
+			if state == GoingBackReady {
+				ready = found
+			} else {
+				waiting = found
+			}
+			continue
 		}
-		if next.Endpoint == nil || last.Before(next.LastNeeded) {
+		// One that can go now comes first, then the one that has waited the longest.
+		if sooner := cmp.Compare(state, next.State); next.Endpoint == nil || sooner > 0 || sooner == 0 && last.Before(next.LastNeeded) {
 			next = found
 		}
+	}
+	if ready.Endpoint != nil {
+		return ready // only now, as another may be loading
+	}
+	// While one waits for its running answers, which may take long, another may go that has none.
+	// Two that wait would be two with places that nobody gets.
+	if waiting.Endpoint != nil && next.State != GoingBackReady {
+		return waiting
 	}
 	if next.Endpoint != nil {
 		host := l.host(next.Endpoint.URLString)

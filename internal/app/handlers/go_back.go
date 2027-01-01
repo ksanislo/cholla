@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/thushan/olla/internal/adapter/balancer"
@@ -28,6 +29,7 @@ type ModelsToLoad interface {
 	GoBack(ctx context.Context, endpoints []*domain.Endpoint) balancer.GoingBack
 	IsNeeded(endpoint *domain.Endpoint) bool
 	GoBackFailed(endpoint *domain.Endpoint)
+	ForgetLoad(endpoint *domain.Endpoint, model string)
 	NamedToLoad(endpoints []*domain.Endpoint) (endpoint *domain.Endpoint, model string)
 	NamedFailed(endpoint *domain.Endpoint, model string)
 	IsComing(endpoint *domain.Endpoint, model string) bool
@@ -44,69 +46,178 @@ func isOwnRequest(ctx context.Context) bool {
 
 // WatchModels brings each endpoint back to the default model once nothing has needed the better one
 // there for after, unless that is 0, and has free ones load what was asked for by its name. It
-// returns when ctx ends.
+// returns when ctx ends, and what it has sent then ends with it.
 func (a *Application) WatchModels(ctx context.Context, models ModelsToLoad, after time.Duration) {
 	interval := goBackInterval
 	if after > 0 {
 		interval = max(goBackPoll, min(goBackInterval, after/4))
 	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+	w := newModelWatch(a, models)
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
+			w.end()
 			return
-		case <-ticker.C:
-			a.goBack(ctx, models)
-			a.loadNamed(ctx, models)
+		case <-timer.C:
+			if w.look(ctx) {
+				timer.Reset(goBackPoll)
+			} else {
+				timer.Reset(interval)
+			}
 		}
 	}
 }
 
-// loadNamed has a free endpoint load a model that better ones have answered for so far.
-func (a *Application) loadNamed(ctx context.Context, models ModelsToLoad) {
+// modelWatch has endpoints load models that no client waits for. Each has one such request at
+// most, and only one endpoint loads at a time. A request that waits holds up none of the others,
+// and gives up its turn to one that can begin: both might load at the same time otherwise.
+type modelWatch struct {
+	app    *Application
+	models ModelsToLoad
+	// ask sends an endpoint a request for a model and returns what came of it.
+	ask     func(ctx context.Context, endpoint *domain.Endpoint, model string) *core.DiscardedAnswer
+	running map[string]*ownLoad // by URL
+}
+
+// ownLoad is a request that only has endpoint load model.
+type ownLoad struct {
+	endpoint *domain.Endpoint
+	once     *domain.LoadOnce
+	done     chan *core.DiscardedAnswer
+	model    string
+	// back is set if it is the default model in place of a better one.
+	back bool
+	// ended is set when it was given up, and later if its turn is to come again.
+	ended, later bool
+}
+
+// look sees to what is running and begins one more if it may. It reports whether to look again
+// soon.
+func (w *modelWatch) look(ctx context.Context) (soon bool) {
 	defer func() {
 		if r := recover(); r != nil {
-			a.logger.Error("Loading a model that was asked for panicked and was given up", "panic", r)
+			w.app.logger.Error("Loading a model without a client panicked and was given up", "panic", r)
 		}
 	}()
-	if a.repository == nil {
+	loading := false
+	for url, load := range w.running {
+		select {
+		case answer := <-load.done:
+			delete(w.running, url)
+			w.settle(ctx, load, answer)
+			continue
+		default:
+		}
+		w.check(load)
+		loading = loading || !load.ended && w.models.IsComing(load.endpoint, load.model)
+	}
+	next := w.app.nextToGoBack(ctx, w.models)
+	if loading || next.State == balancer.GoingBackLoading {
+		return true
+	}
+	if next.State == balancer.GoingBackReady && w.running[next.Endpoint.URLString] == nil {
+		w.begin(ctx, &ownLoad{endpoint: next.Endpoint, model: next.Model, back: true}, config.DefaultModelName)
+		return true
+	}
+	w.loadNamed(ctx)
+	return next.State == balancer.GoingBackWaiting || len(w.running) > 0
+}
+
+// loadNamed has a free endpoint load a model that better ones have answered for so far.
+func (w *modelWatch) loadNamed(ctx context.Context) {
+	if w.app.repository == nil {
 		return
 	}
-	endpoints, err := a.repository.GetHealthy(ctx)
+	endpoints, err := w.app.repository.GetHealthy(ctx)
 	if err != nil {
 		return
 	}
-	endpoint, model := models.NamedToLoad(withoutClientKeys(endpoints))
+	free := slices.DeleteFunc(withoutClientKeys(endpoints), func(e *domain.Endpoint) bool { return w.running[e.URLString] != nil })
+	endpoint, model := w.models.NamedToLoad(free)
 	if endpoint == nil {
 		return
 	}
-	a.logger.Info("Endpoint is free and will load a model that was asked for by its name while only better ones had a place",
+	w.app.logger.Info("Endpoint is free and will load a model that was asked for by its name while only better ones had a place",
 		"endpoint", endpoint.Name, "model", model)
-	ask, once := domain.WithLoadOnce(ctx)
-	defer once.End()
-	done := make(chan *core.DiscardedAnswer, 1)
-	go func() { done <- a.askForOne(ask, endpoint, model) }()
-	given := false
-	for {
-		select {
-		case answer := <-done:
-			if ctx.Err() != nil || !given && !once.GaveUp() && !answer.Failed() {
-				return
-			}
-			models.NamedFailed(endpoint, model)
-			if !given {
-				a.logger.Warn("An endpoint could not load a model that was asked for by its name, or has lost it to another at once",
-					"endpoint", endpoint.Name, "model", model, "status", answer.Status())
-			}
-			return
-		case <-time.After(goBackPoll):
-			if !given && !models.IsComing(endpoint, model) {
-				given = true
-				// Somebody was quicker, and nobody is to wait for this or make room for it.
-				once.End()
-			}
+	w.begin(ctx, &ownLoad{endpoint: endpoint, model: model}, model)
+}
+
+func newModelWatch(a *Application, models ModelsToLoad) *modelWatch {
+	return &modelWatch{app: a, models: models, ask: a.askForOne, running: make(map[string]*ownLoad)}
+}
+
+func (w *modelWatch) begin(ctx context.Context, load *ownLoad, name string) {
+	for _, other := range w.running {
+		if !other.ended {
+			other.ended, other.later = true, true
+			other.once.End()
 		}
+	}
+	ask, once := domain.WithLoadOnce(ctx)
+	load.once, load.done = once, make(chan *core.DiscardedAnswer, 1)
+	w.running[load.endpoint.URLString] = load
+	go func() { load.done <- w.ask(ask, load.endpoint, name) }()
+}
+
+// check gives a load up that is not wanted any more, or whose endpoint somebody holds now: when
+// that ends, its turn comes anew.
+func (w *modelWatch) check(load *ownLoad) {
+	if load.ended {
+		return
+	}
+	switch {
+	case load.endpoint.Availability.Withheld():
+		load.later = true
+		w.app.logger.Info("Endpoint is held, so its turn to load a model has to come again", "endpoint", load.endpoint.Name, "model", load.model)
+	case load.back && w.models.IsNeeded(load.endpoint):
+		w.app.logger.Info("Endpoint keeps its better model, somebody has just asked for it or used it", "endpoint", load.endpoint.Name)
+	case !load.back && !w.models.IsComing(load.endpoint, load.model):
+		// Somebody was quicker, and nobody is to wait for this or make room for it.
+	default:
+		return
+	}
+	load.ended = true
+	load.once.End()
+}
+
+// settle says what came of a load.
+func (w *modelWatch) settle(ctx context.Context, load *ownLoad, answer *core.DiscardedAnswer) {
+	gaveUp := load.once.GaveUp()
+	load.once.End()
+	if ctx.Err() != nil {
+		return
+	}
+	failed := !load.ended && !gaveUp && answer.Failed()
+	endpoint, log := load.endpoint, w.app.logger
+	switch {
+	case load.later:
+	case load.ended && load.back:
+		w.models.ForgetLoad(endpoint, load.model)
+	case load.ended:
+		w.models.NamedFailed(endpoint, load.model)
+	case gaveUp && load.back:
+		log.Info("Endpoint keeps its better model, somebody has had it loaded again at once", "endpoint", endpoint.Name)
+		w.models.GoBackFailed(endpoint)
+	case failed && load.back:
+		log.Warn("An endpoint could not go back to the default model, the next try is in a few minutes",
+			"endpoint", endpoint.Name, "model", load.model, "status", answer.Status())
+		w.models.GoBackFailed(endpoint)
+	case gaveUp || failed:
+		w.models.NamedFailed(endpoint, load.model)
+		log.Warn("An endpoint could not load a model that was asked for by its name, or has lost it to another at once",
+			"endpoint", endpoint.Name, "model", load.model, "status", answer.Status())
+	case load.back:
+		log.Info("Endpoint has gone back to the default model", "endpoint", endpoint.Name, "model", load.model)
+	}
+}
+
+// end waits for what is running, whose context has ended.
+func (w *modelWatch) end() {
+	for _, load := range w.running {
+		<-load.done
+		load.once.End()
 	}
 }
 
@@ -120,64 +231,6 @@ func withoutClientKeys(endpoints []*domain.Endpoint) []*domain.Endpoint {
 		}
 	}
 	return usable
-}
-
-// goBack sees to one endpoint whose turn has come, if there is one.
-func (a *Application) goBack(ctx context.Context, models ModelsToLoad) {
-	defer func() {
-		if r := recover(); r != nil {
-			a.logger.Error("Going back to the default model panicked and was given up", "panic", r)
-		}
-	}()
-	next := a.nextToGoBack(ctx, models)
-	for next.State == balancer.GoingBackWaiting && sleep(ctx, goBackPoll) {
-		next = a.nextToGoBack(ctx, models)
-	}
-	if next.State != balancer.GoingBackReady {
-		return
-	}
-	ask, once := domain.WithLoadOnce(ctx)
-	defer once.End()
-	done := make(chan *core.DiscardedAnswer, 1)
-	go func() { done <- a.askForOne(ask, next.Endpoint, config.DefaultModelName) }()
-	// Looking goes on, as somebody may call the better model by its name just now.
-	given := false
-	for {
-		select {
-		case answer := <-done:
-			if given || ctx.Err() != nil {
-				return
-			}
-			if once.GaveUp() {
-				a.logger.Info("Endpoint keeps its better model, somebody has had it loaded again at once", "endpoint", next.Endpoint.Name)
-				models.GoBackFailed(next.Endpoint)
-				return
-			}
-			if answer.Failed() {
-				a.logger.Warn("An endpoint could not go back to the default model, the next try is in a few minutes",
-					"endpoint", next.Endpoint.Name, "model", next.Model, "status", answer.Status())
-				models.GoBackFailed(next.Endpoint)
-				return
-			}
-			a.logger.Info("Endpoint has gone back to the default model", "endpoint", next.Endpoint.Name, "model", next.Model)
-			return
-		case <-time.After(goBackPoll):
-			if !given && models.IsNeeded(next.Endpoint) {
-				given = true
-				a.logger.Info("Endpoint keeps its better model, somebody has just asked for it or used it", "endpoint", next.Endpoint.Name)
-				once.End()
-			}
-		}
-	}
-}
-
-func sleep(ctx context.Context, d time.Duration) bool {
-	select {
-	case <-ctx.Done():
-		return false
-	case <-time.After(d):
-		return true
-	}
 }
 
 // requestForOne is a chat of one token.

@@ -8,8 +8,6 @@ import (
 )
 
 const (
-	pausedForCards = "cards in use by another program"
-
 	// cardsSettle is how long the memory of the cards must be on the other side of the limit
 	// before that counts, so that a program which only comes and goes changes nothing.
 	cardsSettle = 10 * time.Second
