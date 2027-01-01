@@ -11,10 +11,10 @@ StartLimitIntervalSec=0
 [Service]
 User=cholla
 Group=cholla
-# After a power cut in the middle of an activation, the release that was live before comes back:
-# the new one has not been proven. And if there is no live folder at all, the one before is it.
-# This is only for a start that deploy.sh does not watch, which is what "changing" tells.
-ExecStartPre=+/bin/sh -c 'if [ -e @DIR@/activating ] && [ ! -e /run/cholla/changing ] && [ -d @DIR@-old ] && [ ! -e @DIR@-old/before-cholla ] && [ ! -e @DIR@-staging ]; then mv -T @DIR@ @DIR@-staging; fi; [ -d @DIR@ ] || mv -T @DIR@-old @DIR@'
+# After a power cut in the middle of a change, cholla-deploy-boot.service puts the folders right
+# before this starts. This is only for the case that it could not: without a live folder, the
+# release before is it. Not so a folder from before deploy.sh, in which anything may be.
+ExecStartPre=+/bin/sh -c '[ -d @DIR@ ] || [ ! -x @DIR@-old/cholla ] || [ -e @DIR@-old/before-cholla ] || mv -T @DIR@-old @DIR@'
 # The - is for that start without a live folder. All paths in the settings are relative to it, so
 # that a release reads its own files whatever its folder is called at the moment.
 WorkingDirectory=-@DIR@

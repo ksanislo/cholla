@@ -3,9 +3,10 @@
 set -uo pipefail
 bad=0 D=/opt/cholla P=http://127.0.0.1:40114
 export CHOLLA_TEST_RELEASES=http://127.0.0.1:8000 SUDO_USER=alice
-ok() { if "${@:2}" >/tmp/out 2>&1; then echo "ok    $1"; else echo "BAD   $1"; { grep '^BAD' /tmp/out; tail -6 /tmp/out; } | sed 's/^/        /'; bad=$((bad + 1)); fi; }
+# What the command before has said is in /tmp/prev for the next one to look at.
+ok() { [[ ! -e /tmp/out ]] || mv /tmp/out /tmp/prev; if "${@:2}" >/tmp/out 2>&1; then echo "ok    $1"; else echo "BAD   $1"; { grep '^BAD' /tmp/out; tail -6 /tmp/out; } | sed 's/^/        /'; bad=$((bad + 1)); fi; }
 # no WHAT TEXT COMMAND...: it must be refused, and for that reason
-no() { if "${@:3}" >/tmp/out 2>&1; then echo "BAD   $1 (was accepted)"; bad=$((bad + 1)); elif grep -q -- "$2" /tmp/out; then echo "ok    $1: $(grep -- "$2" /tmp/out | tail -1 | cut -c1-170)"; else echo "BAD   $1, but not because of '$2'"; tail -25 /tmp/out; bad=$((bad + 1)); fi; }
+no() { [[ ! -e /tmp/out ]] || mv /tmp/out /tmp/prev; if "${@:3}" >/tmp/out 2>&1; then echo "BAD   $1 (was accepted)"; bad=$((bad + 1)); elif grep -q -- "$2" /tmp/out; then echo "ok    $1: $(grep -- "$2" /tmp/out | tail -1 | cut -c1-170)"; else echo "BAD   $1, but not because of '$2'"; tail -25 /tmp/out; bad=$((bad + 1)); fi; }
 latest() { echo "$1" >/var/tmp/latest; }
 piped() { bash -s -- "$@" </www/deploy.sh; }
 tool() { "$D/deploy.sh" "$@"; }
@@ -15,7 +16,7 @@ version() { sed -n 's/^version=//p' "$1/release"; }
 ask() { curl -s -o /dev/null -m 10 -w '%{http_code}' -H "Authorization: Bearer $(cat "${2:-/var/tmp/keys}/agents.key")" -H 'Content-Type: application/json' -d "{\"model\":\"$1\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}" $P/olla/proxy/v1/chat/completions; }
 answers() { [[ $(ask "$1") == 200 ]]; }
 # runs VERSION: it is live, it is what runs, and a host answers through it
-runs() { [[ $(version $D) == "$1" && /proc/$(pid)/exe -ef $D/cholla ]] && systemctl is-active -q cholla && answers small-chat || { version $D; readlink "/proc/$(pid)/exe"; ask small-chat; journalctl -u cholla -n 5 --no-pager -o cat; false; }; }
+runs() { [[ $(version $D) == "$1" && /proc/$(pid)/exe -ef $D/cholla ]] && systemctl is-active -q cholla && answers small-chat || { version $D; readlink "/proc/$(pid)/exe"; ask small-chat; grep -i ":9CB2 " /proc/net/tcp; journalctl -u cholla -n 5 --no-pager -o cat; false; }; }
 only_three() { local all; all=$(cd /opt && ls -d cholla* | grep -vxE 'cholla|cholla-old|cholla-staging'); [[ -z $all ]] || { echo "$all"; false; }; }
 # folders STAGING LIVE OLD, each a version or -
 folders() {
@@ -29,7 +30,8 @@ own_settings() {
   cp /www/cholla.yaml /www/ranking.yaml /www/trial.yaml $D-staging/settings/
   cp /var/tmp/keys/* $D-staging/keys/
 }
-bring_up() { latest 1.0.0; piped stage && own_settings && staged test && staged activate; }
+bring_up() { latest 1.0.0; piped stage && own_settings && staged test --nothing-live && staged activate; }
+bring_up_with() { latest 1.0.0; piped stage && own_settings && sed -i "$1" $D-staging/settings/cholla.yaml && staged test --nothing-live && staged activate; }
 # gap COMMAND...: a new connection every 20 ms while it runs. How many are refused, and the longest wait
 gap() {
   python3 - "$@" <<'PY'
@@ -56,6 +58,7 @@ until_paused() {
   cat /tmp/paused.out
   return 1
 }
+nothing_open() { ok "nothing is left open" bash -c "! ls -d $D*/activating $D*/reverting $D/replaced $D*/older /run/cholla/changing /var/lib/cholla-deploy /etc/systemd/system/cholla-deploy-boot.service /etc/systemd/system/multi-user.target.wants/cholla-deploy-boot.service 2>/dev/null"; }
 go_on() { rm -f /run/cholla-deploy.pause-*; wait; }
 
 part_setup() {
@@ -120,10 +123,12 @@ part_untested() { # 1, 2, 7
   no "a link" "neither a file nor a folder" tool activate
   rm $D-staging/settings/link
   cp $D-staging/tested /var/tmp/good
-  awk '{ $3 -= 5 * 3600; print }' /var/tmp/good >$D-staging/tested
+  awk '{ $4 -= 5 * 3600; print }' /var/tmp/good >$D-staging/tested
   no "an old test" "hours old" tool activate
   awk '{ $2 = "another"; print }' /var/tmp/good >$D-staging/tested
   no "a test of another machine" "another machine" tool activate
+  awk '{ $3 = "another"; print }' /var/tmp/good >$D-staging/tested
+  no "a test from before a restart of the machine" "started again" tool activate
   cp /var/tmp/good $D-staging/tested
   no "there is no --force" "what is '--force'" tool activate --force
   ok "1.0.0 still runs" runs 1.0.0; ok "the folders" folders 1.0.1 1.0.0 -
@@ -165,12 +170,15 @@ part_wayback() { # 2, 3, 4, 6
   rm $D-staging/release
   no "incomplete" "nothing complete" tool activate
   ok "again" ready 1.0.1
-  cp -a $D/cholla /var/tmp/cholla.keep; echo x >>$D/LICENSE
-  no "no way back, the live release is damaged" "no way back" tool activate
-  cp -a /www/releases/../deploy.sh /dev/null; tar -xzf /www/releases/download/cholla-v1.0.0/*.tar.gz -C $D --strip-components=1 --no-same-owner --wildcards '*/LICENSE'
   mv $D-staging /var/tmp/aside; mkdir $D-staging; mount -t tmpfs none $D-staging; cp -a /var/tmp/aside/. $D-staging/
   no "another disk" "on another disk" tool activate
   umount $D-staging; rmdir $D-staging; mv /var/tmp/aside $D-staging
+  mv $D-staging /opt/aside; mkdir $D-staging; mount --bind /opt/aside $D-staging
+  no "a mount from the same disk" "is mounted at" tool activate
+  umount $D-staging; rmdir $D-staging; mv /opt/aside $D-staging
+  mv $D /opt/aside; mkdir $D; mount --bind /opt/aside $D
+  no "the live one as such a mount" "is mounted at" tool activate
+  umount $D; rmdir $D; mv /opt/aside $D
   mv $D-staging /var/tmp/aside; ln -s /var/tmp/aside $D-staging
   no "a link" "is a link" tool activate
   rm $D-staging; mv /var/tmp/aside $D-staging
@@ -211,7 +219,7 @@ part_wayback() { # 2, 3, 4, 6
     ok "$v does not work, 1.0.1-rc.1 is back" runs 1.0.1-rc.1
     # One that dies takes the requests with it that it had begun. Nothing outside can prevent that.
     [[ $v == 1.0.4 ]] || ok "no request lost" none_lost
-    ok "the failed one is in staging" folders $v 1.0.1-rc.1 -
+    ok "the failed one is in staging" folders $v 1.0.1-rc.1 1.0.1
   done
   ok "1.0.1 is ready" ready 1.0.1
   # Without anybody connected: the one who called it is killed right away.
@@ -295,7 +303,7 @@ part_apart() { # the staged one cannot touch anything of the live one
 }
 
 kill_tool() { systemctl kill -s KILL --kill-whom=main cholla-deploy 2>/dev/null || systemctl kill -s KILL --kill-who=main cholla-deploy; rm -f /run/cholla-deploy.pause-*; }
-settled() { for _ in $(seq 150); do flock -n /run/lock/cholla-deploy.lock true && ! systemctl is-active -q cholla-deploy && [[ $(systemctl is-active cholla-deploy) != activating ]] && return; sleep 0.3; done; return 1; }
+settled() { for _ in $(seq 400); do flock -n /run/cholla-deploy.lock true && ! systemctl is-active -q cholla-deploy && [[ $(systemctl is-active cholla-deploy) != activating ]] && return; sleep 0.3; done; return 1; }
 part_kills() { # 5: the tool is killed
   ok "1.0.0 goes live" bring_up; ok "1.0.1 is ready" ready 1.0.1; ok "activate" tool activate
   for step in 1 2 3 4; do
@@ -305,7 +313,7 @@ part_kills() { # 5: the tool is killed
     ok "it ends by itself" settled
     if ((step < 3)); then ok "1.0.1 is live" runs 1.0.1; else ok "1.0.1-rc.1 is live" runs 1.0.1-rc.1; fi
     ok "only the three folders" only_three
-    ok "nothing is left open" bash -c "! ls $D*/activating /run/cholla/changing 2>/dev/null"
+    nothing_open
     ok "no hand edit is seen" bash -c "! $D/deploy.sh status | grep CHANGED"; ok "status" tool status; grep -E "^/opt" /tmp/out | sed 's/^/      /'
     ((step < 3)) || ok "back to 1.0.1" tool revert
   done
@@ -325,7 +333,9 @@ part_kills() { # 5: the tool is killed
 part_power-before() {
   case $1 in
     a1) bring_up >/dev/null 2>&1 && ready 1.0.1 >/dev/null 2>&1 && tool activate >/dev/null 2>&1 ;;
+    w9) { ready 1.0.8 && tool activate && ready 1.0.1 && tool activate; } >/dev/null 2>&1 ;; # the one before will not work
   esac
+  if [[ $1 == w* ]]; then touch /var/tmp/breaks; ok "before $1: 1.0.1 is live" runs 1.0.1; ok "the failed revert stands" until_paused "${1#w}" tool revert; sync; return; fi
   ok "before $1: 1.0.1 is live" runs 1.0.1
   ok "1.0.1-rc.1 is ready" ready 1.0.1-rc.1
   if [[ $1 == r* ]]; then ok "it goes live" tool activate; ok "a draft" tool stage 1.0.0; ok "the revert stands" until_paused "${1#r}" tool revert
@@ -333,12 +343,14 @@ part_power-before() {
   sync
 }
 part_power-after() {
-  for _ in $(seq 100); do answers small-chat && break; sleep 0.2; done
+  for _ in $(seq 200); do answers small-chat && break; sleep 0.2; done
   # Nobody has called the tool yet.
   if [[ $1 == r5 ]]; then ok "after $1: 1.0.1-rc.1 runs by itself" runs 1.0.1-rc.1; else ok "after $1: 1.0.1 runs by itself" runs 1.0.1; fi
   ok "only the three folders" only_three
+  ok "the machine has put it right" settled # a call meanwhile is told to wait
+  if [[ $1 == w* ]]; then nothing_open; ok "proven again by itself" folders - 1.0.1 1.0.8; return; fi
   ok "the next call tidies up" tool stage 1.0.1-beta.2 --replace
-  ok "nothing is left open" bash -c "! ls $D*/activating $D/replaced 2>/dev/null"
+  nothing_open
   [[ $1 != r5 ]] || { ok "the revert again" tool revert; }
   ok "1.0.1 runs" runs 1.0.1
 }
@@ -351,7 +363,250 @@ part_boot() { # 5: only the old one is there
   kill -9 "$(pid)"; sleep 4; ok "a crash is no reason to change anything" folders - 1.0.0 -
 }
 
-part_takeover() {
+part_down() { # a way to a release that works, whatever is broken
+  ok "1.0.0 goes live" bring_up; ok "1.0.1 is ready" ready 1.0.1; ok "activate" tool activate
+  echo "- the one before is damaged"
+  cp -a $D-old/cholla /var/tmp/good.cholla; truncate -s 1000000 $D-old/cholla; before=$(pid)
+  no "a revert looks first" "no way back: its program is damaged" tool revert
+  ok "1.0.1 has not even been restarted" test "$before" = "$(pid)"; ok "it runs" runs 1.0.1; ok "the folders" folders - 1.0.1 1.0.0
+  ok "another one" ready 1.0.1-rc.1
+  no "the damaged one is not deleted unseen" "files of the release were changed" tool activate
+  cp -a /var/tmp/good.cholla $D-old/cholla
+
+  echo "- one byte too many in the live one"
+  ok "activate" tool activate; rm -rf $D-old; printf x >>$D/LICENSE
+  ok "another one" ready 1.0.1
+  ok "it can be replaced" tool activate; ok "with a word about it" grep "the live release is damaged" /tmp/prev
+  ok "1.0.1 runs" runs 1.0.1
+  no "it is no way back" "no way back: its program is damaged" tool revert
+  ok "the next one waits for a word" ready 1.0.1-rc.1
+  no "about the damaged one" "release-old" tool activate
+  code=$(tool release-old | grep -oE '[0-9a-f]{8}$'); ok "release-old $code" tool release-old "$code"; ok "and then it goes" tool activate; ok "it runs" runs 1.0.1-rc.1
+
+  echo "- nothing runs any more"
+  ok "1.0.8 is ready" ready 1.0.8; ok "activate" tool activate
+  touch /var/tmp/breaks; kill -9 "$(pid)"; sleep 3; echo x >>$D/LICENSE; rm -rf $D-old
+  ok "stage" tool stage 1.0.1
+  no "there is nothing to compare with" "say --nothing-live" tool test
+  ok "test" tool test --nothing-live
+  systemctl stop peer
+  ok "a linked gateway that is down is no obstacle either" tool activate; ok "1.0.1 runs" runs 1.0.1
+  systemctl start peer; rm /var/tmp/breaks
+
+  echo "- a revert that fails"
+  no_old() { code=$(tool release-old | grep -oE '[0-9a-f]{8}$'); tool release-old "$code"; }
+  ok "release-old" no_old; ok "1.0.8 is ready" ready 1.0.8; ok "activate" tool activate; ok "1.0.1 is ready" ready 1.0.1; ok "activate" tool activate
+  ok "a draft" tool stage 1.0.0; touch /var/tmp/breaks
+  gap $D/deploy.sh revert; ok "says so" grep "1.0.8 did not work, 1.0.1 is live again" /tmp/gap; tail -1 /tmp/gap | sed 's/^/      /'
+  ok "1.0.1 runs" runs 1.0.1; ok "the folders are as before" folders 1.0.0 1.0.1 1.0.8; nothing_open; ok "no request lost" none_lost
+  for step in 9 10; do
+    ok "it stands at $step" until_paused $step tool revert
+    kill_tool; wait; ok "killed, it ends by itself" settled
+    ok "1.0.1 runs" runs 1.0.1; ok "the folders are as before" folders 1.0.0 1.0.1 1.0.8; nothing_open
+  done
+  rm /var/tmp/breaks; ok "and when 1.0.8 works again" tool revert; ok "it runs" runs 1.0.8
+
+  echo "- what is staged is kept until the next one is there"
+  echo "# an hour of work" >>$D-staging/settings/cholla.yaml
+  no "a version that does not exist" "cannot download" tool stage 9.9.9 --replace
+  ok "the edit is still there" grep -q "an hour of work" $D-staging/settings/cholla.yaml
+
+  echo "- others on the machine"
+  runuser -u alice -- sh -c 'flock -n /run/lock/cholla-deploy.lock sleep 5' & sleep 0.3
+  ok "nobody else can hold the lock" tool stage 1.0.1 --replace
+  no "nor open it for writing" "Permission denied" runuser -u alice -- sh -c ': >>/run/cholla-deploy.lock'
+  runuser -u cholla -- mkdir -p /run/cholla/changing/x
+  ok "nor be in the way" tool test; ok "activate" tool activate; ok "1.0.1 runs" runs 1.0.1
+  ok "stage" tool stage --settings
+  printf '[Service]\nEnvironment="AGENTS=agents-key-of-the-test-0000000000000000" OLLA_MARKER=visible-secret\n' >$D-staging/settings/service.conf
+  sed -i 's|key_file: keys/agents.key|key: "${AGENTS}"|' $D-staging/settings/cholla.yaml
+  runuser -u alice -- python3 - >/tmp/seen <<'PY' &
+import glob, os, time
+end = time.time() + 12; seen = set()
+while time.time() < end:
+    for f in glob.glob("/proc/[0-9]*/cmdline"):
+        try: text = open(f, "rb").read()
+        except OSError: continue
+        if b"visible-secret" in text or b"agents-key-of" in text: seen.add("in the process list: " + text.replace(b"\0", b" ").decode()[:90])
+    try: seen.add("journal: " + open("/run/cholla-deploy.logs/live").read()[:20])
+    except OSError: pass
+print("\n".join(seen))
+PY
+  ok "a key from service.conf works in the test" tool test; wait
+  ok "and nobody else sees it" bash -c "! grep . /tmp/seen"
+}
+
+without() { sed -i "$1" $D-staging/settings/"${2:-cholla.yaml}"; }
+part_compare() { # a difference that would break clients
+  ok "1.0.0 goes live" bring_up
+  finds() { no "$1" "has not passed" tool test; ok "  and says: $2" grep -F -- "$2" /tmp/last; }
+  tool() { "$D/deploy.sh" "$@" 2>&1 | tee /tmp/last; return "${PIPESTATUS[0]}"; }
+  again() { tool stage --settings --replace >/dev/null; rm $D-staging/settings/trial.yaml; }
+  again; ok "the same settings" tool test; ok "  compared with" grep "sum   compared with $P" /tmp/last; grep '^sum' /tmp/last | sed 's/^/      /'
+  again; without '/name: host-2/d'; without 's/"old-name"/"typo-name"/' ranking.yaml
+  finds "a host is missing, and an alias is misspelt" "BAD   the host host-2 is gone"
+  ok "  the model" grep "BAD   no model large-chat" /tmp/last; ok "  the alias" grep "BAD   the name old-name is gone" /tmp/last
+  again; without 's/name: host-2, \(.*\)19002/name: host-9, \119002/'; without 's/"old-name"/"typo-name"/' ranking.yaml
+  finds "a new host hides nothing" "BAD   the name old-name is gone"; ok "  it is named" grep "NOT compared or tried: the host host-9: it is new" /tmp/last
+  again; without 's/{name: agents,/{name: another,/'
+  finds "a client is missing" "BAD   the client agents is gone"
+  again; without 's/{name: agents,/{name: agents, keychain: {host-1: {shared: true}},/'
+  finds "a client may use less" "BAD   the client agents may not use host-2 any more"
+  again; without 's/{name: agents,/{name: agents, max_rank: 5,/'
+  finds "the settings lower a rank" "BAD   the rank of agents: a 9 counts as 5, live as 9"
+  echo 'accept: ["rank of agents: a 9 counts as 5, live as 9"]' >$D-staging/settings/trial.yaml
+  ok "unless that is wanted" tool test
+  ok "a new version" tool stage 1.0.9 --replace
+  finds "lowers the rank by itself" "BAD   the rank of agents: a 9 counts as 5, live as 9"
+  no "and cannot go live" "has not been tested" tool activate
+  again; no "--nothing-live is no way around it" "there is a live one at $P" tool test --nothing-live
+  ok "1.0.0 still runs" runs 1.0.0
+}
+
+loads() { for p in 19001 19002; do curl -s 127.0.0.1:$p/_mock/stats | python3 -c 'import json,sys; s=json.load(sys.stdin)["saguaro"]; print(s["loads"]+s["swaps"], s["model"], end=" ")'; done; }
+mock() { curl -sf -o /dev/null -H 'Content-Type: application/json' -d "$2" "127.0.0.1:$1/_mock/saguaro"; }
+part_noload() { # a test makes no host load or switch a model
+  both='"capacity":true,"installed":{"small-chat":{"slots":2,"context":9000,"load_ms":300},"large-chat":{"slots":2,"context":9000,"load_ms":300}}'
+  mock 19001 "{$both}"; mock 19002 "{$both}"; sleep 1
+  ok "1.0.0 goes live" bring_up
+  ok "stage" tool stage 1.0.1
+  sed -i 's/load_balancer: priority}/load_balancer: priority, model_affinity: {load_empty_at_percent: 1}}/' $D-staging/settings/cholla.yaml
+  was=$(loads); ok "test" tool test; ok "nothing was loaded: $was" test "$was" = "$(loads)"
+  mock 19001 '{"busy":2}'; sleep 3; was=$(loads)
+  echo "- host-1 is full, and host-2 could switch to its model"
+  tool test >/tmp/full 2>&1; grep '^BAD' /tmp/full | head -4 | sed 's/^/      /'
+  ok "nothing was loaded: $was" test "$was" = "$(loads)"
+  mock 19001 '{"busy":0}'; mock 19002 '{"unloaded":true}'; sleep 3; was=$(loads)
+  ok "stage" tool stage 1.0.1 --replace; rm $D-staging/settings/trial.yaml
+  ok "test with an empty host" tool test; ok "it is still empty: $was" test "$was" = "$(loads)"
+  echo 'requests: [{client: agents, model: large-chat}]' >$D-staging/settings/trial.yaml
+  no "nor does trial.yaml make it load" "has not passed" tool test; ok "it is still empty: $was" test "$was" = "$(loads)"
+  rm $D-staging/settings/trial.yaml; ok "test" tool test
+  mock 19001 '{"unloaded":true}'; sleep 3; was=$(loads)
+  no "no activation while nothing could show that it works" "Load a model first" tool activate
+  no "and no test" "has not passed" tool test; ok "it says why" grep "Load a model first" /tmp/prev; ok "nothing was loaded: $was" test "$was" = "$(loads)"
+}
+
+# slow SECONDS: for each answer, while everything else is quick as ever
+slow() { echo "$1" >/var/tmp/slow; }
+slow_hosts() {
+  slow 0
+  python3 - <<'PY' &
+import http.server, threading, time, urllib.request, urllib.error
+def serve(port):
+    class H(http.server.BaseHTTPRequestHandler):
+        def go(self, body=None):
+            if body is not None: time.sleep(float(open("/var/tmp/slow").read()))
+            headers = {k: v for k, v in self.headers.items() if k.lower() not in ("host", "connection", "accept-encoding")}
+            try: a = urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}{self.path}", body, headers), timeout=200)
+            except urllib.error.HTTPError as e: a = e
+            try:
+                text = a.read(); self.send_response(a.status)
+                for k, v in a.headers.items():
+                    if k.lower() not in ("transfer-encoding", "content-length", "connection"): self.send_header(k, v)
+                self.send_header("Content-Length", str(len(text))); self.end_headers(); self.wfile.write(text)
+            except OSError: pass
+        def do_GET(self): self.go()
+        def do_POST(self): self.go(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+        def log_message(self, *a): pass
+    http.server.ThreadingHTTPServer(("127.0.0.1", port + 100), H).serve_forever()
+threading.Thread(target=serve, args=(19001,)).start(); serve(19002)
+PY
+  for p in 19101 19102; do curl -s -o /dev/null --retry 30 --retry-delay 1 --retry-connrefused 127.0.0.1:$p/health; done
+}
+part_busy() { # the hosts are no reason to go back
+  slow_hosts
+  ok "1.0.0 goes live" bring_up_with 's/19001/19101/;s/19002/19102/'; ok "1.0.1 is ready" ready 1.0.1
+  slow 20
+  ok "every answer takes 20 s" tool activate; tail -1 /tmp/out | sed 's/^/      /'
+  slow 0; ok "1.0.1 runs" runs 1.0.1
+  slow 100
+  ok "none comes within the time: a revert" tool revert; ok "says so" grep "no host has answered within 60 seconds" /tmp/prev
+  slow 0; ok "1.0.0 runs" runs 1.0.0; ok "the folders" folders 1.0.1 1.0.0 -
+}
+
+# hold SECONDS: an outgoing connection that got the gateway's port as its own
+hold() {
+  python3 -c 'import socket, sys, time
+c = socket.socket()
+c.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1) # old connections are still there
+c.bind(("127.0.0.1", 40114)); c.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0); c.connect(("127.0.0.1", 19001))
+open("/var/tmp/held", "w").close(); time.sleep(float(sys.argv[1]))' "$1" &
+  holder=$!
+  for _ in $(seq 50); do [[ ! -e /var/tmp/held ]] || break; sleep 0.1; done
+  rm /var/tmp/held
+}
+part_port() { # the kernel has given the port away
+  latest 1.0.0
+  ok "stage" piped stage; ok "it warns" grep "ip_local_reserved_ports = 5000,5002-5004,40114" /tmp/prev; own_settings
+  ok "test" staged test --nothing-live; ok "it warns" grep "ip_local_reserved_ports = 5000,5002-5004,40114" /tmp/prev
+  hold 20
+  ok "the first start, while it is taken for 20 s" staged activate; sed 's/^/      /' /tmp/out
+  ok "says so" grep "port is taken by something else" /tmp/prev
+  ok "1.0.0 runs" runs 1.0.0
+  ok "status" tool status; ok "it warns" grep "ip_local_reserved_ports = " /tmp/prev
+  # An upgrade hands the socket over, so nobody can take it meanwhile.
+  ok "1.0.1 is ready" ready 1.0.1; gap $D/deploy.sh activate; ok "1.0.1 runs" runs 1.0.1
+  # As after a boot: nothing is handed over.
+  systemctl stop cholla; hold 9; systemctl start cholla; sleep 3
+  ok "it cannot start yet" bash -c "! curl -fs $P/internal/health"
+  sleep 10; ok "it does by itself" runs 1.0.1
+  # A version that crashes is still found out after the port has come free.
+  ok "1.0.2 is ready" ready 1.0.2; systemctl stop cholla; hold 9
+  no "one that crashes, and a taken port before" "is down\|did not work\|does not work" tool activate
+  wait "$holder"; systemctl is-active -q cholla || systemctl restart cholla; sleep 4; ok "1.0.1 runs" runs 1.0.1
+  # For as long as it takes: it ends, and says whose fault it is not.
+  ok "1.0.1-rc.1 is ready" ready 1.0.1-rc.1; systemctl stop cholla; hold 300
+  no "taken for good" "does not work now either" tool activate; cat /tmp/out | sed 's/^/      /' | grep -v timestamp
+  ok "says so" grep "no fault of this release" /tmp/prev
+  kill "$holder"; sleep 4
+  ok "then the next call puts it right" tool status; nothing_open; ok "1.0.1 runs" runs 1.0.1
+}
+
+part_clock() { # the wall clock may jump
+  [[ -e /www/clock.so ]] || { echo "ok    not tried, there is no gcc to build what shifts the clock"; return; }
+  ok "1.0.0 goes live" bring_up; ok "1.0.1 is ready" ready 1.0.1
+  echo 0 >/var/tmp/clock; echo /www/clock.so >/etc/ld.so.preload
+  frozen() { # the new one starts, and is stopped for a while. SECONDS CLOCK
+    ok "renamed" until_paused 3 tool activate; old=$(pid); rm -f /run/cholla-deploy.pause-*
+    for _ in $(seq 200); do n=$(pid); [[ $n != 0 && $n != "$old" ]] && break; sleep 0.02; done
+    kill -STOP "$n"; sleep 2; echo "$2" >/var/tmp/clock; sleep "$1"; kill -CONT "$n" 2>/dev/null; began=$(cut -d. -f1 /proc/uptime)
+    wait; echo "      $(grep ^cholla: /tmp/paused.out | tail -1), $(($(cut -d. -f1 /proc/uptime) - began)) s later"; echo 0 >/var/tmp/clock
+  }
+  frozen 2 7200; ok "two hours ahead: it is not given up" runs 1.0.1
+  ok "1.0.1-rc.1 is ready" ready 1.0.1-rc.1
+  frozen 30 -3600; ok "an hour back: it is given up in time" runs 1.0.1; ok "in time" grep -q "did not work" /tmp/paused.out
+  ok "ready" ready 1.0.1-rc.1; echo 86400 >/var/tmp/clock
+  ok "a test does not get old by the clock" tool activate; ok "it runs" runs 1.0.1-rc.1
+  rm /etc/ld.so.preload
+}
+
+# The state that step leads to, for a cut there. a: an activation, f: its way back, r: a revert
+part_powertakeover-before() {
+  old_functions # each step is a shell of its own
+  [[ $1 != a1 ]] || old_setup
+  for _ in $(seq 100); do old_runs >/dev/null 2>&1 && break; sleep 0.2; done
+  ok "before $1: the old services run" old_runs
+  v=1.0.1; [[ $1 != f* ]] || v=1.0.2
+  ok "stage" bash -c "bash /www/deploy.sh stage $v --replace"; own_settings; ok "test finds the old one by itself" staged test
+  grep -q "against $P" /tmp/out || echo "BAD   not compared with the old one"
+  if [[ $1 == r* ]]; then ok "1.0.1 goes live" staged activate --take-over cholla cholla-house; ok "the revert stands" until_paused "${1#r}" tool revert
+  else ok "it stands" until_paused "${1#[af]}" staged activate --take-over cholla cholla-house; fi
+  sync
+}
+part_powertakeover-after() {
+  old_functions
+  for _ in $(seq 100); do old_runs >/dev/null 2>&1 && break; sleep 0.2; done
+  ok "after $1: the old services run by themselves" old_runs
+  ok "only the three folders" only_three; sleep 5
+  ok "the next call" bash /www/deploy.sh stage 1.0.1 --replace; nothing_open
+  ok "they still run" old_runs; ok "nothing of it is left in the live folder" test ! -e $D/before-cholla
+}
+
+old_functions() {
+  old_runs() { systemctl is-active -q cholla cholla-house && systemctl is-enabled -q cholla cholla-house && curl -fs $P/internal/health && curl -fs 127.0.0.1:40116/internal/health && sha256sum -c --quiet /var/tmp/units && [[ $(cat $D/b/program) == old ]]; }
+}
+old_setup() {
   mkdir -p /opt/cholla/b $D/keys /srv/old; cp -R /srv/peer/. /srv/old/; cp /www/cholla.yaml /www/ranking.yaml /srv/old/; cp /var/tmp/keys/* /srv/old/keys/ 2>/dev/null || { mkdir /srv/old/keys; cp /var/tmp/keys/* /srv/old/keys/; }
   echo old >$D/b/program
   for n in cholla cholla-house; do
@@ -361,7 +616,11 @@ part_takeover() {
   mkdir /etc/systemd/system/cholla.service.d; printf '[Service]\nEnvironment=OLLA_FILE_OUTPUT=false\n' >/etc/systemd/system/cholla.service.d/mine.conf
   chown -R alice /srv/old; systemctl daemon-reload; systemctl enable --now --quiet cholla cholla-house; sleep 2
   find /etc/systemd/system -name 'cholla*' -type f -exec sha256sum {} + >/var/tmp/units
-  old_runs() { systemctl is-active -q cholla cholla-house && systemctl is-enabled -q cholla cholla-house && curl -fs $P/internal/health && curl -fs 127.0.0.1:40116/internal/health && sha256sum -c --quiet /var/tmp/units && [[ $(cat $D/b/program) == old ]]; }
+  old_functions
+}
+
+part_takeover() {
+  old_setup
   ok "the old services run" old_runs
   ok "stage beside them" piped stage 1.0.2; own_settings
   ok "test against the old one" staged test --live $P
@@ -378,7 +637,16 @@ part_takeover() {
   gap $D/deploy.sh revert; sleep 1; ok "revert: the old services are back" old_runs
   ok "only the three folders" only_three
   ok "test" staged test --live $P; ok "and over again" staged activate --take-over cholla cholla-house; ok "1.0.1 runs" runs 1.0.1
-  ok "the next one" ready 1.0.1-rc.1; ok "activate" tool activate
+  ok "the next one" ready 1.0.1-rc.1
+  no "the old pile is not deleted unseen" "services cholla cholla-house. Look what is in it" tool activate
+  ok "release-old shows it" tool release-old; cat /tmp/out | sed 's/^/      /'; code=$(grep -oE '[0-9a-f]{8}$' /tmp/out)
+  ok "the folder b is in the list" grep -E ' 1 files .* b$' /tmp/prev
+  no "a wrong code" "is not for what is in" tool release-old 00000000
+  echo more >$D-old/b/more; no "another file came in meanwhile" "is not for what is in" tool release-old "$code"
+  rm $D-old/b/more; ok "with the code" tool release-old "$code"; ok "it is still there" test -e $D-old/b/program
+  echo more >$D-old/b/more; no "another file came in after it" "release-old" tool activate; rm $D-old/b/more
+  ok "status says so" bash -c "$D/deploy.sh status | grep 'You have allowed'"
+  ok "activate" tool activate
   ok "carries nothing of them along" test ! -e $D/before-cholla -a ! -e $D-old/before-cholla -a ! -e $D-old/b
 }
 
@@ -389,17 +657,19 @@ part_first() {
   ok "as its own user" test "$(ps -o user= -p "$(pid)")" = cholla
   ok "the folders" folders - 1.0.0 -
   ok "the command" cholla --version
+  ok "no word about a port that is reserved" bash -c "! $D/deploy.sh status | grep ip_local_reserved_ports"
   ok "the same again changes nothing" bash -c "a=\$(systemctl show cholla -p MainPID); $D/deploy.sh install && [ \"\$a\" = \"\$(systemctl show cholla -p MainPID)\" ]"
   ok "its own settings" tool stage --settings; own_settings
   no "other rights than the live one" "has not passed" tool test
   grep '^BAD' /tmp/out | sed 's/^/      /'
-  echo 'accept: ["401, live 200", "401, live 404", "404, live 200", "403, live 200"]' >>$D-staging/settings/trial.yaml
+  echo 'accept: ["is gone", "no model", "401, live 200", "401, live 404", "404, live 200", "403, live 200"]' >>$D-staging/settings/trial.yaml
   ok "test" tool test; ok "activate" tool activate; ok "it runs" runs 1.0.0
   latest 1.0.1
   ok "the same command upgrades" tool install; ok "1.0.1 runs" runs 1.0.1
-  ok "uninstall" tool uninstall
+  echo mine >$D/notes.txt; ok "uninstall" tool uninstall; ok "what somebody has added is left" test -e $D/notes.txt; rm $D/notes.txt
   ok "settings, keys and history are left" bash -c "ls $D/settings/cholla.yaml $D/keys/agents.key /var/lib/cholla/cholla-history && [ ! -e $D-old ] && ! systemctl is-active -q cholla"
   ok "installed again with them" piped install; ok "1.0.1 runs" runs 1.0.1
+  ok "and upgraded, without a question about them" ready 1.0.1-rc.1; ok "activate" tool activate; ok "it runs" runs 1.0.1-rc.1
 }
 
 "part_$1" "${@:2}"
