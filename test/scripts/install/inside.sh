@@ -45,11 +45,13 @@ def ask():
 while p.poll() is None:
     x = threading.Thread(target=ask); x.start(); asked.append(x); time.sleep(0.02)
 for x in asked: x.join()
-open("/tmp/lost", "w").write(str(len(lost)))
+open("/tmp/lost", "w").write(str(len(lost))); open("/tmp/kinds", "w").write("\n".join(map(str, lost)))
 print(f"      {' '.join(sys.argv[1:])[-40:]}: exit {p.returncode}, {len(asked)} requests, {len(lost)} lost, longest wait {max(waits, default=0):.1f} s {lost[:1] or ''}")
 PY
 }
 none_lost() { [[ $(cat /tmp/lost) == 0 ]]; }
+# One that is killed takes the requests with it that it has accepted and not answered. Nobody is refused.
+few_cut_off() { (($(cat /tmp/lost) <= 5)) && ! grep -v 'reset by peer\|closed connection without response' /tmp/kinds; }
 # until_paused STEP COMMAND...: starts it and returns when it stands at that step
 until_paused() {
   rm -f /run/cholla-deploy.paused /run/cholla-deploy.pause-*
@@ -232,7 +234,7 @@ part_wayback() { # 2, 3, 4, 6
   sleep 2; ok "it ends" settled; ok "it goes on without the caller" runs 1.0.1
   ok "1.0.7 is ready" ready 1.0.7; ok "it goes live" tool activate
   ok "1.0.1 is ready" ready 1.0.1
-  gap $D/deploy.sh activate; ok "one that does not stop is killed" runs 1.0.1; ok "no request lost" none_lost
+  gap $D/deploy.sh activate; ok "one that does not stop is killed" runs 1.0.1; ok "only what it had accepted is cut off" few_cut_off
 }
 
 part_peers() { # 3
