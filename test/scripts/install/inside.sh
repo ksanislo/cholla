@@ -395,7 +395,7 @@ part_down() { # a way to a release that works, whatever is broken
   ok "1.0.8 is ready" ready 1.0.8; ok "activate" tool activate
   touch /var/tmp/breaks; kill -9 "$(pid)"; sleep 3; echo x >>$D/LICENSE; rm -rf $D-old
   # It ends and is started again all the time. At no moment of that is it a change that was broken off.
-  for _ in $(seq 120); do tool release-old 2>&1; done >/tmp/often || true
+  for _ in $(seq 400); do tool release-old 2>&1; done >/tmp/often || true
   ok "a crash is not taken for a broken-off change" bash -c "! grep -m 3 'broken off' /tmp/often"
   ok "stage" tool stage 1.0.1
   no "there is nothing to compare with" "say --nothing-live" tool test
