@@ -10,6 +10,7 @@ import (
 
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/constants"
+	"github.com/thushan/olla/internal/util"
 )
 
 // notPublic are the ranges that a trusted network must lie in: nobody outside can come from
@@ -90,7 +91,7 @@ func (r *ClientRegistry) addNetworks(c *config.ClientConfig, client *Authenticat
 // whoever did. Nor does one from a web page, which any site that a person on the network
 // visits could send.
 func (r *ClientRegistry) FromNetwork(req *http.Request) (client *AuthenticatedClient, wrongKey bool) {
-	if len(r.networks) == 0 || wasForwarded(req.Header) || len(req.Header.Values("Origin")) > 0 {
+	if len(r.networks) == 0 || util.ViaProxy(req.Header) || len(req.Header.Values("Origin")) > 0 {
 		return nil, false
 	}
 	peer, err := netip.ParseAddrPort(req.RemoteAddr)
@@ -131,23 +132,6 @@ func (r *ClientRegistry) Networks() []string {
 		described = append(described, text)
 	}
 	return described
-}
-
-// wasForwarded reports whether any header says that a proxy passed the request on, even one
-// without a value or in the spelling with underscores.
-func wasForwarded(h http.Header) bool {
-	for name := range h {
-		name = strings.ToLower(strings.ReplaceAll(name, "_", "-"))
-		switch name {
-		case "forwarded", "via", "x-real-ip", "x-client-ip", "x-cluster-client-ip", "x-original-forwarded-for",
-			"x-proxied-by", "x-envoy-external-address", "true-client-ip", "cf-connecting-ip", "fastly-client-ip":
-			return true
-		}
-		if strings.HasPrefix(name, "x-forwarded") {
-			return true
-		}
-	}
-	return false
 }
 
 // hasCredential reports whether the request tries to say who it is. An empty bearer token,

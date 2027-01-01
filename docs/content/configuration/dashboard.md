@@ -228,7 +228,7 @@ The proxy sends the key as `X-Olla-Viewer-Key`, only for visitors who have logge
 | The right key, `GET` or `HEAD` of the dashboard or the data it shows | Served, whatever the address and `Host` |
 | The right key on any other path or method, such as inference, model lists, `/internal/metrics` | `403`, even with a client's key beside it |
 | A wrong key, two keys, or one while none is configured | `401`, even from an address in `allowed_cidrs` |
-| No key, but forwarding headers (`X-Forwarded-For`, `X-Real-IP`, `Via` and similar) | `403` for the page, `401` for the data |
+| No key, but forwarding headers, even empty ones (`X-Forwarded-*`, `X-Real-IP`, `Forwarded`, `Via`, `CF-Connecting-IP`, `True-Client-IP` and similar) | `403` for the page, `401` for the data |
 | No key and no forwarding headers | The access policy decides, as [without a proxy](#the-two-checks) |
 
 The key is not a client's key and does not work as one, nor the other way round. A visitor who sends the header without knowing the key gains nothing. The paths it opens are `/`, `/internal/ui/` and below, `/internal/status`, `/internal/status/endpoints`, `/internal/status/models`, `/internal/stats/queue`, `/internal/stats/requests`, `/internal/stats/sticky`, `/internal/stats/translators`, `/internal/process` and `/olla/places`. A viewer sees everything there: all hosts with their addresses, all clients' names and what their requests take, and the text and path of holds.

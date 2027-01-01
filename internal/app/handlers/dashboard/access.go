@@ -30,7 +30,6 @@ import (
 	"time"
 
 	"github.com/thushan/olla/internal/config"
-	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/logger"
 	"github.com/thushan/olla/internal/router"
 	"github.com/thushan/olla/internal/util"
@@ -96,7 +95,7 @@ func accessMiddleware(cfg config.DashboardConfig, log logger.StyledLogger, next 
 			next.ServeHTTP(w, r)
 			return
 		}
-		if cfg.ViewerKeyFile != "" && ViaProxy(r.Header) {
+		if cfg.ViewerKeyFile != "" && util.ViaProxy(r.Header) {
 			reject(w, log, warnLog, "came through a proxy without the viewer key", "dashboard.viewer_key_file", util.GetClientIP(r, false, nil), r.Host)
 			return
 		}
@@ -134,13 +133,6 @@ func isViewer(ctx context.Context) bool {
 	return viewer
 }
 
-var proxyHeaders = []string{constants.HeaderXForwardedFor, constants.HeaderXForwardedHost, constants.HeaderXRealIP, constants.HeaderVia, "Forwarded"}
-
-// ViaProxy reports whether the headers say that a proxy passed the request on.
-func ViaProxy(h http.Header) bool {
-	return slices.ContainsFunc(proxyHeaders, func(name string) bool { return h.Get(name) != "" })
-}
-
 // Permits reports whether the access policy would let r open the dashboard. cfg must
 // already be validated.
 func Permits(cfg config.DashboardConfig, r *http.Request) bool {
@@ -160,7 +152,7 @@ func Permits(cfg config.DashboardConfig, r *http.Request) bool {
 // which a browser sends for another site's script, nor a program that has a client's key.
 func PermitsRead(cfg config.DashboardConfig, r *http.Request) bool {
 	return cfg.Enabled && (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
-		util.ClientKey(r.Header) == "" && !ViaProxy(r.Header) && r.Header.Get("Origin") == "" && Permits(cfg, r)
+		util.ClientKey(r.Header) == "" && !util.ViaProxy(r.Header) && r.Header.Get("Origin") == "" && Permits(cfg, r)
 }
 
 // atRoot serves the page at RootRoute. Whoever may not see it there learns nothing of it: the
