@@ -58,7 +58,7 @@ until_paused() {
   cat /tmp/paused.out
   return 1
 }
-nothing_open() { ok "nothing is left open" bash -c "! ls -d $D*/activating $D*/reverting $D/replaced $D*/older /run/cholla/changing /var/lib/cholla-deploy /etc/systemd/system/cholla-deploy-boot.service /etc/systemd/system/multi-user.target.wants/cholla-deploy-boot.service 2>/dev/null"; }
+nothing_open() { ok "nothing is left open" bash -c "! ls -d $D*/activating $D*/reverting $D/replaced $D*/older /run/cholla/changing /run/cholla-deploy.changing /var/lib/cholla-deploy /etc/systemd/system/cholla-deploy-boot.service /etc/systemd/system/multi-user.target.wants/cholla-deploy-boot.service 2>/dev/null"; }
 go_on() { rm -f /run/cholla-deploy.pause-*; wait; }
 
 part_setup() {
@@ -470,6 +470,22 @@ part_down() { # a way to a release that works, whatever is broken
   kill "$(pgrep -u alice -x sleep)"; ok "after that it works" tool test; ok "and is for root only" mode /run/cholla-deploy.lock "600 root root"
   runuser -u cholla -- mkdir -p /run/cholla/changing/x
   ok "nor be in the way" tool test; ok "activate" tool activate; ok "1.0.1 runs" runs 1.0.1
+  ok "the next one" ready 1.0.1-rc.1
+  runuser -u cholla -- python3 - <<'PY' &
+# The service's user makes the mark itself, all the time: as a file, and as a folder with something in it
+import os
+m = "/run/cholla/changing"
+n = 0
+while not os.path.exists("/var/tmp/enough"):
+    n += 1
+    try:
+        if n % 2000 < 1000: os.close(os.open(m, os.O_CREAT | os.O_WRONLY))
+        else: os.makedirs(m + "/x", exist_ok=True)
+    except OSError: pass
+PY
+  sleep 0.5; ok "nor while it makes the mark again and again" tool activate; ok "1.0.1-rc.1 runs" runs 1.0.1-rc.1
+  ok "and back" tool revert; ok "1.0.1 runs" runs 1.0.1
+  touch /var/tmp/enough; wait; rm -rf /run/cholla/changing; nothing_open; rm /var/tmp/enough
   ok "stage" tool stage --settings
   printf '[Service]\nEnvironment="AGENTS=agents-key-of-the-test-0000000000000000" OLLA_MARKER=visible-secret\n' >$D-staging/settings/service.conf
   sed -i 's|key_file: keys/agents.key|key: "${AGENTS}"|' $D-staging/settings/cholla.yaml

@@ -43,7 +43,8 @@ mark="# Written by Cholla's deploy.sh"
 log=/var/log/cholla-deploy.log
 lock=/run/cholla-deploy.lock          # not in /run/lock, where anybody could hold it
 keep=/var/lib/cholla-deploy         # this script for the next boot, and downloads. Root's only
-changing=/run/cholla/changing       # the service tells linked gateways about it
+changing=/run/cholla-deploy.changing # is there while something is open
+told=/run/cholla/changing           # the same for the service, which tells linked gateways about it
 copy=/run/cholla-deploy.sh          # the folder this script is in moves while it works
 command=/usr/local/bin/cholla
 proof=15                            # seconds for the new one to become healthy, and again to answer
@@ -684,14 +685,26 @@ EOF
 # mark_changing also keeps the service from taking DIR-old for itself, which it does if it is started
 # without a live folder.
 mark_changing() {
-  # The folder is the service's. What is there is replaced and never followed, if it is a link.
-  mkdir -p "${changing%/*}"
-  rm -rf "$changing"
-  (set -C; echo $$ >"$changing")
+  echo $$ >"$changing"
+  # This folder is the service's, whose user may put anything there at any time. A rename replaces a
+  # file and follows no link. If a folder is in the way each time, only the linked gateways miss it.
+  mkdir -p "${told%/*}"
+  for _ in 1 2 3 4 5; do
+    rm -rf "$told" 2>/dev/null || true
+    echo $$ >"$changing.new"
+    if mv -fT "$changing.new" "$told" 2>/dev/null; then return; fi
+  done
+  rm -f "$changing.new"
+  say "NOTE: something keeps $told from being written, so that linked gateways are not told about this change"
+}
+unmark_changing() {
+  rm -f "$changing"
+  rm -rf "$told" 2>/dev/null || true
 }
 done_changing() {
   rm -f "$units/multi-user.target.wants/$at_boot" "$units/$at_boot"
-  rm -rf "$keep" "$changing"
+  rm -rf "$keep"
+  unmark_changing
   open=
 }
 
@@ -1176,7 +1189,7 @@ end_job() {
   [[ -z ${probe:-} ]] || kill "$probe" 2>/dev/null
   if [[ -n ${open:-} && $action != repair ]]; then
     exec 9>&-
-    bash "$copy" run repair --dir "$dir" --who "$who" || rm -rf "${changing:?}"
+    bash "$copy" run repair --dir "$dir" --who "$who" || unmark_changing
   fi
   echo "$code" >/run/cholla-deploy.result
 }
