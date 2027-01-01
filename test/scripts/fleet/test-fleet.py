@@ -4454,6 +4454,97 @@ def scenario_go_back_unseen(f):
     f.check("the log says that it has given up, and waits longer", len(re.findall("somebody has had it loaded again at once|could not go back to the default model", log())) == 1 and log().count("How long an endpoint keeps a better model") == 1)
 
 
+def scenario_go_back_chat(f):
+    """A chat that the default model cannot go on with has the better one loaded, and is not kept waiting by its own turns. By those of others it is, and that can be seen."""
+    waits = {"queue": {"enabled": True}, "context_fit": {"enabled": True}}  # as by default
+    a = Saguaro(f, "a", ["big"])
+    a.set(settle=False, capacity=True, installed={"big": {"slots": 2, "context": 131072, "load_ms": 1000}, "small": {"slots": 2, "context": 8192, "load_ms": 1000, "no_images": True}})
+    # Nothing but the times of the timer differs from the defaults.
+    f.start_olla([saguaro_endpoint(a, 100, 0, ["big", "small"])], proxy=waits, quality={"downgrade_after": "6s"}, default_model="any",
+                 model_ranking_file=ranking_file(f, "ranking: [big, small]\ntasks: {any: small}\n"))
+    log = lambda: (f.dir / "olla.log").read_text()
+    picture = [{"type": "text", "text": "what is this"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]
+    chats = {}
+
+    def say(name, content, timeout=30):
+        chat = chats.setdefault(name, [])
+        chat.append(user(content))
+        began = time.monotonic()
+        r = f.send(list(chat), "any", timeout=timeout)
+        chat.append({"role": "assistant", "content": "ok"})
+        return r.status, r.model, time.monotonic() - began
+
+    for n, (name, more) in enumerate({"picture": picture, "length": "word " * 9000}.items()):
+        wait_for(lambda: log().count("Endpoint has gone back to the default model") == n + 1, 40, "small to be loaded")
+        got = [say(name, text) for text in (f"begin with {name}", "go on")]
+        f.check("the default model answers", [r[:2] for r in got] == [(200, "small")] * 2, got)
+        got = say(name, more)
+        f.check("the chat goes on with the better one at once: " + name, got[:2] == (200, "big") and got[2] < 15, got)
+
+    wait_for(lambda: log().count("Endpoint has gone back to the default model") == 3, 60, "small to be loaded again")
+    say("other", "somebody else")
+    say("mine", "begin")
+    chats["mine"].append(user(picture))
+    waiting = Later(f, list(chats["mine"]), model="any")
+    wait_for(lambda: "Request waits for recent chats with another model" in log(), 6, "the request to wait")
+    live = get_json(f.port, "/internal/stats/requests")[1]["live"]
+    f.check("another chat protects its model, and the request says so", live[0]["state"] == "waiting" and {k: live[0].get("waits_for", {}).get(k) for k in ("host", "model")} == {"host": "a", "model": "small"}, live)
+    f.check("the log says so once", log().count("Request waits for recent chats with another model") == 1)
+
+
+def scenario_go_back_held(f):
+    """A host that is held while it goes back does not keep the others from theirs."""
+    waits = {"queue": {"enabled": True}}  # as by default
+    hosts = {n: Saguaro(f, n, ["big"]) for n in "ab"}
+    for host in hosts.values():
+        host.set(settle=False, capacity=True, installed={n: {"slots": 2, "context": 131072, "load_ms": 4000} for n in ("big", "small")})
+    holds = {n: f.dir / f"{n}.hold" for n in hosts}
+    f.start_olla([saguaro_endpoint(hosts[n], 100, 0, ["big", "small"], hold_files=[str(holds[n])]) for n in hosts], proxy=waits, quality={"downgrade_after": "6s"},
+                 default_model="any", model_ranking_file=ranking_file(f, "ranking: [big, small]\ntasks: {any: small}\n"))
+    log = lambda: (f.dir / "olla.log").read_text()
+    wait_for(lambda: '"reason":"loading"' in log() or '"reason":"switching"' in log(), 30, "a load")
+    first = re.search(r'"endpoint":"([ab])"[^\n]*"reason":"(?:loading|switching)"', log()).group(1)
+    other = "b" if first == "a" else "a"
+    f.check("one host loads at a time", hosts[other].stats()["swaps"] == 0)
+    holds[first].touch()
+    wait_for(lambda: log().count("Endpoint has gone back to the default model") == 1, 20, "the other to have its turn")
+    f.check("the other has its turn while the first is held", hosts[other].stats()["swaps"] == 1, hosts[other].stats())
+    f.check("the hold is no failure", "could not go back to the default model" not in log() and log().count("Endpoint is held, so its turn to load a model has to come again") == 1)
+
+
+def scenario_go_back_taken(f):
+    """Others take the host back during its load, while requests wait here that either model would do for."""
+    waits = {"queue": {"enabled": True}, "context_fit": {"enabled": True}}  # as by default
+    a = Saguaro(f, "a", ["big"])
+    a.set(settle=False, capacity=True, installed={n: {"slots": 2, "context": 131072, "load_ms": 2000} for n in ("big", "small")})
+    f.start_olla([saguaro_endpoint(a, 100, 0, ["big", "small"])], proxy=waits, quality={"downgrade_after": "6s"}, default_model="any",
+                 model_ranking_file=ranking_file(f, "ranking: [big, small]\ntasks: {any: small}\n"))
+    end, slowest = time.monotonic() + 40, 0
+
+    def others():
+        while time.monotonic() < end:
+            with contextlib.suppress(OSError, http.client.HTTPException):
+                conn = http.client.HTTPConnection("127.0.0.1", a.port, timeout=30)
+                conn.request("POST", "/v1/chat/completions", json.dumps({"model": "big", "messages": [user("x")], "stream": False}), {"Content-Type": "application/json"})
+                conn.getresponse().read()
+            time.sleep(0.5)
+
+    thread = threading.Thread(target=others)
+    thread.start()
+    answers = []
+    while time.monotonic() < end:
+        began = time.monotonic()
+        r = f.send([user(f"hi {began}")], "any", timeout=60)
+        answers.append(r.status)
+        slowest = max(slowest, time.monotonic() - began)
+        time.sleep(1)
+    thread.join()
+    f.check("every request is answered", set(answers) == {200}, answers)
+    # One that still waited for the other model would have it loaded again and again for 30 s.
+    f.check("nobody goes on loading the one that was given up", 2 <= a.stats()["swaps"] <= 4, a.stats())
+    f.check("and nobody waits for it", slowest < 15, slowest)
+
+
 def scenario_named_later(f):
     """A model that is named while a better one is busy is loaded once its host is free, without another request."""
     a = Saguaro(f, "a", ["big"])
