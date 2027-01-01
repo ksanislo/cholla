@@ -113,7 +113,7 @@ holder() {
 # service_of PID: the name of its service, if it belongs to one of the machine and not of a user.
 service_of() {
   local name
-  name=$(sed -nE 's|^[0-9]+:[^:]*:/([^/]+\.slice/)*([^/]+)\.service(/.*)?$|\2|p' "/proc/$1/cgroup" 2>/dev/null | sed -n 1p)
+  name=$(sed -nE 's|^[0-9]+:[^:]*:/([^/]+\.slice/)*([^/]+)\.service(/.*)?$|\2|p' "/proc/$1/cgroup" 2>/dev/null | sed -n 1p) || true
   [[ $name == user@* ]] || printf '%s' "$name"
 }
 # need_room KILOBYTES FOLDER...: a full disk has to be found before anything is changed. What goes
@@ -503,6 +503,7 @@ put_unit() { # FILE NAME, in one step
 # go, and it can be done again after it was broken off anywhere.
 place_units() {
   local name names want_unit
+  rm -f /run/systemd/system/*.service.d/"$quiet" # from a run that was killed
   if [[ -d $dir/before-cholla ]]; then
     names=$(before "$dir")
     for name in $names; do
@@ -537,6 +538,25 @@ place_units() {
   systemctl enable --quiet cholla
 }
 
+# end_quietly NAME: ends a service within about 10 seconds. If it is killed for that, or ends with an
+# error, systemd must not take it for failed: it would start what its OnFailure= names, which may
+# well be a stand-in that wants the same GPU or port.
+quiet=zz-cholla-deploy.conf
+end_quietly() {
+  local extra=/run/systemd/system/$1.service.d
+  mkdir -p "$extra"
+  printf '[Service]\nTimeoutStopSec=60\nSuccessExitStatus=KILL ABRT %s\n' "$(seq -s ' ' 1 255)" >"$extra/$quiet"
+  systemctl daemon-reload
+  timeout 10 systemctl stop "$1" || systemctl kill -s KILL "$1" || true
+  for _ in $(seq 50); do
+    case $(systemctl show "$1" -p ActiveState --value) in inactive | failed) break ;; esac
+    sleep 0.1
+  done
+  rm -f "$extra/$quiet"
+  rmdir "$extra" 2>/dev/null || true
+  systemctl daemon-reload
+}
+
 # run_live: has systemd run what is in the live folder now, whatever ran before.
 run_live() {
   local pid name end
@@ -552,7 +572,7 @@ run_live() {
     for name in $(before "$dir-old"); do
       if [[ $name == cholla ]]; then continue; fi
       systemctl disable --quiet "$name" 2>/dev/null || true
-      timeout 10 systemctl stop "$name" || systemctl kill -s KILL "$name" || true
+      end_quietly "$name"
     done
   fi
   pid=$(property MainPID)
