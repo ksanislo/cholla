@@ -42,6 +42,8 @@ func TestNeededContext(t *testing.T) {
 		{name: "by the operator's word here", tokens: 500, hosts: []*domain.Endpoint{small, vouched, capped}, want: []*domain.Endpoint{vouched}},
 		{name: "one of unknown size only if none says so", tokens: 500, hosts: []*domain.Endpoint{small, silent, doubts}, want: []*domain.Endpoint{silent, doubts}},
 		{name: "the one that says so is held", tokens: 500, hosts: []*domain.Endpoint{small, silent}, out: []*domain.Endpoint{large}, reason: qualityCodeUnavailable, status: http.StatusServiceUnavailable},
+		{name: "one that does not say is down", tokens: 500, hosts: []*domain.Endpoint{small}, out: []*domain.Endpoint{silent}, reason: qualityCodeUnavailable, status: http.StatusServiceUnavailable},
+		{name: "one that doubts too little is down", tokens: 501, hosts: []*domain.Endpoint{small}, out: []*domain.Endpoint{doubts}, reason: qualityCodeNoContext, status: http.StatusNotFound},
 		{name: "all are too small", tokens: 501, hosts: []*domain.Endpoint{small, large, doubts}, reason: qualityCodeNoContext, status: http.StatusNotFound},
 		{name: "none has the model", tokens: 500},
 	} {

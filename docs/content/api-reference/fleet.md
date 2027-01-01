@@ -85,7 +85,7 @@ Ends the wait of a request that the caller sent with `X-Olla-Peer-Wait: <longest
 
 ## How long a request may be {#min-context}
 
-A request for a [task with a `context`](../concepts/model-ranking.md#context-size) comes here with the name of the model and `X-Olla-Min-Context: <tokens>`. Only hosts whose context is known to be that large answer it. If they are full, held or down, it waits or gets a `503`, and goes to no other meanwhile. If no host here is known to be large enough, those that do not say how much they have may answer, as somebody has set a `context_size` for this Olla on the other side. Otherwise it gets a `404` with the code `context_unavailable`. All of these have `X-Olla-Unserved`, so the other Olla may try elsewhere. The header is only read from another Olla, and never passed on.
+A request for a [task with a `context`](../concepts/model-ranking.md#context-size) comes here with the name of the model and `X-Olla-Min-Context: <tokens>`. Only hosts whose context is known to be that large answer it. If they are full, held or down, it waits or gets a `503`, and goes to no other meanwhile. If no host here is known to be large enough, those that do not say how much they have may answer, as somebody has set a `context_size` for this Olla on the other side. While all of those are held or down it gets a `503` too. Only if there is none it gets a `404` with the code `context_unavailable`. All of these have `X-Olla-Unserved`, so the other Olla may try elsewhere. The header is only read from another Olla, and never passed on.
 
 ## Hosts
 

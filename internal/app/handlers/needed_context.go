@@ -27,20 +27,21 @@ func (a *Application) withNeededContext(ctx context.Context, pr *proxyRequest, c
 	// One that is held or down counts, or a request would go to a worse one meanwhile.
 	all, err := choose(domain.WithUnavailableEndpoints(ctx))
 	promised := err == nil && len(pr.endpointsFor(all, surely)) > 0
+	enough := surely
+	if !promised {
+		enough = perhaps
+	}
+	later := promised || err != nil || len(pr.endpointsFor(all, perhaps)) > 0
 
 	return func(ctx context.Context) ([]*domain.Endpoint, error) {
 		endpoints, err := choose(ctx)
 		if err != nil || len(endpoints) == 0 {
 			return endpoints, err
 		}
-		enough := surely
-		if !promised {
-			enough = perhaps
-		}
 		fit := pr.endpointsFor(endpoints, enough)
 		if len(fit) == 0 {
 			pr.profile.RoutingDecision = ports.NewRoutingDecision(qualityStrategy, ports.RoutingActionRejected, qualityCodeUnavailable)
-			if !promised {
+			if !later {
 				// Waiting would not help.
 				pr.profile.RoutingDecision.Reason, pr.profile.RoutingDecision.StatusCode = qualityCodeNoContext, http.StatusNotFound
 			}
