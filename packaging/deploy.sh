@@ -355,7 +355,7 @@ stage() {
   rm "${dir:?}-staging/unfinished"
   trap - EXIT
   record "$version, $(kind_of "$version")"
-  say "$version is in $dir-staging, $(kind_of "$version"), with ${settled:+the live settings}$([[ -n $settled || -n $only_settings ]] || echo "the default settings"). Edit $dir-staging/settings if needed, then: sudo $me test"
+  say "$version is in $dir-staging, $(kind_of "$version"), with $([[ -n $settled || -n $only_settings ]] && echo "the live settings" || echo "the default settings"). Edit $dir-staging/settings if needed, then: sudo $me test"
   port_note "$(program "$dir-staging" --trial address 2>/dev/null || true)"
   if [[ -d $dir-old && -n $(not_ours "$dir-old") ]] && ! released "$dir-old"; then
     say "NOTE: $dir-old is not deleted before you allow it, see: sudo $me release-old"
@@ -844,7 +844,7 @@ put_by_us() { complete "$1" || [[ -f $1/activated || -d $1/before-cholla ]]; }
 
 # place_folders undoes what was broken off between two renames. Sets $repaired.
 place_folders() {
-  repaired='' useless=''
+  repaired='' useless='' reverted=''
   if [[ -d $dir/replaced && ! -e $dir-staging ]]; then
     mv -T "$dir/replaced" "$dir-staging"
     repaired="the revert had not begun, nothing is changed"
@@ -866,6 +866,7 @@ repair() {
   [[ ! -e $changing ]] || was_open=1
   [[ ! -e $units/$at_boot ]] || mark_changing # something is open, and after a power cut the mark is gone
   place_folders
+  [[ ! -e $dir-staging/reverting ]] || reverted=1 # unless it is taken back below
   if [[ -d $dir/before-cholla && ! -e $dir/activating ]]; then
     run_live
     if prove; then settle; fi
@@ -884,6 +885,7 @@ repair() {
     elif [[ $(cat "$dir-staging/reverting" 2>/dev/null) == up ]]; then
       go_forward
       prove && settle
+      reverted=
       repaired="the one before did not work, $(name_of "$dir") is live again"
     else
       repaired="${repaired:-"$(name_of "$dir") is live"}, but it does not work" useless=1
@@ -1384,7 +1386,7 @@ main() {
     say "an earlier run was broken off: $repaired"
     # A job that was started again says how that ended. But if nothing works, go on: another release
     # may be the way out, and whether it was tested is looked at again.
-    [[ -z $job || $action == repair || -n $useless ]] || { [[ $action == activate && -f $dir/activated && ! -e $dir-staging ]]; return; }
+    [[ -z $job || $action == repair || -n $useless ]] || { [[ -n $reverted && $action == revert || $action == activate && -f $dir/activated && ! -e $dir-staging ]]; return; }
   fi
   [[ $action != repair ]] || return 0
   if [[ -z $self ]] && [[ $action != install && $action != stage ]]; then fail "from a pipe only install and stage work"; fi

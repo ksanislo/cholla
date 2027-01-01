@@ -153,7 +153,7 @@ part_untested() { # 1, 2, 7
   ok "status finds no hand edit any more" bash -c "! $D/deploy.sh status | grep '^$D .*CHANGED'"
 
   echo "- settings that are wrong"
-  ok "a change of settings only" tool stage --settings; ok "is the same program" folders 1.0.1 1.0.1 1.0.0
+  ok "a change of settings only" tool stage --settings; ok "says what it has" grep "with the live settings\. Edit" /tmp/prev; ok "is the same program" folders 1.0.1 1.0.1 1.0.0
   echo "nonsense: [" >>$D-staging/settings/cholla.yaml
   no "settings that do not validate" "does not accept its settings" tool test
   ok "again" tool stage --settings --replace
@@ -329,8 +329,9 @@ part_kills() { # 5: the tool is killed
   for step in 5 6 7 8; do
     ok "1.0.1-rc.1 is ready" ready 1.0.1-rc.1; ok "activate" tool activate
     ok "a draft" tool stage 1.0.0
-    ok "revert stands at $step" until_paused $step tool revert
-    kill_tool; wait
+    ok "revert stands at $step" until_paused $step tool revert; job=$!
+    kill_tool
+    if ((step == 5)); then ok "the caller hears that it did not happen" fails wait "$job"; else ok "the caller hears that it went well" wait "$job"; fi
     ok "it ends by itself" settled
     if ((step == 5)); then ok "1.0.1-rc.1 is live" runs 1.0.1-rc.1; else ok "1.0.1 is live" runs 1.0.1; fi
     ok "only the three folders" only_three
