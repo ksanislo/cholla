@@ -91,7 +91,7 @@ func (a *Application) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	// name is available; inject into context before endpoint selection.
 	// The outcome pointer is stored in context; the proxy engine reads it before WriteHeader.
 	if a.Config.Proxy.StickySessions.Enabled {
-		ctx, r, _ = a.injectStickyKey(ctx, r, a.stickyModelName(pr.model))
+		ctx, r, _ = a.injectStickyKey(ctx, r, a.stickyModelName(ctx, pr.model))
 	}
 
 	ctx, r, ok := a.injectRankFromBody(ctx, w, r, pr)
@@ -289,7 +289,7 @@ type modelCanonicaliser interface {
 // share a stats row and a sticky key instead of splitting one conversation in two. It
 // is for keys and labels only; the forwarded body keeps the client's spelling. A
 // configured model alias is left alone because its own routing decides the target.
-func (a *Application) canonicalModelName(name string) string {
+func (a *Application) canonicalModelName(ctx context.Context, name string) string {
 	if name == "" {
 		return name
 	}
@@ -297,7 +297,7 @@ func (a *Application) canonicalModelName(name string) string {
 	if !ok {
 		return name
 	}
-	if resolver := a.naming().resolver; resolver != nil && resolver.IsAlias(name) {
+	if resolver := a.naming(ctx).resolver; resolver != nil && resolver.IsAlias(name) {
 		return name
 	}
 	return canon.CanonicalModelName(name)
@@ -305,13 +305,13 @@ func (a *Application) canonicalModelName(name string) string {
 
 // stickyModelName keeps case variants of one alias on the same endpoint without
 // changing the native model names used for backend requests or statistics.
-func (a *Application) stickyModelName(name string) string {
-	if resolver := a.naming().resolver; resolver != nil {
+func (a *Application) stickyModelName(ctx context.Context, name string) string {
+	if resolver := a.naming(ctx).resolver; resolver != nil {
 		if alias, ok := resolver.CanonicalAliasName(name); ok {
 			return alias
 		}
 	}
-	return a.canonicalModelName(name)
+	return a.canonicalModelName(ctx, name)
 }
 
 // withCanonicalAliasTargets records the native name of any alias target that is a bare
@@ -320,7 +320,7 @@ func (a *Application) stickyModelName(name string) string {
 func (a *Application) withCanonicalAliasTargets(ctx context.Context, requested string, aliasTargets []string) context.Context {
 	var targets map[string]string
 	for _, target := range aliasTargets {
-		if native := a.canonicalModelName(target); native != target {
+		if native := a.canonicalModelName(ctx, target); native != target {
 			if targets == nil {
 				targets = make(map[string]string)
 			}
@@ -355,6 +355,7 @@ func (a *Application) analyzeRequest(ctx context.Context, r *http.Request, pr *p
 		profile.Client = domain.ClientFrom(ctx)
 		profile.ViaOlla = domain.IsViaOlla(ctx)
 		profile.NamedHosts = domain.NamedHosts(ctx)
+		profile.InspectionMeta.Store(inspectionMetaNamingKey, a.naming(ctx))
 	}
 	pr.profile = profile
 
@@ -1197,7 +1198,7 @@ func (a *Application) filterEndpointsByProfile(endpoints []*domain.Endpoint, pro
 
 		// aliases map one name to multiple backend-specific models, so they
 		// need dedicated resolution rather than the standard single-model path
-		if resolver := a.naming().resolver; resolver != nil && resolver.IsAlias(profile.ModelName) {
+		if resolver := a.naming(ctx).resolver; resolver != nil && resolver.IsAlias(profile.ModelName) {
 			return a.resolveAliasEndpoints(ctx, profile, profileFiltered, logger)
 		}
 
@@ -1246,7 +1247,7 @@ func (a *Application) resolveAliasEndpoints(ctx context.Context, profile *domain
 
 	// resolve the alias to find the actual models each endpoint has
 	var endpointModels map[string][]string
-	if resolver := a.naming().resolver; resolver != nil {
+	if resolver := a.naming(ctx).resolver; resolver != nil {
 		endpointModels = resolver.ResolveCandidates(ctx, aliasName, a.modelRegistry)
 	}
 	if len(endpointModels) == 0 {

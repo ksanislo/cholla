@@ -66,7 +66,7 @@ func (a *Application) addModelExtras(ctx context.Context, models []ModelSummary,
 			id := endpointIDs[endpoint.URLString]
 			byID[id], loaded[id] = endpoint, a.loadedOn(endpoint)
 		}
-		quality := a.naming().quality
+		quality := a.naming(ctx).quality
 		for i := range models {
 			addHosts(&models[i], byID, loaded)
 			addBehind(&models[i], behind)

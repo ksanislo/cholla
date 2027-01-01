@@ -180,7 +180,7 @@ func (a *Application) modelCatalogue(ctx context.Context, modelMap map[string]*d
 			for _, alias := range names {
 				// The ranking may know it by another name.
 				if unrestricted && model.Level == 0 && len(model.Tasks) == 0 {
-					a.naming().quality.addLevel(&model.ModelSummary, alias)
+					a.naming(ctx).quality.addLevel(&model.ModelSummary, alias)
 				}
 			}
 		}

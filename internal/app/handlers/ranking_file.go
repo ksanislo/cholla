@@ -82,7 +82,7 @@ func (a *Application) WatchRanking(ctx context.Context, onChange func(*config.Mo
 
 // RankingInForce returns the last good ranking, nil if there is none.
 func (a *Application) RankingInForce() *config.ModelRanking {
-	if quality := a.naming().quality; quality != nil {
+	if quality := a.naming(context.Background()).quality; quality != nil {
 		return quality.ranking
 	}
 	return nil
@@ -140,11 +140,7 @@ func (w *rankingWatch) change(ctx context.Context, data []byte) error {
 	}
 	w.use(ranking)
 	w.app.logger.Info("Model ranking changed", "file", w.file, "levels", len(ranking.Tiers), "tasks", len(ranking.Tasks))
-	named := newModelNaming(w.app.Config, ranking, w.app.logger)
-	w.app.liveNaming.Store(named)
-	if w.app.ownNamesFn != nil {
-		w.app.ownNamesFn(named.useOf)
-	}
+	w.app.renameModels(ranking)
 	w.onChange(ranking)
 	return nil
 }

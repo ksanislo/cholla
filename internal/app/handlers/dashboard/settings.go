@@ -16,15 +16,18 @@ type settings struct {
 	Links []config.DashboardLink `json:"links"`
 }
 
-// withSettings answers SettingsPath and leaves the rest to next.
-func withSettings(cfg config.DashboardConfig, next http.Handler) http.Handler {
-	body, err := json.Marshal(settings{Title: cfg.Title, Links: append([]config.DashboardLink{}, cfg.Links...)})
+// LinksFn returns the links that are in force for the request.
+type LinksFn func(r *http.Request) []config.DashboardLink
+
+// WithSettings answers SettingsPath and leaves the rest to next.
+func WithSettings(title string, links LinksFn, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != SettingsPath || r.Method != http.MethodGet && r.Method != http.MethodHead {
 			next.ServeHTTP(w, r)
 			return
 		}
 		setSecurityHeaders(w)
+		body, err := json.Marshal(settings{Title: title, Links: append([]config.DashboardLink{}, links(r)...)})
 		if err != nil {
 			http.Error(w, "dashboard settings unavailable", http.StatusInternalServerError)
 			return

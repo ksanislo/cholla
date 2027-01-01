@@ -46,7 +46,7 @@ func (a *Application) RequireClientKey(mux *http.ServeMux) http.Handler {
 			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 			return
 		}
-		r = r.WithContext(withMembers(r.Context(), members))
+		r = r.WithContext(withMembers(a.withNaming(r.Context()), members))
 		clients := members.Clients
 		// The pattern rather than the path, so a path the mux would clean or redirect
 		// cannot pass for a different route.
@@ -258,6 +258,11 @@ func profileContext(profile *domain.RequestProfile) context.Context {
 	}
 	if profile.NamedHosts != nil {
 		ctx = domain.WithNamedHosts(ctx, profile.NamedHosts)
+	}
+	if profile.InspectionMeta != nil {
+		if named, ok := profile.InspectionMeta.Load(inspectionMetaNamingKey); ok {
+			ctx = context.WithValue(ctx, namingContextKey{}, named)
+		}
 	}
 	return ctx
 }

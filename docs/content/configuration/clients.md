@@ -107,11 +107,12 @@ In the folder of a release archive the command is `./olla --new-key`. Give the k
 
 ## Changes Without a Restart {#changes}
 
-Olla looks at its config file every two seconds, and at every file that it reads keys and tokens from. What changes under `clients` and `discovery.static.endpoints` counts a few seconds later, or at once after a `SIGHUP`:
+Olla looks at its config file every two seconds, and at every file that it reads keys and tokens from. What changes under `clients`, `discovery.static.endpoints`, `model_aliases` and `dashboard.links` counts a few seconds later, or at once after a `SIGHUP`:
 
 - **Clients:** a new key works, and one that was removed or changed gets a `401`. Waiting requests of a removed client get one too. Answers that are running go on to their end. A client that keeps its name keeps its counts and limits, whatever its key is now.
 - **Endpoints:** a new one is checked, asked for its models and used. A removed one gets no new requests and finishes those it has, and its chats move to other hosts. A request in line at a removed [linked gateway](../concepts/peers.md) waits there to the end, up to 20 seconds, and is not asked back. A changed one keeps its health, its loaded models and its chats. With another `url`, `type` or `name` it counts as a new one. Until a new one has said which models it has, a request for one that may be there gets a `503` with `Retry-After`. `endpoints: []` is fine.
-- **Everything else needs a restart**, such as the address, the engine, the queue or `dashboard.links`. The log and the dashboard name such changes, and the rest of the file counts all the same. Environment variables are those of the start.
+- **Aliases and links:** requests that are running or waiting keep the aliases they came in with. An open dashboard shows new links within a minute.
+- **Everything else needs a restart**, such as the address, the engine or the queue. The log and the dashboard name such changes, and the rest of the file counts all the same. Environment variables are those of the start.
 
 The file is checked as at the start. **If anything is wrong in it, nothing changes**, and the log and the dashboard say what it is. Olla waits until the files have been the same for two looks, but a pause in the middle of writing may be longer. So write to another file and rename it, as most editors do. A client that you remove together with its endpoint has to go in the same change.
 

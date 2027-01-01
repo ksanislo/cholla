@@ -34,7 +34,7 @@ func (a *Application) peerHostStatuses(ctx context.Context, endpoint *domain.End
 	if len(hosts) == 0 || domain.ClientFrom(ctx) != nil {
 		return nil
 	}
-	quality := a.naming().quality
+	quality := a.naming(ctx).quality
 	statuses := make([]PeerHostStatus, 0, len(hosts))
 	for i := range hosts {
 		host := &hosts[i]

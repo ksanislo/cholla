@@ -162,8 +162,10 @@ type Application struct {
 	modelsOnFn       ModelsOnFn
 	aliasResolver    *registry.AliasResolver
 	quality          *qualityRanking // nil without a ranking
-	// liveNaming replaces aliasResolver and quality, and changes with the ranking file.
+	// liveNaming replaces aliasResolver and quality, and changes with the ranking file and the
+	// aliases in the config.
 	liveNaming    atomic.Pointer[modelNaming]
+	renaming      sync.Mutex                    // held to replace liveNaming
 	members       atomic.Pointer[Members]       // nil until SetMembers
 	configStatus  atomic.Pointer[ConfigStatus]  // nil without a config file
 	rankingStatus atomic.Pointer[RankingStatus] // nil without a ranking file
@@ -227,7 +229,7 @@ func NewApplication(
 	}
 	if cfg.ModelRegistry.EnableUnifier {
 		bodyInspector.SetModelNameCasePreserver(func(name string) bool {
-			resolver := app.naming().resolver
+			resolver := app.naming(context.Background()).resolver
 			return resolver != nil && resolver.PreserveModelNameCase(name)
 		})
 	}
@@ -374,7 +376,7 @@ func (a *Application) SetSeeksChatFn(fn func(ctx context.Context, endpoints []*d
 // change. Call it before WatchRanking.
 func (a *Application) WatchOwnNames(fn func(useOf func(name string) domain.NameUse)) {
 	a.ownNamesFn = fn
-	fn(a.naming().useOf)
+	fn(a.naming(context.Background()).useOf)
 }
 
 // SetFleetFn wires in the balancer's view of the endpoints after construction.

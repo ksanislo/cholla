@@ -75,7 +75,7 @@ func (a *Application) settleName(r *http.Request, pr *proxyRequest) {
 		return
 	}
 	ctx, chat := r.Context(), isChatPath(pr.targetPath)
-	named := a.naming()
+	named := a.naming(ctx)
 	if pr.model == "" {
 		if !chat || named.wildcardTask(ctx, "") == "" {
 			return
@@ -111,7 +111,7 @@ func (pr *proxyRequest) setModel(name string) {
 // withAnyModel names the client's any_model in a body that names no model, and reports
 // whether it did.
 func (a *Application) withAnyModel(ctx context.Context, body []byte) ([]byte, bool) {
-	task := a.naming().wildcardTask(ctx, "")
+	task := a.naming(ctx).wildcardTask(ctx, "")
 	if task == "" || !util.ValidJSON(body) || !gjson.ParseBytes(body).IsObject() {
 		return body, false
 	}

@@ -16,6 +16,8 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 
 - **Chats find their hosts right after a start too.** Cholla asks a host for the chats that it keeps as soon as it is up, and a turn of an older chat that comes before the answer waits for it, 3 seconds at most. Until now such turns went to any host, which then had to read the whole chat again. New chats do not wait.
 
+- **`model_aliases` and `dashboard.links` take effect while Cholla runs**, as clients and hosts do. Requests that are running or waiting keep the aliases they came in with.
+
 - A host that comes up within the first minute after a start is used within about three seconds. It could take ten and more.
 
 - **A stop no longer waits 5 seconds for connections that never sent a request**, such as those that browsers keep ready. They are closed at once. Running requests are finished as before.

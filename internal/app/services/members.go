@@ -52,7 +52,8 @@ func newMembers(cfg *config.Config, app *handlers.Application, disc *DiscoverySe
 func (m *Members) Apply(ctx context.Context, change func(now config.Members) (config.Members, error)) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	wanted, err := change(m.current.Config.Members())
+	present := m.current.Config.Members()
+	wanted, err := change(present)
 	if err != nil {
 		return err
 	}
@@ -73,10 +74,19 @@ func (m *Members) Apply(ctx context.Context, change func(now config.Members) (co
 		return err
 	}
 	fields, same := changes(m.current.Clients, next.Clients, endpoints)
-	if same {
+	inForce := cfg.Members()
+	sameNames := inForce.SameNames(&present)
+	if same && sameNames {
 		return nil
 	}
 	m.commit(next, endpoints)
+	if !sameNames {
+		m.app.AliasesChanged()
+		m.logger.Info("Model aliases or dashboard links changed", "aliases", len(inForce.Aliases), "links", len(inForce.Links))
+	}
+	if same {
+		return nil
+	}
 	m.logger.Info("Clients and endpoints changed", append(fields, "clients", len(wanted.Clients), "endpoints", len(wanted.Endpoints))...)
 	return nil
 }

@@ -33,7 +33,22 @@ type modelNaming struct {
 	aliases  map[string][]string
 }
 
-func (a *Application) naming() *modelNaming {
+type namingContextKey struct{}
+
+// inspectionMetaNamingKey is where a request's profile has its modelNaming.
+const inspectionMetaNamingKey = "model_naming"
+
+// withNaming has everything that ctx is used for go by what names stand for now.
+func (a *Application) withNaming(ctx context.Context) context.Context {
+	return context.WithValue(ctx, namingContextKey{}, a.naming(context.Background()))
+}
+
+// naming returns what names stand for in the request of ctx, which is what it was when that
+// came in, and outside of requests what they stand for now.
+func (a *Application) naming(ctx context.Context) *modelNaming {
+	if named, ok := ctx.Value(namingContextKey{}).(*modelNaming); ok {
+		return named
+	}
 	if live := a.liveNaming.Load(); live != nil {
 		return live
 	}
@@ -58,6 +73,25 @@ func newModelNaming(cfg *config.Config, ranking *config.ModelRanking, log logger
 	named.resolver = registry.NewAliasResolverWithUnification(named.aliases, log, cfg.ModelRegistry.EnableUnifier)
 	return named
 }
+
+// renameModels puts the aliases of the configuration in force and ranking in force together, or
+// the present ranking if that is nil.
+func (a *Application) renameModels(ranking *config.ModelRanking) {
+	a.renaming.Lock() // or one of two changes at the same time would be lost
+	defer a.renaming.Unlock()
+	if ranking == nil {
+		ranking = a.RankingInForce()
+	}
+	named := newModelNaming(a.config(context.Background()), ranking, a.logger)
+	a.liveNaming.Store(named)
+	if a.ownNamesFn != nil {
+		a.ownNamesFn(named.useOf)
+	}
+}
+
+// AliasesChanged applies the aliases of the Members in force. Requests that are already being
+// handled keep those that they started with.
+func (a *Application) AliasesChanged() { a.renameModels(nil) }
 
 // useOf says what name means here, which a peer's use of it must not change.
 func (n *modelNaming) useOf(name string) domain.NameUse {
@@ -114,7 +148,7 @@ func (a *Application) taskOf(r *http.Request, pr *proxyRequest) *domain.RequestT
 	if name == "" || !domain.IsViaOlla(r.Context()) {
 		return nil
 	}
-	named := a.naming()
+	named := a.naming(r.Context())
 	if named.quality == nil || named.resolver == nil {
 		return nil
 	}
@@ -373,7 +407,7 @@ func (a *Application) modelsLoadedOn(endpoint *domain.Endpoint) []domain.LoadedM
 	if a.modelsOnFn == nil {
 		return nil
 	}
-	quality, models := a.naming().quality, a.modelsOnFn(endpoint)
+	quality, models := a.naming(context.Background()).quality, a.modelsOnFn(endpoint)
 	if models == nil {
 		return nil
 	}

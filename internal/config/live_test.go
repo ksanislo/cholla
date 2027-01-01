@@ -33,6 +33,12 @@ func TestLive_WhatNeedsARestart(t *testing.T) {
 		assert.NotContains(t, name, "endpoints")
 		assert.NotContains(t, name, "clients")
 	}
+	next, err = Parse([]byte(liveConfig+"model_aliases: {talk: [m]}\n"), "olla.yaml")
+	require.NoError(t, err)
+	next.Dashboard.Links = []DashboardLink{{Name: "logs", URL: "https://logs.invalid"}}
+	names, err = now.NeedsRestart(next)
+	require.NoError(t, err)
+	assert.Empty(t, names, "aliases and links take effect at once")
 	names, err = now.NeedsRestart(now)
 	require.NoError(t, err)
 	assert.Empty(t, names)
@@ -44,6 +50,18 @@ func TestLive_WhatNeedsARestart(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, changed.Clients, 1)
 	assert.Len(t, now.Clients, 2)
+
+	named := now.Members()
+	named.Aliases = map[string][]string{"talk": {"m"}}
+	named.Links = []DashboardLink{{Name: "logs", URL: "https://logs.invalid"}, {Name: "gone", URL: "https://gone.invalid", Endpoint: "gone"}}
+	changed, err = now.WithMembers(named, nil)
+	require.NoError(t, err)
+	assert.Equal(t, named.Aliases, changed.ModelAliases)
+	assert.Equal(t, named.Links[:1], changed.Dashboard.Links, "one to a host that is not there leads nowhere")
+	assert.Empty(t, now.ModelAliases)
+	named.Links = []DashboardLink{{Name: "logs", URL: "javascript:alert(1)"}}
+	_, err = now.WithMembers(named, nil)
+	assert.Error(t, err)
 }
 
 func TestParse_ErrorsHaveNoValues(t *testing.T) {

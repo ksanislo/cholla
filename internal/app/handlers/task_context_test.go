@@ -67,7 +67,7 @@ tasks:
 				modelRegistry: &fleetRegistry{models: map[string][]string{"http://a": {"Best", "Big"}, "http://b": {"Best", "Big"}}},
 			}
 			app.liveNaming.Store(newModelNaming(app.Config, ranking, app.logger))
-			quality := app.naming().quality
+			quality := app.naming(t.Context()).quality
 			profile := domain.NewRequestProfile("/v1/chat/completions")
 			healthy, err := app.repository.GetHealthy(t.Context())
 			require.NoError(t, err)

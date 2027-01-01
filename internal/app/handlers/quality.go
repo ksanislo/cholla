@@ -157,7 +157,7 @@ func (a *Application) readQualityFloor(r *http.Request, pr *proxyRequest) error 
 	if pr.profile == nil || pr.model == "" {
 		return nil
 	}
-	named := a.naming()
+	named := a.naming(r.Context())
 	quality := named.quality
 	var wanted []string
 	if tier := strings.TrimSpace(r.Header.Get(constants.HeaderXOllaMinQuality)); tier != "" {
@@ -294,7 +294,7 @@ func (a *Application) resolveQualityEndpoints(ctx context.Context, profile *doma
 	switch q.policy.Degrade {
 	case config.QualityDegradeReject:
 	case config.QualityDegradeFallback:
-		if endpoints := route(a.naming().modelsNamed(q.policy.FallbackModel), ports.RoutingActionFallback, "quality_fallback_model"); endpoints != nil {
+		if endpoints := route(a.naming(ctx).modelsNamed(q.policy.FallbackModel), ports.RoutingActionFallback, "quality_fallback_model"); endpoints != nil {
 			return endpoints
 		}
 	default:

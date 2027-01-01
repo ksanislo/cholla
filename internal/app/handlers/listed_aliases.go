@@ -18,7 +18,7 @@ import (
 // They are added to a finished listing and never to the registry, where they would pass for
 // models.
 func (a *Application) listedAliases(ctx context.Context, provider string, taken []string) []string {
-	named := a.naming()
+	named := a.naming(ctx)
 	aliases := named.aliases
 	if len(aliases) == 0 {
 		return nil
@@ -60,7 +60,7 @@ func (a *Application) addAliases(ctx context.Context, response any, provider str
 	for i := range listing.Data {
 		taken = append(taken, listing.Data[i].ID)
 	}
-	named := a.naming()
+	named := a.naming(ctx)
 	for _, name := range a.listedAliases(ctx, provider, taken) {
 		listing.Data = append(listing.Data, converter.OpenAIModelData{
 			ID: name, Object: "model", OwnedBy: "olla", Created: time.Now().Unix(), Alias: true,

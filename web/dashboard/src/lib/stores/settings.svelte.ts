@@ -1,4 +1,4 @@
-// Title and links from the config. They change only when Olla restarts, so a
+// Title and links from the config. Links change while Olla runs, but seldom, so a
 // slow poll is enough to follow that.
 import type { DashboardSettings } from '../types';
 import { createPollStore } from './poll-store.svelte';

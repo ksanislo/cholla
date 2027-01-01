@@ -111,6 +111,7 @@ func (a *Application) config(ctx context.Context) *config.Config {
 // waits, or that is about what comes next. A request that needed no key stays one of its time
 // once there are keys.
 func (a *Application) present(ctx context.Context) context.Context {
+	ctx = a.withNaming(ctx)
 	members := a.members.Load()
 	if members == nil {
 		return ctx

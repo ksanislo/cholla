@@ -206,7 +206,7 @@ func RegisterRoutes(registry *router.RouteRegistry, cfg config.DashboardConfig, 
 		return false
 	}
 	warnLog := newAccessWarnThrottle(log, nil, set)
-	guarded := accessMiddleware(cfg, log, withSettings(cfg, handler), warnLog)
+	guarded := accessMiddleware(cfg, log, handler, warnLog)
 	registry.RegisterWithMethod(DashboardRoute, http.HandlerFunc(guarded.ServeHTTP), "Admin dashboard (read-only)", "GET")
 
 	// Gated separately from DashboardRoute above: same policy, same security

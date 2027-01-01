@@ -666,3 +666,48 @@ func TestLive_AllHosts(t *testing.T) {
   - {name: house, trusted_networks: ["192.0.2.0/24"]}`, one.endpoint("one"), "")))
 	require.Contains(t, g.logs.String(), saidNoKey)
 }
+
+// Aliases and the dashboard's links change with the file, and nothing asks for a restart.
+func TestLive_AliasesAndLinks(t *testing.T) {
+	t.Parallel()
+	one := newHost(t, "token-one")
+	alice := clientEntry("alice", aliceKey, "", "one")
+	g := startGateway(t, alice, one.endpoint("one"), "ranking: [m]\ntasks: {any: m}\n")
+	g.answers(aliceKey, "one")
+	ask := func(model string) int {
+		resp, err := g.openModel(aliceKey, model, "hello")
+		if err != nil {
+			return 0
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode
+	}
+	links := func() string {
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, g.url+"/internal/ui/settings.json", http.NoBody)
+		resp, err := g.client.Do(req)
+		if err != nil {
+			return ""
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return string(body)
+	}
+	require.Equal(t, http.StatusNotFound, ask("talk"))
+	require.NotContains(t, links(), "logs.invalid")
+
+	text := g.text(alice, one.endpoint("one"), "")
+	withLinks := strings.Replace(text, "dashboard: {enabled: true}", `dashboard: {enabled: true, links: [{name: logs, url: "https://logs.invalid"}]}`, 1)
+	g.write(withLinks + "model_aliases: {talk: [m]}\n")
+	g.eventually("the alias", func() bool { return ask("talk") == http.StatusOK })
+	require.Equal(t, http.StatusOK, ask("any"), "the tasks stay")
+	require.Contains(t, links(), "logs.invalid")
+	require.Empty(t, g.status().Config.NeedsRestart)
+
+	g.write(withLinks + "model_aliases: {any: [m]}\n")
+	g.eventually("the clash with a task", func() bool { return strings.Contains(g.configError(), `"any" is also in model_aliases`) })
+	require.Equal(t, http.StatusOK, ask("talk"), "everything is as it was")
+
+	g.write(text)
+	g.eventually("the alias to go", func() bool { return ask("talk") == http.StatusNotFound })
+	require.NotContains(t, links(), "logs.invalid")
+}

@@ -158,7 +158,7 @@ func TestWildcardLogIsBounded(t *testing.T) {
 }
 
 func TestWildcardsAreNotListed(t *testing.T) {
-	for alias := range wildcardApp(t).naming().aliases {
+	for alias := range wildcardApp(t).naming(t.Context()).aliases {
 		assert.NotContains(t, alias, "*")
 	}
 }
@@ -171,4 +171,33 @@ func TestWithModel(t *testing.T) {
 	} {
 		assert.Equal(t, want, string(core.WithModel([]byte(body), "m")))
 	}
+}
+
+// A request goes by the aliases that it came in with, in all of its parts.
+func TestAliasesChanged(t *testing.T) {
+	app := wildcardApp(t)
+	before := app.withNaming(t.Context())
+	profile := domain.NewRequestProfile("/v1/chat/completions")
+	profile.InspectionMeta.Store(inspectionMetaNamingKey, app.naming(before))
+
+	next := *app.Config
+	next.ModelAliases = map[string][]string{"talk": {"Small"}}
+	app.SetMembers(&Members{Config: &next})
+	var useOf func(string) domain.NameUse
+	app.WatchOwnNames(func(use func(string) domain.NameUse) { useOf = use })
+	assert.Equal(t, domain.NameUnused, useOf("talk"))
+	app.AliasesChanged()
+	assert.Equal(t, domain.NameDefined, useOf("talk"), "peers' names are judged again")
+
+	assert.Equal(t, []string{"talk"}, app.modelsFor(before, "talk"))
+	assert.Equal(t, []string{"talk"}, app.modelsFor(profileContext(profile), "talk"))
+	assert.Equal(t, []string{"Small"}, app.modelsFor(t.Context(), "talk"))
+	assert.Equal(t, []string{"Small"}, app.modelsFor(app.present(before), "talk"), "an answer that waits for news has them")
+	assert.NotNil(t, app.naming(t.Context()).quality, "the ranking stays")
+
+	// The ranking changes afterwards, and the alias is still there.
+	ranking, err := config.ParseModelRanking([]byte("ranking: [Big, Small]\ntasks: {coding: Big}\n"))
+	require.NoError(t, err)
+	app.renameModels(ranking)
+	assert.Equal(t, []string{"Small"}, app.modelsFor(t.Context(), "talk"))
 }

@@ -10,31 +10,38 @@ import (
 )
 
 // Members are the parts of the configuration that can change while Olla runs: who may use it,
-// and the hosts it uses.
+// the hosts it uses, and what is only about names.
 type Members struct {
+	Aliases   map[string][]string
 	Clients   []ClientConfig
 	Endpoints []EndpointConfig
+	Links     []DashboardLink
 }
 
-// Members returns the clients and endpoints of c.
+// Members returns those parts of c.
 func (c *Config) Members() Members {
-	return Members{Clients: c.Clients, Endpoints: c.Discovery.Static.Endpoints}
+	return Members{Aliases: c.ModelAliases, Clients: c.Clients, Endpoints: c.Discovery.Static.Endpoints, Links: c.Dashboard.Links}
 }
 
-// WithMembers returns a copy of c with other clients and endpoints, checked as at the start.
+// SameNames reports whether m has the aliases and links of other.
+func (m *Members) SameNames(other *Members) bool {
+	return maps.EqualFunc(m.Aliases, other.Aliases, slices.Equal) && slices.Equal(m.Links, other.Links)
+}
+
+// WithMembers returns a copy of c with other Members, checked as at the start.
 // But if the model ranking file cannot be used, they are checked against inForce, the last good
 // one. It may be nil.
 func (c *Config) WithMembers(members Members, inForce *ModelRanking) (*Config, error) {
 	changed := *c
 	changed.Clients, changed.Discovery.Static.Endpoints = members.Clients, members.Endpoints
+	changed.ModelAliases, changed.Dashboard.Links = members.Aliases, members.Links
 	changed.UnknownKeys = nil // about the file as it was at the start
 	checked := changed
-	// A link to a host that is gone leads nowhere, which is no reason to keep the host.
-	checked.Dashboard.Links = nil
 	checked.lastRanking = inForce
 	if err := checked.Validate(); err != nil {
 		return nil, err
 	}
+	changed.Dashboard.Links = checked.Dashboard.Links // without those to hosts that are gone
 	return &changed, nil
 }
 
@@ -83,6 +90,7 @@ func (c *Config) NeedsRestart(next *Config) ([]string, error) {
 func (c *Config) fixedSettings() (map[string]any, error) {
 	fixed := *c
 	fixed.Clients, fixed.Discovery.Static.Endpoints = nil, nil
+	fixed.ModelAliases, fixed.Dashboard.Links = nil, nil
 	text, err := yaml.Marshal(&fixed)
 	if err != nil {
 		return nil, fmt.Errorf("cannot compare the settings: %w", err)

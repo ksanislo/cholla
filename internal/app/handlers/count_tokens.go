@@ -119,7 +119,7 @@ func (a *Application) countOnHost(r *http.Request) (count int64, ok bool) {
 
 // modelsFor lists the models that may answer for name, the most suitable first.
 func (a *Application) modelsFor(ctx context.Context, name string) []string {
-	named := a.naming()
+	named := a.naming(ctx)
 	if task := named.wildcardTask(ctx, name); task != "" && !a.knowsName(ctx, named, name) {
 		name = task
 	}

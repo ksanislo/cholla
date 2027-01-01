@@ -11,6 +11,7 @@ import (
 	"github.com/thushan/olla/internal/adapter/translator"
 	"github.com/thushan/olla/internal/app/handlers/dashboard"
 	"github.com/thushan/olla/internal/app/middleware"
+	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
 	"github.com/thushan/olla/internal/util"
@@ -148,7 +149,9 @@ func (a *Application) mountDashboard() {
 	if !a.Config.Dashboard.Enabled {
 		return
 	}
-	dashboard.RegisterRoutes(a.routeRegistry, a.Config.Dashboard, a.logger, dashboardHandlerFactory(a.Config.Dashboard.Title), a.throttles)
+	title := a.Config.Dashboard.Title
+	links := func(r *http.Request) []config.DashboardLink { return a.config(r.Context()).Dashboard.Links }
+	dashboard.RegisterRoutes(a.routeRegistry, a.Config.Dashboard, a.logger, dashboard.WithSettings(title, links, dashboardHandlerFactory(title)), a.throttles)
 	a.machines = newMachinePages(a)
 }
 

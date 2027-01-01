@@ -124,7 +124,7 @@ func (a *Application) fleetOffers(ctx context.Context, endpoints []*domain.Endpo
 	}
 
 	// In the order requests are resolved: an alias hides a model of the same name.
-	named := a.naming()
+	named := a.naming(ctx)
 	if named.quality != nil {
 		for rank, tier := range named.quality.tiers {
 			add(config.QualityClassPrefix+tier.Name, domain.FleetKindQuality, named.quality.models(0, rank, nil), 0)

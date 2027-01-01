@@ -88,7 +88,7 @@ func (a *Application) taskName(r *http.Request, pr *proxyRequest) string {
 	if task := a.taskOf(r, pr); task != nil && task.Name != "" {
 		return task.Name
 	}
-	if resolver := a.naming().resolver; resolver != nil {
+	if resolver := a.naming(r.Context()).resolver; resolver != nil {
 		if name, ok := resolver.CanonicalAliasName(pr.model); ok {
 			return name
 		}

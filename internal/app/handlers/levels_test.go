@@ -117,7 +117,7 @@ func TestWatchRanking(t *testing.T) {
 			return *app.rankingStatus.Load()
 		}
 		task := func(name string) string {
-			if rule := app.naming().levelRuleFor(t.Context(), name); rule != nil {
+			if rule := app.naming(t.Context()).levelRuleFor(t.Context(), name); rule != nil {
 				return rule.Models[0]
 			}
 			return ""
@@ -126,7 +126,7 @@ func TestWatchRanking(t *testing.T) {
 		status := settle()
 		assert.Empty(t, changes, "nothing has changed yet")
 		assert.Empty(t, status.Error)
-		started := app.naming()
+		started := app.naming(t.Context())
 
 		write("ranking: [Big, Small, Gone]\ntasks: {coding: Small, talk: Big}\n")
 		status = settle()
