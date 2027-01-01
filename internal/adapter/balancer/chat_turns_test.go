@@ -2,7 +2,9 @@ package balancer
 
 import (
 	"context"
+	"fmt"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -182,4 +184,77 @@ func TestChatTurns_ByHistory(t *testing.T) {
 	picture := `{"messages":[{"role":"user","content":"begin"},{"role":"assistant","content":"ok"},{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:x"}}]}]}`
 	assert.Zero(t, turns.byOthers(at(picture)))
 	assert.NotZero(t, turns.byOthers(at(`{"messages":[{"role":"user","content":"other"},{"role":"assistant","content":"ok"},{"role":"user","content":"x"}]}`)))
+}
+
+// chatTurnBench is the balancer's view at the moment it weighs a host: a request from a client
+// whose chat carries a history of historyLen keys, set against a model that already holds recent
+// turns of that many other clients' chats, none of them this request's. Weighing the model means
+// looking every one of those recent chats over, which is the cost under test.
+func chatTurnBench(b testing.TB, recent, historyLen int) (ctx context.Context, turns *chatTurns, noted string, until, now time.Time) {
+	b.Helper()
+	now = time.Now()
+	request := domain.WithClient(context.Background(), &domain.Client{Name: "alice"})
+	lookup := make([]string, historyLen)
+	for i := range lookup {
+		lookup[i] = "h" + strconv.Itoa(i)
+	}
+	ctx = constants.WithStickyAffinity(request, domain.StickyAffinity{
+		Key: "cur", Source: StickySourceConversation, Lookup: lookup, Tags: []string{"cur"},
+	})
+	turns = &chatTurns{named: make(map[string]chatTurn, recent)}
+	for i := range recent {
+		// Filed under another client's prefix, so none of these is the request's own chat.
+		turns.named["bob\x00chat"+strconv.Itoa(i)] = chatTurn{until: now.Add(time.Hour)}
+	}
+	noted = "alice\x00cur" // the key note files this request's own turn under
+	until = now.Add(10 * time.Minute)
+	return ctx, turns, noted, until, now
+}
+
+// chatTurnSizes spans the usual case of a few recent chats to the long histories the old
+// one-by-one comparison took milliseconds over.
+var chatTurnSizes = []int{1, 2, 5, 10, 100, 1000, 6000}
+
+func BenchmarkChatTurnsNote(b *testing.B) {
+	for _, recent := range chatTurnSizes {
+		b.Run(fmt.Sprintf("recent=%d", recent), func(b *testing.B) {
+			ctx, turns, noted, until, now := chatTurnBench(b, recent, 100)
+			b.ReportAllocs()
+			for b.Loop() {
+				turns.note(ctx, until, now)
+				b.StopTimer()
+				// note files one turn; take it out again so the next iteration weighs the
+				// same recent chats, and do it outside the measured time.
+				delete(turns.named, noted)
+				b.StartTimer()
+			}
+		})
+	}
+}
+
+func BenchmarkChatTurnsByOthers(b *testing.B) {
+	for _, recent := range chatTurnSizes {
+		b.Run(fmt.Sprintf("recent=%d", recent), func(b *testing.B) {
+			ctx, turns, _, _, _ := chatTurnBench(b, recent, 100)
+			b.ReportAllocs()
+			for b.Loop() {
+				// byOthers only reads the turns, so there is nothing to put back.
+				turns.byOthers(ctx)
+			}
+		})
+	}
+}
+
+func BenchmarkChatTurnsDrop(b *testing.B) {
+	for _, recent := range chatTurnSizes {
+		b.Run(fmt.Sprintf("recent=%d", recent), func(b *testing.B) {
+			ctx, turns, _, _, _ := chatTurnBench(b, recent, 100)
+			b.ReportAllocs()
+			for b.Loop() {
+				// None of the recent chats is this request's, so drop deletes nothing and
+				// the map is left as it was.
+				turns.drop(ctx)
+			}
+		})
+	}
 }
