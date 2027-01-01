@@ -74,6 +74,8 @@ accept:
 
 - **The Models page shows the quant and the context of a model on a host that is off**, as long as that host said them before the last start of Cholla. Until now both were blank there after a restart, although the host was still listed with its models. The numbers are for the eye only: no choice of a host, no limit and no refusal uses them, since the host may say something else by the time it comes back.
 
+- **Weighing a host against recent chats no longer holds every other request up.** It compared a chat with every key of the request's history, one by one, while the balancer held its lock: with 100 recent chats that took some 0.5 ms, with 1,000 some 4 ms and with 6,000 some 30 ms. The keys of a chat are now put together once, so each recent chat is a single look-up: the same weighing takes 0.01 ms, 0.06 ms and 0.27 ms. What it decides is unchanged.
+
 ### In beta.1 already
 
 - **Cholla installs itself as a service, and an upgrade is tested before it goes live.** On Linux with systemd, `deploy.sh` from the release installs Cholla in `/opt/cholla`. Every later change, of the version or only of the settings, goes the same way: `stage` puts it into `/opt/cholla-staging`, `test` runs it beside the live one and compares the two, `activate` swaps the folders, and `revert` swaps them back. If the new one does not work, the one before comes back by itself, also after a power cut. `activate --take-over` replaces a service that was set up by hand, and nothing from before is deleted unless you have allowed it. To upgrade, the tool needs a host that reports a model as loaded. See [Installing and upgrading as a service](docs/content/getting-started/upgrading.md).
