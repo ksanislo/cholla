@@ -77,7 +77,7 @@ requests:                      # more requests to try
   - {client: agents, model: large-chat, endpoint: big-box}
 ```
 
-It finds the live one by itself, or you give `--live URL`. If there is none to compare with, say `--nothing-live`.
+It finds the live one by itself, or you give `--live URL`. The log is compared with that of the service behind that address. If there is none to compare with, say `--nothing-live`.
 
 !!! warning "A model has to be loaded"
     The test never makes a host load or switch a model. So at least one host has to report a model that is loaded. A Saguaro and a linked gateway do so by themselves, llama-swap and llama.cpp with [`loaded_models_url` or `slots_url`](../configuration/reference.md). Otherwise no real answer can be checked, `test` and `activate` refuse, and you have to load a model first. Where no host ever reports what it has loaded, this tool can install Cholla, but not upgrade it.
@@ -107,6 +107,6 @@ sudo /opt/cholla-staging/deploy.sh activate --take-over cholla
 !!! warning "If something listens on the port already, give `--take-over`"
     With the name of its service. Without it `activate` refuses and names the program. One that is not a service cannot be taken over: end it after the test, right before `activate`.
 
-`activate --take-over cholla other-service` replaces services that were not made by this tool. Their service files and the folder that was there go to `/opt/cholla-old`, and `revert` brings them back. The services from before hand no port over, so connections are refused for a second or two, both ways.
+`activate --take-over cholla other-service` replaces services that were not made by this tool. Their service files and the folder that was there go to `/opt/cholla-old`, and `revert` brings them back. The services from before hand no port over, so connections are refused for a second or two, both ways. An old service that is still busy after 10 seconds is killed. That does not count as a failure, so that what its `OnFailure=` names is not started.
 
 That folder may hold keys, backups or a history that exist nowhere else. So the next activation does not delete it before you have looked at it: `release-old` shows what is in it, with sizes, and gives a code. `release-old CODE` allows exactly that to be deleted. The same holds for anything else in the three folders that the tool has not put there.

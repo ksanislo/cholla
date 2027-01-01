@@ -720,11 +720,39 @@ old_setup() {
   old_functions
 }
 
+part_fallback() { # the old service has a stand-in, which would push something else aside
+  old_setup
+  printf '[Service]\nExecStart=/bin/sleep 1000000\n' >/etc/systemd/system/fake-llm.service
+  printf '[Unit]\nConflicts=fake-llm.service\n[Service]\nExecStart=/bin/sleep 1000000\n' >/etc/systemd/system/old-swap.service
+  mkdir /etc/systemd/system/cholla-house.service.d
+  printf '[Unit]\nOnFailure=old-swap.service\n[Service]\nExecStartPre=/bin/echo WARN the lamp of this machine is broken\nTimeoutStopSec=45\n' >/etc/systemd/system/cholla-house.service.d/mine.conf
+  sed -i 's/shutdown_timeout: 2s/shutdown_timeout: 25s/' /srv/old/cholla.yaml
+  systemctl daemon-reload; systemctl restart cholla cholla-house; systemctl start fake-llm; sleep 3
+  ok "the old services run" old_runs
+  stands() { systemctl is-active -q fake-llm && ! systemctl is-active -q old-swap || { systemctl status cholla-house old-swap fake-llm -n 4 --no-pager; false; }; }
+  hosts() { for p in 19001 19002; do curl -s -o /dev/null -H 'Content-Type: application/json' -d "$1" 127.0.0.1:$p/_mock/behaviour; done; }
+  echo "- the log of the service that is compared with"
+  ok "stage" piped stage 1.0.1; own_settings
+  printf '[Service]\nExecStartPost=/bin/echo WARN the lamp of this machine is broken\n' >$D-staging/settings/service.conf
+  ok "a warning that the one behind --live has too is not new" staged test --live http://127.0.0.1:40116
+  no "but it is beside another one" "has not passed" staged test --live $P; ok "says so" grep "BAD   new in the log: .*the lamp" /tmp/prev
+  rm $D-staging/settings/service.conf; ok "test" staged test --live $P
+  echo "- a take-over that has to kill the old one, which has an answer under way"
+  hosts '{"mode":"slow","latency_ms":60000}'
+  curl -s -o /dev/null -m 60 -H "Authorization: Bearer $(cat /var/tmp/keys/agents.key)" -H 'Content-Type: application/json' -d '{"model":"small-chat","messages":[{"role":"user","content":"hi"}]}' http://127.0.0.1:40116/olla/proxy/v1/chat/completions &
+  sleep 1; ok "renamed" until_paused 2 staged activate --live $P --take-over cholla cholla-house; job=$!; hosts '{"mode":"ok"}'; rm -f /run/cholla-deploy.pause-*
+  ok "the take-over" wait "$job"; grep ^cholla: /tmp/paused.out | sed 's/^/      /'
+  ok "it had to be killed" bash -c "journalctl -u cholla-house --no-pager -o cat | grep -i 'status=9\|SIGKILL'"
+  ok "1.0.1 runs" runs 1.0.1; ok "the stand-in was not started" stands; ok "nothing of it stays" bash -c "! ls /run/systemd/system/*/zz-cholla-deploy.conf"
+  ok "revert" tool revert; sleep 1; ok "the old services are back" old_runs; ok "the stand-in was not started" stands
+  ok "a real failure" systemctl kill -s KILL cholla-house; sleep 2; ok "still starts it" systemctl is-active old-swap
+}
+
 part_program() { # what answers is a program that is no service
   mkdir -p /srv/old/keys; cp -R /srv/peer/. /srv/old/; cp /www/cholla.yaml /www/ranking.yaml /srv/old/; cp /var/tmp/keys/* /srv/old/keys/; chown -R alice /srv/old
   (cd /srv/old && exec setsid runuser -u alice -- ./cholla -c cholla.yaml >/srv/old/out 2>&1) &
   for _ in $(seq 100); do answers small-chat && break; sleep 0.2; done; ok "the old one answers" answers small-chat; was=$(pgrep -u alice -x cholla)
-  ok "stage" piped stage 1.0.1; own_settings; ok "test" staged test
+  ok "stage" piped stage 1.0.1; own_settings; ok "test" staged test; ok "says that there is no log" grep "no log to compare with" /tmp/prev
   no "it is found before anything is set up" "(process $was) listens at $P and is no service" staged activate
   ok "no service is there" test -z "$(systemctl cat cholla 2>/dev/null)" -a ! -e $D; nothing_open; ok "the old one still answers" answers small-chat
   kill "$was"; while kill -0 "$was" 2>/dev/null; do sleep 0.1; done

@@ -379,7 +379,7 @@ free_port() {
 }
 
 test_staged() {
-  local print port staged address against faults=0 logs=/run/cholla-deploy.logs began streams=() took run place apart=
+  local print port staged address against faults=0 logs=/run/cholla-deploy.logs began streams=() took run place apart= behind=cholla
   complete "$dir-staging" || fail "$dir-staging holds nothing complete. Begin with: stage"
   genuine "$dir-staging" || fail "the program in $dir-staging is not the one that was released"
   one_disk
@@ -434,7 +434,10 @@ test_staged() {
 
   install -d -o root -g cholla -m 0750 "$logs" # the journal is not for everybody
   journalctl "_SYSTEMD_INVOCATION_ID=$run" --no-pager -o cat >"$logs/staged" # not those of earlier tests
-  journalctl -u cholla --since -7d --no-pager -o cat >"$logs/live" 2>/dev/null || true
+  : >"$logs/live"
+  if [[ -n $live_at ]]; then behind=$(holder "$live_at"); behind=${behind:+$(service_of "$behind")}; fi
+  if [[ -n $behind ]]; then journalctl -u "$behind" --since -7d --no-pager -o cat >"$logs/live" 2>/dev/null || true
+  else say "NOTE: what answers at $live_at is no service of this machine, so there is no log to compare with. What is new in the log may be old"; fi
   chown root:cholla "$logs"/*
   chmod 0640 "$logs"/*
   program "$dir-staging" --trial log "$logs/staged" "$logs/live" || faults=1
