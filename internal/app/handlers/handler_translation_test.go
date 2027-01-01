@@ -624,6 +624,7 @@ func TestWriteTranslatorError_WithoutErrorWriter(t *testing.T) {
 	rec := httptest.NewRecorder()
 	pr := &proxyRequest{
 		requestLogger: mockLogger,
+		stats:         &ports.RequestStats{RequestID: "req-1"},
 	}
 
 	app.writeTranslatorError(rec, trans, pr, errors.New("test error"), http.StatusInternalServerError)
@@ -636,7 +637,7 @@ func TestWriteTranslatorError_WithoutErrorWriter(t *testing.T) {
 
 	errorObj, ok := response["error"].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, "test error", errorObj["message"])
+	assert.Equal(t, "the request could not be completed (request ID req-1)", errorObj["message"])
 	assert.Equal(t, "translation_error", errorObj["type"])
 }
 

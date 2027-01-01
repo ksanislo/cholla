@@ -675,7 +675,7 @@ func TestClients_ErrorsHideAddresses(t *testing.T) {
 					if tt.passed {
 						assert.Equal(t, "7", w.Header().Get("Retry-After"))
 					}
-					if client == "" || tt.shown {
+					if tt.shown {
 						assert.Contains(t, w.Body.String(), address)
 					} else {
 						assert.NotContains(t, w.Body.String(), address)
@@ -690,7 +690,8 @@ func TestClients_ErrorsHideAddresses(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/olla/ollama/api/tags", http.NoBody)
 	w := httptest.NewRecorder()
 	f.app.writeServerError(w, r, failure.Error())
-	assert.JSONEq(t, `{"error":"`+failure.Error()+`"}`, w.Body.String())
+	assert.Equal(t, 500, w.Code)
+	assert.NotContains(t, w.Body.String(), address)
 	w = httptest.NewRecorder()
 	f.app.writeServerError(w, r.WithContext(domain.WithClient(r.Context(), &domain.Client{Name: "bob"})), failure.Error())
 	assert.Equal(t, 500, w.Code)

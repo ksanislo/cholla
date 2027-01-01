@@ -12,6 +12,12 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 
 - **A Saguaro that could not load its model says so on its card**: "load failed: NAME" with the host's own reason, instead of only "unhealthy". It is asked at the usual pace, so it gets requests again within seconds of working. As before, nobody waits for it: requests go to another host at once, and one for a model that only it has gets a `503`.
 
+- **A failure inside no longer shows addresses to anybody.** With `clients` a `500`, `502` or `503` already said only that the request could not be completed, with the request ID for the log. Now it does so without `clients` too. What went wrong is in the log under that ID.
+
+- **A stop no longer waits 5 seconds for connections that never sent a request**, such as those that browsers keep ready. They are closed at once. Running requests are finished as before.
+
+- A `503` because no host can take the request at the moment always has `Retry-After`, also in the first seconds after a start. The ranking names the tasks that no host can answer. Requests from pages of other sites to a host's own page are logged when they are refused.
+
 **Read this before you upgrade.** The pages are on by default for everybody who may see the dashboard, and whoever opens one can chat, load and delete models, change the host's settings, and see what its page shows of other chats. That is
 
 - everybody at an address in `dashboard.access_policy.allowed_cidrs`, without any key. In the container image those are all private networks

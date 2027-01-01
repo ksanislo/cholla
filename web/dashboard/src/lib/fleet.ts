@@ -263,6 +263,15 @@ export function rankingLevels(ranking: ModelRanking, endpoints: EndpointSummary[
   return levels;
 }
 
+/** Tasks that no host can answer: neither the model where they start nor a better one is anywhere. */
+export function unansweredTasks(ranking: ModelRanking): string[] {
+  const missing = new Set((ranking.missing_models ?? []).map(modelKey));
+  const levels = ranking.ranking ?? [];
+  const first = levels.findIndex((models) => models.some((m) => !missing.has(modelKey(m))));
+  const gone = new Set((first < 0 ? levels : levels.slice(0, first)).flat().map(modelKey));
+  return Object.entries(ranking.tasks ?? {}).filter(([, atLeast]) => gone.has(modelKey(atLeast))).map(([name]) => name).sort((a, b) => a.localeCompare(b));
+}
+
 /** 262144 as "256K", in the powers of two that context sizes come in. */
 export function contextText(tokens: number): string {
   if (tokens < 1024) return `${tokens}`;

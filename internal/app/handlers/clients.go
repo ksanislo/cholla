@@ -210,17 +210,23 @@ func (a *Application) isDashboardRead(r *http.Request, pattern string) bool {
 	return dashboard.PermitsRead(a.Config.Dashboard, r) && (pattern == dashboard.RootRoute || !util.FromOtherSite(r.Header))
 }
 
-// rejectClient answers in the error format of the API the request was for.
-func (a *Application) rejectClient(w http.ResponseWriter, r *http.Request, pattern, client string, status int, message string) {
+// noteRejected logs a refused request, but not each of many from one address.
+func (a *Application) noteRejected(r *http.Request, client string, status int, reason string) {
 	rl := a.Config.Server.RateLimits
 	clientIP := util.GetClientIP(r, rl.TrustProxyHeaders, rl.TrustedProxyCIDRsParsed)
-	if a.rejectLog.allowClient(clientIP, status) {
-		fields := []any{"client_ip", clientIP, "method", r.Method, "path", r.URL.Path, "status", status, "reason", message}
-		if client != "" {
-			fields = append(fields, "client", client)
-		}
-		a.logger.Warn("Client rejected", fields...)
+	if !a.rejectLog.allowClient(clientIP, status) {
+		return
 	}
+	fields := []any{"client_ip", clientIP, "method", r.Method, "path", r.URL.Path, "status", status, "reason", reason}
+	if client != "" {
+		fields = append(fields, "client", client)
+	}
+	a.logger.Warn("Client rejected", fields...)
+}
+
+// rejectClient answers in the error format of the API the request was for.
+func (a *Application) rejectClient(w http.ResponseWriter, r *http.Request, pattern, client string, status int, message string) {
+	a.noteRejected(r, client, status, message)
 
 	// Refused before any host saw it, so a calling Olla may try elsewhere.
 	security.MarkUnserved(w, r)

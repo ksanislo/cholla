@@ -230,6 +230,7 @@ func (m *machinePages) serve(w http.ResponseWriter, r *http.Request) bool {
 	// Another site's page may lead to this one, but not read or change anything with the
 	// visitor's login.
 	if !(rest == "" && isRead(r)) && !fromOwnPage(r) {
+		m.app.noteRejected(r, "", http.StatusForbidden, "not from the machine's own page")
 		writeMachineError(w, http.StatusForbidden, "this request did not come from the machine's own page")
 		return true
 	}

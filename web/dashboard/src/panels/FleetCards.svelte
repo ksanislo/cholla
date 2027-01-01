@@ -7,7 +7,7 @@
   import { overview } from '../lib/stores/overview.svelte';
   import { queue } from '../lib/stores/queue.svelte';
   import { settings } from '../lib/stores/settings.svelte';
-  import { allowedText, cardsText, clientLabel, hardwareText, hostCards, installedText, levelText, loadText, looseLinks, modelStateText, nameVia, partyOf, partyText, pausedText, places, rankingLevels, shortWait, versionWarning, viaText } from '../lib/fleet';
+  import { allowedText, cardsText, clientLabel, hardwareText, hostCards, installedText, levelText, loadText, looseLinks, modelStateText, nameVia, partyOf, partyText, pausedText, places, rankingLevels, shortWait, unansweredTasks, versionWarning, viaText } from '../lib/fleet';
   import { fmtAgo, fmtDuration, fmtInt } from '../lib/format';
   import { issueList } from '../lib/herd';
   import { jumpToEndpoint } from '../lib/jump-to-endpoint';
@@ -36,6 +36,7 @@
   const ranking = $derived(endpoints.data?.model_ranking);
   const config = $derived(endpoints.data?.config);
   const levels = $derived(ranking ? rankingLevels(ranking, list) : []);
+  const unanswered = $derived(ranking ? unansweredTasks(ranking) : []);
   const clients = $derived(queue.data?.clients ?? []);
   const showClients = $derived(!!queue.data && (queue.data.enabled || clients.length > 0));
 
@@ -258,5 +259,8 @@
         </li>
       {/each}
     </ol>
+    {#if unanswered.length > 0}
+      <div class="card-dim" title="No host has the model where they start, or a better one">no host can answer: {unanswered.join(', ')}</div>
+    {/if}
   </div>
 {/if}

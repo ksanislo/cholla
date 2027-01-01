@@ -557,8 +557,10 @@ func (a *Application) rejectUnroutableTranslation(w http.ResponseWriter, r *http
 		_, message := pr.unroutableError(status, reason)
 		clientErr = errors.New(message)
 	}
+	if pr.paused || status == http.StatusServiceUnavailable {
+		a.setUnavailableRetryAfter(r.Context(), w)
+	}
 	if pr.paused {
-		setPausedRetryAfter(w)
 		clientErr = errors.New(pr.pausedText())
 	}
 	a.respondTranslatorError(w, trans, pr, clientErr, status, true)
@@ -1223,7 +1225,7 @@ func (a *Application) writeTranslatorError(
 		"error", err.Error(),
 		"status", statusCode)
 
-	if pr.client != "" && statusCode >= http.StatusInternalServerError {
+	if statusCode >= http.StatusInternalServerError {
 		err = errors.New(failureMessage(pr.stats.RequestID, err))
 	}
 	a.respondTranslatorError(w, trans, pr, err, statusCode, false)

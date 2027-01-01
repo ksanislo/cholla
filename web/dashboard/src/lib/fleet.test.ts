@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { allowedText, hostCards, isWebUrl, levelText, looseLinks, modelStateText, parseQueue, parseSettings, partyOf, partyText, places, rankingLevels, shortWait, typeText } from './fleet';
+import { allowedText, hostCards, isWebUrl, levelText, looseLinks, modelStateText, parseQueue, parseSettings, partyOf, partyText, places, rankingLevels, shortWait, typeText, unansweredTasks } from './fleet';
 import type { EndpointSummary, ModelRanking, SiteLink } from './types';
 
 const host = (name: string, extra: Partial<EndpointSummary> = {}): EndpointSummary => ({
@@ -102,6 +102,8 @@ describe('ranking', () => {
     expect(without('Mid')).toEqual([[1, ['Big'], ['best · 256K']], [2, ['mid-code:latest'], ['coding', 'default']]]);
     expect(without('Mid', 'mid-code')).toEqual([[1, ['Big'], ['best · 256K', 'coding', 'default']]]);
     expect(without('Big', 'Mid', 'mid-code')).toEqual([]);
+    const unanswered = (...missing_models: string[]) => unansweredTasks({ ...ranking, missing_models });
+    expect([unanswered(), unanswered('big'), unanswered('Mid', 'mid-code'), unanswered('Big', 'Mid', 'mid-code')]).toEqual([[], ['best'], [], ['best', 'coding', 'default']]);
   });
   it('shortens waits', () => {
     expect(['10m0s', '1h0m0s', '1h5m0s', '30s', '1m30s'].map(shortWait)).toEqual(['10m', '1h', '1h5m', '30s', '1m30s']);

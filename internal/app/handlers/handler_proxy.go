@@ -126,7 +126,7 @@ func (a *Application) dispatchToEndpoints(ctx context.Context, w http.ResponseWr
 	ctx, r = a.followRequest(ctx, r, pr)
 	defer func() { a.finishRequest(ctx, pr) }()
 
-	// Wrap w once so both the proxy engine and handleProxyError observe the same
+	// Wrap w once so both the proxy engine and answerProxyError observe the same
 	// commit signal. RetryHandler.ExecuteWithRetry wraps it again internally, which
 	// is harmless: both trackers read the same underlying writes, and Unwrap() lets
 	// http.NewResponseController chain through both layers to reach the real flusher.
@@ -203,8 +203,10 @@ func (a *Application) writeNoRoutableEndpoints(w http.ResponseWriter, r *http.Re
 	a.setStickyResponseHeadersFromRequest(w, r)
 	a.setRoutingDecisionHeaders(w, decision)
 	security.MarkUnserved(w, r)
+	if pr.paused || status == http.StatusServiceUnavailable {
+		a.setUnavailableRetryAfter(r.Context(), w)
+	}
 	if pr.paused {
-		setPausedRetryAfter(w)
 		writeAPIError(w, pr.targetPath, status, "", pr.pausedText())
 		return
 	}
@@ -1010,81 +1012,46 @@ func (a *Application) handleEndpointError(w http.ResponseWriter, pr *proxyReques
 	a.writeProxyFailure(w, pr, http.StatusBadGateway, fmt.Errorf("service unavailable: %w", err))
 }
 
-// answerProxyError is handleProxyError, but keeps the details from a configured client.
-// Those of a 4xx stay: they are about the request, and a peer marks its own as its own.
+// answerProxyError answers a request that the engine could not serve, unless the answer has
+// begun already: what was sent cannot be taken back, and an error after it would be taken for a
+// part of it. Only w.Started() tells, since headers may be set long before they are sent.
+//
+// What went wrong inside stays in the log. A 4xx is about the request, so the client is told, and
+// a peer marks its own as its own.
 func (a *Application) answerProxyError(w *core.ResponseStartedWriter, pr *proxyRequest, err error) {
-	if refused, ok := errors.AsType[*domain.AdmissionError](err); ok && !w.Started() {
+	if w.Started() {
+		return
+	}
+	if refused, ok := errors.AsType[*domain.AdmissionError](err); ok {
 		setQueueHeaders(w, refused)
 		w.Header().Set(constants.HeaderXOllaRequestID, pr.stats.RequestID)
 		writeAPIError(w, pr.targetPath, refused.Status, "", refused.Error())
 		return
 	}
-	if pr.client == "" || w.Started() {
-		a.handleProxyError(w, pr.targetPath, err)
-		return
-	}
+	// The limit for bodies without a Content-Length is only met while reading. It gets the
+	// answer that the check beforehand gives to the others.
 	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		a.handleProxyError(w, pr.targetPath, err)
+		writeAPIError(w, pr.targetPath, http.StatusRequestEntityTooLarge, "", "Request body too large")
 		return
 	}
 	if errors.Is(err, core.ErrEndpointsPaused) {
-		a.handleProxyError(w, pr.targetPath, err)
+		setPausedRetryAfter(w)
+		writeAPIError(w, pr.targetPath, http.StatusServiceUnavailable, "", pausedError)
 		return
 	}
 	status := http.StatusBadGateway
 	if refusal, ok := errors.AsType[*core.RefusalError](err); ok {
 		// A 5xx of one of Olla's own hosts is relayed as ever; a peer's may name its hosts.
 		if refusal.Status < http.StatusInternalServerError || refusal.FromHost() {
-			a.handleProxyError(w, pr.targetPath, err)
+			writeRefusal(w, refusal)
 			return
 		}
 		copyRetryAfter(w, refusal)
 		status = refusal.Status
+	} else if errors.Is(err, core.ErrPeerUnserved) {
+		status = http.StatusServiceUnavailable // nobody has begun with it
 	}
 	a.writeProxyFailure(w, pr, status, err)
-}
-
-// only send error response if we haven't started streaming yet.
-// w.Started() is the real "response already committed" signal: Header().Set does
-// not commit anything, only WriteHeader/Write do, so a Content-Type-presence check
-// used to let this guard misfire on any handler that set headers before failing.
-// This still prevents double-writing a response after a partial stream
-// (learned this the hard way when users got html error messages appended to their json).
-func (a *Application) handleProxyError(w *core.ResponseStartedWriter, path string, err error) {
-	if w.Started() {
-		return
-	}
-
-	// A chunked (no Content-Length) request body that exceeds the configured
-	// cap is caught mid-read by the http.MaxBytesReader SizeValidator.CreateMiddleware
-	// installs on r.Body, not by the pre-check that handles known-Content-Length
-	// oversize requests. That surfaces here as a generic read error wrapped up
-	// through retry.go's body preservation - without this check it would fall
-	// through to a misleading 502, when the real cause is the same "body too
-	// large" condition the pre-check rejects with 413. Match that response
-	// exactly so the client sees one consistent envelope regardless of which
-	// path caught the oversize body.
-	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		writeAPIError(w, path, http.StatusRequestEntityTooLarge, "", "Request body too large")
-		return
-	}
-
-	if errors.Is(err, core.ErrEndpointsPaused) {
-		setPausedRetryAfter(w)
-		writeAPIError(w, path, http.StatusServiceUnavailable, "", pausedError)
-		return
-	}
-
-	if refusal, ok := errors.AsType[*core.RefusalError](err); ok {
-		writeRefusal(w, refusal)
-		return
-	}
-	if errors.Is(err, core.ErrPeerUnserved) {
-		writeAPIError(w, path, http.StatusServiceUnavailable, "", fmt.Sprintf("Proxy error: %v", err))
-		return
-	}
-
-	writeAPIError(w, path, http.StatusBadGateway, "", fmt.Sprintf("Proxy error: %v", err))
 }
 
 // logNoCompatibleFallback records the widen-to-all fallback; translator routes expect it for a

@@ -22,6 +22,7 @@ import (
 	"github.com/thushan/olla/internal/adapter/stats"
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/core/ports"
 	"github.com/thushan/olla/internal/logger"
 	"github.com/thushan/olla/theme"
 )
@@ -32,8 +33,8 @@ import (
 // on r.Body by security.SizeValidator.CreateMiddleware - not by the
 // pre-check, which only fires for a known Content-Length. Before this fix,
 // the resulting *http.MaxBytesError travelled up through retry.go's body
-// preservation as a generic wrapped error and handleProxyError mapped every
-// non-nil error to a 502 "Proxy error: ..." response. It must now be
+// preservation as a generic wrapped error and answerProxyError mapped every
+// non-nil error to a 502 "could not be completed" response. It must now be
 // recognised via errors.As and answered with the same 413 the pre-check uses.
 func TestHandleProxyError_ChunkedOversizedBodyMapsTo413(t *testing.T) {
 	t.Parallel()
@@ -55,7 +56,7 @@ func TestHandleProxyError_ChunkedOversizedBodyMapsTo413(t *testing.T) {
 	wrapped := fmt.Errorf("failed to read request body: %w", readErr)
 
 	var app *Application
-	app.handleProxyError(core.NewResponseStartedWriter(rr), "/v1/chat/completions", wrapped)
+	app.answerProxyError(core.NewResponseStartedWriter(rr), failedRequest(), wrapped)
 
 	if rr.Code != http.StatusRequestEntityTooLarge {
 		t.Errorf("expected 413, got %d (body: %q)", rr.Code, rr.Body.String())
@@ -67,18 +68,18 @@ func TestHandleProxyError_ChunkedOversizedBodyMapsTo413(t *testing.T) {
 
 // TestHandleProxyError_GenericErrorStays502 guards against over-broadening
 // the 413 mapping: an ordinary proxy failure (e.g. upstream connection
-// refused) must still surface as the existing 502 "Proxy error: ..." shape.
+// refused) must still surface as the existing 502 "could not be completed" shape.
 func TestHandleProxyError_GenericErrorStays502(t *testing.T) {
 	t.Parallel()
 
 	rr := httptest.NewRecorder()
 	var app *Application
-	app.handleProxyError(core.NewResponseStartedWriter(rr), "/v1/chat/completions", errors.New("dial tcp: connection refused"))
+	app.answerProxyError(core.NewResponseStartedWriter(rr), failedRequest(), errors.New("dial tcp: connection refused"))
 
 	if rr.Code != http.StatusBadGateway {
 		t.Errorf("expected 502 for a non-size-limit error, got %d", rr.Code)
 	}
-	if !strings.Contains(rr.Body.String(), "Proxy error:") {
+	if !strings.Contains(rr.Body.String(), "could not be completed") {
 		t.Errorf("expected the generic proxy error message, got %q", rr.Body.String())
 	}
 }
@@ -102,19 +103,19 @@ func TestHandleProxyError_HeaderSetButNotStarted_StillMapsError(t *testing.T) {
 	tracker.Header().Set("Content-Type", "application/json")
 
 	var app *Application
-	app.handleProxyError(tracker, "/v1/chat/completions", errors.New("dial tcp: connection refused"))
+	app.answerProxyError(tracker, failedRequest(), errors.New("dial tcp: connection refused"))
 
 	if rr.Code != http.StatusBadGateway {
 		t.Errorf("expected 502 to still be written despite Content-Type being pre-set, got %d (body: %q)", rr.Code, rr.Body.String())
 	}
-	if !strings.Contains(rr.Body.String(), "Proxy error:") {
+	if !strings.Contains(rr.Body.String(), "could not be completed") {
 		t.Errorf("expected the generic proxy error message, got %q", rr.Body.String())
 	}
 }
 
 // TestHandleProxyError_ResponseAlreadyStarted_NoOps guards the one legitimate
 // case the old Content-Type check was protecting against: once real bytes (or
-// a status line) have reached the client, handleProxyError must not attempt a
+// a status line) have reached the client, answerProxyError must not attempt a
 // second write - appending an HTML/plain-text error onto a response the client
 // has already started receiving corrupts it. The ResponseStartedWriter-based
 // guard must still no-op here.
@@ -128,19 +129,19 @@ func TestHandleProxyError_ResponseAlreadyStarted_NoOps(t *testing.T) {
 	_, _ = tracker.Write([]byte(`{"partial":`))
 
 	var app *Application
-	app.handleProxyError(tracker, "/v1/chat/completions", errors.New("dial tcp: connection refused"))
+	app.answerProxyError(tracker, failedRequest(), errors.New("dial tcp: connection refused"))
 
 	if rr.Code != http.StatusOK {
-		t.Errorf("handleProxyError must not overwrite a status already sent to the client, got %d", rr.Code)
+		t.Errorf("answerProxyError must not overwrite a status already sent to the client, got %d", rr.Code)
 	}
 	if rr.Body.String() != `{"partial":` {
-		t.Errorf("handleProxyError must not append to a body already in flight, got %q", rr.Body.String())
+		t.Errorf("answerProxyError must not append to a body already in flight, got %q", rr.Body.String())
 	}
 }
 
 // TestHandleProxyError_BareFlush_NoOps proves the ResponseStartedWriter flush
 // fix end to end: a bare flush (no prior Write/WriteHeader through the
-// tracker) must be treated as a commit, so handleProxyError does not append
+// tracker) must be treated as a commit, so answerProxyError does not append
 // an error status/body onto a response the client has already started
 // receiving via the flush.
 func TestHandleProxyError_BareFlush_NoOps(t *testing.T) {
@@ -152,13 +153,13 @@ func TestHandleProxyError_BareFlush_NoOps(t *testing.T) {
 	require.NoError(t, http.NewResponseController(tracker).Flush())
 
 	var app *Application
-	app.handleProxyError(tracker, "/v1/chat/completions", errors.New("dial tcp: connection refused"))
+	app.answerProxyError(tracker, failedRequest(), errors.New("dial tcp: connection refused"))
 
 	if rr.Code != http.StatusOK {
-		t.Errorf("handleProxyError must not write a status after a bare flush already committed the response, got %d", rr.Code)
+		t.Errorf("answerProxyError must not write a status after a bare flush already committed the response, got %d", rr.Code)
 	}
 	if rr.Body.String() != "" {
-		t.Errorf("handleProxyError must not append a body after a bare flush already committed the response, got %q", rr.Body.String())
+		t.Errorf("answerProxyError must not append a body after a bare flush already committed the response, got %q", rr.Body.String())
 	}
 }
 
@@ -294,4 +295,8 @@ func TestSizeValidator_ChunkedProxyBody_EndToEnd(t *testing.T) {
 			t.Errorf("expected the real upstream response, got %q", rr.Body.String())
 		}
 	})
+}
+
+func failedRequest() *proxyRequest {
+	return &proxyRequest{targetPath: "/v1/chat/completions", stats: &ports.RequestStats{RequestID: "req-1"}}
 }

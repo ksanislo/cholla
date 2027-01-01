@@ -1678,11 +1678,14 @@ def scenario_peers_changes(f):
     peaks = a.stats()["peak_in_flight"], b.stats()["peak_in_flight"]
     f.check("and never more than two on a host", peaks == (2, 2), peaks)
 
+    silent = socket.create_connection(("127.0.0.1", y.port))  # as a browser keeps one ready
+    time.sleep(0.2)
     y.proc.send_signal(signal.SIGTERM)
     start = time.monotonic()
     y.proc.wait(40)
     took = time.monotonic() - start
-    f.check("an open wait does not hold up a shutdown", took < 5, f"{took:.1f}s")
+    f.check("neither an open wait nor a silent connection holds up a shutdown", took < 3, f"{took:.1f}s")
+    silent.close()
 
 
 class CuttingProxy:
@@ -3079,7 +3082,7 @@ def scenario_models_page(f):
     wait_for(lambda: "gone" not in f.healthy() and table()[1].get("far-only"), 20, "the linked Olla's models, and one host less")
     time.sleep(2.5)
     hosts, rows, _ = table()
-    f.check("one row for each model, and none for aliases and tasks", list(rows) == [big, mid, "nowhere-70B-Q2_K", "far-only", uncut], list(rows))
+    f.check("one row for each model, and none for aliases, tasks and what only the ranking has", list(rows) == [big, mid, "far-only", uncut], list(rows))
     f.check("the best model", rows[big]["on"] == {"gone": ("unknown",), "new": ("loaded", 2), "old": ("unknown",), "peer": ("loaded", 2),
                                                  "picky": ("installed", "only_when_loaded")}, rows[big]["on"])
     f.check("one that some have", {h: rows[mid]["on"][h] for h in ("new", "old", "picky", "peer")}
@@ -3088,9 +3091,9 @@ def scenario_models_page(f):
             and next(m for m in rows[uncut]["marks"] if m.get("rule"))["rule"] == "exclude: *uncut*", rows[uncut])
     f.check("one that is only on the linked Olla", rows["far-only"]["on"] == {"gone": ("unknown",), "new": ("absent",), "old": ("unknown",),
                                                                             "peer": ("installed",), "picky": ("absent",)}, rows["far-only"]["on"])
-    got = [(m.get("level"), m.get("tasks"), m.get("params"), m.get("size"), m.get("quant"), m.get("guessed")) for m in (rows[big], rows["nowhere-70B-Q2_K"])]
+    got = [(m.get("level"), m.get("tasks"), m.get("params"), m.get("size"), m.get("quant"), m.get("guessed")) for m in (rows[big], rows["far-only"])]
     f.check("size, quant, level and tasks", got == [(1, ["chat", "coding"], "35B", "19.56 GB", "mock-q4", ["family", "active_params"]),
-                                                    (3, None, "70B", None, "Q2_K", ["family", "params", "quant"])], got)
+                                                    (None, None, None, None, None, ["family"])], got)  # the peer does not say more
     f.check("what the lists cover", {h: hosts[h].get("lists") for h in ("new", "old", "picky", "peer")}
             == {"new": "installed", "old": "loaded", "picky": "installed", "peer": "offered"}, hosts)
     f.check("who may use a host", (hosts["old"]["clients"], hosts["new"]["clients"]) == (["alice", "bob"], ["alice"]), hosts)

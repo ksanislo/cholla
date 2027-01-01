@@ -69,7 +69,8 @@ func TestMidStreamBackendStall_ClientCanDetectTruncation(t *testing.T) {
 						// The translator has written nothing yet, so this is still a
 						// pre-commit failure: a proper 502 JSON, not a stream event.
 						assert.Equal(t, http.StatusBadGateway, res.status)
-						assert.Contains(t, res.body, "stopped responding")
+						assert.Contains(t, res.body, "could not be completed")
+						assert.NotEmpty(t, h.logs.lines(t, "Translation request failed"), "what went wrong is in the log")
 						assert.False(t, front.aborted.Load())
 						return
 					}

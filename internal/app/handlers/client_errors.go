@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -51,28 +52,23 @@ func (pr *proxyRequest) unroutableError(status int, reason string) (code, messag
 	}
 }
 
-// writeServerError answers 500 with detail, or without it when clients are configured.
+// writeServerError answers 500. detail goes to the log only.
 func (a *Application) writeServerError(w http.ResponseWriter, r *http.Request, detail string) {
-	client := domain.ClientFrom(r.Context())
-	if client == nil {
-		writeAPIError(w, nativePath(r.URL.Path), http.StatusInternalServerError, "", detail)
-		return
+	name := ""
+	if client := domain.ClientFrom(r.Context()); client != nil {
+		name = client.Name
 	}
 	id := middleware.GetRequestID(r.Context())
 	if id == "" {
 		id = util.GenerateRequestID()
 	}
-	a.logger.Error("Request failed", "request_id", id, "client", client.Name, "path", r.URL.Path, "error", detail)
+	a.logger.Error("Request failed", "request_id", id, "client", name, "path", r.URL.Path, "error", detail)
 	w.Header().Set(constants.HeaderXOllaRequestID, id)
 	writeAPIError(w, nativePath(r.URL.Path), http.StatusInternalServerError, "", failureMessage(id, nil))
 }
 
 // writeProxyFailure is the answer to a proxy request that failed inside Olla.
 func (a *Application) writeProxyFailure(w http.ResponseWriter, pr *proxyRequest, status int, err error) {
-	if pr.client == "" {
-		writeAPIError(w, pr.targetPath, status, "", err.Error())
-		return
-	}
 	w.Header().Set(constants.HeaderXOllaRequestID, pr.stats.RequestID)
 	writeAPIError(w, pr.targetPath, status, "", failureMessage(pr.stats.RequestID, err))
 }
@@ -114,8 +110,23 @@ const newHostError = "a host that may have this model has not been asked yet, tr
 func (pr *proxyRequest) pausedText() string { return cmp.Or(pr.pausedWhy, pausedError) }
 
 // setPausedRetryAfter says when to try again. Nobody knows, so it is just a polite pace.
-func setPausedRetryAfter(w http.ResponseWriter) {
-	w.Header().Set("Retry-After", strconv.Itoa(int(domain.PausedRetryAfter/time.Second)))
+func setPausedRetryAfter(w http.ResponseWriter) { setRetryAfter(w, domain.PausedRetryAfter) }
+
+func setRetryAfter(w http.ResponseWriter, after time.Duration) {
+	w.Header().Set("Retry-After", strconv.Itoa(int(after/time.Second)))
+}
+
+// startRetryAfter is for a request that came while hosts were still being asked for the first
+// time, which most answer within seconds.
+const startRetryAfter = 5 * time.Second
+
+// setUnavailableRetryAfter does it for a request that no host can take at the moment.
+func (a *Application) setUnavailableRetryAfter(ctx context.Context, w http.ResponseWriter) {
+	if a.firstLooksPending(ctx) > 0 {
+		setRetryAfter(w, startRetryAfter)
+		return
+	}
+	setPausedRetryAfter(w)
 }
 
 // refusalMessage takes the text out of a peer's answer, for a client that needs it in

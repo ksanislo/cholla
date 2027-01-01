@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -194,17 +194,18 @@ func startGateway(t *testing.T, clients, endpoints string, ranking ...string) *g
 	return g
 }
 
+// freePort stays below the ports that systems hand out by themselves. One of those could be taken
+// for an outgoing connection of another test before the gateway listens.
 func freePort(ctx context.Context) (int, error) {
-	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
-	if err != nil {
-		return 0, err
+	var err error
+	for range 50 {
+		port := 11000 + rand.IntN(7000)
+		var listener net.Listener
+		if listener, err = (&net.ListenConfig{}).Listen(ctx, "tcp", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
+			return port, listener.Close()
+		}
 	}
-	defer listener.Close()
-	address, ok := listener.Addr().(*net.TCPAddr)
-	if !ok {
-		return 0, errors.New("no TCP address")
-	}
-	return address.Port, nil
+	return 0, err
 }
 
 // ask sends one chat and returns the status and the name of the host.
