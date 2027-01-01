@@ -146,8 +146,10 @@ type RequestRank struct {
 // nobody else does, and might never finish.
 const MinSentRank = 1
 
-// HighRank is what the word "high" stands for, and from UrgentRank on an older backend is
-// told that word.
+// HighRank is what the word "high" stands for. From UrgentRank on somebody is waiting for the
+// answer right now: 1 to 7 is normal work in the order of the numbers, and 0 is for idle time
+// only. That is the contract with Saguaro (version 13), so neither side moves the line alone.
+// An older backend, which pauses nobody for a number, is told that word from there on.
 const (
 	HighRank   = 9
 	UrgentRank = 8

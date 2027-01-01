@@ -33,7 +33,9 @@ type HostRequest struct {
 	Stream bool           `json:"stream"`
 }
 
-// maxUnexplained is how much of the time until the first token may be missing in the other times.
+// maxUnexplained is how much of the time until the first token may be missing in the other
+// times. They come from one clock and add up whatever the host's speed, so this only leaves room
+// for rounding and for what lies between the steps.
 const maxUnexplained = 5
 
 // SteppedAside reports whether the numbers for reading are wrong, as they are from a Saguaro
