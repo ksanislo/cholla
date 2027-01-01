@@ -1,12 +1,15 @@
 package balancer
 
 import (
+	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
 )
 
@@ -65,6 +68,15 @@ func TestGoBack_AfterHalfAnHour(t *testing.T) {
 func (f *goBackFleet) askFor(name string, models ...string) string {
 	f.t.Helper()
 	ctx, choice := f.atLeast(f.t.Context(), nil, models...)
+	return f.send(ctx, name, choice)
+}
+
+// send is a request that has ended when it returns.
+func (f *goBackFleet) send(ctx context.Context, name string, choice *domain.ModelChoice) string {
+	f.t.Helper()
+	ctx, end := context.WithCancel(ctx)
+	defer synctest.Wait()
+	defer end()
 	endpoint, err := f.selector.Select(ctx, []*domain.Endpoint{f.endpoint(name)})
 	require.NoError(f.t, err)
 	model, _ := choice.Model(endpoint.URLString)
@@ -72,16 +84,39 @@ func (f *goBackFleet) askFor(name string, models ...string) string {
 }
 
 func TestGoBack_WhatCountsAsNeed(t *testing.T) {
-	byName := func(f *goBackFleet) {
-		_, err := f.selector.Select(modelCtx(f.t, "big"), []*domain.Endpoint{f.endpoint("a")})
-		require.NoError(f.t, err)
-	}
-	worst, mid := 3, testTiers["mid"]
-	fromOlla := func(floor *int) func(f *goBackFleet) {
+	byName := func(f *goBackFleet) { f.send(modelCtx(f.t, "big"), "a", domain.NewModelChoice(nil, nil)) }
+	// What the handler and the retry handler have left of a general request, for its pictures, its
+	// length or whatever else the small ones cannot do.
+	only := func(models ...string) func(f *goBackFleet) {
 		return func(f *goBackFleet) {
-			ctx := domain.WithRequestTask(modelCtx(f.t, "big"), &domain.RequestTask{Floor: floor})
+			ctx, choice := f.atLeast(f.t.Context(), nil, wantSmall...)
+			choice.Limit(f.endpoint("a").URLString, models)
+			choice.AllowLoading(2)
+			assert.Equal(f.t, "a:big", f.send(ctx, "a", choice))
+		}
+	}
+	fromOlla := func(models ...string) func(f *goBackFleet) {
+		return func(f *goBackFleet) {
+			_, enough := f.atLeast(f.t.Context(), nil, models...)
+			ctx := domain.WithRequestTask(modelCtx(f.t, "big"), &domain.RequestTask{Enough: enough})
+			f.send(ctx, "a", domain.NewModelChoice(nil, nil))
+		}
+	}
+	named := func(models ...string) func(f *goBackFleet) {
+		return func(f *goBackFleet) {
+			ctx, choice := f.byName(f.t.Context(), nil, models...)
+			better := choice.NamedFirst().Better()
+			assert.Equal(f.t, "a:big", f.send(constants.WithModelChoice(ctx, better), "a", better))
+		}
+	}
+	long := func(d time.Duration, models ...string) func(f *goBackFleet) {
+		return func(f *goBackFleet) {
+			ctx, _ := f.atLeast(f.t.Context(), nil, models...)
+			ctx, end := context.WithTimeout(ctx, d)
+			f.t.Cleanup(end)
 			_, err := f.selector.Select(ctx, []*domain.Endpoint{f.endpoint("a")})
 			require.NoError(f.t, err)
+			f.after(0, "big", "small", "small")
 		}
 	}
 	for name, tt := range map[string]struct {
@@ -93,9 +128,15 @@ func TestGoBack_WhatCountsAsNeed(t *testing.T) {
 		"a task that needs it":                {func(f *goBackFleet) { f.askFor("a", wantBig...) }, "none"},
 		"a task that needs more than default": {func(f *goBackFleet) { f.askFor("a", wantMid...) }, "none"},
 		"a general chat":                      {func(f *goBackFleet) { f.askFor("a", wantSmall...) }, "a:small ready"},
-		"through a link, for a general task":  {fromOlla(&worst), "a:small ready"},
-		"through a link, for one that does":   {fromOlla(&mid), "none"},
-		"through a link, by name":             {fromOlla(nil), "none"},
+		"a general one that it cannot do":     {only("mid", "big"), "none"},
+		"one that only the better one can do": {only("big"), "none"},
+		"one that it can do beside it":        {only("small", "big"), "a:small ready"},
+		"through a link, for a general task":  {fromOlla(wantSmall...), "a:small ready"},
+		"through a link, for one that does":   {fromOlla(wantMid...), "none"},
+		"the default one by name":             {named(wantSmall...), "a:small ready"},
+		"a name that is better than it":       {named(wantMid...), "none"},
+		"an answer that takes long":           {long(10*time.Minute, wantBig...), "none"},
+		"a general one that takes long":       {long(10*time.Minute, wantSmall...), "a:small ready"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			inGoBackFleet(t, func(t *testing.T, f *goBackFleet) {
@@ -105,11 +146,29 @@ func TestGoBack_WhatCountsAsNeed(t *testing.T) {
 				f.after(11*time.Minute, "big", "small", "small")
 				assert.Equal(t, tt.want, f.look())
 				if tt.want == "none" {
-					assert.Equal(t, "a:small ready", f.after(20*time.Minute, "big", "small", "small").look(), "and half an hour after that")
+					assert.Equal(t, "a:small ready", f.after(30*time.Minute, "big", "small", "small").look(), "and half an hour after that")
 				}
 			})
 		})
 	}
+}
+
+// A host lists the other names of its model as loaded too, and the ranking does not have them.
+func TestGoBack_OtherNamesOfTheModel(t *testing.T) {
+	inGoBackFleet(t, func(t *testing.T, f *goBackFleet) {
+		f.endpoint("a").Availability = domain.NewAvailability(nil, false, 0)
+		f.endpoint("a").Availability.SetInstalled([]domain.InstalledModel{{Name: "big", Aliases: []string{"house"}}, {Name: "small"}})
+		look := func(d time.Duration) string {
+			time.Sleep(d)
+			f.models.SetLoaded(f.endpoint("a").URLString, []string{"big", "house"}, time.Now())
+			return f.look(f.endpoint("a"))
+		}
+		assert.Equal(t, "none", look(0))
+		assert.Equal(t, "a:small ready", look(31*time.Minute))
+		f.send(modelCtx(t, "house"), "a", domain.NewModelChoice(nil, nil))
+		assert.Equal(t, "none", look(29*time.Minute))
+		assert.Equal(t, "a:small ready", look(2*time.Minute))
+	})
 }
 
 func TestGoBack_WhoIsLeftAlone(t *testing.T) {

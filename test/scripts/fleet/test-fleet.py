@@ -4343,6 +4343,54 @@ def scenario_go_back(f):
     f.check("and it is not tried again at once", times("for long enough no request has needed the better one") <= 4 and times("could not go back") == 1)
 
 
+def scenario_go_back_needs(f):
+    """What the default model cannot do on a host counts as need of the better one, whatever the reason."""
+    usual, far = 131072, 1048576
+    picture = [{"role": "user", "content": [{"type": "text", "text": "what"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}}]}]
+    tool = [{"type": "function", "function": {"name": "look", "parameters": {"type": "object"}}}]
+    kinds = {  # what small and big are like there, what is asked for, and how a linked gateway would say it
+        "general": ({}, {}, "any", {}),
+        "pictures": ({"no_images": True}, {}, "any", {"messages": picture}),
+        "tools": ({"extra": {"abilities": {"images": True, "tools": False}}}, {}, "any", {"tools": tool}),
+        "task": ({}, {"context": far}, "long", {}),
+        "ending": ({}, {"context": far}, "any-512", {}),
+        "length": ({"context": 8192}, {}, "any", {"messages": [user("word " * 12000)]}),
+    }
+    hosts, period = {}, 6
+    for kind, (small, big, _, _) in kinds.items():
+        hosts[kind] = Saguaro(f, kind, ["big"])
+        base = {"slots": 2, "context": usual, "load_ms": 500}
+        hosts[kind].set(settle=False, capacity=True, installed={"big": {**base, **big}, "small": {**base, **small}})
+    key = {kind: f"key-of-{kind}-0123456789" for kind in [*kinds, "all"]}
+    f.start_olla([saguaro_endpoint(h, 100, 0, ["big", "small"]) for h in hosts.values()], key=key["all"],
+                 proxy={"queue": QUEUE, "context_fit": {"enabled": True}}, quality={"downgrade_after": f"{period}s"}, default_model="any",
+                 model_ranking_file=ranking_file(f, "ranking: [big, small]\ntasks: {any: small, long: {at_least: small, context: 300000}}\n"),
+                 clients=[{"name": kind, "key": key[kind], "keychain": {kind: {"shared": True}}} for kind in kinds] + [{"name": "all", "key": key["all"], "hosts": "all"}])
+
+    def work(kind, linked, got):
+        _, _, model, body = kinds[kind]
+        headers = bearer(key[kind])
+        if linked:
+            headers |= {"Via": "1.1 olla/v1", "X-Olla-Task": model, "X-Olla-Min-Context": {"task": "300000", "ending": "524288"}.get(kind, "0")}
+        end = time.monotonic() + 3 * period
+        while time.monotonic() < end:
+            r = f.send(body.get("messages") or [user("hi")], "big" if linked else model, headers=headers, **({"tools": body["tools"]} if "tools" in body else {}))
+            got.append((r.status, r.model))
+            time.sleep(1)
+
+    for linked in (False, True):
+        answers = {kind: [] for kind in kinds if not (linked and kind == "general")}
+        threads = [threading.Thread(target=work, args=(kind, linked, got)) for kind, got in answers.items()]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        for kind, got in answers.items():
+            swaps, want = hosts[kind].stats()["swaps"], int(kind == "general")
+            f.check(f"{kind}{' through a link' if linked else ''}: {want} loads in three periods", swaps == want and {s for s, _ in got} == {200},
+                    (swaps, [(k, len(list(g))) for k, g in itertools.groupby(got)]))
+    wait_for(lambda: all(h.stats()["swaps"] == 1 for h in hosts.values()), 3 * period + 10, "all to go back once nobody asks")
+    f.check("and then each goes back once", True)
+
+
 def scenario_live_keys(f):
     a = Mock(f, "a", ["m"], "m")
     alice, bob, on_a = "alice-old-key-0123456789", "bob-old-key-0123456789", "token-on-a-0123456789"

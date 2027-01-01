@@ -34,15 +34,16 @@ func rankedApp(t *testing.T, ranking string) *Application {
 func TestTaskFromAnotherOlla(t *testing.T) {
 	t.Parallel()
 	app := rankedApp(t, "ranking: [Big, Mid, Small]\ntasks: {best: Big, any: {at_least: Small, aliases: [old]}}\n")
+	all := []string{"Small", "Mid", "Big"}
 	for name, tt := range map[string]struct {
 		task   string
 		linked bool
-		want   *int
+		want   []string
 	}{
-		"one that needs the best":    {"best", true, new(0)},
-		"one that needs little":      {"any", true, new(2)},
-		"by another name":            {"OLD", true, new(2)},
-		"one that is not known here": {"theirs", true, new(3)},
+		"one that needs the best":    {"best", true, []string{"Big"}},
+		"one that needs little":      {"any", true, all},
+		"by another name":            {"OLD", true, all},
+		"one that is not known here": {"theirs", true, all},
 		"none":                       {"", true, nil},
 		"from a client":              {"best", false, nil},
 	} {
@@ -51,9 +52,9 @@ func TestTaskFromAnotherOlla(t *testing.T) {
 			r = r.WithContext(domain.WithViaOlla(r.Context()))
 		}
 		r.Header.Set(constants.HeaderXOllaTask, tt.task)
-		var got *int
-		if task := app.taskOf(r, &proxyRequest{}); task != nil {
-			got = task.Floor
+		var got []string
+		if rule := app.linkedRule(r); rule != nil {
+			got = rule.Models
 		}
 		assert.Equal(t, tt.want, got, name)
 	}

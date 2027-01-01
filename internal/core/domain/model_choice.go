@@ -24,6 +24,8 @@ type ModelChoice struct {
 	avoided map[string][]string
 	// better is set for the part of a choice that NamedFirst returns.
 	better *ModelChoice
+	// whole is the choice that this one is a part of, or nil.
+	whole *ModelChoice
 	// part is set if candidates lacks endpoints that the whole choice has.
 	part bool
 }
@@ -88,7 +90,7 @@ func (c *ModelChoice) NamedFirst() *ModelChoice {
 		return c
 	}
 	part := func(wanted func(model string) bool) *ModelChoice {
-		p := &ModelChoice{choiceState: c.choiceState, candidates: make(map[string][]string, len(c.candidates)), degraded: c.degraded, part: true}
+		p := &ModelChoice{choiceState: c.choiceState, candidates: make(map[string][]string, len(c.candidates)), degraded: c.degraded, whole: c, part: true}
 		for url := range c.candidates {
 			if models := slices.DeleteFunc(slices.Clone(c.Candidates(url)), func(m string) bool { return !wanted(m) }); len(models) > 0 {
 				p.candidates[url] = models
@@ -104,6 +106,15 @@ func (c *ModelChoice) NamedFirst() *ModelChoice {
 	others.Loadable = -1
 	named.better = part(func(model string) bool { return model != levels.Named }).WithLevels(&others).Avoid(c.avoided)
 	return named
+}
+
+// Enough returns all models that would do for the request on endpointURL, whichever part of the
+// choice c is.
+func (c *ModelChoice) Enough(endpointURL string) []string {
+	if c.whole != nil {
+		c = c.whole
+	}
+	return c.Candidates(endpointURL)
 }
 
 // Better returns what may answer instead of the named model, where it is loaded already. It is
@@ -244,6 +255,15 @@ func (c *ModelChoice) Limit(endpointURL string, models []string) {
 		c.limited = make(map[string][]string, 1)
 	}
 	c.limited[endpointURL] = models
+}
+
+// LimitTo leaves nothing for any endpoint but these.
+func (c *ModelChoice) LimitTo(endpoints []*Endpoint) {
+	for url := range c.candidates {
+		if !slices.ContainsFunc(endpoints, func(e *Endpoint) bool { return e.URLString == url }) {
+			c.Limit(url, nil)
+		}
+	}
 }
 
 // Pick records the model endpointURL will be asked for.

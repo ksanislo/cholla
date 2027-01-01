@@ -112,8 +112,8 @@ func (p *PrioritySelector) IsNeeded(endpoint *domain.Endpoint) bool {
 		return false
 	}
 	for model := range host.loaded {
-		tier, ranked := l.tierOf(model)
-		if last, known := host.lastNeeded(model, host.back.tier); ranked && known && tier < host.back.tier && now.Sub(last) < l.downgradeAfter {
+		tier, ranked := l.tierOf(plainName(endpoint, model))
+		if last, known := host.lastNeeded(model, host.back.model, now); ranked && known && tier < host.back.tier && now.Sub(last) < l.downgradeAfter {
 			return true
 		}
 	}
@@ -163,14 +163,20 @@ func (l *LoadedModels) goesBack(host *hostModels, endpoint *domain.Endpoint, now
 		return last, false
 	}
 	for model := range host.loaded {
-		tier, ranked := l.tierOf(model)
-		needed, known := host.lastNeeded(model, back.tier)
+		tier, ranked := l.tierOf(plainName(endpoint, model))
+		needed, known := host.lastNeeded(model, back.model, now)
 		if !ranked || !known || tier >= back.tier {
 			return last, false
 		}
 		last = later(last, needed)
 	}
 	return later(last, l.rankedAt), true
+}
+
+// plainName is what the endpoint calls the model that name is another name for. The endpoint
+// lists both as loaded, but the ranking may only have this one.
+func plainName(endpoint *domain.Endpoint, name string) string {
+	return endpoint.Availability.ModelNames().Of(name)
 }
 
 // leaves reports whether the endpoint is to get no more requests that the default model would do
@@ -193,7 +199,7 @@ func (p *PrioritySelector) makeRoom(ctx context.Context, c *swapCandidate, host 
 	c.inUse = c.busy // a chat that was here a moment ago goes on with another model
 	choice := constants.GetModelChoice(ctx)
 	levels := choice.Levels()
-	if !c.hot || levels == nil || l.loadsAlongside(c.model) || levels.Floor < host.back.tier {
+	if !c.hot || levels == nil || l.loadsAlongside(c.model) || !wouldDo(enoughOn(ctx, c.endpoint), host.back.model) {
 		return
 	}
 	wanted, _, _ := choice.PickAmong(c.endpoint.URLString, func(string) bool { return false }, c.endpoint.Availability.MayLoad)
@@ -221,13 +227,14 @@ func (p *PrioritySelector) noteAsked(ctx context.Context, endpoints []*domain.En
 		if !ok || !l.leaves(host, endpoint, now) {
 			continue
 		}
+		enough := enoughOn(ctx, endpoint)
+		if wouldDo(enough, host.back.model) {
+			continue
+		}
 		for _, name := range modelCandidates(ctx, endpoint) {
 			model := normaliseModelName(name)
-			if _, loaded := host.loaded[model]; !loaded {
-				continue
-			}
-			if floor, ranked := l.floorOf(ctx, name); ranked && floor < host.back.tier {
-				host.noteNeed(model, floor, now)
+			if _, loaded := host.loaded[model]; loaded {
+				l.noteNeed(host, model, enough, now)
 			}
 		}
 	}

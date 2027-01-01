@@ -46,6 +46,8 @@ var (
 
 func (f *swapFleet) ask(t *testing.T, ctx context.Context, change func(*domain.ModelLevels), models ...string) string {
 	t.Helper()
+	ctx, end := context.WithCancel(ctx)
+	defer end()
 	ctx, choice := f.atLeast(ctx, change, models...)
 	endpoint, err := f.selector.Select(ctx, f.endpoints)
 	if err != nil {
@@ -208,7 +210,10 @@ func TestLevels_DowngradeSparesChats(t *testing.T) {
 				f.report("big")
 				ctx := domain.WithClient(chatCtx(t, "task"), &domain.Client{Name: "c", SwapProtect: tt.client})
 				ctx, _ = f.atLeast(ctx, func(l *domain.ModelLevels) { l.SwapProtect = tt.task }, wantBig...)
-				if _, err := f.selector.Select(ctx, f.endpoints); err != nil {
+				ctx, end := context.WithCancel(ctx)
+				_, err := f.selector.Select(ctx, f.endpoints)
+				end()
+				if err != nil {
 					t.Fatal(err)
 				}
 				time.Sleep(tt.protected - time.Second)
@@ -290,24 +295,29 @@ func TestLevels_Random(t *testing.T) {
 		for seed := range uint64(30) {
 			rng := rand.New(rand.NewPCG(seed, 1))
 			f := newRankedFleet(after)
-			active := map[string]int{}
+			active, ends := map[string]int{}, map[string][]context.CancelFunc{}
 			loadedAt, needed := map[string]time.Time{}, map[string]map[int]time.Time{}
 			for range 400 {
 				time.Sleep(time.Duration(rng.IntN(4)) * step)
 				for _, endpoint := range f.endpoints {
 					if active[endpoint.Name] > 0 && rng.IntN(2) == 0 {
 						active[endpoint.Name]--
+						ends[endpoint.Name][0]()
+						ends[endpoint.Name] = ends[endpoint.Name][1:]
 						f.selector.DecrementConnections(endpoint)
 					}
 				}
 				before := heldBy(f)
 				f.report(before...)
 				task := tasks[rng.IntN(len(tasks))]
-				ctx, choice := f.atLeast(t.Context(), nil, task...)
+				running, end := context.WithCancel(t.Context())
+				ctx, choice := f.atLeast(running, nil, task...)
 				endpoint, err := f.selector.Select(ctx, f.endpoints)
 				if err != nil {
+					end()
 					t.Fatal(err)
 				}
+				ends[endpoint.Name] = append(ends[endpoint.Name], end)
 				model, _ := choice.Model(endpoint.URLString)
 				host := map[string]int{"a": 0, "b": 1, "c": 2}[endpoint.Name]
 				floor := testTiers[task[0]]

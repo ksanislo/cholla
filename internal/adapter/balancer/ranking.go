@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/thushan/olla/internal/config"
@@ -53,35 +54,89 @@ func (r *ranking) tierOf(model string) (tier int, ok bool) {
 	return tier, ok
 }
 
-// floorOf is the worst tier that would do for the request: a request that a worse model
-// could answer as well does not need a better one, whichever it gets.
-func (r *ranking) floorOf(ctx context.Context, served string) (floor int, ok bool) {
-	choice := constants.GetModelChoice(ctx)
-	if levels := choice.Levels(); levels != nil {
-		return levels.Floor, true
-	}
-	if floor := domain.RequestTaskFrom(ctx).Floor; floor != nil {
-		return *floor, true // the model is the other Olla's choice, and not what its client named
-	}
-	if choice == nil {
-		return r.tierOf(served)
-	}
-	for _, model := range choice.Models() {
-		if tier, ranked := r.tierOf(model); ranked {
-			floor, ok = max(floor, tier), true
-		}
-	}
-	return floor, ok
+// need is that requests which the same models would do for have used one of them.
+type need struct {
+	// enough holds these models, by config.QualityModelKey.
+	enough map[string]struct{}
+	// at is when the last one came or ended, and running how many have not ended.
+	at      time.Time
+	running int
+	// floor is the worst tier among them, or -1 if none has one.
+	floor int
 }
 
-// noteNeed records which tier a request needed the model for.
-func (h *hostModels) noteNeed(model string, floor int, now time.Time) {
+// maxNeeds is how many such sets are told apart for one model. There are about as many as the
+// ranking has tasks, unless every request lists other models.
+const maxNeeds = 64
+
+// enoughOn returns the models that would do for the request on endpoint. That is what is left of
+// its choice there once pictures, tools, the context and the length of the chat have been looked
+// at, so whatever is not among them could not have answered. A better one is needed then, and only
+// then.
+func enoughOn(ctx context.Context, endpoint *domain.Endpoint) []string {
+	if enough := domain.RequestTaskFrom(ctx).Enough; enough != nil {
+		return enough.Candidates(endpoint.URLString) // the model is the other Olla's choice, and not what its client named
+	}
+	if choice := constants.GetModelChoice(ctx); choice != nil {
+		if models := choice.Enough(endpoint.URLString); len(models) > 0 {
+			return models
+		}
+	}
+	return []string{requestedModel(ctx, endpoint)}
+}
+
+// wouldDo reports whether model is one of enough.
+func wouldDo(enough []string, model string) bool {
+	return slices.ContainsFunc(enough, func(m string) bool { return config.QualityModelKey(m) == config.QualityModelKey(model) })
+}
+
+// noteNeed records that a request has used model, or wants to, which enough would do for.
+func (l *LoadedModels) noteNeed(h *hostModels, model string, enough []string, now time.Time) *need {
+	set := make(map[string]struct{}, len(enough))
+	floor := -1
+	for _, name := range enough {
+		set[config.QualityModelKey(name)] = struct{}{}
+		if tier, ranked := l.tierOf(name); ranked {
+			floor = max(floor, tier)
+		}
+	}
 	needs := h.needs[model]
 	if needs == nil {
-		needs = make(map[int]time.Time, 1)
+		needs = make(map[string]*need, 1)
 		h.needs[model] = needs
 	}
-	needs[floor] = now
+	key := strings.Join(slices.Sorted(maps.Keys(set)), "\n")
+	known := needs[key]
+	if known == nil && len(needs) >= maxNeeds {
+		maps.DeleteFunc(needs, func(_ string, n *need) bool { return n.running == 0 && now.Sub(n.at) > l.downgradeAfter })
+		if len(needs) >= maxNeeds {
+			// As if nothing else would have done, which at worst keeps the model for longer.
+			key, set, floor = "", nil, 0
+			known = needs[key]
+		}
+	}
+	if known == nil {
+		known = &need{enough: set, floor: floor}
+		needs[key] = known
+	}
+	known.at = now
+	return known
+}
+
+// noteRun is noteNeed for a request that now goes to the host. It counts until it ends, since an
+// answer may take longer than what the model is kept for.
+func (l *LoadedModels) noteRun(ctx context.Context, h *hostModels, model string, enough []string, now time.Time) {
+	noted := l.noteNeed(h, model, enough, now)
+	if l.downgradeAfter <= 0 {
+		return
+	}
+	noted.running++
+	context.AfterFunc(ctx, func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		noted.running--
+		noted.at = time.Now()
+	})
 }
 
 // noteLoaded starts the clock for models that have just been loaded and forgets the others.
@@ -97,19 +152,31 @@ func (h *hostModels) noteLoaded(now time.Time) {
 		return !loaded && !pending
 	}
 	maps.DeleteFunc(h.since, func(model string, _ time.Time) bool { return gone(model) })
-	maps.DeleteFunc(h.needs, func(model string, _ map[int]time.Time) bool { return gone(model) })
+	maps.DeleteFunc(h.needs, func(model string, _ map[string]*need) bool { return gone(model) })
 }
 
-// lastNeeded is when a request last needed model rather than one of tier, or when it was
-// loaded if none has since. ok is false when that is not known.
-func (h *hostModels) lastNeeded(model string, tier int) (last time.Time, ok bool) {
+// lastNeeded is when something last needed model where lesser would not have done, or when it was
+// loaded if nothing has since. ok is false when it is not known.
+func (h *hostModels) lastNeeded(model, lesser string, now time.Time) (last time.Time, ok bool) {
 	last, ok = h.since[model]
-	for floor, at := range h.needs[model] {
-		if floor < tier && at.After(last) {
-			last = at
+	return later(last, h.lastUsed(model, now, func(n *need) bool {
+		_, would := n.enough[config.QualityModelKey(lesser)]
+		return !would
+	})), ok
+}
+
+// lastUsed is when the last of those requests for model came or ended that count, or zero.
+func (h *hostModels) lastUsed(model string, now time.Time, counts func(*need) bool) (last time.Time) {
+	for _, n := range h.needs[model] {
+		switch {
+		case !counts(n):
+		case n.running > 0:
+			return now
+		default:
+			last = later(last, n.at)
 		}
 	}
-	return last, ok
+	return last
 }
 
 func later(x, y time.Time) time.Time {
@@ -143,7 +210,7 @@ func (p *PrioritySelector) considerDowngrade(ctx context.Context, c *swapCandida
 		return
 	}
 	for model := range host.loaded {
-		if last, known := host.lastNeeded(model, tier); !known || now.Sub(later(last, l.rankedAt)) < l.downgradeAfter {
+		if last, known := host.lastNeeded(model, wanted, now); !known || now.Sub(later(last, l.rankedAt)) < l.downgradeAfter {
 			return
 		}
 	}
@@ -238,17 +305,12 @@ func (p *PrioritySelector) ModelsOn(endpoint *domain.Endpoint) []ModelStatus {
 		_, turn := host.turns[model]
 		status.InUse = active > 0 || turn
 		if status.Tier, status.Ranked = l.tierOf(model); status.Ranked {
-			var needed time.Time
-			for floor, at := range host.needs[model] {
-				if floor <= status.Tier && at.After(needed) {
-					needed = at
-				}
-			}
+			needed := host.lastUsed(model, now, func(n *need) bool { return n.floor <= status.Tier })
 			if !needed.IsZero() {
 				status.LastNeeded = &needed
 			}
-			last, known := host.lastNeeded(model, status.Tier+1)
-			status.Downgradable = known && l.downgradeAfter > 0 && !status.InUse && now.Sub(later(last, l.rankedAt)) >= l.downgradeAfter
+			since, known := host.since[model]
+			status.Downgradable = known && l.downgradeAfter > 0 && !status.InUse && now.Sub(later(later(since, needed), l.rankedAt)) >= l.downgradeAfter
 		}
 		models = append(models, status)
 	}

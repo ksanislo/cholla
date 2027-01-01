@@ -69,10 +69,10 @@ type hostModels struct {
 	ended time.Time
 	// turns holds until when each model counts as in use after a pinned conversation's turn.
 	turns map[string]time.Time
-	// since holds when each loaded model was first seen, and needs when a request last
-	// needed it, by the worst tier that would have done.
+	// since holds when each loaded model was first seen, needs what requests have needed it for,
+	// by the models that would have done.
 	since map[string]time.Time
-	needs map[string]map[int]time.Time
+	needs map[string]map[string]*need
 	// back is about its return to the default model.
 	back goingBack
 	// ahead is the last load that no client waited for.
@@ -224,7 +224,7 @@ func (l *LoadedModels) host(endpointURL string) *hostModels {
 	if !ok {
 		host = &hostModels{
 			pending: make(map[string]*pendingLoad), turns: make(map[string]time.Time),
-			since: make(map[string]time.Time), needs: make(map[string]map[int]time.Time),
+			since: make(map[string]time.Time), needs: make(map[string]map[string]*need),
 		}
 		l.hosts[endpointURL] = host
 	}
@@ -662,9 +662,7 @@ func (l *LoadedModels) record(ctx context.Context, endpoint *domain.Endpoint, na
 			host.turns[model] = until
 		}
 	}
-	if floor, ok := l.floorOf(ctx, name); ok {
-		host.noteNeed(model, floor, now)
-	}
+	l.noteRun(ctx, host, model, enoughOn(ctx, endpoint), now)
 	for other, load := range host.pending {
 		if other == model {
 			clear(load.after)

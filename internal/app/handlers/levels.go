@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"hash"
 	"maps"
@@ -315,22 +316,52 @@ func (a *Application) taskOf(r *http.Request, pr *proxyRequest) *domain.RequestT
 	if floor := qualityFloorOf(pr.profile); floor != nil && floor.rule != nil && !floor.named {
 		return floor.rule.Task
 	}
-	name := r.Header.Get(constants.HeaderXOllaTask)
-	if name == "" || !domain.IsViaOlla(r.Context()) {
+	rule := a.linkedRule(r)
+	if rule == nil {
 		return nil
 	}
+	return &domain.RequestTask{Name: rule.Task.Name, PreferHosts: rule.Task.PreferHosts}
+}
+
+// linkedRule returns what may answer here for the task that another Olla's client has asked for, or
+// nil if that named a model. Nobody has named one for a task that only the other one knows, so
+// any ranked model counts as good enough for that.
+func (a *Application) linkedRule(r *http.Request) *config.LevelRule {
+	name := r.Header.Get(constants.HeaderXOllaTask)
 	named := a.naming(r.Context())
-	if named.quality == nil || named.resolver == nil {
+	if name == "" || !domain.IsViaOlla(r.Context()) || named.quality == nil || named.resolver == nil || len(named.quality.tiers) == 0 {
 		return nil
 	}
 	name, _ = named.resolver.CanonicalAliasName(name)
 	if rule := named.quality.rules[name]; rule != nil {
-		floor := named.quality.worstRank(rule.Models)
-		return &domain.RequestTask{Name: rule.Task.Name, PreferHosts: rule.Task.PreferHosts, Floor: &floor}
+		return rule
 	}
-	// A task that only the other one knows. Nobody has named this model, so it is not kept for it.
-	worst := len(named.quality.tiers)
-	return &domain.RequestTask{Floor: &worst}
+	worst := named.quality.tiers[len(named.quality.tiers)-1]
+	return named.quality.ranking.Rule(config.ModelTask{AtLeast: worst.Models[0]})
+}
+
+// enoughHere returns which models of each endpoint would do for such a request, by the same steps
+// as for one of a client of our own.
+func (a *Application) enoughHere(ctx context.Context, r *http.Request, rule *config.LevelRule, log logger.StyledLogger) *domain.ModelChoice {
+	quality := a.naming(ctx).quality
+	profile := domain.NewRequestProfile(r.URL.Path)
+	profile.ModelName = cmp.Or(rule.Task.Name, config.DefaultModelName)
+	floor := &qualityFloor{ranking: quality, rule: rule, rank: quality.worstRank(rule.Models), needs: a.needsOf(r, quality.ranking.Lacks)}
+	as := &proxyRequest{profile: profile, model: profile.ModelName, requestLogger: log}
+	choose := a.withNeededContext(ctx, as, func(ctx context.Context) ([]*domain.Endpoint, error) {
+		endpoints, err := a.discoveryService.GetHealthyEndpoints(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return a.resolveLevelEndpoints(ctx, profile, floor, usableEndpoints(ctx, endpoints), log), nil
+	})
+	endpoints, err := choose(domain.WithUnavailableEndpoints(ctx))
+	choice := as.modelChoice()
+	if err != nil || choice == nil {
+		return domain.NewModelChoice(nil, nil)
+	}
+	choice.LimitTo(endpoints)
+	return choice
 }
 
 // needsOf reads what a request needs of a model beyond text, of the things that some models
