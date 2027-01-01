@@ -103,7 +103,7 @@ part_release() { # 8: only what was released
   no "staging is not thrown away silently" "holds 1.0.1-beta.10 already" piped stage
   ok "in the right order" bash -c "printf '1.0.1\n1.0.1-rc.1\n1.0.1-beta.10\n1.0.1-beta.2\n' | tr - '~' | sort -V | tr '~' - | xargs | grep -x '1.0.1-beta.2 1.0.1-beta.10 1.0.1-rc.1 1.0.1'"
   ok "1.0.0 goes live" bash -c "$(declare -f); D=$D; rm -r $D-staging; bring_up"; ok "it runs" runs 1.0.0
-  ok "another program in staging" bash -c "$D/deploy.sh stage 1.0.1 && cp /www/peer $D-staging/cholla"
+  ok "another program in staging" bash -c "$D/deploy.sh stage 1.0.1 && cp --remove-destination /www/peer $D-staging/cholla"
   no "is not tested" "not the one that was released" tool test
   ok "a tested one" ready 1.0.1
   sed -i 's/^from=.*/from=http:\/\/192.0.2.1/' $D-staging/release
@@ -419,7 +419,7 @@ fill() { head -c 4G /dev/zero >/opt/filler 2>/dev/null; df -k --output=avail /op
 part_full() { # a disk without any room
   mount -t tmpfs -o size=700m,mode=755 none /opt
   ok "1.0.0 goes live" bring_up; ok "stage" tool stage 1.0.1
-  echo "# an hour of work" >>$D-staging/settings/cholla.yaml; : >$D-staging/cholla; fill
+  echo "# an hour of work" >>$D-staging/settings/cholla.yaml; rm $D-staging/cholla; : >$D-staging/cholla; fill
   no "what is staged is not thrown away if the next has no room" "the disk of /opt is full" tool stage 1.0.1-rc.1 --replace
   ok "the edit is still there" grep -q "an hour of work" $D-staging/settings/cholla.yaml; rm /opt/filler
   echo "- with everything that deploy.sh writes on it"
@@ -441,12 +441,14 @@ part_full() { # a disk without any room
 part_down() { # a way to a release that works, whatever is broken
   ok "1.0.0 goes live" bring_up; ok "1.0.1 is ready" ready 1.0.1; ok "activate" tool activate
   echo "- the one before is damaged"
-  cp -a $D-old/cholla /var/tmp/good.cholla; truncate -s 1000000 $D-old/cholla; before=$(pid)
+  # A program that has just ended can still be "busy" for some milliseconds, so none is written into.
+  cp -a $D-old/cholla /var/tmp/good.cholla; cp -a --remove-destination /var/tmp/good.cholla /var/tmp/bad.cholla; truncate -s 1000000 /var/tmp/bad.cholla
+  cp -a --remove-destination /var/tmp/bad.cholla $D-old/cholla; before=$(pid)
   no "a revert looks first" "no way back: its program is damaged" tool revert
   ok "1.0.1 has not even been restarted" test "$before" = "$(pid)"; ok "it runs" runs 1.0.1; ok "the folders" folders - 1.0.1 1.0.0
   ok "another one" ready 1.0.1-rc.1
   no "the damaged one is not deleted unseen" "files of the release were changed" tool activate
-  cp -a /var/tmp/good.cholla $D-old/cholla
+  cp -a --remove-destination /var/tmp/good.cholla $D-old/cholla
 
   echo "- one byte too many in the live one"
   ok "activate" tool activate; rm -rf $D-old; printf x >>$D/LICENSE
