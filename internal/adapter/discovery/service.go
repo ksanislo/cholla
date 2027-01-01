@@ -205,6 +205,7 @@ func (s *ModelDiscoveryService) DiscoverEndpoint(ctx context.Context, endpoint *
 	if err != nil {
 		if ctx.Err() == nil && !errors.Is(err, errDiscoveryStopped) {
 			s.handleDiscoveryError(endpoint, err)
+			endpoint.Availability.ListFailed()
 		}
 		return err
 	}

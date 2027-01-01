@@ -60,6 +60,8 @@ type proxyRequest struct {
 	// notForTask is set when a wildcard would have sent the unknown name to a chat model, but
 	// the request is not a chat.
 	notForTask bool
+	// oldLists is set if all that is known of the hosts that were chosen is from before the start.
+	oldLists bool
 	// paused is set when only paused endpoints could have served the request.
 	paused      bool
 	hadError    bool
@@ -563,6 +565,12 @@ func (a *Application) acceptingEndpoints(ctx context.Context, pr *proxyRequest, 
 		// Before the choice, or one that is asked in between would be missed.
 		pending := a.firstLooksPending(ctx)
 		endpoints, err := a.acceptingNow(ctx, pr, choose)
+		if err == nil && pr.oldLists {
+			if !a.awaitLists(ctx, endpoints, deadline) {
+				return endpoints, nil
+			}
+			continue
+		}
 		if err != nil || len(endpoints) > 0 || pending == 0 || pr.pausedWhy != newHostError {
 			return endpoints, err
 		}
@@ -574,6 +582,27 @@ func (a *Application) acceptingEndpoints(ctx context.Context, pr *proxyRequest, 
 		}
 		pr.paused, pr.pausedWhy, pr.profile.RoutingDecision = false, "", nil
 	}
+}
+
+// awaitLists waits until one of endpoints has said which models it has now, and reports whether
+// it has.
+func (a *Application) awaitLists(ctx context.Context, endpoints []*domain.Endpoint, deadline time.Time) bool {
+	awaited := func() (n int) {
+		for _, endpoint := range endpoints {
+			if endpoint.Availability.ListAwaited() {
+				n++
+			}
+		}
+		return n
+	}
+	before := awaited()
+	for now := before; now > 0 && now == before; now = awaited() {
+		if ctx.Err() != nil || time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(firstLookPoll)
+	}
+	return before > 0
 }
 
 // chatListWait is how long a conversation from before a restart waits for the hosts to say which
@@ -627,6 +656,7 @@ func (a *Application) firstLooksPending(ctx context.Context) (pending int) {
 // the model first and must not. If that leaves none, it notes whether the reason is a pause,
 // so that the client is told to come back rather than that there is no such model.
 func (a *Application) acceptingNow(ctx context.Context, pr *proxyRequest, choose func(context.Context) ([]*domain.Endpoint, error)) ([]*domain.Endpoint, error) {
+	pr.oldLists = false
 	choose = a.withNeededContext(ctx, pr, choose)
 	if floor := qualityFloorOf(pr.profile); floor != nil && floor.rule != nil && a.pinnedModelFn != nil {
 		floor.kept = a.pinnedModelFn(ctx)
@@ -638,7 +668,7 @@ func (a *Application) acceptingNow(ctx context.Context, pr *proxyRequest, choose
 	if err != nil {
 		return nil, err
 	}
-	endpoints = domain.AcceptingRequests(endpoints, pr.wantedModels)
+	endpoints = a.preferNewLists(pr, domain.AcceptingRequests(endpoints, pr.wantedModels))
 	if len(endpoints) == 0 && a.mayTurnUp(ctx, pr) {
 		pr.paused, pr.pausedWhy = true, newHostError
 		pr.profile.RoutingDecision = ports.NewRoutingDecision("availability", ports.RoutingActionRejected, "new host")
@@ -664,6 +694,20 @@ func (a *Application) acceptingNow(ctx context.Context, pr *proxyRequest, choose
 		pr.profile.RoutingDecision = ports.NewRoutingDecision("availability", ports.RoutingActionRejected, "paused")
 	}
 	return nil, nil
+}
+
+// preferNewLists leaves out the endpoints of which it is only known from before the start that
+// they have the model, if others surely have it.
+func (a *Application) preferNewLists(pr *proxyRequest, endpoints []*domain.Endpoint) []*domain.Endpoint {
+	if pr.model == "" {
+		return endpoints
+	}
+	sure := slices.DeleteFunc(slices.Clone(endpoints), (*domain.Endpoint).MayLackModels)
+	if len(sure) == 0 {
+		pr.oldLists = len(endpoints) > 0
+		return endpoints
+	}
+	return sure
 }
 
 // mayTurnUp reports whether the model that nothing here has may be on a host that is new, or that
