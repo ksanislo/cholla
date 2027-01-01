@@ -113,6 +113,7 @@ func (r *Remembered) Restore(ctx context.Context, s *ModelDiscoveryService, endp
 		host := &hosts[i]
 		models := make([]*domain.ModelInfo, 0, len(host.Models))
 		var namesOnly []string
+		shown := make([]domain.ShownModel, 0, len(host.Models))
 		for _, model := range host.Models {
 			if model.ModelInfo == nil || model.Name == "" {
 				continue
@@ -121,9 +122,11 @@ func (r *Remembered) Restore(ctx context.Context, s *ModelDiscoveryService, endp
 			if model.ModelInfo.NameOnly {
 				namesOnly = append(namesOnly, model.Name)
 			}
+			shown = append(shown, domain.ShownModel{Name: model.Name, Quant: model.Quant, Context: model.Context})
 			models = append(models, model.ModelInfo)
 		}
 		endpoint.Availability.Remember(host.Seen)
+		endpoint.Availability.RememberShown(shown)
 		if len(host.Installed) > 0 && endpoint.LoadedModelsFormat == domain.LoadedModelsSaguaro {
 			endpoint.Availability.SetInstalled(host.Installed)
 		}
@@ -249,10 +252,11 @@ func (s *ModelDiscoveryService) toRemember(endpoint *domain.Endpoint) (remembere
 	for _, model := range listed {
 		known := *model
 		known.LastSeen = time.Time{}
-		// What the host says now, so that the model is still shown as it was while it is off.
+		// What the host says now, or what it said before this Olla was started, so that the
+		// model is still shown as it was while the host is off.
 		host.Models = append(host.Models, rememberedModel{
 			ModelInfo: &known, NameOnly: model.NameOnly,
-			Quant: said.Quant(model.Name), Context: said.ContextOf(model.Name),
+			Quant: said.ShownQuant(model.Name), Context: said.ShownContext(model.Name),
 		})
 	}
 	slices.SortStableFunc(host.Models, func(x, y rememberedModel) int { return strings.Compare(x.Name, y.Name) })

@@ -208,19 +208,35 @@ func TestRemembered_QuantAndContext(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, os.SameFile(first, second), "nothing new, nothing written")
 
-	// A file that has neither field is read, and shows nothing.
-	require.NoError(t, os.WriteFile(kept.path, []byte(`[{"seen":"2026-01-01T00:00:00Z","name":"host","at":"`+addressMark(endpoint)+`","models":[{"name":"big"}]}]`), 0o600))
+	// A host that is never asked again still shows what it said, and the file keeps it.
 	kept.Close()
 	s2, endpoint2 := began()
 	kept = NewRemembered(statefolder.New(folder))
 	require.NoError(t, kept.Restore(t.Context(), s2, []*domain.Endpoint{endpoint2}))
+	assert.Equal(t, "Q4_K", endpoint2.Availability.ShownQuant("big"))
+	assert.EqualValues(t, 8192, endpoint2.Availability.ShownContext("big"))
+	assert.Empty(t, endpoint2.Availability.Quant("big"), "and no choice of a host may use it")
+	assert.Zero(t, endpoint2.Availability.ContextOf("big"))
 	require.NoError(t, kept.Save(s2, []*domain.Endpoint{endpoint2}))
-	text, err = os.ReadFile(kept.path)
+	ext, err := os.ReadFile(kept.path)
 	require.NoError(t, err)
-	require.NoError(t, json.Unmarshal(text, &hosts))
+	require.NoError(t, json.Unmarshal(ext, &hosts))
 	require.Len(t, hosts[0].Models, 1)
-	assert.NotContains(t, string(text), "quant")
-	assert.NotContains(t, string(text), "context")
+	assert.Equal(t, "Q4_K", hosts[0].Models[0].Quant)
+
+	// A file that has neither field is read, and shows nothing.
+	require.NoError(t, os.WriteFile(kept.path, []byte(`[{"seen":"2026-01-01T00:00:00Z","name":"host","at":"`+addressMark(endpoint)+`","models":[{"name":"big"}]}]`), 0o600))
+	kept.Close()
+	s3, endpoint3 := began()
+	kept = NewRemembered(statefolder.New(folder))
+	require.NoError(t, kept.Restore(t.Context(), s3, []*domain.Endpoint{endpoint3}))
+	assert.Empty(t, endpoint3.Availability.ShownQuant("big"))
+	assert.Zero(t, endpoint3.Availability.ShownContext("big"))
+	require.NoError(t, kept.Save(s3, []*domain.Endpoint{endpoint3}))
+	ext, err = os.ReadFile(kept.path)
+	require.NoError(t, err)
+	assert.NotContains(t, string(ext), "quant")
+	assert.NotContains(t, text, "context")
 }
 
 func TestAddressMark(t *testing.T) {
