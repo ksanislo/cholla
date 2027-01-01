@@ -7,6 +7,7 @@ export CHOLLA_TEST_RELEASES=http://127.0.0.1:8000 SUDO_USER=alice
 ok() { [[ ! -e /tmp/out ]] || mv /tmp/out /tmp/prev; if "${@:2}" >/tmp/out 2>&1; then echo "ok    $1"; else echo "BAD   $1"; { grep '^BAD' /tmp/out; tail -6 /tmp/out; } | sed 's/^/        /'; bad=$((bad + 1)); fi; }
 # no WHAT TEXT COMMAND...: it must be refused, and for that reason
 no() { [[ ! -e /tmp/out ]] || mv /tmp/out /tmp/prev; if "${@:3}" >/tmp/out 2>&1; then echo "BAD   $1 (was accepted)"; bad=$((bad + 1)); elif grep -q -- "$2" /tmp/out; then echo "ok    $1: $(grep -- "$2" /tmp/out | tail -1 | cut -c1-170)"; else echo "BAD   $1, but not because of '$2'"; tail -25 /tmp/out; bad=$((bad + 1)); fi; }
+fails() { ! "$@"; }
 latest() { echo "$1" >/var/tmp/latest; }
 piped() { bash -s -- "$@" </www/deploy.sh; }
 tool() { "$D/deploy.sh" "$@"; }
@@ -58,7 +59,7 @@ until_paused() {
   cat /tmp/paused.out
   return 1
 }
-nothing_open() { ok "nothing is left open" bash -c "! ls -d $D*/activating $D*/reverting $D/replaced $D*/older /run/cholla/changing /var/lib/cholla-deploy /etc/systemd/system/cholla-deploy-boot.service /etc/systemd/system/multi-user.target.wants/cholla-deploy-boot.service 2>/dev/null"; }
+nothing_open() { ok "nothing is left open" bash -c "! ls -d $D*/activating $D*/reverting $D/replaced $D*/older /run/cholla/changing /run/cholla-deploy.changing /var/lib/cholla-deploy /etc/systemd/system/cholla-deploy-boot.service /etc/systemd/system/multi-user.target.wants/cholla-deploy-boot.service 2>/dev/null"; }
 go_on() { rm -f /run/cholla-deploy.pause-*; wait; }
 
 part_setup() {
@@ -152,7 +153,7 @@ part_untested() { # 1, 2, 7
   ok "status finds no hand edit any more" bash -c "! $D/deploy.sh status | grep '^$D .*CHANGED'"
 
   echo "- settings that are wrong"
-  ok "a change of settings only" tool stage --settings; ok "is the same program" folders 1.0.1 1.0.1 1.0.0
+  ok "a change of settings only" tool stage --settings; ok "says what it has" grep "with the live settings\. Edit" /tmp/prev; ok "is the same program" folders 1.0.1 1.0.1 1.0.0
   echo "nonsense: [" >>$D-staging/settings/cholla.yaml
   no "settings that do not validate" "does not accept its settings" tool test
   ok "again" tool stage --settings --replace
@@ -328,8 +329,12 @@ part_kills() { # 5: the tool is killed
   for step in 5 6 7 8; do
     ok "1.0.1-rc.1 is ready" ready 1.0.1-rc.1; ok "activate" tool activate
     ok "a draft" tool stage 1.0.0
-    ok "revert stands at $step" until_paused $step tool revert
-    kill_tool; wait
+    # Who waits for the job asks systemd about it, and this lets time pass after an answer like "activating".
+    ((step != 8)) || { printf '#!/bin/sh\n/usr/bin/systemctl "$@"; c=$?\ncase "$*" in "status cholla-deploy" | "is-active cholla-deploy") [ $c = 0 ] || sleep 1.5 ;; esac\nexit $c\n' >/usr/local/bin/systemctl; chmod +x /usr/local/bin/systemctl; }
+    ok "revert stands at $step" until_paused $step tool revert; job=$!
+    kill_tool
+    if ((step == 5)); then ok "the caller hears that it did not happen" fails wait "$job"; else ok "the caller hears that it went well" wait "$job"; fi
+    rm -f /usr/local/bin/systemctl; hash -r
     ok "it ends by itself" settled
     if ((step == 5)); then ok "1.0.1-rc.1 is live" runs 1.0.1-rc.1; else ok "1.0.1 is live" runs 1.0.1; fi
     ok "only the three folders" only_three
@@ -364,11 +369,71 @@ part_power-after() {
 }
 
 part_boot() { # 5: only the old one is there
+  echo "- and is somebody's own, with a service that runs from it"
+  mkdir -p $D-old/data; echo precious >$D-old/data/x; cp /bin/sleep $D-old/worker
+  printf '[Service]\nWorkingDirectory=%s/data\nExecStart=%s/worker 1000000\n' $D-old $D-old >/etc/systemd/system/mine.service; systemctl daemon-reload; systemctl start mine
+  ok "stage" piped stage; ok "it is where it was" test -e $D-old/data/x -a ! -e $D
+  ok "its service starts again" systemctl restart mine; sleep 1; ok "and runs" systemctl is-active mine
+  own_settings; ok "test" staged test --nothing-live; no "it is not deleted unseen" "release-old" staged activate
+  ok "it is still there" grep precious $D-old/data/x; systemctl stop mine; rm -rf $D-old $D-staging
+  echo "- it is a release"
   ok "1.0.0 goes live" bring_up
   systemctl stop cholla; mv $D $D-old
   ok "the service starts" systemctl start cholla; sleep 2
   ok "from the old one" runs 1.0.0; ok "the folders" folders - 1.0.0 -
   kill -9 "$(pid)"; sleep 4; ok "a crash is no reason to change anything" folders - 1.0.0 -
+  systemctl stop cholla; mv $D $D-old
+  ok "a call finds it too" bash /www/deploy.sh stage 1.0.1; ok "the folders" folders 1.0.1 1.0.0 -; ok "it runs" runs 1.0.0
+}
+
+# as_before PID: nobody has restarted the gateway, and it answers
+as_before() { [[ $(pid) == "$1" ]] && answers small-chat || { echo "was $1, is $(pid)"; systemctl status cholla -n 5 --no-pager; false; }; }
+part_hand() { # somebody replaces files and renames folders by hand, and the gateway runs on
+  ok "1.0.0 goes live" bring_up; ok "1.0.1 is ready" ready 1.0.1; ok "activate" tool activate; was=$(pid)
+  echo "- the program is replaced by the same one, as from a backup"
+  cp $D/cholla /opt/new; mv /opt/new $D/cholla
+  ok "status says so" bash -c "$D/deploy.sh status | grep 'PROGRAM FILE WAS REPLACED'"
+  ok "stage" tool stage 1.0.1-rc.1; ok "says that nothing is restarted" grep "nothing is restarted for that" /tmp/prev; ok "nothing was" as_before "$was"
+  ok "test" tool test; ok "nothing was restarted" as_before "$was"
+  echo "- by one that does not run"
+  cp /bin/false /opt/new; mv /opt/new $D/cholla
+  ok "release-old" tool release-old; sleep 3; ok "nothing was restarted" as_before "$was"
+  ok "stage" tool stage 1.0.2 --replace; ok "nothing was restarted" as_before "$was"
+  ok "test finds the live one" tool test; ok "nothing was restarted" as_before "$was"
+  no "one that crashes: the way back is there all the same" "1.0.2 did not work, 1.0.1 is live again" tool activate; grep "way back" /tmp/out | sed 's/^/      /'
+  ok "1.0.1 runs" runs 1.0.1; ok "its own file is back" bash -c "! $D/deploy.sh status | grep 'NOT THE RELEASED ONE\|REPLACED\|BY HAND'"
+  echo "- it is deleted"
+  was=$(pid); rm $D/cholla
+  ok "stage" tool stage 1.0.1-rc.1 --replace; ok "test" staged test; ok "nothing was restarted" as_before "$was"
+  ok "activate" staged activate; ok "it runs" runs 1.0.1-rc.1; was=$(pid); rm $D/cholla
+  ok "revert" $D/deploy.sh revert; ok "1.0.1 runs" runs 1.0.1; ok "the other is whole again" test -x $D-staging/cholla
+  echo "- the folders are renamed"
+  rm -rf $D-staging; was=$(pid); mv $D $D-old; cp -a $D-old $D
+  ok "a call" tool release-old; ok "says where it runs" grep "runs from $D-old and not from $D" /tmp/prev; ok "nothing was restarted" as_before "$was"
+  kill -STOP "$was"; ok "if it does not answer" tool release-old; ok "the next call puts it right" runs 1.0.1; nothing_open
+}
+
+fill() { head -c 4G /dev/zero >/opt/filler 2>/dev/null; df -k --output=avail /opt | tail -1 | xargs echo "      KB free:"; }
+part_full() { # a disk without any room
+  mount -t tmpfs -o size=700m,mode=755 none /opt
+  ok "1.0.0 goes live" bring_up; ok "stage" tool stage 1.0.1
+  echo "# an hour of work" >>$D-staging/settings/cholla.yaml; : >$D-staging/cholla; fill
+  no "what is staged is not thrown away if the next has no room" "the disk of /opt is full" tool stage 1.0.1-rc.1 --replace
+  ok "the edit is still there" grep -q "an hour of work" $D-staging/settings/cholla.yaml; rm /opt/filler
+  echo "- with everything that deploy.sh writes on it"
+  for f in var/lib var/log etc/systemd/system; do mkdir -p /opt/.all/$f; cp -a /$f/. /opt/.all/$f/; mount --bind /opt/.all/$f /$f; done
+  ok "1.0.1 is ready" ready 1.0.1; was=$(pid); fill
+  no "an activation says so first" "is full, or almost" tool activate; ok "nothing was restarted" as_before "$was"; ok "the folders" folders 1.0.1 1.0.0 -; nothing_open
+  no "a test says so" "is full, or almost" tool test
+  rm /opt/filler; ok "test" tool test; ok "with room" tool activate; ok "1.0.1 runs" runs 1.0.1
+  echo "- it fills up in the middle"
+  ok "1.0.1-rc.1 is ready" ready 1.0.1-rc.1; ok "restarted" until_paused 4 tool activate; job=$!; fill; rm -f /run/cholla-deploy.pause-*
+  ok "the activation says that it went well" wait "$job"; grep ^cholla: /tmp/paused.out | sed 's/^/      /'; ok "1.0.1-rc.1 runs" runs 1.0.1-rc.1; nothing_open
+  rm /opt/filler; fill # what was deleted has made room
+  ok "a revert goes on" tool revert; ok "says so" grep "The revert goes on" /tmp/prev; cp /tmp/prev /tmp/out; grep -v "^[^c]" /tmp/out | sed 's/^/      /'; ok "1.0.1 runs" runs 1.0.1; ok "the folders" folders 1.0.1-rc.1 1.0.1 -; nothing_open
+  rm /opt/filler; ok "1.0.2 is ready" ready 1.0.2; ok "renamed" until_paused 3 tool activate; job=$!; fill; rm -f /run/cholla-deploy.pause-*
+  ok "one that crashes is an error" fails wait "$job"; ok "says so" grep "1.0.2 did not work, 1.0.1 is live again" /tmp/paused.out; ok "1.0.1 runs" runs 1.0.1; nothing_open
+  rm /opt/filler
 }
 
 part_down() { # a way to a release that works, whatever is broken
@@ -426,9 +491,30 @@ part_down() { # a way to a release that works, whatever is broken
   runuser -u alice -- sh -c 'flock -n /run/lock/cholla-deploy.lock sleep 5' & sleep 0.3
   ok "nobody else can hold the lock" tool stage 1.0.1 --replace
   no "nor open it for writing" "Permission denied" runuser -u alice -- sh -c ': >>/run/cholla-deploy.lock'
+  no "nor for reading, which is enough to hold it" "Permission denied" runuser -u alice -- sh -c ': </run/cholla-deploy.lock'
+  chmod 0644 /run/cholla-deploy.lock # as an earlier version has left it
+  runuser -u alice -- sh -c 'exec 9</run/cholla-deploy.lock; flock 9; touch /tmp/holds; exec sleep 300' & for _ in $(seq 50); do [[ ! -e /tmp/holds ]] || break; sleep 0.1; done
+  no "who has opened it before is named" "alice keeps /run/cholla-deploy.lock open" tool test
+  pkill -u alice -x sleep; ok "after that it works" tool test; ok "and is for root only" mode /run/cholla-deploy.lock "600 root root"
   runuser -u cholla -- mkdir -p /run/cholla/changing/x
   ok "nor be in the way" tool test; ok "activate" tool activate; ok "1.0.1 runs" runs 1.0.1
-  ok "stage" tool stage --settings
+  ok "the next one" ready 1.0.1-rc.1
+  runuser -u cholla -- python3 - <<'PY' &
+# The service's user makes the mark itself, all the time: as a file, and as a folder with something in it
+import os
+m = "/run/cholla/changing"
+n = 0
+while not os.path.exists("/var/tmp/enough"):
+    n += 1
+    try:
+        if n % 2000 < 1000: os.close(os.open(m, os.O_CREAT | os.O_WRONLY))
+        else: os.makedirs(m + "/x", exist_ok=True)
+    except OSError: pass
+PY
+  sleep 0.5; ok "nor while it makes the mark again and again" tool activate; ok "1.0.1-rc.1 runs" runs 1.0.1-rc.1
+  ok "and back" tool revert; ok "1.0.1 runs" runs 1.0.1
+  touch /var/tmp/enough; wait; rm -rf /run/cholla/changing; nothing_open; rm /var/tmp/enough
+  ok "stage" tool stage --settings --replace
   printf '[Service]\nEnvironment="AGENTS=agents-key-of-the-test-0000000000000000" OLLA_MARKER=visible-secret\n' >$D-staging/settings/service.conf
   sed -i 's|key_file: keys/agents.key|key: "${AGENTS}"|' $D-staging/settings/cholla.yaml
   runuser -u alice -- python3 - >/tmp/seen <<'PY' &
@@ -639,12 +725,57 @@ old_setup() {
   old_functions
 }
 
+part_fallback() { # the old service has a stand-in, which would push something else aside
+  old_setup
+  printf '[Service]\nExecStart=/bin/sleep 1000000\n' >/etc/systemd/system/fake-llm.service
+  printf '[Unit]\nConflicts=fake-llm.service\n[Service]\nExecStart=/bin/sleep 1000000\n' >/etc/systemd/system/old-swap.service
+  mkdir /etc/systemd/system/cholla-house.service.d
+  printf '[Unit]\nOnFailure=old-swap.service\n[Service]\nExecStartPre=/bin/echo WARN the lamp of this machine is broken\nTimeoutStopSec=45\n' >/etc/systemd/system/cholla-house.service.d/mine.conf
+  sed -i 's/shutdown_timeout: 2s/shutdown_timeout: 25s/' /srv/old/cholla.yaml
+  systemctl daemon-reload; systemctl restart cholla cholla-house; systemctl start fake-llm; sleep 3
+  ok "the old services run" old_runs
+  stands() { systemctl is-active -q fake-llm && ! systemctl is-active -q old-swap || { systemctl status cholla-house old-swap fake-llm -n 4 --no-pager; false; }; }
+  hosts() { for p in 19001 19002; do curl -s -o /dev/null -H 'Content-Type: application/json' -d "$1" 127.0.0.1:$p/_mock/behaviour; done; }
+  echo "- the log of the service that is compared with"
+  ok "stage" piped stage 1.0.1; own_settings
+  printf '[Service]\nExecStartPost=/bin/echo WARN the lamp of this machine is broken\n' >$D-staging/settings/service.conf
+  ok "a warning that the one behind --live has too is not new" staged test --live http://127.0.0.1:40116
+  no "but it is beside another one" "has not passed" staged test --live $P; ok "says so" grep "BAD   new in the log: .*the lamp" /tmp/prev
+  rm $D-staging/settings/service.conf; ok "test" staged test --live $P
+  echo "- a take-over that has to kill the old one, which has an answer under way"
+  hosts '{"mode":"slow","latency_ms":120000}'
+  curl -s -o /dev/null -m 130 -H "Authorization: Bearer $(cat /var/tmp/keys/agents.key)" -H 'Content-Type: application/json' -d '{"model":"small-chat","messages":[{"role":"user","content":"hi"}]}' http://127.0.0.1:40116/olla/proxy/v1/chat/completions &
+  sleep 1; hosts '{"mode":"ok"}' # the answer under way stays slow, and the linked gateway has to find its hosts well again
+  for _ in $(seq 60); do curl -fs -o /dev/null -H "Authorization: Bearer $(cat /var/tmp/keys/peer.token)" 127.0.0.1:40115/olla/fleet && break; sleep 1; done
+  ok "renamed" until_paused 2 staged activate --live $P --take-over cholla cholla-house; job=$!; rm -f /run/cholla-deploy.pause-*
+  ok "the take-over" wait "$job"; grep ^cholla: /tmp/paused.out | sed 's/^/      /'
+  ok "it had to be killed" bash -c "journalctl -u cholla-house --no-pager -o cat | grep -i 'status=9\|SIGKILL'"
+  ok "1.0.1 runs" runs 1.0.1; ok "the stand-in was not started" stands; ok "nothing of it stays" bash -c "! ls /run/systemd/system/*/zz-cholla-deploy.conf"
+  ok "revert" tool revert; sleep 1; ok "the old services are back" old_runs; ok "the stand-in was not started" stands
+  ok "a real failure" systemctl kill -s KILL cholla-house; sleep 2; ok "still starts it" systemctl is-active old-swap
+}
+
+part_program() { # what answers is a program that is no service
+  mkdir -p /srv/old/keys; cp -R /srv/peer/. /srv/old/; cp /www/cholla.yaml /www/ranking.yaml /srv/old/; cp /var/tmp/keys/* /srv/old/keys/; chown -R alice /srv/old
+  (cd /srv/old && exec setsid runuser -u alice -- ./cholla -c cholla.yaml >/srv/old/out 2>&1) &
+  for _ in $(seq 100); do answers small-chat && break; sleep 0.2; done; ok "the old one answers" answers small-chat; was=$(pgrep -u alice -x cholla)
+  ok "stage" piped stage 1.0.1; own_settings; ok "test" staged test; ok "says that there is no log" grep "no log to compare with" /tmp/prev
+  no "it is found before anything is set up" "(process $was) listens at $P and is no service" staged activate
+  ok "no service is there" test -z "$(systemctl cat cholla 2>/dev/null)" -a ! -e $D; nothing_open; ok "the old one still answers" answers small-chat
+  kill "$was"; while kill -0 "$was" 2>/dev/null; do sleep 0.1; done
+  ok "once it has ended" staged activate; ok "1.0.1 runs" runs 1.0.1
+}
+
 part_takeover() {
   old_setup
   ok "the old services run" old_runs
   ok "stage beside them" piped stage 1.0.2; own_settings
   ok "test against the old one" staged test --live $P
   no "not without being told" "not from this tool" staged activate
+  no "nor if only another one is named" "cholla.service that is not from this tool" staged activate --take-over cholla-house
+  sed -i 's/40114/40116/' $D-staging/settings/cholla.yaml; ok "on the port of the other one" staged test --live $P
+  no "which has to be named too" "of the service cholla-house listens at http://127.0.0.1:40116" staged activate --take-over cholla
+  ok "the old services still run" old_runs; sed -i 's/40116/40114/' $D-staging/settings/cholla.yaml; ok "test" staged test --live $P
   no "one that does not work" "did not work" staged activate --live $P --take-over cholla cholla-house; tail -1 /tmp/out | sed 's/^/      /'
   sleep 1; ok "the old services are back" old_runs; ok "nothing of it is left in the live folder" test ! -e $D/before-cholla
   ok "stage" bash -c "bash /www/deploy.sh stage 1.0.1 --replace"; own_settings; ok "test" staged test --live $P

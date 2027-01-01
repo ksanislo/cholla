@@ -62,7 +62,7 @@ sudo /opt/cholla/deploy.sh revert             # back, if you do not like it
 After a power cut in the middle of a change, the release that worked before runs again. `status` shows what is where.
 
 !!! warning "Never replace files of the live release by hand"
-    Not the program in `/opt/cholla` either, and not with the same file from a backup. The tool then takes the running one for another release, and its next call, whichever it is, restarts the gateway. If the new file does not run, the gateway is down until you `revert`. If `status` says that the live release does not run although the gateway answers, find out why before you call anything else.
+    The gateway goes on with the program that it has, and the next start takes the file that is there, which may not run. `status` and every other call say so, and none of them restarts a gateway that answers because of it. The next `activate` or `revert` puts the program that runs back into its folder first, so that the way back works.
 
 ## What the test compares
 
@@ -79,7 +79,7 @@ requests:                      # more requests to try
 
 Coming from 0.17.0-beta.1 or an earlier version, one difference is meant. A client without a `max_rank` may now claim rank 5 at most: give `max_rank: 9` to those whose requests are urgent, and accept `the rank of NAME: a 9 counts as 5` for the others. What becomes of unknown names is then not compared, since these versions do not tell.
 
-It finds the live one by itself, or you give `--live URL`. If there is none to compare with, say `--nothing-live`.
+It finds the live one by itself, or you give `--live URL`. The log is compared with that of the service behind that address. If there is none to compare with, say `--nothing-live`.
 
 !!! warning "A model has to be loaded"
     The test never makes a host load or switch a model, not even the [default model](../configuration/reference.md#default-model) that a host would go back to. So at least one host has to report a model that is loaded. A Saguaro and a linked gateway do so by themselves, llama-swap and llama.cpp with [`loaded_models_url` or `slots_url`](../configuration/reference.md). Otherwise no real answer can be checked, `test` and `activate` refuse, and you have to load a model first. Where no host ever reports what it has loaded, this tool can install Cholla, but not upgrade it.
@@ -109,8 +109,8 @@ sudo /opt/cholla-staging/deploy.sh activate --take-over cholla
 - The copies become readable for the service only, whoever owned the files before.
 
 !!! warning "If something listens on the port already, give `--take-over`"
-    With the name of its service. Without it `activate` may go ahead, fail because the port is taken, and leave a service that tries again every 2 seconds. A program that is not a service cannot be taken over: end it after the test, right before `activate`.
+    With the name of its service. Without it `activate` refuses and names the program. One that is not a service cannot be taken over: end it after the test, right before `activate`.
 
-`activate --take-over cholla other-service` replaces services that were not made by this tool. Their service files and the folder that was there go to `/opt/cholla-old`, and `revert` brings them back. The services from before hand no port over, so connections are refused for a second or two, both ways.
+`activate --take-over cholla other-service` replaces services that were not made by this tool. Their service files and the folder that was there go to `/opt/cholla-old`, and `revert` brings them back. The services from before hand no port over, so connections are refused for a second or two, both ways. An old service that is still busy after 10 seconds is killed. That does not count as a failure, so that what its `OnFailure=` names is not started.
 
 That folder may hold keys, backups or a history that exist nowhere else. So the next activation does not delete it before you have looked at it: `release-old` shows what is in it, with sizes, and gives a code. `release-old CODE` allows exactly that to be deleted. The same holds for anything else in the three folders that the tool has not put there.
