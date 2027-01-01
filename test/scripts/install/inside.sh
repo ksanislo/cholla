@@ -54,7 +54,7 @@ until_paused() {
   rm -f /run/cholla-deploy.paused /run/cholla-deploy.pause-*
   touch "/run/cholla-deploy.pause-$1"
   "${@:2}" >/tmp/paused.out 2>&1 &
-  for _ in $(seq 300); do [[ ! -e /run/cholla-deploy.paused ]] || return 0; sleep 0.1; done
+  for _ in $(seq "${patient:-300}"); do [[ ! -e /run/cholla-deploy.paused ]] || return 0; sleep 0.1; done
   cat /tmp/paused.out
   return 1
 }
@@ -563,6 +563,15 @@ part_port() { # the kernel has given the port away
   ok "1.0.2 is ready" ready 1.0.2; systemctl stop cholla; hold 9
   no "one that crashes, and a taken port before" "is down\|did not work\|does not work" tool activate
   wait "$holder"; systemctl is-active -q cholla || systemctl restart cholla; sleep 4; ok "1.0.1 runs" runs 1.0.1
+  # A service that cannot start is started every 2 seconds, and must not take a folder for itself
+  # while the tool is between two renames.
+  ok "1.0.1-rc.1 is ready" ready 1.0.1-rc.1; systemctl stop cholla; hold 300
+  patient=900
+  ok "the way back stands between two renames" until_paused 6 tool activate; sleep 6
+  patient=
+  ok "nobody has put a folder there" test ! -e $D
+  kill "$holder"; go_on; ok "it ends" settled; sleep 4
+  ok "1.0.1 runs" runs 1.0.1; ok "the folders" folders 1.0.1-rc.1 1.0.1 1.0.0; nothing_open
   # For as long as it takes: it ends, and says whose fault it is not.
   ok "1.0.1-rc.1 is ready" ready 1.0.1-rc.1; systemctl stop cholla; hold 300
   no "taken for good" "does not work now either" tool activate; cat /tmp/out | sed 's/^/      /' | grep -v timestamp
@@ -677,7 +686,10 @@ part_first() {
   echo mine >$D/notes.txt; ok "uninstall" tool uninstall; ok "what somebody has added is left" test -e $D/notes.txt; rm $D/notes.txt
   ok "settings, keys and history are left" bash -c "ls $D/settings/cholla.yaml $D/keys/agents.key /var/lib/cholla/cholla-history && [ ! -e $D-old ] && ! systemctl is-active -q cholla"
   ok "installed again with them" piped install; ok "1.0.1 runs" runs 1.0.1
-  ok "and upgraded, without a question about them" ready 1.0.1-rc.1; ok "activate" tool activate; ok "it runs" runs 1.0.1-rc.1
+  # The note was taken away since, so what would be deleted is not quite what was left there.
+  ok "and upgraded" ready 1.0.1-rc.1; no "but not without a word about what was left" "changed by hand" tool activate
+  tool release-old >/tmp/shown; ok "which is given" tool release-old "$(grep -oE '[0-9a-f]{8}$' /tmp/shown)"
+  ok "activate" tool activate; ok "it runs" runs 1.0.1-rc.1
 }
 
 "part_$1" "${@:2}"
