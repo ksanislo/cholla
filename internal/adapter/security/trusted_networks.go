@@ -73,8 +73,9 @@ func (r *ClientRegistry) addNetworks(c *config.ClientConfig, client *Authenticat
 			return fmt.Errorf("trusted_networks: entry %d %w", i+1, err)
 		}
 		for j := range r.networks {
-			if slices.ContainsFunc(r.networks[j].networks, network.Overlaps) {
-				return fmt.Errorf("trusted_networks: entry %d overlaps with a network of client %q", i+1, r.networks[j].client.Client.Name)
+			// One inside another is an exception from it, see networkOf.
+			if slices.Contains(r.networks[j].networks, network) {
+				return fmt.Errorf("trusted_networks: entry %d is also a network of client %q", i+1, r.networks[j].client.Client.Name)
 			}
 		}
 		entry.networks = append(entry.networks, network)
@@ -106,19 +107,23 @@ func (r *ClientRegistry) FromNetwork(req *http.Request) (client *AuthenticatedCl
 }
 
 // networkOf returns whose network a connection from remoteAddr comes from, or nil. ok is false if
-// that is no address.
+// that is no address. The smallest network with the address counts, and only that one: what its
+// client may not do is not made up for by a wider one.
 func (r *ClientRegistry) networkOf(remoteAddr string) (entry *networkClient, ok bool) {
 	peer, err := netip.ParseAddrPort(remoteAddr)
 	if err != nil {
 		return nil, false
 	}
 	addr := peer.Addr().Unmap().WithZone("")
+	smallest := -1
 	for i := range r.networks {
-		if slices.ContainsFunc(r.networks[i].networks, func(n netip.Prefix) bool { return n.Contains(addr) }) {
-			return &r.networks[i], true
+		for _, network := range r.networks[i].networks {
+			if network.Contains(addr) && network.Bits() > smallest {
+				entry, smallest = &r.networks[i], network.Bits()
+			}
 		}
 	}
-	return nil, true
+	return entry, true
 }
 
 // LetsIn reports whether a connection from remoteAddr needs no key. Whether somebody else is

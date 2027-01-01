@@ -28,13 +28,44 @@ func TestTrustedNetworks_Errors(t *testing.T) {
 		"either a key":       {withKey},
 		"allow_all_paths":    {allPaths},
 		"show_hosts needs":   {showHosts},
-		"overlaps":           {home, {Name: "other", TrustedNetworks: []string{"192.0.2.128/25"}}},
+		"also a network of":  {home, {Name: "other", TrustedNetworks: []string{"198.51.100.1", "192.0.2.0/24"}}},
 		"leave_free must be": {{Name: "x", Key: testClientKey, LeaveFree: -1}},
 		"only matters":       {{Name: "x", Key: testClientKey, AcceptWrongKey: true}},
 		"key_file is requir": {{Name: "x"}},
 	} {
 		_, err := NewClientRegistry(clientsConfig(clients...))
 		assert.ErrorContains(t, err, want)
+	}
+}
+
+// The one with the smallest network counts, in whatever order they stand, and what it may not do
+// is not made up for by the others.
+func TestFromNetwork_TheSmallestCounts(t *testing.T) {
+	everybody := config.ClientConfig{Name: "everybody", TrustedNetworks: []string{"192.0.2.0/24", "2001:db8::/32"}, AcceptWrongKey: true}
+	part := config.ClientConfig{Name: "part", TrustedNetworks: []string{"192.0.2.128/25"}}
+	one := config.ClientConfig{Name: "one", TrustedNetworks: []string{"192.0.2.200", "2001:db8::7"}}
+	for _, clients := range [][]config.ClientConfig{{everybody, part, one}, {one, part, everybody}} {
+		r, err := NewClientRegistry(clientsConfig(clients...))
+		require.NoError(t, err)
+		ask := func(addr, key string) string {
+			req := httptest.NewRequest(http.MethodPost, "/", nil)
+			req.RemoteAddr = addr
+			if key != "" {
+				req.Header.Set("Authorization", "Bearer "+key)
+			}
+			if client, _ := r.FromNetwork(req); client != nil {
+				return client.Client.Name
+			}
+			return ""
+		}
+		for addr, want := range map[string]string{
+			"192.0.2.9:1": "everybody", "192.0.2.129:1": "part", "192.0.2.200:1": "one", "[::ffff:192.0.2.200]:1": "one",
+			"[2001:db8::7]:1": "one", "[2001:db8::8]:1": "everybody", "198.51.100.1:1": "",
+		} {
+			assert.Equal(t, want, ask(addr, ""), addr)
+		}
+		assert.Equal(t, "everybody", ask("192.0.2.9:1", "unknown"))
+		assert.Empty(t, ask("192.0.2.200:1", "unknown"), "the wider network takes unknown keys, this one does not")
 	}
 }
 
