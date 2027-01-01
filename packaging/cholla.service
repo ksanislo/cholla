@@ -13,8 +13,9 @@ User=cholla
 Group=cholla
 # After a power cut in the middle of a change, cholla-deploy-boot.service puts the folders right
 # before this starts. This is only for the case that it could not: without a live folder, the
-# release before is it. Not so a folder from before deploy.sh, in which anything may be.
-ExecStartPre=+/bin/sh -c '[ -d @DIR@ ] || [ ! -x @DIR@-old/cholla ] || [ -e @DIR@-old/before-cholla ] || mv -T @DIR@-old @DIR@'
+# release before is it. Not so a folder from before deploy.sh, in which anything may be, and not
+# while deploy.sh is at work, which has no live folder between two renames.
+ExecStartPre=+/bin/sh -c '[ -d @DIR@ ] || [ -e /run/cholla/changing ] || [ ! -x @DIR@-old/cholla ] || [ -e @DIR@-old/before-cholla ] || mv -T @DIR@-old @DIR@'
 # The - is for that start without a live folder. All paths in the settings are relative to it, so
 # that a release reads its own files whatever its folder is called at the moment.
 WorkingDirectory=-@DIR@

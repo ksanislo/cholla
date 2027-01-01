@@ -625,12 +625,17 @@ EOF
   mv -T "$units/$at_boot.new" "$units/$at_boot"
   mkdir -p "$units/multi-user.target.wants"
   ln -sfn "$units/$at_boot" "$units/multi-user.target.wants/$at_boot"
+  mark_changing
+  open=1
+  sync
+}
+# mark_changing also keeps the service from taking DIR-old for itself, which it does if it is started
+# without a live folder.
+mark_changing() {
   # The folder is the service's. What is there is replaced and never followed, if it is a link.
   mkdir -p "${changing%/*}"
   rm -rf "$changing"
   (set -C; echo $$ >"$changing")
-  open=1
-  sync
 }
 done_changing() {
   rm -f "$units/multi-user.target.wants/$at_boot" "$units/$at_boot"
@@ -701,6 +706,7 @@ place_folders() {
 
 # repair: finishes or undoes what was broken off. Sets $repaired.
 repair() {
+  [[ ! -e $units/$at_boot ]] || mark_changing # something is open, and after a power cut the mark is gone
   place_folders
   if [[ -d $dir/before-cholla && ! -e $dir/activating ]]; then
     run_live
