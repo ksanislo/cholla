@@ -519,6 +519,32 @@ def scenario_dial_timeout(f):
     f.check("failover takes about connection_timeout", 1.5 <= took <= 5, f"{took:.1f}s")
 
 
+def scenario_start(f):
+    """Hosts that are away or do not answer keep nobody waiting for the others at the start."""
+    a, late = Mock(f, "a", ["m"], "m"), Mock(f, "late", ["only-late"], "only-late")
+    late.stop()
+    with socket.create_server(("127.0.0.1", 0)) as mute:  # takes connections and says nothing
+        silent = Mock.__new__(Mock)
+        silent.name, silent.port = "silent", mute.getsockname()[1]
+        endpoints = [endpoint(a, 100, 2, ["m"]), endpoint(late, 90, 2, ["only-late"]), endpoint(silent, 80, 2, ["silent"], check_timeout="6s", check_interval="7s")]
+        for e in endpoints:
+            e.pop("_models", None)
+        began = time.monotonic()
+        f.start_olla(endpoints, wait=False)
+        wait_for(lambda: f.healthy() >= {"a"}, 10, "the gateway to listen")
+        took = time.monotonic() - began
+        r = f.send([user("hello")])
+        f.check("the host that is well is used at once", host_and_status(r) == ("a", 200) and took < 4, (took, host_and_status(r)))
+        r = f.send([user("hello")], model="silent")
+        f.check("a model that the silent one may have is no unknown one", (r.status, bool(r.headers.get("Retry-After"))) == (503, True), r.status)
+        early = Later(f, [user("early")], model="only-late")
+        late.start()
+        got = early.result(10)
+        f.check("one that asks for a model of the late one is served or told to come back", got in [("late", 200), (None, 503)], got)
+        took = wait_for(lambda: f.send([user("again")], model="only-late").status == 200, 20, "the late one to be used")
+        f.check("the late one is used soon after it is up", took < 15, took)
+
+
 def scenario_swaps(f):
     mocks = trio(f, models=("m1", "m2"), loaded="", load_ms=300)
     one, two = Chat(f, "first", "m1"), Chat(f, "second", "m2")

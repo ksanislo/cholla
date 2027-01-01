@@ -544,10 +544,54 @@ func (a *Application) getCompatibleEndpoints(ctx context.Context, pr *proxyReque
 	})
 }
 
-// acceptingEndpoints returns what choose finds, less the endpoints that would have to load
+// firstLookWait is how long a request waits for a host that may have its model and has not been
+// asked yet, since Olla has just started or the host is new. Most are asked within a moment, and
+// a client that gives up at the first error is then served all the same.
+const firstLookWait = 5 * time.Second
+
+// acceptingEndpoints is acceptingNow, and while that finds none and may yet, it waits for a while.
+func (a *Application) acceptingEndpoints(ctx context.Context, pr *proxyRequest, choose func(context.Context) ([]*domain.Endpoint, error)) ([]*domain.Endpoint, error) {
+	for deadline := time.Now().Add(firstLookWait); ; {
+		// Before the choice, or one that is asked in between would be missed.
+		pending := a.firstLooksPending(ctx)
+		endpoints, err := a.acceptingNow(ctx, pr, choose)
+		if err != nil || len(endpoints) > 0 || pending == 0 || pr.pausedWhy != newHostError {
+			return endpoints, err
+		}
+		for a.firstLooksPending(ctx) >= pending {
+			if ctx.Err() != nil || time.Now().After(deadline) {
+				return endpoints, err
+			}
+			time.Sleep(firstLookPoll)
+		}
+		pr.paused, pr.pausedWhy, pr.profile.RoutingDecision = false, "", nil
+	}
+}
+
+// firstLookPoll is between two looks whether a new host has been asked.
+const firstLookPoll = 25 * time.Millisecond
+
+// firstLooksPending is how many hosts that the client may use have not been asked yet.
+func (a *Application) firstLooksPending(ctx context.Context) (pending int) {
+	if a.repository == nil {
+		return 0
+	}
+	endpoints, err := a.repository.GetAll(a.present(ctx))
+	if err != nil {
+		return 0
+	}
+	for _, endpoint := range endpoints {
+		if endpoint.Availability.FirstLookPending() {
+			pending++
+		}
+	}
+	return pending
+}
+
+// acceptingNow returns what choose finds, less the endpoints that would have to load
 // the model first and must not. If that leaves none, it notes whether the reason is a pause,
 // so that the client is told to come back rather than that there is no such model.
-func (a *Application) acceptingEndpoints(ctx context.Context, pr *proxyRequest, choose func(context.Context) ([]*domain.Endpoint, error)) ([]*domain.Endpoint, error) {
+func (a *Application) acceptingNow(ctx context.Context, pr *proxyRequest, choose func(context.Context) ([]*domain.Endpoint, error)) ([]*domain.Endpoint, error) {
 	choose = a.withNeededContext(ctx, pr, choose)
 	if floor := qualityFloorOf(pr.profile); floor != nil && floor.rule != nil && a.pinnedModelFn != nil {
 		floor.kept = a.pinnedModelFn(ctx)
@@ -587,11 +631,11 @@ func (a *Application) acceptingEndpoints(ctx context.Context, pr *proxyRequest, 
 	return nil, nil
 }
 
-// mayTurnUp reports whether the model that nothing here has may be on a host that was added a
-// moment ago and has not said yet what it has. A request that came in before the host counts
+// mayTurnUp reports whether the model that nothing here has may be on a host that is new, or that
+// this Olla does not know yet because it has just started. A request that came in before the host counts
 // too, since the client will ask again.
 func (a *Application) mayTurnUp(ctx context.Context, pr *proxyRequest) bool {
-	if pr.model == "" || pr.profile == nil || a.repository == nil {
+	if pr.profile == nil || a.repository == nil {
 		return false
 	}
 	if decision := pr.profile.RoutingDecision; decision != nil && decision.StatusCode != http.StatusNotFound {

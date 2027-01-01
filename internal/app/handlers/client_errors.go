@@ -85,8 +85,9 @@ func copyRetryAfter(w http.ResponseWriter, refusal *core.RefusalError) {
 // pausedError is the answer when only paused endpoints could have served a request.
 const pausedError = "every host for this request is paused, try again later"
 
-// newHostError is the answer when a model may be on a host that was added just now.
-const newHostError = "a host that may have this model was added just now and is still being asked, try again shortly"
+// newHostError is the answer when a model may be on a host that was added just now, or that has
+// not answered since Olla started.
+const newHostError = "a host that may have this model has not been asked yet, try again shortly"
 
 func (pr *proxyRequest) pausedText() string { return cmp.Or(pr.pausedWhy, pausedError) }
 

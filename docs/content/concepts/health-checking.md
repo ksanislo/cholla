@@ -67,6 +67,14 @@ Endpoints can be in one of these states:
 | **ConfigError** | Reachable but credentials rejected (401/403) | ❌ No | Operator must fix auth config |
 | **RateLimited** | Endpoint returned 429 | ❌ No | Scheduler honours Retry-After before next probe |
 
+### At the Start
+
+Olla checks all endpoints at once and asks each for its models. It begins to serve when that is done, or after half a second. So an endpoint that is away or slow keeps no requests from the others. It is asked again in the background, first after a second and then at growing intervals for a minute, and after that by the usual schedule.
+
+Until an endpoint has been asked, or that minute is over, it may have a model that no other has. A request for such a model waits for up to 5 seconds and then gets a `503` with `Retry-After`, not the `404` for an unknown model. Lists of models lack those of the endpoint meanwhile. A name that [a pattern or `any_model`](model-ranking.md) makes into a task is answered by another model at once.
+
+`/internal/health` says that Olla is running. It does not wait for the endpoints.
+
 ## Configuration
 
 ### Basic Health Check Setup

@@ -439,6 +439,10 @@ func TestLive_RenamedHost(t *testing.T) {
 	one := newHost(t, "token-one")
 	g := startGateway(t, clientEntry("alice", aliceKey, "", "old"), one.endpoint("old"))
 	g.answers(aliceKey, "old")
+	change := func(text string) {
+		g.write(text) // as well, or the watch goes back to the file before this test is over
+		require.NoError(t, g.apply(text))
+	}
 	code := func(key, model string) (int, string) {
 		resp, err := g.openModel(key, model, "hello")
 		require.NoError(t, err)
@@ -447,10 +451,10 @@ func TestLive_RenamedHost(t *testing.T) {
 	}
 	one.slow.Store(true)
 	other := newHost(t, "token-two")
-	require.NoError(t, g.apply(g.text(clientEntry("alice", aliceKey, "", "new")+clientEntry("bob", bobKey, ""), one.endpoint("new"), "")))
+	change(g.text(clientEntry("alice", aliceKey, "", "new")+clientEntry("bob", bobKey, ""), one.endpoint("new"), ""))
 	status, again := code(aliceKey, "m")
-	require.Equal(t, http.StatusServiceUnavailable, status)
-	require.NotEmpty(t, again)
+	require.Equal(t, http.StatusOK, status, "it waits until the host has been asked")
+	require.Empty(t, again)
 	status, _ = code(aliceKey, "never-heard-of")
 	require.Equal(t, http.StatusNotFound, status)
 	status, _ = code(bobKey, "m")
@@ -461,7 +465,7 @@ func TestLive_RenamedHost(t *testing.T) {
 
 	// One at a new address may have anything, but only until it has been asked.
 	other.slow.Store(true)
-	require.NoError(t, g.apply(g.text(clientEntry("alice", aliceKey, "", "new", "other"), one.endpoint("new")+other.endpoint("other"), "")))
+	change(g.text(clientEntry("alice", aliceKey, "", "new", "other"), one.endpoint("new")+other.endpoint("other"), ""))
 	status, again = code(aliceKey, "only-there")
 	require.Equal(t, http.StatusServiceUnavailable, status)
 	require.NotEmpty(t, again)

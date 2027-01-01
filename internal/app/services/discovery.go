@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -23,10 +24,21 @@ import (
 // firstCheckPause is how long to wait for a health check that is being done already.
 const firstCheckPause = 50 * time.Millisecond
 
+const (
+	// startWait is how long the start waits for endpoints to say what they have. Those that are
+	// well have by then, and nobody notices so short a wait.
+	startWait = 500 * time.Millisecond
+
+	// firstLookFor is for how long after the start an endpoint that cannot be asked may have any
+	// model. That is long enough for one that is being restarted as well. firstLookPause is
+	// before the second try, and doubles with each.
+	firstLookFor   = time.Minute
+	firstLookPause = time.Second
+)
+
 // DiscoveryService orchestrates endpoint discovery, health monitoring, and model
-// cataloguing. It runs initial health checks during startup to ensure endpoints
-// are validated before the proxy accepts traffic, preventing "no healthy endpoints"
-// errors during the critical startup phase.
+// cataloguing. At the start it looks at all endpoints before the proxy accepts traffic, but waits
+// only for a moment for those that do not answer.
 type DiscoveryService struct {
 	config         *config.DiscoveryConfig
 	registryConfig *config.ModelRegistryConfig
@@ -136,16 +148,6 @@ func (s *DiscoveryService) Start(ctx context.Context) error {
 		(*fn)(slices.DeleteFunc(endpoints, func(e *domain.Endpoint) bool { return e.Availability.Gone() }))
 	}))
 
-	if err := s.healthChecker.StartChecking(ctx); err != nil {
-		return fmt.Errorf("failed to start health checker: %w", err)
-	}
-
-	// Critical: Run initial health check to validate endpoints immediately.
-	// This prevents the proxy from starting with no healthy endpoints.
-	if err := s.healthChecker.RunHealthCheck(ctx, true); err != nil {
-		s.logger.Warn("Failed to force initial health check", "error", err)
-	}
-
 	endpoints, err := s.endpointRepo.GetAll(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to get endpoints: %w", err)
@@ -196,17 +198,122 @@ func (s *DiscoveryService) Start(ctx context.Context) error {
 		if err := s.modelDiscovery.Start(ctx); err != nil {
 			return fmt.Errorf("failed to start model discovery: %w", err)
 		}
-
-		// Run initial model discovery to populate the catalogue immediately
-		if err := s.modelDiscovery.DiscoverAll(ctx); err != nil {
-			s.logger.Warn("Initial model discovery failed", "error", err)
+		for _, endpoint := range endpoints {
+			endpoint.Availability.AwaitFirstLook()
 		}
 	}
+
+	if err := s.healthChecker.StartChecking(ctx); err != nil {
+		return fmt.Errorf("failed to start health checker: %w", err)
+	}
+	s.lookAtAll(endpoints)
 
 	s.logger.Info("Discovery service initialised",
 		"type", s.config.Type,
 		"endpoints", len(endpoints))
 
+	return nil
+}
+
+// lookAtAll has every endpoint checked and asked for its models, each on its own. It returns when
+// that is done, or after startWait: one that is away or slow must not keep requests from the
+// others. What is not known by then is looked at in the background.
+func (s *DiscoveryService) lookAtAll(endpoints []*domain.Endpoint) {
+	s.healthChecker.Announce(endpoints)
+	var looks sync.WaitGroup
+	for _, endpoint := range endpoints {
+		looks.Go(func() { s.lookFirst(endpoint) })
+	}
+	all := make(chan struct{})
+	go func() {
+		looks.Wait()
+		close(all)
+	}()
+	late := time.NewTimer(startWait)
+	defer late.Stop()
+	select {
+	case <-all:
+	case <-late.C:
+		var names []string
+		for _, endpoint := range endpoints {
+			if endpoint.Availability.FirstLookPending() {
+				names = append(names, endpoint.Name)
+			}
+		}
+		slices.Sort(names)
+		s.logger.Warn("Starting without all endpoints, the others are still being asked", "waiting_for", names)
+	case <-s.running.Done():
+	}
+}
+
+// lookFirst checks endpoint and asks it for its models. It returns after the first try. If that
+// has failed, others follow in the background, and until one has worked or firstLookFor is
+// over, a model that no host has may be on this one.
+func (s *DiscoveryService) lookFirst(endpoint *domain.Endpoint) {
+	checked := s.firstCheck(endpoint, s.healthChecker.CheckFirst)
+	if checked == nil || s.modelDiscovery == nil {
+		endpoint.Availability.FirstLookDone()
+		return
+	}
+	failed := 0
+	if checked.Status == domain.StatusHealthy && !s.askFirst(checked, &failed) {
+		return
+	}
+	go s.lookAgain(endpoint, failed)
+}
+
+// askFirst asks endpoint for its models and reports whether it is worth trying again.
+func (s *DiscoveryService) askFirst(endpoint *domain.Endpoint, failed *int) (again bool) {
+	err := s.modelDiscovery.DiscoverEndpoint(s.running, endpoint)
+	if err == nil {
+		return false
+	}
+	*failed++
+	s.logger.Warn("Failed to discover models at the start", "endpoint", endpoint.Name, "error", err)
+	if !discovery.IsRecoverable(err) {
+		endpoint.Availability.FirstLookDone()
+		return false
+	}
+	return true
+}
+
+// lookAgain goes on with an endpoint that could not be asked at the start. The schedule of the
+// health checks is no help there, since its next turn may be half a minute away.
+func (s *DiscoveryService) lookAgain(endpoint *domain.Endpoint, failed int) {
+	defer endpoint.Availability.FirstLookDone()
+	ends := time.After(firstLookFor)
+	for pause := firstLookPause; ; pause *= 2 {
+		select {
+		case <-s.running.Done():
+			return
+		case <-ends:
+			return
+		case <-time.After(pause):
+		}
+		before := s.present(endpoint)
+		if before == nil || !endpoint.Availability.FirstLookPending() {
+			return
+		}
+		switch {
+		case before.Status != domain.StatusHealthy:
+			s.healthChecker.CheckFirst(s.running, before) // and if it is up again, it is asked because of that
+		case failed < discovery.MaxConsecutiveFailures-1: // one more would pause the regular ones
+			if !s.askFirst(before, &failed) {
+				return
+			}
+		}
+	}
+}
+
+// present returns endpoint as it is now, or nil if it is gone.
+func (s *DiscoveryService) present(endpoint *domain.Endpoint) *domain.Endpoint {
+	endpoints, err := s.endpointRepo.GetAll(s.running)
+	if err != nil {
+		return nil
+	}
+	if i := slices.IndexFunc(endpoints, func(e *domain.Endpoint) bool { return e.Availability == endpoint.Availability }); i >= 0 {
+		return endpoints[i]
+	}
 	return nil
 }
 
@@ -230,7 +337,7 @@ func (s *DiscoveryService) MembersChanged(change *discovery.EndpointChange) {
 	for _, endpoint := range change.Added {
 		go func() {
 			defer endpoint.Availability.FirstLookDone()
-			checked := s.firstCheck(endpoint)
+			checked := s.firstCheck(endpoint, s.healthChecker.CheckNow)
 			if checked == nil || checked.Status != domain.StatusHealthy || s.modelDiscovery == nil {
 				return // it is asked when it comes up
 			}
@@ -242,19 +349,11 @@ func (s *DiscoveryService) MembersChanged(change *discovery.EndpointChange) {
 }
 
 // firstCheck returns endpoint after its first health check, or nil if it is gone by then.
-func (s *DiscoveryService) firstCheck(endpoint *domain.Endpoint) *domain.Endpoint {
+func (s *DiscoveryService) firstCheck(endpoint *domain.Endpoint, check func(context.Context, *domain.Endpoint)) *domain.Endpoint {
 	for {
-		s.healthChecker.CheckNow(s.running, endpoint)
-		endpoints, err := s.endpointRepo.GetAll(s.running)
-		if err != nil {
-			return nil
-		}
-		i := slices.IndexFunc(endpoints, func(e *domain.Endpoint) bool { return e.Availability == endpoint.Availability })
-		if i < 0 {
-			return nil
-		}
-		if !endpoints[i].LastChecked.IsZero() {
-			return endpoints[i]
+		check(s.running, endpoint)
+		if checked := s.present(endpoint); checked == nil || !checked.LastChecked.IsZero() {
+			return checked
 		}
 		// The scheduler was quicker, or its URL was being checked for the endpoint before it.
 		select {

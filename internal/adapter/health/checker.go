@@ -577,6 +577,18 @@ func (c *HTTPHealthChecker) CheckNow(ctx context.Context, endpoint *domain.Endpo
 	c.checkWithSlot(ctx, endpoint, c.checkSlots)
 }
 
+// CheckFirst is CheckNow for when Olla starts. It waits for no slot, so that endpoints that
+// do not answer hold up no other.
+func (c *HTTPHealthChecker) CheckFirst(ctx context.Context, endpoint *domain.Endpoint) {
+	c.checkWithSlot(ctx, endpoint, make(chan struct{}, 1))
+}
+
+// Announce lists the endpoints in the log before they are checked for the first time.
+func (c *HTTPHealthChecker) Announce(endpoints []*domain.Endpoint) {
+	c.logger.Info("Initialising health checks", "endpoints", len(endpoints))
+	c.logEndpointsTable(endpoints)
+}
+
 func (c *HTTPHealthChecker) logEndpointsTable(endpoints []*domain.Endpoint) {
 	if len(endpoints) == 0 {
 		return
