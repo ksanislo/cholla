@@ -764,9 +764,9 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 		}
 		return endpoint
 	}
-	var endpoint *domain.Endpoint
+	endpoint := a.priority.overtakePreferred(w.ctx, candidates, blocked, a.notAhead(w, blocked), look)
 	// With many waiting, most find everything full. Weighing up the models takes long then.
-	if a.mayHavePlace(w, candidates) {
+	if endpoint == nil && a.mayHavePlace(w, candidates) {
 		endpoint = a.priority.selectPlace(w.ctx, candidates, placeOptions{
 			live: live, look: look, arriving: w.modelArrives(), blocked: blocked, filed: w.home.filed,
 			// Another Olla has done its own waiting before it sent this.
@@ -1109,7 +1109,10 @@ func (a *Admission) placePinned(w *waiter, pinned *domain.Endpoint, candidates [
 		// Another host with the model has to be free now. A move is not worth a load,
 		// and none that suits means to go on waiting.
 		opts.loadedOnly, opts.filed = true, w.home.filed
-		endpoint := a.priority.selectPlace(w.ctx, candidates, opts)
+		endpoint := a.priority.overtakePreferred(w.ctx, candidates, opts.blocked, a.notAhead(w, opts.blocked), opts.look)
+		if endpoint == nil {
+			endpoint = a.priority.selectPlace(w.ctx, candidates, opts)
+		}
 		if endpoint == nil {
 			endpoint = a.priority.overtake(w.ctx, candidates, a.notAhead(w, opts.blocked), opts.look)
 		}

@@ -2,7 +2,9 @@ package balancer
 
 import (
 	"context"
+	"math"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -157,18 +159,76 @@ func (p *PrioritySelector) overtake(ctx context.Context, endpoints []*domain.End
 		}
 	}
 	chosen := p.selectByPriority(picked, chosenModel(candidates), candidateFill(candidates))
-	if look {
-		return chosen
+	if !look {
+		p.goAhead(ctx, candidates, chosen, lowest, now)
 	}
+	return chosen
+}
+
+// goAhead notes that a request is on its way to chosen, although that is full. The caller
+// holds the lock of the loaded models.
+func (p *PrioritySelector) goAhead(ctx context.Context, candidates []swapCandidate, chosen *domain.Endpoint, lowest int, now time.Time) {
 	p.commit(ctx, candidates, chosen, now)
 	if choice := constants.GetModelChoice(ctx); choice != nil && chosen.Peer {
 		// commit goes by where a place is free.
 		choice.Pick(chosen.URLString, chosenModel(candidates)(chosen))
 	}
 	if p.logger != nil {
-		p.logger.Info("Request goes ahead of a running one on a full host", "endpoint", chosen.Name, "rank", rank, "lowest_running", lowest)
+		p.logger.Info("Request goes ahead of a running one on a full host", "endpoint", chosen.Name, "rank", sentRank(ctx), "lowest_running", lowest)
 	}
-	return chosen
+}
+
+// overtakePreferred is overtake for an urgent request whose task lists hosts to use first, and
+// is asked before a free place is looked for. It returns the first host on the list that the
+// request can go ahead on, or nil once an earlier one has a free place, or if there is none.
+//
+// Somebody waits for an urgent answer, and the list says where it comes soonest. A less
+// important one that pauses meanwhile loses only time. For ranks below that it would be a bad
+// trade: with a free place elsewhere both could be answered.
+//
+// blocked is what keeps the request from a free place, and behind from going ahead.
+func (p *PrioritySelector) overtakePreferred(ctx context.Context, endpoints []*domain.Endpoint, blocked, behind func(*domain.Endpoint) bool, look bool) *domain.Endpoint {
+	hosts, rank := domain.RequestTaskFrom(ctx).PreferHosts, sentRank(ctx)
+	if len(hosts) == 0 || rank < domain.UrgentRank || len(endpoints) == 0 || !p.weighsModels(ctx, endpoints) {
+		return nil
+	}
+	l := p.loadedModels
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	candidates := make([]swapCandidate, len(endpoints))
+	best := math.MaxInt // the cost of the best suited model that has a free place
+	for i, endpoint := range endpoints {
+		candidates[i] = p.swapCandidate(ctx, l, endpoint, now)
+		c := &candidates[i]
+		c.blocked = blocked(endpoint)
+		if c.hot && c.under(0) {
+			best = min(best, c.cost)
+		}
+	}
+	for _, host := range hosts {
+		i := slices.IndexFunc(endpoints, func(e *domain.Endpoint) bool { return strings.EqualFold(e.Name, host) })
+		if i < 0 {
+			continue
+		}
+		c := &candidates[i]
+		if c.hot && c.under(0) {
+			return nil
+		}
+		// A model that is only expected there may take minutes to load.
+		if behind(c.endpoint) || (!c.endpoint.Peer && !c.reported) {
+			continue
+		}
+		o, ok := p.overtakingOn(ctx, l, c.endpoint, rank, now)
+		if !ok || o.c.cost > best {
+			continue // the list decides among models that suit as well, no more
+		}
+		if !look {
+			p.goAhead(ctx, []swapCandidate{o.c}, c.endpoint, o.lowest, now)
+		}
+		return c.endpoint
+	}
+	return nil
 }
 
 // holders returns the endpoints that a request can wait for: those with a suitable model

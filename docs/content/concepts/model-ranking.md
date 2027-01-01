@@ -139,7 +139,7 @@ tasks:
     prefer_hosts: [gpu-2, gpu-1]
 ```
 
-Of the hosts that would do equally well by the steps below, the first of these with the model loaded and a free place is used, before priority counts. Olla never waits, loads a model or uses a further level for the sake of it. A chat stays where it is unless that host is full. Then it moves rather than waits. A name that is no endpoint is only a warning, listed under `unknown_hosts` in the status, so that two Ollas can share a file.
+Of the hosts that would do equally well by the steps below, the first of these with the model loaded and a free place is used, before priority counts. Olla never waits, loads a model or uses a further level for the sake of it. A chat stays where it is unless that host is full. Then it moves rather than waits. With a [queue](queueing.md), a request of rank 8 or 9 even [goes ahead of less important ones](queueing.md#preferred-first) on a listed host before it uses a free place further down the list. A name that is no endpoint is only a warning, listed under `unknown_hosts` in the status, so that two Ollas can share a file.
 
 ### Through a Peer {#through-a-peer}
 

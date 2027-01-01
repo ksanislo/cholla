@@ -782,7 +782,7 @@ In that file:
 | `tasks.<name>.degrade` | bool | `false` | Use the best worse model, with `X-Olla-Degraded`, when no host has a suitable one |
 | `tasks.<name>.swap_protect` | duration | client's | How long a chat of this task protects its model |
 | `tasks.<name>.aliases` | []string | | More names for the task. One that ends in `*` stands for all names that begin like it |
-| `tasks.<name>.prefer_hosts` | []string | | Endpoints to use first, in this order, while they have the model loaded and a free place |
+| `tasks.<name>.prefer_hosts` | []string | | Endpoints to use first, in this order, while they have the model loaded and a free place. Requests of rank 8 and 9 also [go ahead of others](../concepts/queueing.md#preferred-first) there |
 | `tasks.<name>.set` | object | | Request fields to add unless the client sent them |
 | `tasks.<name>.rank` | int | the request's | [Rank](../concepts/load-balancing.md#route-by-request-rank) of the task's requests, 0 to 9, up to the client's `max_rank` |
 | `tasks.<name>.set_for.<model>` | object | | The same for one model, before `set` |

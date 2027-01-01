@@ -2,6 +2,12 @@
 
 What is new in each version of Cholla. The numbers are explained in [Versions and releases](docs/content/about/versions.md). For Olla, which Cholla is based on, see its [release notes](docs/content/about/release-notes.md).
 
+## 0.15.1 - unreleased
+
+- **Urgent requests keep to their preferred host.** A request of rank 8 or 9 of a task with `prefer_hosts` now goes ahead of less important ones on a listed host, before it takes a free place further down the list or on another host. So a voice assistant gets the host that answers it soonest, also while agents fill it. Until now any free place came first. Other ranks and tasks without `prefer_hosts` are as before. It needs `proxy.queue` and no new setting. See [Preferred hosts first](docs/content/concepts/queueing.md#preferred-first).
+- While the only host behind a linked gateway that may be large enough for a task's `context` is held or down, the client gets a `503` and can try again. Until now it got a final `404` if that host does not say how much it has.
+- The dashboard says "paused from here" for a host with a hold of this Cholla, with the note and since when. It said "on hold", which looked like a state of the machine, although other gateways may still use it. What the host says about itself stands apart from that, and is shown during a hold too. A host that a linked gateway holds is "paused by" that one. The status has `host_paused` for it.
+
 ## 0.15.0 - 2026-12-31
 
 - **The dashboard is at the address itself**, such as `http://localhost:40114/`. `/internal/ui/` stays as it was, for reverse proxies that pass on to it. The same visitors may see it, and everybody else gets the same answer at `/` as before: `404`, or `401` with clients. Requests that come through a proxy without the viewer key count among those, as long as the proxy says that it is one. A plain `proxy_pass` of nginx adds no such header: its visitors look like the proxy itself, so give it `X-Forwarded-For` and a login. See [Getting there](docs/content/configuration/dashboard.md#getting-there).

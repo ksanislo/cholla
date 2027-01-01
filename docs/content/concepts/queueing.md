@@ -87,14 +87,14 @@ A request that finds no free place waits until there is one. This makes `max_act
 
 ### Ahead of a running request {#overtake}
 
-When every host is full, a request does not have to wait if a [Saguaro](../integrations/backend/saguaro.md#priority) can let a less important answer pause for it. Olla then sends it although the host is at its limit.
+When a host is full, a request does not have to wait if a [Saguaro](../integrations/backend/saguaro.md#priority) can let a less important answer pause for it. Olla then sends it although the host is at its limit.
 
 - **Who can go ahead:** a request whose [rank](load-balancing.md#route-by-request-rank) is higher than that of one that is running there, whether this Olla sent it or somebody else did: another gateway, or a program that asks the host directly. With 16 requests of rank 2 on 16 places, one of rank 8 makes 17: 16 answer and one waits on the host, until another ends.
 - **Never more than can wait:** each request over the limit needs a less important one that makes way. Those sent there a moment ago count at once, so several that come together do not all count on the same one.
 - **Requests from elsewhere** are read from the host's own list (`GET /requests`), every two seconds while there are any. None is expected to make way if the host has no such list, has not given it for five seconds, or does not say what rank the request has. Two gateways that send at the same moment do not know of each other yet: both can go ahead of the same ones, and up to as many requests too many as the host runs at once wait there until others end.
 - **Only streamed answers are made to pause.** The client of an answer in one piece hears nothing meanwhile, and the wait for its headers (`response_header_timeout`) could run out. A host pauses the least important answer first, so nobody goes ahead of one that is not streamed, nor of those that rank higher than it.
 - **Not past who waits here.** Nobody goes ahead on a host that a request of the same or a higher rank already waits for. Because waiting raises the rank, a steady stream of important requests cannot keep a less important one waiting for ever. Rank 9 is the exception: waiting raises no request that far here, so one that comes with rank 9 only stays behind others that came with it. Keep that rank for the few requests somebody is waiting for, such as a voice assistant's, and cap the rest with `max_rank`.
-- **Only when nothing is free.** The order is: a free place, then going ahead, then waiting.
+- **Only when nothing is free**, except for [urgent requests with preferred hosts](#preferred-first). The order is: a free place, then going ahead, then waiting.
     - A free place on any allowed host comes first, even on one of lower priority. Both requests are answered then, while going ahead only changes which one waits. A request that is not to go to a slow host needs a client or a task without it.
     - A chat goes ahead on its own host, which has its history in memory.
     - Going ahead comes before waiting, since whoever is ahead waits for no answer to end.
@@ -102,6 +102,27 @@ When every host is full, a request does not have to wait if a [Saguaro](../integ
 - **Only on a host that is really full.** A Saguaro pauses an answer when all its slots are taken. While it has one left, because of a `max_active` below its number of slots or because it advises fewer than it has, it would run one more instead. So the limit is kept and the request waits here.
 - **`max_active` counts requests that are being answered**. At most that many of the request's rank or a higher one are there at once. With all slots in use the ones that wait on the host come on top of it. `max_concurrent` of a client stays a hard limit, and the one that waits still counts.
 - An older Saguaro, without `priority_range`, does this only for ranks 8 and 9 over ranks up to 7. Other backends never pause an answer, so nothing changes for them.
+
+#### Preferred hosts first {#preferred-first}
+
+An urgent request, of rank 8 or 9, of a [task with `prefer_hosts`](model-ranking.md#preferred-hosts) goes ahead on a host of that list before it takes a free place further down the list or on a host that is not in it. Somebody waits for such an answer, a voice assistant's for example, and the list says where it comes soonest. Less important answers that pause for it only lose time.
+
+Olla goes through the list from the start and takes the first host where the request finds a free place or can go ahead. If there is none, everything is as for other requests: a free place anywhere, then going ahead, then waiting.
+
+| Case | What happens | Why |
+|------|--------------|-----|
+| Rank 7 and lower | A free place anywhere comes first | With a free place elsewhere both can be answered now. Agents would otherwise pause each other for a preference |
+| The running answers are as important, or not streamed | The next host | They would not pause, so the request would only wait there |
+| The preferred host is full, but a place will soon be free | It goes ahead if it can, else to the next host | Nobody can tell when an answer ends. Olla does not wait for it |
+| The preferred host is still loading the model | The next host | A load can take minutes |
+| Others wait for the preferred host | Rank 8 goes to the next host, and rank 9 only if another of rank 9 waits | As [above](#overtake) |
+| Several at once | Each needs an answer of its own that makes way, then the next host | Those sent a moment ago count at once |
+| A free host has a model that suits the task better | That host | The list decides between hosts that do equally well |
+| A host that is not in the list | Only after every free place | Nothing says that it is faster |
+| No `prefer_hosts` | As for every request | |
+| A chat | It stays on its host while that has a place | Its history is in memory there |
+
+It needs no setting besides the list and the rank, which the task can have itself: `rank: 9`. Linked gateways can be in the list too. Without the queue nobody goes ahead.
 
 ### When it does not wait
 

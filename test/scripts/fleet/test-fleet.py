@@ -1312,6 +1312,12 @@ def scenario_peers_context_silent(f):
         r = g.send([user(text)], "coding-512", timeout=20)
         got = r.status, r.endpoint, ran_on((near, small, silent), text)
         f.check(f"{name} a context_size for the peer", got == ((200, "peer", "silent") if size else (404, None, None)), (got, r.body))
+        if size:
+            silent.stop()
+            wait_for(lambda: "silent" not in y.healthy(), 20, "the silent host to be down")
+            time.sleep(1)
+            r = g.send([user("later")], "coding-512", timeout=20)
+            f.check("while that host is down the client may try again", r.status == 503 and b"context_unavailable" not in r.body, (r.status, r.body))
 
 
 def scenario_peers_context_older(f):
@@ -1445,6 +1451,32 @@ def scenario_overtake_others(f):
     time.sleep(2.5)
     got = ask(f, 5).status, told()
     f.check("the host's next report changes nothing about that", got == (503, [0] * 6 + [1] * 4), got)
+
+
+def scenario_voice_first(f):
+    """Agents have filled the host that a voice assistant prefers. It goes ahead there, although a linked gateway has free places."""
+    a, b = Saguaro(f, "a", ["m"], 2), Saguaro(f, "b", ["m"], 4)
+    for host in (a, b):
+        host.set(settle=False, capacity=True, request_state="real", extra={"priority_range": [0, 9]})
+    other = f.sibling("other")
+    queue = {"queue": {**QUEUE, "max_wait": "1s"}}
+    other.start_olla([saguaro_endpoint(a, 100, 0, ["m"])], proxy=queue)
+    tasks = "".join(f"  {name}: {{at_least: m, rank: {rank}{hosts}}}\n" for name, rank, hosts in (
+        ("voice", 9, ", prefer_hosts: [a, peer]"), ("plain", 9, ""), ("agents", 5, ", prefer_hosts: [a, peer]")))
+    pair(f, [saguaro_endpoint(a, 100, 0, ["m"])], [saguaro_endpoint(b, 100, 0, ["m"])],
+         x_side={"model_ranking_file": ranking_file(f, "ranking: [m]\ntasks:\n" + tasks), "proxy": queue}, y_side={"proxy": queue})
+
+    def ask(side, model, **headers):
+        return side.send([user(f"voice {time.monotonic()}")], model, stream=True, headers={k.replace("_", "-"): v for k, v in headers.items()})
+
+    got = [ask(other, "m", X_Saguaro_Rank="2").status for _ in range(2)]
+    f.check("another gateway's agents fill the host", got == [200, 200], got)
+    wait_for(lambda: next(e for e in get_json(f.port, "/internal/stats/queue")[1]["endpoints"] if e["name"] == "a").get("others") == 2, 10, "them to be seen")
+    time.sleep(0.5)
+    got = [host_and_status(ask(f, model)) for model in ("plain", "agents", "voice", "voice", "voice")]
+    f.check("only the urgent task with a list goes ahead, as often as there is one to pause", got == [("peer", 200)] * 2 + [("a", 200)] * 2 + [("peer", 200)], got)
+    capacity = get_json(a.port, "/capacity")[1]
+    f.check("the agents wait in the host", (capacity["slots"]["busy"], capacity["paused"]) == (2, 2), capacity)
 
 
 def scenario_saguaro_line(f):
