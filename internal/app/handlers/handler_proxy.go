@@ -572,10 +572,15 @@ func (a *Application) acceptingEndpoints(ctx context.Context, pr *proxyRequest, 
 		pending := a.firstLooksPending(ctx)
 		endpoints, err := a.acceptingNow(ctx, pr, choose)
 		if err == nil && pr.oldLists {
-			if !held.mayWait() || !a.awaitLists(ctx, endpoints, deadline) {
-				return endpoints, nil
+			if held.mayWait() && a.awaitLists(ctx, deadline) {
+				continue
 			}
-			continue
+			// Meanwhile another host may have turned out to have the model.
+			endpoints, err = a.acceptingNow(ctx, pr, choose)
+			if err == nil && pr.oldLists {
+				endpoints = pr.withoutAwaited(endpoints)
+			}
+			return endpoints, err
 		}
 		if err != nil || len(endpoints) > 0 || pending == 0 || pr.pausedWhy != newHostError {
 			return endpoints, err
@@ -630,12 +635,20 @@ func (h *heldBody) release() {
 	}
 }
 
-// awaitLists waits until one of endpoints has said which models it has now, and reports whether
-// it has.
-func (a *Application) awaitLists(ctx context.Context, endpoints []*domain.Endpoint, deadline time.Time) bool {
+// awaitLists waits until one of the hosts that the client may use has said which models it has
+// now, and reports whether it has. Any of them may have got the model since the last run.
+func (a *Application) awaitLists(ctx context.Context, deadline time.Time) bool {
 	awaited := func() (n int) {
-		for _, endpoint := range endpoints {
-			if endpoint.Availability.ListAwaited() {
+		if a.repository == nil {
+			return 0
+		}
+		endpoints, err := a.repository.GetAll(ctx)
+		if err != nil {
+			return 0
+		}
+		for _, endpoint := range usableEndpoints(ctx, endpoints) {
+			said := endpoint.Availability
+			if (said.ListAwaited() || said.FirstLookPending()) && (endpoint.LastChecked.IsZero() || endpoint.Status.IsRoutable()) {
 				n++
 			}
 		}
@@ -716,8 +729,7 @@ func (a *Application) acceptingNow(ctx context.Context, pr *proxyRequest, choose
 	}
 	endpoints = a.preferNewLists(pr, domain.AcceptingRequests(endpoints, pr.wantedModels))
 	if len(endpoints) == 0 && a.mayTurnUp(ctx, pr) {
-		pr.paused, pr.pausedWhy = true, newHostError
-		pr.profile.RoutingDecision = ports.NewRoutingDecision("availability", ports.RoutingActionRejected, "new host")
+		pr.askAgain()
 		return nil, nil
 	}
 	if len(endpoints) > 0 || !a.anyRestricted(ctx) {
@@ -745,7 +757,7 @@ func (a *Application) acceptingNow(ctx context.Context, pr *proxyRequest, choose
 // preferNewLists leaves out the endpoints of which it is only known from before the start that
 // they have the model, if others surely have it.
 func (a *Application) preferNewLists(pr *proxyRequest, endpoints []*domain.Endpoint) []*domain.Endpoint {
-	if pr.model == "" {
+	if pr.model == "" || pr.profile == nil {
 		return endpoints
 	}
 	sure := slices.DeleteFunc(slices.Clone(endpoints), (*domain.Endpoint).MayLackModels)
@@ -754,6 +766,24 @@ func (a *Application) preferNewLists(pr *proxyRequest, endpoints []*domain.Endpo
 		return endpoints
 	}
 	return sure
+}
+
+// withoutAwaited leaves out the endpoints that are still to say which models they have now: one
+// may answer that it has no such model, and a client gives up then. If nothing is left, the client
+// is told to come back. One that was asked and did not say may be used, as it would otherwise stay
+// out of use for as long as its list fails.
+func (pr *proxyRequest) withoutAwaited(endpoints []*domain.Endpoint) []*domain.Endpoint {
+	endpoints = slices.DeleteFunc(slices.Clone(endpoints), func(e *domain.Endpoint) bool { return e.Availability.ListAwaited() })
+	if len(endpoints) == 0 {
+		pr.askAgain()
+	}
+	return endpoints
+}
+
+// askAgain makes the answer one that asks the client to come back.
+func (pr *proxyRequest) askAgain() {
+	pr.paused, pr.pausedWhy = true, newHostError
+	pr.profile.RoutingDecision = ports.NewRoutingDecision("availability", ports.RoutingActionRejected, "new host")
 }
 
 // mayTurnUp reports whether the model that nothing here has may be on a host that is new, or that
