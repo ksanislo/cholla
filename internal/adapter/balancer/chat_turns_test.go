@@ -410,12 +410,22 @@ func BenchmarkChatTurnsByOthers(b *testing.B) {
 func BenchmarkChatTurnsDrop(b *testing.B) {
 	for _, recent := range chatTurnSizes {
 		b.Run(fmt.Sprintf("recent=%d", recent), func(b *testing.B) {
-			ctx, turns, _, _, _ := chatTurnBench(b, recent, 100)
+			ctx, turns, _, _, now := chatTurnBench(b, recent, 100)
+			// One of the recent chats is this request's, filed under one of the keys of its
+			// history, so that the measured call really does delete - which is what record
+			// asks of drop most times. It is one turn more than the other two benchmarks
+			// weigh at the same recent.
+			own := "alice\x00h0"
+			ownTurn := chatTurn{until: now.Add(time.Hour)}
+			turns.named[own] = ownTurn
 			b.ReportAllocs()
 			for b.Loop() {
-				// None of the recent chats is this request's, so drop deletes nothing and
-				// the map is left as it was.
 				turns.drop(ctx)
+				b.StopTimer()
+				// Put the deleted turn back outside the measured time, so that every
+				// iteration weighs the same recent chats.
+				turns.named[own] = ownTurn
+				b.StartTimer()
 			}
 		})
 	}
