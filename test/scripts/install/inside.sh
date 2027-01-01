@@ -91,7 +91,7 @@ part_release() { # 8: only what was released
   no "a folder in a home" "not a place for a service" piped stage --dir /home/alice/cholla
   latest 1.0.0
   ok "the latest full release" piped stage; ok "is 1.0.0" folders 1.0.0 - -
-  ok "--pre takes the newest" piped stage --pre --replace; ok "is 1.0.7" folders 1.0.7 - -
+  ok "--pre takes the newest" piped stage --pre --replace; ok "is the newest" folders 1.0.9 - -
   ok "a beta by name" piped stage cholla-v1.0.1-beta.10 --replace
   ok "status names kind and commit" bash -c "bash /www/deploy.sh status >/tmp/st; grep commit /tmp/st | tail -1 >&2; grep -qF '1.0.1-beta.10  beta, more is to come  commit abcdef01' /tmp/st"
   no "staging is not thrown away silently" "holds 1.0.1-beta.10 already" piped stage
