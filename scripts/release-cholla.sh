@@ -75,7 +75,7 @@ clean || fail "the checks changed files, look at them with git diff and commit t
 
 # Archives carry no user's name, and the same commit has the same times in them.
 built=$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)
-if tar --version 2>/dev/null | grep -q GNU; then
+if grep -q GNU < <(tar --version 2>/dev/null); then
   owner=(--owner=0 --group=0 --numeric-owner --sort=name "--mtime=$built")
 else
   owner=(--uid 0 --gid 0 --uname "" --gname "")

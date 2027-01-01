@@ -247,7 +247,7 @@ unpack() {
   rm -rf "${keep:?}/download"
   {
     echo "version=$version"
-    echo "commit=$(runuser -u cholla -- "$dir-staging/cholla" --version 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g' | grep -oiE 'commit[: ]+[0-9a-f]{7,40}' | grep -oE '[0-9a-f]{7,40}$' | head -1)"
+    echo "commit=$(runuser -u cholla -- "$dir-staging/cholla" --version 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g' | grep -oiE 'commit[: ]+[0-9a-f]{7,40}' | grep -oE '[0-9a-f]{7,40}$' | sed -n 1p)"
     echo "checksum=$checksum"
     echo "from=$site"
   } >"$dir-staging/release"
@@ -258,7 +258,7 @@ stage() {
   one_disk
   if [[ -e $dir-staging ]]; then
     [[ -n $replace ]] || fail "$dir-staging holds $(name_of "$dir-staging") already. Go on with it, or throw it away with --replace"
-    names=$(foreign "$dir-staging" | head -4 | xargs)
+    names=$(foreign "$dir-staging" | sed -n 1,4p | xargs)
     [[ -z $names || -e $dir-staging/unfinished ]] || fail "$dir-staging has files that this tool has not put there: $names. Take them away first"
   fi
   id -u cholla >/dev/null 2>&1 ||
@@ -775,7 +775,7 @@ foreign() (
 not_ours() {
   local names print
   if [[ -d $1/before-cholla ]]; then echo "it is from before this tool, with the services $(before "$1" | xargs)"; return; fi
-  names=$(foreign "$1" | head -4 | xargs -r -d '\n' printf '%q ')
+  names=$(foreign "$1" | sed -n 1,4p | xargs -r -d '\n' printf '%q ')
   if [[ -n $names ]]; then echo "it has files that this tool has not put there: $names"; return; fi
   complete "$1" || [[ -f $1/activated ]] || { echo "it is not from this tool"; return; }
   ! complete "$1" || genuine "$1" || { echo "files of the release were changed in it"; return; }
@@ -867,7 +867,7 @@ ready_to_activate() {
   fi
   may_go "$dir-old"
   if [[ -d $dir-staging/replaced && -n $(foreign "$dir-staging/replaced") ]]; then
-    fail "$dir-staging/replaced would be deleted, and it has files that this tool has not put there: $(foreign "$dir-staging/replaced" | head -4 | xargs)"
+    fail "$dir-staging/replaced would be deleted, and it has files that this tool has not put there: $(foreign "$dir-staging/replaced" | sed -n 1,4p | xargs)"
   fi
   if ((${#take_over[@]})); then
     :
@@ -1056,7 +1056,7 @@ uninstall() {
   local name
   may_go "$dir-old"
   if [[ -d $dir-staging ]]; then
-    name=$(foreign "$dir-staging" | head -4 | xargs)
+    name=$(foreign "$dir-staging" | sed -n 1,4p | xargs)
     [[ -z $name ]] || fail "$dir-staging has files that this tool has not put there: $name. Take them away first"
   fi
   if ours; then
@@ -1160,7 +1160,7 @@ main() {
   for first in curl tar sha256sum runuser useradd flock systemd-run awk; do command -v "$first" >/dev/null || fail "$first is missing, install it first"; done
 
   if ours; then
-    dir=$(sed -n 's|^WorkingDirectory=-||p' "$unit" | head -1)
+    dir=$(sed -n 's|^WorkingDirectory=-||p' "$unit" | sed -n 1p)
   elif [[ -n $here && -f $here/release ]]; then
     dir=${here%-staging}; dir=${dir%-old}
   fi
