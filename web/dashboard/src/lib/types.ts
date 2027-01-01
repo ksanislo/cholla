@@ -107,6 +107,8 @@ export interface EndpointSummary {
   issues?: string;
   url: string;
   id: string;
+  // Where this visitor finds the host's own page, below this address.
+  page?: string;
   priority: number;
   model_count: number;
   request_count: number;

@@ -122,6 +122,18 @@ function peerHostCard(host: PeerHost, via: EndpointSummary, viaLoad: EndpointLoa
   };
 }
 
+/**
+ * The links on an own host's card: those of the config, else the host's page as this gateway
+ * passes it on.
+ */
+function ownLinks(endpoint: EndpointSummary, links: SiteLink[]): SiteLink[] {
+  const set = links.filter((l) => l.endpoint !== '' && l.endpoint === endpoint.name);
+  const page = str(endpoint.page);
+  // Only ever below this address, so "//elsewhere/" is none.
+  if (set.length > 0 || !/^\/[^/\\]+\/$/.test(page)) return set;
+  return [{ name: endpoint.name, url: page, endpoint: endpoint.name }];
+}
+
 /** The hosts, unless nothing is known of them beyond what the herd table shows, and the linked gateways. */
 export function hostCards(endpoints: EndpointSummary[], queue: QueueStats | null, links: SiteLink[]): HostCard[] {
   const cards = endpoints.flatMap((endpoint): HostCard[] => {
@@ -131,7 +143,7 @@ export function hostCards(endpoints: EndpointSummary[], queue: QueueStats | null
     const own = {
       endpoint,
       load: loads.length === 1 && namesakes === 1 ? loads[0] : null,
-      links: links.filter((l) => l.endpoint !== '' && l.endpoint === endpoint.name),
+      links: ownLinks(endpoint, links),
     };
     return [own, ...(endpoint.hosts ?? []).map((h) => peerHostCard(h, endpoint, own.load, links))];
   });

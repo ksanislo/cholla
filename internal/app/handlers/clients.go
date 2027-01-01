@@ -31,6 +31,8 @@ const (
 // Open to all are the health check, and the dashboard's own files behind its own access
 // policy. The status API the dashboard reads takes a key or that same policy, and the page at
 // the root only the policy. A viewer key opens all of these, and nothing else.
+//
+// The pages of the machines are for whoever may open the dashboard, see machinePages.
 func (a *Application) RequireClientKey(mux *http.ServeMux) http.Handler {
 	var wrongKeyNoted atomic.Bool
 
@@ -46,17 +48,23 @@ func (a *Application) RequireClientKey(mux *http.ServeMux) http.Handler {
 		}
 		r = r.WithContext(withMembers(r.Context(), members))
 		clients := members.Clients
-		if clients == nil {
-			mux.ServeHTTP(w, r)
-			return
-		}
 		// The pattern rather than the path, so a path the mux would clean or redirect
 		// cannot pass for a different route.
 		_, pattern := mux.Handler(r)
+		if clients == nil {
+			if !a.serveMachinePage(w, r, pattern) {
+				mux.ServeHTTP(w, r)
+			}
+			return
+		}
 		// Before anything else, so that this header never comes with more rights than its
 		// own, whatever other key or address the request has.
 		if keys := r.Header.Values(constants.HeaderXOllaViewerKey); len(keys) > 0 {
 			a.serveViewer(w, r, mux, pattern, clients.IsViewer(keys))
+			return
+		}
+		// Before the client's key, which the page of a machine may send for that machine.
+		if a.serveMachinePage(w, r, pattern) {
 			return
 		}
 		switch pattern {
@@ -165,11 +173,15 @@ var viewerRoutes = map[string]struct{}{
 	placesPath:                        {},
 }
 
-// serveViewer answers a request that carries a viewer key: reading the dashboard, and
-// nothing else.
+// serveViewer answers a request that carries a viewer key: reading the dashboard, the pages of
+// the machines on it, and nothing else.
 func (a *Application) serveViewer(w http.ResponseWriter, r *http.Request, mux http.Handler, pattern string, valid bool) {
 	if !valid {
 		a.rejectClient(w, r, pattern, "", http.StatusUnauthorized, viewerKeyInvalid)
+		return
+	}
+	r = r.WithContext(dashboard.WithViewer(r.Context()))
+	if a.serveMachinePage(w, r, pattern) {
 		return
 	}
 	// With an Origin it is another site's script, using the visitor's login, and an image or a
@@ -181,7 +193,7 @@ func (a *Application) serveViewer(w http.ResponseWriter, r *http.Request, mux ht
 		a.rejectClient(w, r, pattern, "", http.StatusForbidden, viewerPathRefused)
 		return
 	}
-	mux.ServeHTTP(w, r.WithContext(dashboard.WithViewer(r.Context())))
+	mux.ServeHTTP(w, r)
 }
 
 func isRead(r *http.Request) bool {

@@ -25,6 +25,35 @@ type DashboardLink struct {
 	Endpoint string `yaml:"endpoint,omitempty" json:"endpoint,omitempty"`
 }
 
+const (
+	machinePagesFull = "full"
+	machinePagesNone = "none"
+)
+
+// MachinePagesConfig says who of those who may see the dashboard may also open the pages of its
+// hosts, with everything that can be done there. Each is full or none, and empty means full.
+type MachinePagesConfig struct {
+	// ViewerKey is for visitors whom a reverse proxy passes on with the viewer key.
+	ViewerKey string `yaml:"viewer_key,omitempty"`
+	// Addresses is for those who are let in for their address.
+	Addresses string `yaml:"addresses,omitempty"`
+}
+
+// ForViewerKey reports whether visitors with the viewer key may open the pages.
+func (m MachinePagesConfig) ForViewerKey() bool { return m.ViewerKey != machinePagesNone }
+
+// ForAddresses reports whether visitors without a key may open the pages.
+func (m MachinePagesConfig) ForAddresses() bool { return m.Addresses != machinePagesNone }
+
+func (m MachinePagesConfig) validate() error {
+	for name, value := range map[string]string{"viewer_key": m.ViewerKey, "addresses": m.Addresses} {
+		if value != "" && value != machinePagesFull && value != machinePagesNone {
+			return fmt.Errorf("machine_pages.%s must be %q or %q", name, machinePagesFull, machinePagesNone)
+		}
+	}
+	return nil
+}
+
 func (c *DashboardConfig) validateLabels() error {
 	if err := checkDashboardLabel(c.Title); err != nil {
 		return fmt.Errorf("title: %w", err)

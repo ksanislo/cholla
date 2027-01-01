@@ -149,6 +149,7 @@ func (a *Application) mountDashboard() {
 		return
 	}
 	dashboard.RegisterRoutes(a.routeRegistry, a.Config.Dashboard, a.logger, dashboardHandlerFactory(a.Config.Dashboard.Title), a.throttles)
+	a.machines = newMachinePages(a)
 }
 
 // translatorRejectWriter returns the writer that formats a security rejection in the

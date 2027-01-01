@@ -176,6 +176,7 @@ type Application struct {
 	server    *http.Server
 	errCh     chan error
 	wildcards wildcardLog
+	machines  *machinePages // nil without a dashboard
 	// requestLog is nil when nothing records what requests took.
 	requestLog *stats.RequestLog
 	history    *history.History // nil when none is kept

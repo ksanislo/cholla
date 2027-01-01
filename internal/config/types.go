@@ -164,6 +164,9 @@ type DashboardConfig struct {
 	// logged in. It opens the dashboard and the data shown there, and nothing else.
 	ViewerKeyFile string `yaml:"viewer_key_file,omitempty"`
 
+	// MachinePages says who may open the hosts' own pages through the dashboard's address.
+	MachinePages MachinePagesConfig `yaml:"machine_pages,omitempty"`
+
 	// Links lead from the dashboard to other pages.
 	Links []DashboardLink `yaml:"links,omitempty"`
 
@@ -208,6 +211,9 @@ func (c *DashboardConfig) Validate() error {
 		return nil
 	}
 	if err := c.AccessPolicy.Validate("dashboard"); err != nil {
+		return fmt.Errorf("dashboard config invalid: %w", err)
+	}
+	if err := c.MachinePages.validate(); err != nil {
 		return fmt.Errorf("dashboard config invalid: %w", err)
 	}
 	if err := c.validateLabels(); err != nil {

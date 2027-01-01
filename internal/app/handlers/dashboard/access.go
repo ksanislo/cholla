@@ -91,7 +91,7 @@ func accessMiddleware(cfg config.DashboardConfig, log logger.StyledLogger, next 
 	parsed := cfg.ParsedCIDRs()
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if isViewer(r.Context()) {
+		if IsViewer(r.Context()) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -128,7 +128,8 @@ func WithViewer(ctx context.Context) context.Context {
 	return context.WithValue(ctx, viewerContextKey{}, true)
 }
 
-func isViewer(ctx context.Context) bool {
+// IsViewer reports whether the request came with the viewer key.
+func IsViewer(ctx context.Context) bool {
 	viewer, _ := ctx.Value(viewerContextKey{}).(bool)
 	return viewer
 }
@@ -145,14 +146,20 @@ func Permits(cfg config.DashboardConfig, r *http.Request) bool {
 	})
 }
 
+// PermitsVisitor reports whether r comes from somebody who may open the dashboard without the
+// viewer key. Nobody may through a proxy, see PermitsRead.
+func PermitsVisitor(cfg config.DashboardConfig, r *http.Request) bool {
+	return cfg.Enabled && !util.ViaProxy(r.Header) && Permits(cfg, r)
+}
+
 // PermitsRead reports whether r may read the dashboard's page or data without any key.
 //
 // A request that went through a proxy never may: behind one, everybody appears to come from
 // the proxy's own address, which is usually an allowed one. Neither may one with an Origin,
 // which a browser sends for another site's script, nor a program that has a client's key.
 func PermitsRead(cfg config.DashboardConfig, r *http.Request) bool {
-	return cfg.Enabled && (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
-		util.ClientKey(r.Header) == "" && !util.ViaProxy(r.Header) && r.Header.Get("Origin") == "" && Permits(cfg, r)
+	return (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
+		util.ClientKey(r.Header) == "" && r.Header.Get("Origin") == "" && PermitsVisitor(cfg, r)
 }
 
 // atRoot serves the page at RootRoute. Whoever may not see it there learns nothing of it: the
@@ -160,7 +167,7 @@ func PermitsRead(cfg config.DashboardConfig, r *http.Request) bool {
 // says nothing about its visitors, so unlike at DashboardRoute they need the viewer key.
 func atRoot(cfg config.DashboardConfig, page http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !isViewer(r.Context()) && !PermitsRead(cfg, r) {
+		if !IsViewer(r.Context()) && !PermitsRead(cfg, r) {
 			http.NotFound(w, r)
 			return
 		}

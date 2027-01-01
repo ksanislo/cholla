@@ -38,6 +38,8 @@ type EndpointSummary struct {
 	// disambiguator assigned by sorted (secret-independent) sibling order.
 	// See buildEndpointIDs and stableEndpointID.
 	ID string `json:"id"`
+	// Page is where this visitor finds the host's own page here, if there is one for them.
+	Page string `json:"page,omitempty"`
 	// LoadedModels is absent for an endpoint that does not report them, and empty for one
 	// that has none loaded.
 	LoadedModels []domain.LoadedModelStatus `json:"loaded_models,omitzero"`
@@ -103,6 +105,7 @@ func (a *Application) endpointsStatusHandler(w http.ResponseWriter, r *http.Requ
 		summary := a.buildEndpointSummaryOptimised(endpoint, endpointStats, connectionStats, modelMap, endpointIDs[endpoint.URLString])
 		summary.PausedStatus = pausedStatus(ctx, endpoint)
 		summary.LoadedModels = a.loadedModelStatus(ctx, endpoint)
+		summary.Page = a.machinePath(r, endpoint)
 		if domain.ClientFrom(ctx) == nil {
 			summary.JoinAtPercent = endpoint.JoinAtPercent
 		}
