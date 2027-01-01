@@ -56,7 +56,7 @@ func (w written) has(path, env string) bool {
 
 // settleDefaults adapts those defaults that depend on other settings, once all of these are read.
 func (c *Config) settleDefaults(w written) {
-	c.Dashboard.followsClients = !w.has("dashboard.access_policy", "") && c.Dashboard.ViewerKeyFile == ""
+	c.Dashboard.followsClients = !w.has("dashboard.access_policy.allowed_cidrs", "") && c.Dashboard.ViewerKeyFile == ""
 	switch {
 	case c.Proxy.LoadBalancer != queueLoadBalancer:
 		// Somebody has chosen another way to share out requests. These belong to ours, and some

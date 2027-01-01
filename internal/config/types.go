@@ -202,8 +202,8 @@ func (c *DashboardConfig) ParsedCIDRs() []*net.IPNet {
 }
 
 // FollowsClients reports whether whoever may use the gateway without a key, for the network they
-// connect from, may open the dashboard too. It is so unless the config has an access policy of its
-// own, which then counts alone, or a viewer key, without which nobody from outside gets in.
+// connect from, may open the dashboard too. It is so unless the config has allowed_cidrs of its own,
+// which then count alone, or a viewer key, without which nobody from outside gets in.
 func (c *DashboardConfig) FollowsClients() bool { return c.Enabled && c.followsClients }
 
 // OpenTo reports whether the dashboard is open to remoteAddr for that reason.

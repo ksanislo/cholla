@@ -63,7 +63,7 @@ func (a *Application) SetMembers(members *Members) {
 		a.logger.Warn("Requests from these networks need NO KEY. Do not run a proxy, tunnel or port forward on them that lets others reach this port",
 			"networks", networks)
 		if a.Config.Dashboard.FollowsClients() {
-			a.logger.Warn("They may also open the dashboard, with the hosts' own pages unless dashboard.machine_pages.addresses is none. An access_policy in the config counts instead",
+			a.logger.Warn("They may also open the dashboard, with the hosts' own pages unless dashboard.machine_pages.addresses is none. An allowed_cidrs in dashboard.access_policy counts instead",
 				"networks", networks)
 		}
 	}

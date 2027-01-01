@@ -149,6 +149,9 @@ func newMachinePages(a *Application) *machinePages {
 		addresses, login := "nobody", "nobody"
 		if a.Config.Dashboard.MachinePages.ForAddresses() {
 			addresses = strings.Join(a.Config.Dashboard.AccessPolicy.AllowedCIDRs, ", ")
+			if a.Config.Dashboard.FollowsClients() {
+				addresses += ", and the networks that need no key, if there are any"
+			}
 		}
 		if a.Config.Dashboard.ViewerKeyFile != "" && a.Config.Dashboard.MachinePages.ForViewerKey() {
 			login = "everybody"
