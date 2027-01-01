@@ -123,8 +123,10 @@ func addHosts(model *ModelSummary, byID map[string]*domain.Endpoint, loaded map[
 		host := ModelHost{
 			ModelAbilities: abilitiesOf(&about.ModelTraits),
 			Name:           model.Endpoints[i], ID: id, State: loaded[id].state(endpoint, model.Name), Paused: endpoint.Availability.Paused(),
-			Images: about.Images, Quant: about.Quant, Context: about.Context, Slots: about.Slots,
-			LoadS: about.LoadTime.Seconds(), LoadFailed: about.LoadFailed,
+			// What the host last said, even one that is off and has not been asked since this
+			// start. It is shown and nothing else reads it.
+			Images: about.Images, Quant: endpoint.Availability.ShownQuant(model.Name), Context: endpoint.Availability.ShownContext(model.Name),
+			Slots: about.Slots, LoadS: about.LoadTime.Seconds(), LoadFailed: about.LoadFailed,
 		}
 		if limit := endpoint.ContextSize; limit > 0 && (host.Context == 0 || limit < host.Context) {
 			host.Context = limit

@@ -108,6 +108,50 @@ func TestModelsStatus_Extras(t *testing.T) {
 	assert.Empty(t, first.Size)
 }
 
+// A host that is off and has not been asked since this start still shows what it last said.
+func TestModelsStatus_RememberedQuantAndContext(t *testing.T) {
+	const big = "Qwen9-35B-A3B-UD-Q4_K_XL"
+	off := &domain.Endpoint{Name: "off", URLString: "http://off", Status: domain.StatusOffline, Availability: domain.NewAvailability(nil, false, 0)}
+	off.Availability.Remember(time.Now().Add(-time.Hour))
+	off.Availability.RememberShown([]domain.ShownModel{{Name: big, Quant: "Q4_K", Context: 4096}})
+	seen := &domain.EndpointModels{Models: []*domain.ModelInfo{{Name: big, LastSeen: time.Now()}}}
+	log := &mockStyledLogger{}
+	app := &Application{
+		Config: config.DefaultConfig(), logger: log,
+		repository:    &mockEndpointRepository{getEndpointsFunc: func() []*domain.Endpoint { return []*domain.Endpoint{off} }},
+		modelRegistry: &extrasRegistry{models: map[string]*domain.EndpointModels{off.URLString: seen}},
+	}
+	app.liveNaming.Store(newModelNaming(app.Config, nil, log))
+
+	quant := func() (string, int64, string) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "/internal/status/models?catalogue=true", nil)
+		w := httptest.NewRecorder()
+		app.modelsStatusHandler(w, r)
+		require.Equal(t, http.StatusOK, w.Code)
+		var got ModelStatusResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+		require.Len(t, got.RecentModels, 1)
+		model := got.RecentModels[0]
+		require.Len(t, model.Hosts, 1)
+		return model.Quant, model.Hosts[0].Context, model.Hosts[0].Quant
+	}
+
+	whole, context, perHost := quant()
+	assert.Equal(t, "Q4_K", perHost)
+	assert.EqualValues(t, 4096, context)
+	assert.Equal(t, "Q4_K", whole)
+
+	// It comes up and says another context: the new one is shown, and the old one is gone.
+	off.Status = domain.StatusHealthy
+	off.Availability.SetInstalled([]domain.InstalledModel{{Name: big, Quant: "Q8_0", Context: 2048}})
+	off.Availability.Recalled()
+	whole, context, perHost = quant()
+	assert.Equal(t, "Q8_0", perHost)
+	assert.EqualValues(t, 2048, context)
+	assert.Equal(t, "Q8_0", whole)
+}
+
 func TestHashModelExtras_SeesAChangeOfState(t *testing.T) {
 	hash := func(state string) string {
 		return hashModelStatusResponse(&ModelStatusResponse{RecentModels: []ModelSummary{{Name: "m", Hosts: []ModelHost{{Name: "a", State: state}}}}})
