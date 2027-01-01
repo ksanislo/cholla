@@ -19,7 +19,7 @@ A rank says how important a request is, from 0 to 9. A higher number goes first.
 
 Without any setting every request counts as 5, so all are equal and the first one comes first.
 
-Most of this needs the [queue](queueing.md). Without it nobody waits in Olla or goes ahead. Ranks then only keep low ones out of the way, with [rank routing](load-balancing.md#route-by-request-rank) or [`reserved_slots`](queueing.md#places-kept-free), and order the line of a host that knows them.
+Most of this needs the [queue](queueing.md). Without it nobody waits in Olla, and it lets nobody go ahead on a host that is at its limit. Ranks then only keep low ones out of the way, with [rank routing](load-balancing.md#route-by-request-rank) or [`reserved_slots`](queueing.md#places-kept-free). A host that knows ranks still goes by them: it orders its own line, and a Saguaro also pauses less important answers by itself.
 
 ## 7 against 8 and 9
 
@@ -45,7 +45,7 @@ From strongest to weakest:
 2. The client's [`max_rank`](../configuration/clients.md#capping-priority). It only lowers.
 3. The [task's](model-ranking.md) `rank`, whatever the request says.
 4. The request itself, in a header or a body field.
-5. `default_rank`, 5 unless changed. It counts here only. The host is told nothing then and uses its own default.
+5. `default_rank`, 5 unless changed. It counts here only. The host is told nothing then and uses its own default, unless the client's `max_rank` is below `default_rank`: then the host is told that limit.
 
 A host may limit the rank further for the key that it gets. Behind a [linked gateway](peers.md#priority) the limits of both count.
 
