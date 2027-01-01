@@ -67,7 +67,7 @@ Without the queue, a request over the limit gets `429` with `Retry-After: 5`. Wi
 
 ## Places kept free
 
-`reserved_slots` keeps that many of an endpoint's `max_active` places for requests above the low band ([rank](load-balancing.md#route-by-request-rank) 4 and up, unless `rank_routing.low_max` says otherwise). It uses the rank after a client's `max_rank`, and does not need `rank_routing.enabled`: the settings under `rank_routing` still say where the rank is read from.
+`reserved_slots` keeps that many of an endpoint's `max_active` places for requests above the low band ([rank](ranks.md) 4 and up, unless `rank_routing.low_max` says otherwise). It uses the rank after a client's `max_rank`, and does not need `rank_routing.enabled`: the settings under `rank_routing` still say where the rank is read from.
 
 - It must be less than `max_active`.
 - If a host [reports fewer places](load-balancing.md#limits-from-the-host) than are to be kept, one stays open to everybody.
@@ -78,7 +78,7 @@ Without the queue, a request over the limit gets `429` with `Retry-After: 5`. Wi
 
 A request that finds no free place waits until there is one. This makes `max_active` a real limit for requests that produce text.
 
-- **Order:** highest rank first, then first come, first served. Each `age_step` of waiting raises a request by one rank, so low ones get their turn in the end. `0` turns that off.
+- **Order:** highest [rank](ranks.md) first, then first come, first served. Each `age_step` of waiting raises a request by one rank, so low ones get their turn in the end. `0` turns that off.
 - **Nobody holds up others.** A request that can only use a busy host does not delay one that can use another.
 - **It reacts at once** when a request ends, and within a quarter of a second to a hold that ended, a host that came back or a report of free slots.
 - **[Chats](sticky-sessions.md) wait for their own host** while it is only full, because it has their history in memory. If it is held, down or declines, the chat moves at once. If it stays full, the chat moves [after a limited wait](sticky-sessions.md#full-host) to a host that is free. It does not move back.
@@ -89,7 +89,7 @@ A request that finds no free place waits until there is one. This makes `max_act
 
 When a host is full, a request does not have to wait if a [Saguaro](../integrations/backend/saguaro.md#priority) can let a less important answer pause for it. Olla then sends it although the host is at its limit.
 
-- **Who can go ahead:** a request whose [rank](load-balancing.md#route-by-request-rank) is higher than that of one that is running there, whether this Olla sent it or somebody else did: another gateway, or a program that asks the host directly. With 16 requests of rank 2 on 16 places, one of rank 8 makes 17: 16 answer and one waits on the host, until another ends.
+- **Who can go ahead:** a request whose [rank](ranks.md) is higher than that of one that is running there, whether this Olla sent it or somebody else did: another gateway, or a program that asks the host directly. With 16 requests of rank 2 on 16 places, one of rank 8 makes 17: 16 answer and one waits on the host, until another ends.
 - **Never more than can wait:** each request over the limit needs a less important one that makes way. Those sent there a moment ago count at once, so several that come together do not all count on the same one.
 - **Requests from elsewhere** are read from the host's own list (`GET /requests`), every two seconds while there are any. None is expected to make way if the host has no such list, has not given it for five seconds, or does not say what rank the request has. Two gateways that send at the same moment do not know of each other yet: both can go ahead of the same ones, and up to as many requests too many as the host runs at once wait there until others end.
 - **Only streamed answers are made to pause.** The client of an answer in one piece hears nothing meanwhile, and the wait for its headers (`response_header_timeout`) could run out. A host pauses the least important answer first, so nobody goes ahead of one that is not streamed, nor of those that rank higher than it.

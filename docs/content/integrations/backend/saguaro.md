@@ -165,10 +165,10 @@ A Saguaro from 1.4.5 on reports how much memory other programs hold on its cards
 
 ## Priority {#priority}
 
-A request's [rank](../../concepts/load-balancing.md#route-by-request-rank) goes to Saguaro as `X-Saguaro-Rank`, after the client's `max_rank`. Every other way to name a priority there (`X-Saguaro-Priority` and the body fields `rank` and `priority`) is read by Olla and then taken out, so nobody gets past the limit. A request that claims nothing is sent without one, and the default of Olla's key counts. A rank in the endpoint's own `headers` replaces all of this.
+A request's [rank](../../concepts/ranks.md) goes to Saguaro as `X-Saguaro-Rank`, after the client's `max_rank`. Every other way to name a priority there (`X-Saguaro-Priority` and the body fields `rank` and `priority`) is read by Olla and then taken out, so nobody gets past the limit. A request that claims nothing is sent without one, and the default of Olla's key counts. A rank in the endpoint's own `headers` replaces all of this.
 
 - Higher ranks go first in Saguaro's waiting line. A host that reports a `priority_range` also lets a request with a higher rank take the place of a running answer with a lower one, which goes on afterwards. With the [queue](../../concepts/queueing.md#overtake), Olla sends such a request although all places are taken.
-- A rank of 0 is sent as 1. Saguaro would run it only while nobody else is there, and it might never finish. In Olla's own queue it remains 0.
+- A rank of 0 is [sent as 1](../../concepts/ranks.md#zero).
 - An older Saguaro uses the rank for its waiting line only. Ranks 8 and 9 are sent as `X-Saguaro-Priority: high` as well there.
 - **The key that Olla uses needs `"max_priority": 9` in Saguaro's settings.** Without it everything above 5 counts as 5. Olla logs a warning when it sees that, and no longer counts on [going ahead](../../concepts/queueing.md#preferred-first) of others with the full rank. From 1.4.5 on this one setting is enough, for the priority and the rank alike. To let requests load another model, the key needs [one more](#key).
 

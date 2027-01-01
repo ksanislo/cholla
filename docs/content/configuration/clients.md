@@ -49,7 +49,7 @@ Clients send their key as `Authorization: Bearer <key>` or `X-Api-Key: <key>`, s
 | `keychain.<endpoint>.key` or `key_file` | Key sent to that endpoint |
 | `keychain.<endpoint>.shared` | `true` sends the endpoint's own `auth` credential |
 | `keychain.<endpoint>.excluded` | `true` leaves this endpoint out of `hosts: all` |
-| `max_rank` | Highest [request priority](../concepts/load-balancing.md#route-by-request-rank) the client can claim, 0 to 9. Default: no cap |
+| `max_rank` | Highest [rank](../concepts/ranks.md) the client can claim, 0 to 9. Default: no cap |
 | `max_concurrent` | How many requests the client may [run at once](../concepts/queueing.md#limits-per-client). Default: no limit |
 | `keychain.<endpoint>.max_concurrent` | The same on one endpoint |
 | `leave_free` | How many places [`/olla/places`](../api-reference/places.md) advises the client to leave to others. It limits nothing. Default: 0 |
@@ -191,7 +191,7 @@ An allowed request can still make a backend load a model or evict another, and w
 
 ## Capping Priority
 
-`max_rank` lowers higher claims, both for Olla's own [rank routing](../concepts/load-balancing.md#route-by-request-rank) and in what it forwards, so a backend that reads the same header or field is capped too. It works even when rank routing is off.
+`max_rank` lowers higher claims ([what the ranks mean](../concepts/ranks.md)), both for Olla's own [rank routing](../concepts/load-balancing.md#route-by-request-rank) and in what it forwards, so a backend that reads the same header or field is capped too. It works even when rank routing is off.
 
 - A claim above the cap is rewritten, in the form it was sent: a digit stays a digit, a word stays a word. So is any value Olla does not know, such as `10`, `"9.0"` or `urgent`, because a backend might. The field counts in any capitalisation. The rest of the body is untouched.
 - A request that claims nothing would get the backend's default priority. If `default_rank` is above the cap, Olla adds the configured headers with the matching word (`low`, `normal` or `high`), or the body field when no headers are configured.

@@ -328,7 +328,7 @@ If it seems to fit nowhere, the request goes to the hosts with the largest conte
 
 #### Route by request rank
 
-Off by default. When enabled, the priority balancer reads how important each request is and sends unimportant ones out of the way when endpoints are full:
+Off by default. When enabled, the priority balancer looks at the [rank](ranks.md) of each request, which says how important it is, and sends unimportant ones out of the way when endpoints are full:
 
 ```yaml
 proxy:
@@ -342,7 +342,7 @@ proxy:
     normal_max: 6
 ```
 
-A rank is a whole number from 0 (least important) to 9, or one of the words `low` (1), `normal` (5) and `high` (9) in any case. Olla uses the first usable value from the top-level `body_field`, then `headers` in order, then `default_rank`. Anything else is ignored, never an error.
+[Ranks](ranks.md) has what the numbers mean, who sets them and which one counts. This section is about the choice of a host only.
 
 | Band | Default ranks | While an endpoint has a free slot | When every endpoint is at its limit |
 |---|---|---|---|
@@ -357,7 +357,6 @@ A rank is a whole number from 0 (least important) to 9, or one of the words `low
 - **An endpoint's own `headers`** come before anything the client sent or Olla made of it. If they contain a rank, such as `X-Saguaro-Priority: low`, every other rank header and the body fields `rank`, `priority` and `body_field` are taken out for that endpoint, also with `body_field: ""`. Routing still uses what the client sent.
 - **Check your clients first.** Some backends give a `priority` field another meaning, for example lower is more important. A value from 0 to 9 would be read as a rank. Set `body_field: ""` to use headers only.
 - **Ranks are not authenticated.** Any client can claim any rank, unless it has a [`max_rank`](../configuration/clients.md#capping-priority).
-- **A [task](model-ranking.md) can have a `rank`** that counts instead of what its requests claim, with rank routing or the queue as with any other rank.
 
 The rank used is returned in `X-Olla-Rank` and logged as `rank` and `rank_band`.
 

@@ -237,7 +237,7 @@ proxy:
 | `model_affinity.swap_protect` | duration | `10m` | How long after a pinned conversation's last turn its model still counts as in use. See [Load Balancing](../concepts/load-balancing.md#avoid-swapping-models-that-are-in-use) |
 | `model_affinity.load_empty_at_percent` | integer | `0` | [Load the model on an empty endpoint](../concepts/load-balancing.md#load-empty-hosts) once the loaded ones before it are this full, from 1 to 100, without a client waiting for it. An endpoint with `join_at_percent` goes by that instead. `0`: never |
 | `model_affinity.alongside_models` | array | `[]` | Models the backends keep loaded next to the others, such as a small embedding model on CPU. They never count as occupying an endpoint |
-| `rank_routing.enabled` | boolean | `false` | Priority balancer only: choose endpoints by each request's rank, 0 (least important) to 9. See [Load Balancing](../concepts/load-balancing.md#route-by-request-rank) |
+| `rank_routing.enabled` | boolean | `false` | Priority balancer only: choose endpoints by each request's rank, 0 (least important) to 9. See [Ranks](../concepts/ranks.md) for their meaning and [Load Balancing](../concepts/load-balancing.md#route-by-request-rank) for the choice |
 | `rank_routing.body_field` | string | `"priority"` | Top-level JSON field holding the rank, read before the headers. Empty disables it |
 | `rank_routing.headers` | list | `["X-Priority-Rank", "X-Saguaro-Priority"]` | Request headers holding the rank, tried in order |
 | `rank_routing.rank_header` | string | `""` | Header for a rank that is only ever a whole number from 0 to 9, for backends that keep it apart from a priority level, such as Saguaro's `X-Saguaro-Rank`, which is the default with a Saguaro or a peer among the endpoints. Read before the others |
@@ -784,7 +784,7 @@ In that file:
 | `tasks.<name>.aliases` | []string | | More names for the task. One that ends in `*` stands for all names that begin like it |
 | `tasks.<name>.prefer_hosts` | []string | | Endpoints to use first, in this order, while they have the model loaded and a free place. Requests of rank 8 and 9 also [go ahead of others](../concepts/queueing.md#preferred-first) there |
 | `tasks.<name>.set` | object | | Request fields to add unless the client sent them |
-| `tasks.<name>.rank` | int | the request's | [Rank](../concepts/load-balancing.md#route-by-request-rank) of the task's requests, 0 to 9, up to the client's `max_rank` |
+| `tasks.<name>.rank` | int | the request's | [Rank](../concepts/ranks.md) of the task's requests, 0 to 9, up to the client's `max_rank` |
 | `tasks.<name>.set_for.<model>` | object | | The same for one model, before `set` |
 | `tasks.<name>.force` | object | | Request fields that replace the client's |
 | `lacks.vision`, `lacks.tools` | []string | | Models that cannot read images or use tools |
@@ -804,7 +804,7 @@ Require a key to use Olla, and decide which endpoints each user may reach. Empty
 | `clients[].hosts` | string | | `all`: the keychain has only exceptions, and the client may use [every other endpoint](clients.md#all-hosts) too |
 | `clients[].trusted_networks` | []string | | Networks whose requests need no key, instead of `key`. Private ranges only |
 | `clients[].accept_wrong_key` | bool | `false` | Requests from there with an unknown key count as well |
-| `clients[].max_rank` | int | none | Highest priority (0 to 9) the client may claim |
+| `clients[].max_rank` | int | none | Highest [rank](../concepts/ranks.md) (0 to 9) the client may claim |
 | `clients[].max_concurrent` | int | `0` | Requests the client may [run at once](../concepts/queueing.md#limits-per-client). `0`: no limit |
 | `clients[].leave_free` | int | `0` | Places that [`/olla/places`](../api-reference/places.md) advises the client to leave to others. Limits nothing |
 | `clients[].keychain.<endpoint>.max_concurrent` | int | `0` | The same on one endpoint |
