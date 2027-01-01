@@ -894,8 +894,9 @@ ready_to_activate() {
 }
 
 # peers_well: the linked gateways can stand in for this one. One that misses a single check of its
-# hosts says for some seconds that it has none, so it is asked again. That changes nothing if this
-# x() {
+# hosts says for some seconds that it has none, so it is asked again, but not while this one is
+# down: then that time is better spent.
+peers_well() {
   local said end
   end=$(($(now) + peer_patience))
   until said=$(program "$dir-staging" --trial peers 2>&1); do
@@ -904,6 +905,7 @@ ready_to_activate() {
   done
   [[ -n ${1:-} ]] || echo "$said"
 }
+
 # answers_before notes whether a host answers through the one that is to go.
 answers_before() {
   local code=0
