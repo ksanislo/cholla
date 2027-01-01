@@ -163,6 +163,16 @@ func TestApplyEndpointDefaults_PartialDefaults(t *testing.T) {
 	}
 }
 
+func TestApplyEndpointDefaults_OfflineAfter(t *testing.T) {
+	t.Parallel()
+	for set, want := range map[int]int{0: 3, 1: 1, 5: 5} {
+		cfg := config.EndpointConfig{OfflineAfter: set}
+		if applyEndpointDefaults(&cfg); cfg.OfflineAfter != want {
+			t.Errorf("offline_after %d became %d, want %d", set, cfg.OfflineAfter, want)
+		}
+	}
+}
+
 // TestLoadFromConfig_WithMinimalEndpoints verifies that endpoints omitting timing fields
 // in YAML (which arrive as zero values) successfully load and pass validation.
 // This exercises the applyEndpointDefaults → validateEndpointConfig path end-to-end.

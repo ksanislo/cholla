@@ -9,9 +9,6 @@ keywords: model ranking, tasks, model levels, downgrade, model swapping, ranking
 > :memo: **Configuration**
 > ```yaml
 > model_ranking_file: "ranking.yaml"   # next to this file, or an absolute path
->
-> quality:
->   downgrade_after: 0s                # off
 > ```
 > ```yaml
 > # ranking.yaml
@@ -28,7 +25,7 @@ keywords: model ranking, tasks, model levels, downgrade, model swapping, ranking
 >
 > - Clients ask for a task by using its name as the model
 > - Changes to the file take effect within seconds, without a restart
-> - Off until `model_ranking_file` is set. Needs the `priority` balancer
+> - Off until `model_ranking_file` is set. That one line is enough: what it needs beside it is [on by default](../configuration/reference.md#together)
 
 A host that can hold one large model at a time spends minutes swapping when each client insists on its own. Most of them only need a model that is good enough. The ranking says which models are better than others, and a task names the least one that will do.
 
@@ -170,7 +167,7 @@ If only better models would do and none of them is loaded, the request waits in 
 
 ## Making Room Again
 
-Hosts usually unload a model that is idle. A better model that gets lesser work never is, so it stays loaded although the lesser one would be faster. `quality.downgrade_after` ends that:
+Hosts usually unload a model that is idle. A better model that gets lesser work never is, so it stays loaded although the lesser one would be faster. `quality.downgrade_after` ends that. It is 30 minutes with a ranking file; `0s` switches it off:
 
 ```yaml
 quality:

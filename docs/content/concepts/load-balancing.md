@@ -6,13 +6,15 @@
 > :memo: **Default Configuration**
 > ```yaml
 > proxy:
->   load_balancer: "least-connections"  # least-connections, priority, or round-robin
+>   load_balancer: "priority"  # priority, least-connections, or round-robin
 > ```
 > **Supported**:
 > 
-> - `least-connections` _(default)_ - Routes to least busy endpoint
-> - `priority` - Routes to highest priority endpoint
+> - `priority` _(default)_ - Routes to highest priority endpoint, the least busy one among equals
+> - `least-connections` - Routes to least busy endpoint
 > - `round-robin` - Cycles through endpoints evenly
+> 
+> With `priority`, the queue, sticky sessions and more [are on as well](../configuration/reference.md#together).
 > 
 > **Environment Variable**: `OLLA_PROXY_LOAD_BALANCER`
 
@@ -205,7 +207,7 @@ By these steps an endpoint with nothing loaded, for example after a restart or w
 ```yaml
 proxy:
   model_affinity:
-    load_empty_at_percent: 50    # 0, the default: never
+    load_empty_at_percent: 50    # the default; 0: never
 ```
 
 - **When it happens:** a new request comes, and the loaded endpoints with the same or a higher priority have this share of their places in use, all taken together and without that request. With 16 places on one host that is from 8 running requests on. An endpoint with [`join_at_percent`](#join-at-percent) goes by its own mark instead, and only those with a higher priority count. If all work goes to endpoints with a lower priority, those count.
@@ -309,7 +311,7 @@ An endpoint whose slots Olla can read (see above) needs no `max_active`. The num
 
 #### Leave out hosts with too small a context {#context-fit}
 
-Off by default. When enabled, a long request skips hosts whose context cannot hold it, as long as another host can:
+On by default. A long request skips hosts whose context cannot hold it, as long as another host can:
 
 ```yaml
 proxy:

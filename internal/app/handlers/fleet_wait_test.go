@@ -57,6 +57,7 @@ func (w *waitingApp) ask(ctx context.Context, query string) (report domain.Fleet
 func TestFleetHandler_WaitsForChanges(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		app := newWaitingApp()
+		app.Config.Server.ReadTimeout = 30 * time.Second
 		first, took := app.ask(t.Context(), "?wait=20s")
 		require.NotEmpty(t, first.Revision)
 		assert.Zero(t, took, "nothing to wait for without a revision")

@@ -1,0 +1,7 @@
+# The same place with only what nobody else can know.
+server: {port: 8080}
+discovery:
+  static:
+    endpoints:
+      - {name: one, url: "http://192.0.2.10:8080", type: "saguaro"}
+      - {name: two, url: "http://192.0.2.11:8000", type: "vllm"}

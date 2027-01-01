@@ -16,12 +16,13 @@ Complete reference for all Olla configuration options.
 > 
 > proxy:
 >   engine: "olla"
->   load_balancer: "least-connections"
+>   load_balancer: "priority"
+>   # and more that works together, see below
 > 
 > discovery:
 >   model_discovery:
 >     enabled: true
->     interval: 5m
+>     interval: 1m
 > 
 > logging:
 >   level: "info"
@@ -55,7 +56,7 @@ HTTP server and security settings.
 | `host` | string | `"localhost"` | Network interface to bind. IPv6 literals may be written bare (`::`, `::1`) or bracketed (`[::]`) |
 | `port` | int | `40114` | TCP port to listen on |
 | `request_logging` | bool | `true` | Enable request logging |
-| `root_routes` | bool | `false` | Also serve `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/models`, `/v1/messages` and `/health` without the `/olla/...` prefix. See [Replacing llama-swap](home-machine.md) |
+| `root_routes` | bool | `true` | Also serve `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/models`, `/v1/messages` and `/health` without the `/olla/...` prefix. See [Replacing llama-swap](home-machine.md) |
 | `require_clients` | bool | `false` | Refuse to start without [`clients`](clients.md), which would leave Olla open |
 
 Example:
@@ -71,11 +72,11 @@ server:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `read_timeout` | duration | `30s` | Time to read request |
+| `read_timeout` | duration | `10m` | Time to read a request with its body. Headers have their own limit |
 | `read_header_timeout` | duration | `10s` | Max time to read request headers. Protects against Slowloris attacks; unset defaults to 10s. |
 | `write_timeout` | duration | `0s` | Response write timeout (must be 0 for streaming) |
 | `idle_timeout` | duration | `0s` | Keep-alive timeout (0 = use read_timeout) |
-| `shutdown_timeout` | duration | `10s` | Graceful shutdown timeout |
+| `shutdown_timeout` | duration | `2s` | How long running answers may go on at a stop. New connections wait for the end of it at a restart |
 
 Example:
 
@@ -92,7 +93,7 @@ server:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `request_limits.max_body_size` | int64 | `104857600` | Max request body (100MB). Paths that need no body, such as `/internal/*`, `/version` and the model lists, take 8 KB at most |
+| `request_limits.max_body_size` | int64 | `104857600`, with `clients` `536870912` | Max request body (100 MB or 512 MB). Paths that need no body, such as `/internal/*`, `/version` and the model lists, take 8 KB at most |
 | `request_limits.max_header_size` | int64 | `1048576` | Max header size (1MB) |
 
 Example:
@@ -108,8 +109,8 @@ server:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `rate_limits.global_requests_per_minute` | int | `1000` | Limit across all clients combined (0 disables the global limit only) |
-| `rate_limits.per_ip_requests_per_minute` | int | `100` | Limit for each client IP (0 disables the per-IP limit only) |
+| `rate_limits.global_requests_per_minute` | int | `1000`, with `clients` `0` | Limit across all clients combined (0 disables the global limit only) |
+| `rate_limits.per_ip_requests_per_minute` | int | `100`, with `clients` `0` | Limit for each client IP (0 disables the per-IP limit only) |
 | `rate_limits.health_requests_per_minute` | int | `1000` | Not applied: health endpoints are not rate limited |
 | `rate_limits.burst_size` | int | `50` | Token bucket burst size |
 | `rate_limits.cleanup_interval` | duration | `5m` | Rate limiter cleanup |
@@ -184,7 +185,7 @@ Proxy engine and request handling settings.
 |-------|------|---------|-------------|
 | `engine` | string | `"olla"` | Proxy engine (`olla` or `sherpa`; `sherpa` is in maintenance mode) |
 | `profile` | string | `"auto"` | Proxy profile (`auto`, `streaming`, `standard`) |
-| `load_balancer` | string | `"least-connections"` | Load balancer strategy (`round-robin`, `least-connections`, `priority`) |
+| `load_balancer` | string | `"priority"` | Load balancer strategy (`round-robin`, `least-connections`, `priority`) |
 
 Example:
 
@@ -192,18 +193,35 @@ Example:
 proxy:
   engine: "olla"
   profile: "auto"
-  load_balancer: "least-connections"
+  load_balancer: "priority"
 ```
+
+### Defaults That Work Together {#together}
+
+A config with only the addresses of the hosts already shares out requests in the way that suits large models:
+
+| Setting | Default | What for |
+|---------|---------|----------|
+| `proxy.load_balancer` | `priority` | The only one that knows which hosts have a model loaded and a free place. Hosts with the same priority share the work |
+| [`proxy.queue`](../concepts/queueing.md) | on, `max_wait: 20m` | A request waits for a place rather than overfilling a host or replacing a model. 20 minutes outlast a load, which Olla takes for failed after 15. Clients and a reverse proxy have to [wait that long](../concepts/queueing.md#client-timeouts) |
+| [`proxy.sticky_sessions`](../concepts/sticky-sessions.md) | on, by the chat itself, for 4 hours | A chat goes on where the host still has it in memory |
+| [`proxy.context_fit`](../concepts/load-balancing.md#context-fit) | on | A long request skips hosts with too small a context |
+| [`proxy.model_affinity.load_empty_at_percent`](../concepts/load-balancing.md#load-empty-hosts) | `50` | An empty host gets the model before the others are full |
+| [`quality.downgrade_after`](../concepts/model-ranking.md#making-room-again) | `30m` with a ranking, else `0s` | A better model that nobody needs any more makes room |
+
+What your config says wins, also what switches off, such as `enabled: false` or `load_empty_at_percent: 0`. With another `load_balancer` in the config or in `OLLA_PROXY_LOAD_BALANCER`, all the others here are off unless you switch them on, and the queue cannot be. The log says at the start what is in force, in the line `Requests are shared out by these settings`.
+
+With [`clients`](clients.md), requests are limited by their key: `rate_limits.global_requests_per_minute` and `per_ip_requests_per_minute` are then `0` (off), and `max_body_size` is 512 MB. Without clients everybody who reaches the port gets in, so the lower limits stay.
 
 ### Connection Settings
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `connection_timeout` | duration | `60s` | Time allowed to connect to a backend. When it expires the endpoint is marked unhealthy and the request fails over |
+| `connection_timeout` | duration | `3s` | Time allowed to connect to a backend. When it expires the endpoint is marked unhealthy and the request fails over |
 | `connection_keep_alive` | duration | `5s` | How long a backend connection may be quiet before TCP keep-alive probes check that the link is still there. A dead link ends the connection about 9 seconds later |
-| `response_timeout` | duration | `15m` | Response timeout |
-| `read_timeout` | duration | `10m` | Read timeout |
-| `response_header_timeout` | duration | `30s` | Max wait for the backend's first response header. Raise it for backends that load models on demand (e.g. Lemonade), where the first request blocks until the model is resident and the 30s default would abort the cold start. |
+| `response_timeout` | duration | `1h` | Response timeout |
+| `read_timeout` | duration | `1h` | Read timeout |
+| `response_header_timeout` | duration | `1h` | Max wait for the backend's first response header. Long, because a host may read a long prompt or load a model for minutes before it says anything. One that is gone is noticed by `connection_timeout` and the health checks |
 | `tls_handshake_timeout` | duration | `10s` | Maximum time allowed for a TLS handshake with a backend |
 
 Example:
@@ -235,7 +253,7 @@ proxy:
 |-------|------|---------|-------------|
 | `model_affinity.hot_overflow` | integer | `2` | Priority balancer with `loaded_models_url` only: requests above its limit that an endpoint already holding the model takes before another endpoint swaps to it |
 | `model_affinity.swap_protect` | duration | `10m` | How long after a pinned conversation's last turn its model still counts as in use. See [Load Balancing](../concepts/load-balancing.md#avoid-swapping-models-that-are-in-use) |
-| `model_affinity.load_empty_at_percent` | integer | `0` | [Load the model on an empty endpoint](../concepts/load-balancing.md#load-empty-hosts) once the loaded ones before it are this full, from 1 to 100, without a client waiting for it. An endpoint with `join_at_percent` goes by that instead. `0`: never |
+| `model_affinity.load_empty_at_percent` | integer | `50` | [Load the model on an empty endpoint](../concepts/load-balancing.md#load-empty-hosts) once the loaded ones before it are this full, from 1 to 100, without a client waiting for it. An endpoint with `join_at_percent` goes by that instead. `0`: never |
 | `model_affinity.alongside_models` | array | `[]` | Models the backends keep loaded next to the others, such as a small embedding model on CPU. They never count as occupying an endpoint |
 | `rank_routing.enabled` | boolean | `false` | Priority balancer only: choose endpoints by each request's rank, 0 (least important) to 9. See [Ranks](../concepts/ranks.md) for their meaning and [Load Balancing](../concepts/load-balancing.md#route-by-request-rank) for the choice |
 | `rank_routing.body_field` | string | `"priority"` | Top-level JSON field holding the rank, read before the headers. Empty disables it |
@@ -275,14 +293,14 @@ See [Queueing and Limits](../concepts/queueing.md) and [context fit](../concepts
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `queue.enabled` | bool | `false` | Let requests wait for a free place. Needs `load_balancer: priority` |
-| `queue.max_wait` | duration | `10m` | Longest wait before a `503` |
+| `queue.enabled` | bool | `true` | Let requests wait for a free place. Needs `load_balancer: priority` |
+| `queue.max_wait` | duration | `20m` | Longest wait before a `503` |
 | `queue.retry_after` | duration | `1m` | `Retry-After` sent with it |
 | `queue.age_step` | duration | `1m` | Waiting time that raises a request by one rank, up to 6. `0` turns it off |
 | `queue.max_queued` | int | `200` | Requests that may wait. `0`: no limit |
 | `queue.max_queued_per_client` | int | `50` | The same for each client. `0`: no limit |
 | `queue.max_queued_bytes` | int | `268435456` | Memory for the bodies of waiting requests |
-| `context_fit.enabled` | bool | `false` | Skip endpoints whose context is too small for the request |
+| `context_fit.enabled` | bool | `true` | Skip endpoints whose context is too small for the request |
 | `context_fit.bytes_per_token` | float | `3.5` | For estimating a request's length. Lower is more careful |
 
 ### Streaming Settings
@@ -326,12 +344,12 @@ KV-cache affinity routing for multi-turn LLM conversations. See [Sticky Sessions
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `sticky_sessions.enabled` | bool | `false` | Enable affinity routing (opt-in) |
-| `sticky_sessions.idle_ttl_seconds` | int | `600` | Sliding TTL in seconds; 0 = no TTL expiry |
+| `sticky_sessions.enabled` | bool | `true` | Enable affinity routing. `false` with another `load_balancer` than `priority` |
+| `sticky_sessions.idle_ttl_seconds` | int | `14400` | Sliding TTL in seconds; 0 = no TTL expiry |
 | `sticky_sessions.max_wait_seconds` | int | `60` | With the queue: the longest a chat [waits for its own full host](../concepts/sticky-sessions.md#full-host) while another could answer it; 0 = as long as the queue allows |
 | `sticky_sessions.return_to_priority` | bool | `true` | With the queue: a chat [goes back](../concepts/sticky-sessions.md#return) to a host with a higher priority that has a suitable model loaded and a free place |
 | `sticky_sessions.max_sessions` | uint64 | `10000` | LRU capacity; oldest entry evicted when full |
-| `sticky_sessions.key_sources` | []string | `["session_header","prefix_hash","auth_header"]` | Ordered key source cascade; first match wins. Sources: `session_header`, [`conversation`](../concepts/sticky-sessions.md#conversation-source), `prefix_hash`, `auth_header`, `ip`. Unknown names are ignored with a startup warning. `conversation` and `session_header` together find a chat by either |
+| `sticky_sessions.key_sources` | []string | `["conversation","session_header"]` | Ordered key source cascade; first match wins. Sources: `session_header`, [`conversation`](../concepts/sticky-sessions.md#conversation-source), `prefix_hash`, `auth_header`, `ip`. Unknown names are ignored with a startup warning. `conversation` and `session_header` together find a chat by either |
 | `sticky_sessions.session_headers` | []string | `["X-Olla-Session-ID"]` | Headers `session_header` reads, the first one present winning |
 | `sticky_sessions.session_body_fields` | []string | `[]` | JSON body fields it reads when no header is present, such as `prompt_cache_key`. Dots select nested fields |
 | `sticky_sessions.prefix_hash_bytes` | int | `512` | Bytes of the messages field to hash for `prefix_hash` |
@@ -343,13 +361,14 @@ Example:
 ```yaml
 proxy:
   sticky_sessions:
-    enabled: true               # opt-in
-    idle_ttl_seconds: 600       # 10-min sliding window
+    enabled: true
+    idle_ttl_seconds: 14400     # 4-hour sliding window
     max_sessions: 10000         # LRU cap
     key_sources:
+      - "conversation"          # the chat itself, which clients send again each turn
       - "session_header"        # X-Olla-Session-ID header
-      - "prefix_hash"           # hash of messages prefix
-      - "auth_header"           # hash of Authorization header
+      # - "prefix_hash"         # hash of messages prefix
+      # - "auth_header"         # hash of Authorization header
       # - "ip"                  # client IP (unreliable behind NAT)
     prefix_hash_bytes: 512
 ```
@@ -364,7 +383,7 @@ Endpoint discovery and health checking.
 |-------|------|---------|-------------|
 | `type` | string | `"static"` | Discovery type (only `static` supported) |
 | `refresh_interval` | duration | `30s` | Discovery refresh interval |
-| `health_tick_interval` | duration | `30s` | How often the health scheduler looks for endpoints due a check. `check_interval` only takes effect at the next tick. Minimum `100ms`. See [Check Intervals](../concepts/health-checking.md#check-intervals) |
+| `health_tick_interval` | duration | `1s` | How often the health scheduler looks for endpoints due a check. `check_interval` only takes effect at the next tick. Minimum `100ms`. See [Check Intervals](../concepts/health-checking.md#check-intervals) |
 
 Example:
 
@@ -398,7 +417,7 @@ discovery:
 | `static.endpoints[].only_when_loaded` | bool | No | Only send requests whose model is [loaded there](../concepts/load-balancing.md#only-when-loaded) (default: `false`). Needs `loaded_models_url` |
 | `static.endpoints[].pause_when_vram_other_gb` | float | No | Pause a Saguaro while other programs hold [more than this many GiB](../integrations/backend/saguaro.md#shared-cards) of one of its cards (default: `0`, never) |
 | `static.endpoints[].idle_unload` | duration | No | The backend's idle unload time, for `only_when_loaded` |
-| `static.endpoints[].offline_after` | int | No | Failed health checks in a row before a working endpoint counts as offline (default: `1`). A closed port (connection refused) or a request that cannot connect still takes it out at once |
+| `static.endpoints[].offline_after` | int | No | Failed health checks in a row before a working endpoint counts as offline (default: `3`). A closed port (connection refused) or a request that cannot connect still takes it out at once |
 | `static.endpoints[].peer` | bool | No | The endpoint is another Olla (default: `false`). `url` is its address; type, health check, model list and loaded models are filled in. See [Peers](../concepts/peers.md) |
 | `static.endpoints[].check_interval` | duration | No | Health check interval (default: `5s`) |
 | `static.endpoints[].check_timeout` | duration | No | Health check timeout (default: `2s`) |
@@ -597,7 +616,7 @@ discovery:
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `model_discovery.enabled` | bool | `true` | Enable model discovery |
-| `model_discovery.interval` | duration | `5m` | Discovery interval |
+| `model_discovery.interval` | duration | `1m` | Discovery interval |
 | `model_discovery.timeout` | duration | `30s` | Time budget for one endpoint's discovery, retries included |
 | `model_discovery.concurrent_workers` | int | `5` | Parallel workers |
 | `model_discovery.retry_attempts` | int | `3` | Extra attempts after a failed model fetch from an endpoint (`0` disables retries) |
@@ -774,7 +793,7 @@ Where the [history of requests](../concepts/request-statistics.md#history) is ke
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `model_ranking_file` | string | `""` | Path of the file. A relative one is relative to the main configuration |
-| `quality.downgrade_after` | duration | `0s` | Replace a better model with a lesser task's own once nothing has needed the better one for this long. `0s`: never |
+| `quality.downgrade_after` | duration | `30m` with a ranking | Replace a better model with a lesser task's own once nothing has needed the better one for this long. `0s`: never |
 
 In that file:
 
@@ -1059,7 +1078,7 @@ These control startup behaviour and are read before the YAML config is loaded.
 | `OLLA_PROXY_ENGINE` | `proxy.engine` | `olla` (default) or `sherpa`. |
 | `OLLA_PROXY_PROFILE` | `proxy.profile` | `auto`, `streaming`, `standard`. |
 | `OLLA_PROXY_PRIORITY_BUSY_THRESHOLD` | `proxy.priority_busy_threshold` | Non-negative integer; `0` disables priority spillover. |
-| `OLLA_PROXY_LOAD_BALANCER` | `proxy.load_balancer` | `least-connections` (default), `priority`, `round-robin`. |
+| `OLLA_PROXY_LOAD_BALANCER` | `proxy.load_balancer` | `priority` (default), `least-connections`, `round-robin`. |
 | `OLLA_PROXY_RESPONSE_TIMEOUT` | `proxy.response_timeout` | Go duration string. |
 | `OLLA_PROXY_READ_TIMEOUT` | `proxy.read_timeout` | Go duration string. |
 | `OLLA_PROXY_RESPONSE_HEADER_TIMEOUT` | `proxy.response_header_timeout` | Go duration string. Max wait for a backend's first response header. |
@@ -1131,18 +1150,19 @@ Complete default configuration:
 server:
   host: "localhost"
   port: 40114
-  read_timeout: 30s
+  read_timeout: 10m
   read_header_timeout: 10s
   write_timeout: 0s
   # idle_timeout: 0s  # Optional (0 = use read_timeout)
-  shutdown_timeout: 10s
+  shutdown_timeout: 2s
+  root_routes: true
   request_logging: true
   request_limits:
-    max_body_size: 104857600   # 100MB
+    max_body_size: 104857600   # 100MB; 512MB with clients
     max_header_size: 1048576   # 1MB
   rate_limits:
-    global_requests_per_minute: 1000
-    per_ip_requests_per_minute: 100
+    global_requests_per_minute: 1000   # 0 (off) with clients
+    per_ip_requests_per_minute: 100    # 0 (off) with clients
     health_requests_per_minute: 1000
     burst_size: 50
     cleanup_interval: 5m
@@ -1156,13 +1176,20 @@ server:
 proxy:
   engine: "olla"
   profile: "auto"
-  load_balancer: "least-connections"
-  connection_timeout: 60s
-  response_timeout: 15m
-  read_timeout: 10m
-  response_header_timeout: 30s
+  load_balancer: "priority"
+  connection_timeout: 3s
+  response_timeout: 1h
+  read_timeout: 1h
+  response_header_timeout: 1h
   connection_keep_alive: 5s
   tls_handshake_timeout: 10s
+  queue: {enabled: true, max_wait: 20m}
+  context_fit: {enabled: true}
+  model_affinity: {hot_overflow: 2, swap_protect: 10m, load_empty_at_percent: 50}
+  sticky_sessions:
+    enabled: true
+    idle_ttl_seconds: 14400
+    key_sources: ["conversation", "session_header"]
   # retry:
   #   enabled: true
   #   max_attempts: 0         # 0 = every eligible endpoint once
@@ -1173,9 +1200,10 @@ proxy:
 discovery:
   type: "static"
   refresh_interval: 30s
+  health_tick_interval: 1s
   model_discovery:
     enabled: true
-    interval: 5m
+    interval: 1m
     timeout: 30s
     concurrent_workers: 5
     retry_attempts: 3

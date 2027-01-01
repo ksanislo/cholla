@@ -20,20 +20,9 @@ This example has two backends on one machine, a Saguaro with a larger model and 
 server:
   host: "0.0.0.0"
   port: 8080                      # llama-swap's old port
-  root_routes: true               # /v1/... and /health without a prefix
   require_clients: true
 
 model_ranking_file: "ranking.yaml"
-
-proxy:
-  engine: "olla"
-  load_balancer: "priority"
-  sticky_sessions:
-    enabled: true
-    key_sources: ["conversation"]
-  queue:
-    enabled: true
-    max_wait: 60s
 
 discovery:
   type: "static"

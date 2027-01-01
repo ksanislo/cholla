@@ -28,7 +28,7 @@ func TestLive_WhatNeedsARestart(t *testing.T) {
 	require.NoError(t, err)
 	names, err := now.NeedsRestart(next)
 	require.NoError(t, err)
-	assert.Subset(t, names, []string{"server.port", "proxy.queue.enabled", "dashboard.viewer_key_file"})
+	assert.Subset(t, names, []string{"server.port", "proxy.engine", "dashboard.viewer_key_file"})
 	for _, name := range names {
 		assert.NotContains(t, name, "endpoints")
 		assert.NotContains(t, name, "clients")

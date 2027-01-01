@@ -29,11 +29,13 @@ const (
 	DefaultAllHost           = "0.0.0.0" // local dev may use this
 	DefaultProxyProfile      = constants.ConfigurationProxyProfileAuto
 	DefaultProxyEngine       = "olla"
-	DefaultLoadBalancer      = "least-connections"
+	DefaultLoadBalancer      = queueLoadBalancer
 	DefaultModelRegistryType = "memory"
 	DefaultDiscoveryType     = "static"
 
-	DefaultHealthTickInterval = 30 * time.Second
+	// DefaultHealthTickInterval has to be shorter than any check_interval that makes sense, or
+	// that means nothing. A tick without an endpoint that is due costs nothing.
+	DefaultHealthTickInterval = time.Second
 	// MinHealthTickInterval keeps a typo such as "1ms" from busy-looping the scheduler.
 	MinHealthTickInterval = 100 * time.Millisecond
 )
@@ -48,11 +50,15 @@ var DefaultLocalNetworkTrustedCIDRs = []string{
 func DefaultConfig() *Config {
 	return &Config{
 		Server: ServerConfig{
-			Host:            DefaultHost,
-			Port:            DefaultPort,
-			ReadTimeout:     30 * time.Second,
-			WriteTimeout:    0, // No timeout for proxies
-			ShutdownTimeout: 10 * time.Second,
+			Host: DefaultHost,
+			Port: DefaultPort,
+			// A long prompt over a slow line takes its time. Headers have a limit of their own.
+			ReadTimeout:  10 * time.Minute,
+			WriteTimeout: 0, // No timeout for proxies
+			// New connections wait for this long at a restart, and programs repeat a turn that
+			// was cut off.
+			ShutdownTimeout: 2 * time.Second,
+			RootRoutes:      true,
 			RequestLogging:  true,
 			RequestLimits: ServerRequestLimits{
 				MaxBodySize:   100 * 1024 * 1024,
@@ -88,14 +94,16 @@ func DefaultConfig() *Config {
 			// engine defaults it differently (Olla 64KiB, Sherpa 8KiB) via its
 			// own zero-check further down the chain. Hardcoding a value here
 			// would defeat that - see factory.go's raw (zero-preserving) copy.
-			ConnectionTimeout: 60 * time.Second,
-			ResponseTimeout:   15 * time.Minute,
-			ReadTimeout:       10 * time.Minute,
+			// A host that takes longer to accept a connection is off, and another one is waiting.
+			ConnectionTimeout:     3 * time.Second,
+			ResponseHeaderTimeout: defaultAnswerTimeout,
+			ResponseTimeout:       defaultAnswerTimeout,
+			ReadTimeout:           defaultAnswerTimeout,
 			// Zero, not the old 3 and 500ms: both are deprecated and unused, and a
 			// non-zero default would make "operator set it" undetectable for the
 			// startup warning.
 			Retry:         RetryConfig{Enabled: true, NonIdempotent: true},
-			ModelAffinity: ModelAffinityConfig{HotOverflow: 2, SwapProtect: 10 * time.Minute},
+			ModelAffinity: ModelAffinityConfig{HotOverflow: 2, SwapProtect: 10 * time.Minute, LoadEmptyAtPercent: defaultLoadEmptyAtPercent},
 			RankRouting: RankRoutingConfig{
 				Headers:     []string{"X-Priority-Rank", "X-Saguaro-Priority"},
 				BodyField:   "priority",
@@ -103,24 +111,24 @@ func DefaultConfig() *Config {
 				LowMax:      3,
 				NormalMax:   6,
 			},
-			// Long enough for a busy fleet to free a place, and well inside the time that
-			// coding agents wait for an answer to begin, commonly 30 minutes.
 			Queue: QueueConfig{
-				MaxWait:            10 * time.Minute,
+				Enabled:            true,
+				MaxWait:            defaultMaxWait,
 				RetryAfter:         time.Minute,
 				AgeStep:            time.Minute,
 				MaxQueued:          200,
 				MaxQueuedPerClient: 50,
 				MaxQueuedBytes:     256 << 20,
 			},
-			ContextFit: ContextFitConfig{BytesPerToken: 3.5},
+			ContextFit: ContextFitConfig{Enabled: true, BytesPerToken: 3.5},
 			StickySessions: StickySessionConfig{
-				Enabled:          false,
-				IdleTTLSeconds:   600,
+				Enabled: true,
+				// A host may keep a chat for hours, and coming back to it after lunch is usual.
+				IdleTTLSeconds:   4 * 3600,
 				MaxWaitSeconds:   60,
 				ReturnToPriority: true,
 				MaxSessions:      10000,
-				KeySources:       []string{"session_header", "prefix_hash", "auth_header"},
+				KeySources:       []string{"conversation", "session_header"},
 				PrefixHashBytes:  512,
 			},
 		},
@@ -145,7 +153,7 @@ func DefaultConfig() *Config {
 			},
 			ModelDiscovery: ModelDiscoveryConfig{
 				Enabled:           true,
-				Interval:          5 * time.Minute,
+				Interval:          time.Minute,
 				Timeout:           30 * time.Second,
 				ConcurrentWorkers: 5,
 				RetryAttempts:     3,
@@ -228,7 +236,8 @@ func (c *RankRoutingConfig) validate(used bool) error {
 	if c.DefaultRank < 0 || c.DefaultRank > domain.MaxRank {
 		return fmt.Errorf("proxy.rank_routing.default_rank must be between 0 and %d, got %d", domain.MaxRank, c.DefaultRank)
 	}
-	if c.LowMax < 0 || c.LowMax >= c.NormalMax || c.NormalMax > domain.MaxRank {
+	// Only the choice of an endpoint by rank reads these.
+	if c.Enabled && (c.LowMax < 0 || c.LowMax >= c.NormalMax || c.NormalMax > domain.MaxRank) {
 		return fmt.Errorf("proxy.rank_routing needs 0 <= low_max < normal_max <= %d, got low_max %d and normal_max %d",
 			domain.MaxRank, c.LowMax, c.NormalMax)
 	}
@@ -408,6 +417,7 @@ func parse(data []byte, configFilename string, live bool) (*Config, error) {
 
 	// Apply essential environment overrides only
 	applyEnvOverrides(config)
+	config.settleDefaults(readWritten(data))
 	config.Filename = configFilename
 
 	if err := config.Validate(); err != nil {

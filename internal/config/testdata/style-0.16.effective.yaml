@@ -1,0 +1,239 @@
+clients:
+    - key: alice-key-0123456789
+      keychain:
+        one:
+            shared: true
+        two:
+            shared: true
+      max_rank: 7
+      name: alice
+    - key: bob-key-0123456789
+      keychain: {}
+      max_rank: 2
+      name: bob
+dashboard:
+    access_policy:
+        allowed_cidrs:
+            - 192.0.2.0/24
+        allowed_hosts:
+            - gateway.example
+    enabled: true
+    gate_internal_api: false
+    title: Gateway
+discovery:
+    health_tick_interval: 2s
+    model_discovery:
+        concurrent_workers: 5
+        enabled: true
+        interval: 3m0s
+        retry_attempts: 3
+        retry_backoff: 1s
+        timeout: 30s
+    refresh_interval: 30s
+    static:
+        endpoints:
+            - check_interval: 4s
+              check_timeout: 3s
+              context_size: 262144
+              health_check_url: ""
+              idle_unload: 0s
+              join_at_percent: 0
+              loaded_models_format: ""
+              loaded_models_url: ""
+              max_active: 2
+              model_slots: false
+              model_url: ""
+              name: one
+              offline_after: 1
+              only_when_loaded: false
+              pause_when_vram_other_gb: 0
+              peer: false
+              preserve_path: false
+              priority: 100
+              reserved_slots: 0
+              return_to_priority: null
+              slots_url: ""
+              type: saguaro
+              url: http://192.0.2.10:8080
+            - check_interval: 0s
+              check_timeout: 0s
+              context_size: 0
+              health_check_url: ""
+              idle_unload: 0s
+              join_at_percent: 50
+              loaded_models_format: ""
+              loaded_models_url: ""
+              max_active: 8
+              model_slots: false
+              model_url: ""
+              name: two
+              offline_after: 0
+              only_when_loaded: false
+              pause_when_vram_other_gb: 0
+              peer: false
+              preserve_path: false
+              priority: 60
+              reserved_slots: 0
+              return_to_priority: null
+              slots_url: ""
+              type: vllm
+              url: http://192.0.2.11:8000
+    type: static
+engineering:
+    show_nerdstats: false
+logging:
+    format: text
+    level: warn
+    output: stdout
+model_registry:
+    enable_unifier: true
+    routing_strategy:
+        options:
+            discovery_refresh_on_miss: false
+            discovery_timeout: 2s
+            fallback_behavior: compatible_only
+        type: strict
+    type: memory
+    unification:
+        cleanup_interval: 10m0s
+        stale_threshold: 24h0m0s
+proxy:
+    connection_keep_alive: 0s
+    connection_timeout: 5s
+    context_fit:
+        bytes_per_token: 3.5
+        enabled: false
+    engine: olla
+    load_balancer: priority
+    max_retries: 0
+    model_affinity:
+        alongside_models: []
+        hot_overflow: 1
+        load_empty_at_percent: 0
+        swap_protect: 45m0s
+    priority_busy_threshold: 0
+    profile: auto
+    queue:
+        age_step: 1m0s
+        enabled: true
+        max_queued: 200
+        max_queued_bytes: 268435456
+        max_queued_per_client: 50
+        max_wait: 10m0s
+        retry_after: 30s
+    rank_routing:
+        body_field: priority
+        default_rank: 5
+        enabled: false
+        headers:
+            - X-Priority-Rank
+        low_max: 3
+        normal_max: 6
+        rank_field: ""
+        rank_header: ""
+    read_timeout: 25m0s
+    response_header_timeout: 20m0s
+    response_timeout: 30m0s
+    retry:
+        enabled: true
+        max_attempts: 0
+        non_idempotent: true
+        unavailable_wait: 0s
+    retry_backoff: 0s
+    sticky_sessions:
+        enabled: true
+        idle_ttl_seconds: 7200
+        key_sources:
+            - session_header
+            - prefix_hash
+        max_sessions: 10000
+        max_wait_seconds: 60
+        prefix_hash_bytes: 512
+        return_to_priority: true
+        session_body_fields: []
+        session_headers: []
+    stream_buffer_size: 0
+    tls_handshake_timeout: 0s
+quality:
+    degrade: reject
+    fallback_model: ""
+quality_tiers:
+    - models:
+        - big-model
+      name: high
+    - models:
+        - small-model
+      name: low
+server:
+    cors:
+        allow_credentials: false
+        allowed_headers:
+            - '*'
+        allowed_methods:
+            - GET
+            - POST
+            - OPTIONS
+        allowed_origins:
+            - '*'
+        enabled: false
+        exposed_headers: []
+        max_age: 300
+    host: 0.0.0.0
+    idle_timeout: 0s
+    port: 8080
+    rate_limits:
+        burst_size: 50
+        cleanup_interval: 5m0s
+        global_requests_per_minute: 600
+        health_requests_per_minute: 1000
+        per_ip_requests_per_minute: 60
+        trust_proxy_headers: false
+        trusted_proxy_cidrs:
+            - 127.0.0.0/8
+            - 10.0.0.0/8
+            - 172.16.0.0/12
+            - 192.168.0.0/16
+        trustedproxycidrsparsed:
+            - ip: 127.0.0.0
+              mask:
+                - 255
+                - 0
+                - 0
+                - 0
+            - ip: 10.0.0.0
+              mask:
+                - 255
+                - 0
+                - 0
+                - 0
+            - ip: 172.16.0.0
+              mask:
+                - 255
+                - 240
+                - 0
+                - 0
+            - ip: 192.168.0.0
+              mask:
+                - 255
+                - 255
+                - 0
+                - 0
+    read_header_timeout: 0s
+    read_timeout: 5m0s
+    request_limits:
+        max_body_size: 268435456
+        max_header_size: 1048576
+    request_logging: true
+    require_clients: true
+    root_routes: false
+    shutdown_timeout: 25s
+    write_timeout: 0s
+translators:
+    anthropic:
+        enabled: true
+        inspector:
+            enabled: false
+            output_dir: logs/inspector/anthropic
+            session_header: X-Session-ID
+        max_message_size: 10485760
+        passthrough_enabled: true

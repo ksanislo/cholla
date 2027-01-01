@@ -29,7 +29,7 @@ proxy:
   model_affinity:
     hot_overflow: 2              # requests over max_active before swapping a model elsewhere
     swap_protect: 10m            # a model used by a chat this recently is not swapped out
-    # load_empty_at_percent: 50  # load the model on an empty host once the others are half full
+    # load_empty_at_percent: 50  # the default: load the model on an empty host once the others are half full
     # Small models llama-swap keeps loaded next to the main one, if you have any.
     # alongside_models: ["my-embedding-model"]
   # Clients can mark a request's importance, 0 (least) to 9 or low/normal/high, in a
@@ -44,11 +44,12 @@ proxy:
     rank_field: "rank"
     default_rank: 5
   # Let requests wait for a free place instead of overfilling a host. max_active is then a
-  # real limit. Clients must accept max_wait without an answer.
+  # real limit. Clients must accept max_wait without an answer. On by default.
   # queue:
   #   enabled: true
-  #   max_wait: 10m
+  #   max_wait: 20m
   # Skip hosts whose context is too small for a long request (see context_size, model_slots).
+  # On by default.
   # context_fit:
   #   enabled: true
 
@@ -158,9 +159,8 @@ model_registry:
 
 # Or keep the ranking in a file of its own, with names such as "coding" for "this model or
 # a better one". Changes to it need no restart. It replaces quality_tiers: see ranking.yaml.
+# A better model that nobody needs for 30 minutes then makes room for lesser work again.
 # model_ranking_file: "ranking.yaml"
-# quality:
-#   downgrade_after: 20m         # give lesser work its own model again after this long
 
 # Users of this gateway. Once any is listed, every request needs a key. A name and a
 # key are enough for every host, also those added later. With a keychain a user only ever

@@ -10,8 +10,8 @@ keywords: olla queue, max_concurrent, reserved_slots, backpressure, agents, wait
 > ```yaml
 > proxy:
 >   queue:
->     enabled: false
->     max_wait: 10m
+>     enabled: true
+>     max_wait: 20m
 >     retry_after: 1m
 >     age_step: 1m
 >     max_queued: 200
@@ -20,7 +20,7 @@ keywords: olla queue, max_concurrent, reserved_slots, backpressure, agents, wait
 > ```
 > **Key Points**:
 >
-> - Off by default. Without it, a request that finds every host full goes to one anyway
+> - On by default. With `enabled: false`, a request that finds every host full goes to one anyway
 > - `clients[].max_concurrent` and `reserved_slots` work with or without the queue
 > - The queue and `reserved_slots` need the `priority` balancer
 

@@ -4,9 +4,11 @@
 > ```yaml
 > proxy:
 >   sticky_sessions:
->     enabled: false
+>     enabled: true
+>     idle_ttl_seconds: 14400
+>     key_sources: ["conversation", "session_header"]
 > ```
-> Sticky sessions are **opt-in**. Set `enabled: true` under `proxy.sticky_sessions` to activate KV-cache affinity routing.
+> Sticky sessions are on with the `priority` balancer, which is the default. With another one in your config, set `enabled: true` under `proxy.sticky_sessions`.
 >
 > **Environment Variable**: `OLLA_PROXY_STICKY_SESSIONS_ENABLED`
 
@@ -66,7 +68,7 @@ The `key_sources` list is evaluated in order; the first source that produces a n
 
 All header and token values are hashed before storage; plaintext secrets are never written to the session store.
 
-The default configuration enables `session_header`, `prefix_hash`, and `auth_header` (in that order) and comments out `ip` because it is unreliable behind typical container networking. Adjust the list to suit your deployment.
+The default is `conversation` and `session_header`, which find a chat by either. `prefix_hash` and `auth_header` put chats together that have nothing to do with each other, and `ip` is unreliable behind typical container networking. Adjust the list to suit your deployment.
 
 ### The `conversation` source {#conversation-source}
 
@@ -206,9 +208,9 @@ All fields live under `proxy.sticky_sessions`:
 ```yaml
 proxy:
   sticky_sessions:
-    enabled: false              # opt-in: set true to activate affinity routing
+    enabled: true
 
-    idle_ttl_seconds: 600       # sliding TTL in seconds; 0 = sessions never expire by TTL
+    idle_ttl_seconds: 14400       # sliding TTL in seconds; 0 = sessions never expire by TTL
                                 # (not recommended, sessions accumulate until LRU eviction)
 
     max_sessions: 10000         # LRU capacity; oldest entries are evicted when full
@@ -218,10 +220,10 @@ proxy:
     return_to_priority: true    # with the queue: go back to a host with a higher priority
 
     key_sources:                # ordered cascade, first match wins
+      - "conversation"          # resent message history
       - "session_header"        # X-Olla-Session-ID header (explicit client opt-in)
-      # - "conversation"        # resent message history; use instead of prefix_hash
-      - "prefix_hash"           # hash of first N bytes of messages JSON
-      - "auth_header"           # hash of Authorization header (per-user affinity)
+      # - "prefix_hash"         # hash of first N bytes of messages JSON
+      # - "auth_header"         # hash of Authorization header (per-user affinity)
       # - "ip"                  # client IP, opt-in; unreliable behind NAT/Docker
 
     prefix_hash_bytes: 512      # bytes of the messages field to hash for prefix_hash source;

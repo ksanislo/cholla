@@ -130,7 +130,7 @@ proxy:
 
 server:
   request_limits:
-    max_body_size: 5242880  # 5MB instead of default 100MB
+    max_body_size: 5242880  # 5MB instead of the default of 100MB, or 512MB with clients
 ```
 
 ### Models not appearing

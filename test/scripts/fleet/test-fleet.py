@@ -214,7 +214,10 @@ class Fleet:
 
     def start_olla(self, endpoints, proxy=None, key=None, port=None, wait=True, server=None, listing="1m", **extra):
         """key is that of a client who may use every endpoint, when clients are configured.
-        listing is how often the models of each endpoint are read."""
+        listing is how often the models of each endpoint are read.
+
+        Most scenarios are about one thing, so what is on by default is off here until they ask
+        for it. Scenario defaults is about a config that leaves it all out."""
         self.port = port or free_port()
         config = {
             "server": {
@@ -229,6 +232,7 @@ class Fleet:
                     "enabled": True, "idle_ttl_seconds": 14400, "max_sessions": 100000,
                     "key_sources": ["session_header", "conversation"],
                 },
+                "queue": {"enabled": False}, "context_fit": {"enabled": False},
                 "model_affinity": {"hot_overflow": 2, "swap_protect": "10m"},
                 **(proxy or {}),
             },
@@ -241,6 +245,13 @@ class Fleet:
             "logging": {"level": "debug", "format": "json"},
             **extra,
         }
+        config["proxy"]["model_affinity"] = {"load_empty_at_percent": 0, **config["proxy"]["model_affinity"]}
+        config["quality"] = {"downgrade_after": "0s", **config.get("quality", {})}
+        self.start_with(config, endpoints, key, wait)
+
+    def start_with(self, config, endpoints, key=None, wait=True):
+        """Starts Olla with config as it is, and waits for its endpoints."""
+        self.port = config["server"]["port"]
         path = self.dir / "olla.yaml"
         path.write_text(json.dumps(config, indent=2))  # JSON is valid YAML
         self.proc = self.spawn([self.olla_bin, "-c", str(path)], "olla")
@@ -1166,6 +1177,41 @@ def scenario_peers_rank_plain(f):
     ]:
         got = rank_there(headers, extra)
         f.check(f"{label} arrives within the limit", got == (200, want), got)
+
+
+def scenario_defaults(f):
+    """A config with only addresses works as designed, and what it switches off stays off."""
+    a = Mock(f, "a", ["big", "small"], "big")
+
+    def start(**kw):
+        host = endpoint(a, 100, 1, ["big"])
+        for name in ("check_interval", "check_timeout", "priority"):
+            del host[name]
+        f.start_with({"server": {"port": free_port()}, "discovery": {"static": {"endpoints": [host]}},
+                      "model_ranking_file": ranking_file(f, "ranking: [big, small]\ntasks: {chat: small}\n"), **kw}, [host])
+        return [json.loads(line) for line in (f.dir / "olla.log").read_text().splitlines() if '"Requests are shared out by these settings"' in line][-1]
+
+    said = start()
+    want = {"load_balancer": "priority", "context_fit": "on", "sticky_sessions": "on", "load_empty_at_percent": 50}
+    f.check("the log says what is in force", {k: said.get(k) for k in want} == want, said)
+    stats = queue_stats(f)
+    f.check("requests wait, for longer than a load takes", (stats["enabled"], stats.get("max_wait")) == (True, "20m0s"), stats)
+    hold = f.send([user("holds the only place")], "chat", stream=True, path="/v1/chat/completions")
+    f.check("the usual path works without a prefix", hold.status == 200, hold.status)
+    waiting = Later(f, [user("comes second")], model="chat")
+    wait_for(lambda: queue_stats(f)["waiting"] == 1, 10, "the second to wait")
+    hold.close()
+    waiting.thread.join(30)
+    f.check("the second got its turn", ran_on([a], "comes second") == "a")
+    f.close_streams()
+    f.proc.terminate()
+    f.proc.wait(40)
+
+    said = start(proxy={"queue": {"enabled": False}, "context_fit": {"enabled": False}}, quality={"downgrade_after": "0s"})
+    got = {k: said.get(k) for k in ("downgrade_after", "context_fit", "queue_max_wait", "load_empty_at_percent")}
+    f.check("what the config switches off is off, the rest is not",
+            got == {"downgrade_after": "off", "context_fit": "off", "queue_max_wait": "off", "load_empty_at_percent": 50}, got)
+    f.check("without the queue nobody waits", queue_stats(f)["enabled"] is False)
 
 
 def scenario_peers_names(f):

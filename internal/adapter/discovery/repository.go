@@ -25,7 +25,10 @@ const (
 	// Without these, a zero value would fail the minimum-interval validator on startup.
 	DefaultCheckInterval = 5 * time.Second
 	DefaultCheckTimeout  = 2 * time.Second
-	DefaultPriority      = 100
+	// DefaultOfflineAfter lets a busy host miss a check or two. One that refuses connections is
+	// offline at once all the same.
+	DefaultOfflineAfter = 3
+	DefaultPriority     = 100
 )
 
 type StaticEndpointRepository struct {
@@ -421,6 +424,9 @@ func applyEndpointDefaults(cfg *config.EndpointConfig) {
 	}
 	if cfg.CheckTimeout == 0 {
 		cfg.CheckTimeout = DefaultCheckTimeout
+	}
+	if cfg.OfflineAfter == 0 {
+		cfg.OfflineAfter = DefaultOfflineAfter
 	}
 	if cfg.Priority == nil {
 		p := DefaultPriority

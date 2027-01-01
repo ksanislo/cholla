@@ -4,6 +4,38 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 
 ## 0.17.0 - unreleased
 
+- **A config with only the addresses of the hosts now works as designed.** What made Cholla suit large models had to be switched on line by line, and a [model ranking](docs/content/concepts/model-ranking.md) was even refused without `load_balancer: priority`. Now all of it [is the default](docs/content/configuration/reference.md#together): requests wait for a place, chats stay on their host, long requests skip small contexts, an empty host loads the model before the others are full, and a better model makes room after 30 minutes. **What your config says keeps its meaning.** What it does not mention changes like this:
+
+| Setting | until now | now |
+|---------|-----------|-----|
+| `proxy.load_balancer` | `least-connections` | `priority`. Hosts with the same priority share the work as before; one with a higher priority is now filled first |
+| `proxy.queue.enabled`, `max_wait` | `false`, `10m` | `true`, `20m` |
+| `proxy.sticky_sessions.enabled`, `idle_ttl_seconds`, `key_sources` | `false`, `600`, `session_header`, `prefix_hash`, `auth_header` | `true`, `14400`, `conversation`, `session_header` |
+| `proxy.context_fit.enabled` | `false` | `true` |
+| `proxy.model_affinity.load_empty_at_percent` | `0` | `50` |
+| `quality.downgrade_after`, if there is a ranking | `0s` | `30m` |
+| `proxy.connection_timeout` | `60s` | `3s` |
+| `proxy.response_header_timeout`, `response_timeout`, `read_timeout` | `30s`, `15m`, `10m` | `1h` each |
+| `server.read_timeout`, `shutdown_timeout` | `30s`, `10s` | `10m`, `2s` |
+| `server.root_routes` | `false` | `true`, so `/v1/...` and `/health` answer without the `/olla` prefix, to the same keys |
+| `offline_after` of each endpoint | `1` | `3`. A closed port still takes a host out at once |
+| `discovery.health_tick_interval`, `model_discovery.interval` | `30s`, `5m` | `1s`, `1m` |
+| with `clients` only: `max_body_size`, `global_requests_per_minute`, `per_ip_requests_per_minute` | 100 MB, `1000`, `100` | 512 MB, off, off |
+
+With another `load_balancer` in your config, the queue, sticky sessions, `context_fit` and `load_empty_at_percent` stay off as before. A request may now wait for up to 20 minutes before it gets a `503`, so clients and a reverse proxy have to allow that (nginx: `proxy_read_timeout`). To go back:
+
+```yaml
+server: {read_timeout: 30s, shutdown_timeout: 10s, root_routes: false}
+proxy:
+  load_balancer: least-connections     # this alone switches off all that belongs to priority
+  connection_timeout: 60s
+  response_header_timeout: 30s
+  response_timeout: 15m
+  read_timeout: 10m
+```
+
+The log says at the start what is in force: `Requests are shared out by these settings`.
+
 - **Each Saguaro's own page through Cholla.** The card of every own Saguaro links to `/NAME/` on the address that the dashboard was opened with, and the whole page works there: chats, models, settings. Nothing has to be set, and the host may be one that only Cholla can reach. The key for the host stays in Cholla. See [The hosts' own pages](docs/content/configuration/dashboard.md#machine-pages).
 
 - **Only models that a host really has are shown.** A name that is only in the ranking file no longer has a row on the Models page or a line in the ranking, and no warning in the log for each. It appears by itself once a host reports it, and goes again when none does. A host that is only off keeps its models, [also over a restart of Cholla](docs/content/concepts/health-checking.md#at-the-start): what each host last listed is remembered in the folder of the history, and its card says when it was last seen. So a request for such a model gets a `503` with `Retry-After`, not a `404`, after which programs give up. `ranked_on_no_host` is gone from `/internal/status/models`.

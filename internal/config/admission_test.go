@@ -13,9 +13,10 @@ func TestAdmissionConfig(t *testing.T) {
 	cfg, err := loadRetryYAML(t, "server:\n  port: 40114\n")
 	require.NoError(t, err)
 	assert.Equal(t, QueueConfig{
-		MaxWait: 10 * time.Minute, RetryAfter: time.Minute, AgeStep: time.Minute, MaxQueued: 200, MaxQueuedPerClient: 50, MaxQueuedBytes: 256 << 20,
+		Enabled: true, MaxWait: 20 * time.Minute, RetryAfter: time.Minute, AgeStep: time.Minute, MaxQueued: 200, MaxQueuedPerClient: 50, MaxQueuedBytes: 256 << 20,
 	}, cfg.Proxy.Queue)
-	assert.False(t, cfg.Proxy.ContextFit.Enabled || cfg.UsesRank() || cfg.LimitsClients())
+	assert.True(t, cfg.Proxy.ContextFit.Enabled && cfg.UsesRank())
+	assert.False(t, cfg.LimitsClients())
 
 	cfg, err = loadRetryYAML(t, "proxy:\n  load_balancer: priority\n  context_fit:\n    enabled: true\n  queue:\n    enabled: true\n    max_wait: 1m\n"+
 		endpoint+"reserved_slots: 1\n        join_at_percent: 50\n        return_to_priority: false\n        context_size: 32768\n        model_slots: true\n        loaded_models_url: /running\n"+
