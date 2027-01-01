@@ -2,6 +2,7 @@
 # Prints Cholla's version, worked out from the nearest tag cholla-v*:
 #
 #   0.9.0                     at the tag cholla-v0.9.0
+#   0.9.0-beta.2, 0.9.0-rc.1  at the tag of a beta or a release candidate
 #   0.9.0+5.g1a2b3c4          five commits after it
 #   0.0.0-dev+1a2b3c4         in a checkout without such a tag
 #   0.0.0-dev                 outside of git
@@ -29,6 +30,16 @@ while described=$(git describe --tags --long --dirty --match 'cholla-v[0-9]*' "$
     *) version=${tag#cholla-v}; break ;;
   esac
 done
+
+# A release is the same commit as its last candidate, which has a tag too. The release counts.
+if [ -n "$version" ]; then
+  for other in $(git -c versionsort.suffix=-beta. -c versionsort.suffix=-rc. tag --points-at "$tag^{commit}" --sort=-version:refname --list 'cholla-v[0-9]*'); do
+    case ${other#cholla-v} in
+      *[!0-9A-Za-z.-]*) ;;
+      *) version=${other#cholla-v}; break ;;
+    esac
+  done
+fi
 
 if [ -n "$version" ]; then
   [ "$since" = 0 ] || version=$version+$since.$commit

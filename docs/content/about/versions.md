@@ -15,11 +15,15 @@ A version is `MAJOR.MINOR.PATCH`, such as `0.9.1`. The last number goes up for f
 | Version | Means |
 |---|---|
 | `0.9.0` | Built from exactly this release |
+| `0.9.0-beta.2` | A beta of 0.9.0: more is still to come before the release |
+| `0.9.0-rc.1` | A release candidate: nothing more is to come, and if nothing is found, the same commit becomes `0.9.0` |
 | `0.9.0+5.g1a2b3c4` | Five commits after it, at commit `1a2b3c4` |
 | `0.9.0-dirty`, `0.9.0+5.g1a2b3c4-dirty` | The same with changes that were not committed |
 | `0.0.0-dev+1a2b3c4` | Built from a checkout without Cholla's tags, or with a plain `go build` |
 
-The number comes from the nearest git tag that begins with `cholla-v`. Tags such as `v0.2.0` are Olla's and do not count. A shallow clone has no tags; `git fetch --tags --unshallow` gets them. `make version` shows what a build would be called.
+They follow each other like this: `0.9.0-beta.2`, `0.9.0-beta.10`, `0.9.0-rc.1`, `0.9.0`. On GitHub, betas and candidates are marked as pre-releases, so "latest" is always a full release.
+
+The number comes from the nearest git tag that begins with `cholla-v`. Tags such as `v0.2.0` are Olla's and do not count. A shallow clone has no tags; `git fetch --tags --unshallow` gets them. If a commit has several such tags, the last one in the order above counts. `make version` shows what a build would be called.
 
 ## Which version is running
 
@@ -37,10 +41,13 @@ Where [client keys](../configuration/clients.md) are required, `/version` needs 
 
 ## Making a release
 
-1. In `CHANGELOG.md`, give the new entry the heading `## 0.9.1 - <date>` and commit.
-2. Run `make release-cholla V=0.9.1`.
+1. While features are still missing: `make release-cholla V=0.10.0-beta.1`, then `-beta.2` and so on. All of them share the entry `## 0.10.0 - unreleased` in `CHANGELOG.md`, which fills up.
+2. Once nothing more is to be merged: give the entry a date, commit, and run `make release-cholla V=0.10.0-rc.1`. What is found in a candidate is fixed in the next one. A new entry in the changelog since the last candidate gets a warning, since something that is added belongs into a beta.
+3. When a candidate has proved itself: `make release-cholla V=0.10.0` on **the same commit**. Nothing in the code has to change, because the version comes from the tag.
 
-It stops unless everything is committed, the changelog has an entry for the version, and the tag does not exist yet. Then it runs `make ready` and `make ci-web`, and builds archives for Linux (amd64 and arm64) and macOS (arm64) with a file of checksums and the release notes into `dist/`. It does not tag, push or publish, and ends with the commands that do.
+It refuses a release whose commit does not have the tag of its last candidate, and a number that would come before one that exists.
+
+It stops unless everything is committed, the changelog has an entry for the version, and the tag does not exist yet. Then it runs `make ready` and `make ci-web`, and builds archives for Linux (amd64 and arm64) and macOS (arm64) with a file of checksums and the release notes into `dist/`. It does not tag, push or publish, and ends with the commands that do, with `--prerelease` for a beta or a candidate.
 
 The end-to-end checks are separate, because they take longer: `python3 test/scripts/fleet/test-fleet.py <binary>`.
 
