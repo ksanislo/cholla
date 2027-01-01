@@ -74,7 +74,7 @@ accept:
 
 - **The Models page shows the quant and the context of a model on a host that is off**, as long as that host said them before the last start of Cholla. Until now both were blank there after a restart, although the host was still listed with its models. The numbers are for the eye only: no choice of a host, no limit and no refusal uses them, since the host may say something else by the time it comes back.
 
-- **Weighing a host against recent chats no longer holds every other request up.** It compared a chat with every key of the request's history, one by one, while the balancer held its lock: with 100 recent chats that took some 0.5 ms, with 1,000 some 4 ms and with 6,000 some 30 ms. The keys of a chat are now put together once, so each recent chat is a single look-up: the same weighing takes 0.01 ms, 0.06 ms and 0.27 ms. What it decides is unchanged.
+- **Weighing a host against recent chats no longer holds every other request up.** It compared a chat with every key of the request's history, one by one, while the balancer held its lock, so a long conversation made every other request wait. The keys of a chat are now put together once and each recent chat is settled with a single look-up; where there is only one recent chat to weigh they are walked as they were given, so a long history costs no more than it did. What it decides is unchanged.
 
 ### In beta.1 already
 
