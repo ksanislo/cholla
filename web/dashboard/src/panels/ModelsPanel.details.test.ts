@@ -46,10 +46,10 @@ describe('ModelsPanel', () => {
   it('has a row for every model and a column for every host', async () => {
     await show();
     expect(names()).toEqual([big, '<b>gone-8B</b>', 'x-uncut']);
-    expect(heads()).toEqual(['Model', 'Level', 'Params', 'Size', 'Quant', 'Context', 'Images', 'new', 'old on hold', 'far peer, offline']);
+    expect(heads()).toEqual(['Model', 'Level', 'Params', 'Size', 'Quant', 'Context', 'Images', 'new', 'old paused from here', 'far peer, offline']);
     expect(cells(big).slice(1)).toEqual(['1', '35B 3B active', '19.56 GB', 'Q4_K', '256K', 'yes', 'loaded 3 free', '?', 'no']);
     expect(cells('<b>gone-8B</b>').slice(1)).toEqual(['2', '8B', '—', '—', '—', '—', 'no', '?', 'no']);
-    expect(cells('x-uncut').slice(1)).toEqual(['—', '—', '—', '—', '—', 'no', 'kept away model filter', 'loaded on hold', 'offline']);
+    expect(cells('x-uncut').slice(1)).toEqual(['—', '—', '—', '—', '—', 'no', 'kept away model filter', 'loaded paused from here', 'offline']);
     expect(cells(big)[0]).toContain('for chat, coding');
     expect(clean(document.querySelector('.model-aliases')!)).toBe('best');
     // The narrow page has the hidden columns under the name.
@@ -68,7 +68,7 @@ describe('ModelsPanel', () => {
     const rows = [...document.querySelectorAll('table.model-hosts tbody tr')].map((r) => [...r.querySelectorAll('td')].map(clean));
     expect(rows).toEqual([
       ['new', 'ready', 'all that it has', 'not *-uncut', 'agents, <i>voice</i>'],
-      ['old', 'on hold', 'only the model it runs, not what else is installed', '—', 'none'],
+      ['old', 'paused from here', 'only the model it runs, not what else is installed', '—', 'none'],
       ['far peer', 'offline', 'what the linked gateway offers over all its hosts', '—', 'agents'],
     ]);
   });

@@ -7,7 +7,7 @@
   import { overview } from '../lib/stores/overview.svelte';
   import { queue } from '../lib/stores/queue.svelte';
   import { settings } from '../lib/stores/settings.svelte';
-  import { allowedText, cardsText, clientLabel, hardwareText, hostCards, installedText, levelText, loadText, looseLinks, nameVia, partyOf, partyText, places, rankingLevels, shortWait, versionWarning, viaText } from '../lib/fleet';
+  import { allowedText, cardsText, clientLabel, hardwareText, hostCards, installedText, levelText, loadText, looseLinks, nameVia, partyOf, partyText, pausedText, places, rankingLevels, shortWait, versionWarning, viaText } from '../lib/fleet';
   import { fmtAgo, fmtDuration, fmtInt } from '../lib/format';
   import { issueList } from '../lib/herd';
   import { jumpToEndpoint } from '../lib/jump-to-endpoint';
@@ -89,6 +89,8 @@
       {#each section.cards as { endpoint: e, load, links: pages, via, viaLoad }, i (`${e.id}-${i}`)}
         <!-- A linked gateway whose hosts have cards is only the way to them. -->
         {@const linkOnly = !!e.hosts?.length}
+        <!-- What the host says about itself, or the gateway before it. Holds from here are not that. -->
+        {@const state = linkOnly ? undefined : !via && e.paused === 'held' ? e.host_paused : e.paused}
         <article class="fleet-card" aria-label={via ? nameVia(e, via) : e.name}>
           <header>
             <button type="button" class="card-name" title="Open {(via ?? e).name} in the Endpoints panel" onclick={() => jumpToEndpoint((via ?? e).id ?? (via ?? e).url ?? (via ?? e).name)}>{e.name}</button>
@@ -99,20 +101,23 @@
             <div class="card-dim"><span class="card-via" title="This host is behind the linked gateway {via.name}, which decides what runs on it">{viaText(via)}</span></div>
           {/if}
 
-          {#if via?.paused && (via.holds?.length || !e.paused)}
-            <div class="card-pause">
-              <strong>{via.paused === 'held' ? 'on hold here' : via.paused}</strong>, gets no new requests
-              {@render holdReasons(via.holds)}
+          {#if linkOnly}
+            {#if e.paused}<div class="card-pause"><strong>{pausedText(e.paused)}</strong></div>{/if}
+          {:else if (via ?? e).paused === 'held'}
+            <div class="card-pause" title="Only this Cholla keeps to this hold. It is no state of the host, and others may still use it">
+              <strong>{pausedText('held')}</strong>, gets no new requests from this Cholla
+              {@render holdReasons((via ?? e).holds)}
             </div>
+          {:else if via?.paused && !e.paused}
+            <div class="card-pause"><strong>{via.paused}</strong>, gets no new requests</div>
           {/if}
 
-          {#if e.paused && linkOnly}
-            <div class="card-pause"><strong>{e.paused === 'held' ? 'on hold' : e.paused}</strong></div>
-          {:else if e.paused}
+          {#if state === 'held' && via}
+            <div class="card-pause"><strong>{pausedText('held', `peer ${via.name}`)}</strong>, which sends it no new requests</div>
+          {:else if state}
             <div class="card-pause">
-              <strong>{e.paused === 'held' ? 'on hold' : e.paused}</strong>{#if e.coming_model}{' '}{e.coming_model}{/if}{#if loadText(e.host, now)}{' '}({loadText(e.host, now)}){/if}, takes no new requests
+              <strong>{state}</strong>{#if e.coming_model}{' '}{e.coming_model}{/if}{#if loadText(e.host, now)}{' '}({loadText(e.host, now)}){/if}, takes no new requests
               {#if e.host?.blocked?.reason}<div class="card-hold">{e.host.blocked.reason}{#if e.host.blocked.since}{' · '}since {fmtAgo(e.host.blocked.since, now)}{/if}</div>{/if}
-              {@render holdReasons(e.holds)}
             </div>
           {/if}
 

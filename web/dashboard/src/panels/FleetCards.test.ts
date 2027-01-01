@@ -48,7 +48,7 @@ describe('FleetCards', () => {
       { title: EVIL, links: [{ name: EVIL, url: 'https://a.example', endpoint: 'host-a' }, { name: 'Docs', url: 'https://docs.example' }, { name: 'bad', url: 'javascript:alert(1)' }] }
     );
     const hosts = part('hosts')!.textContent!.replace(/\s+/g, ' ');
-    for (const want of ['on hold', '3h ago', 'unranked', 'in use', '3 / 4 places busy', '1 from elsewhere', '1 reserved', 'switching Mid (35%)', `room for ${EVIL}`, `last load failed 2m ago: ${EVIL}`, 'cards 8.00 GB of 16.00 GB, 1.00 GB by others · memory 32.00 GB of 64.00 GB', `can load ${EVIL} (failed), Small`, 'no model loaded']) {
+    for (const want of [`paused from here, gets no new requests from this Cholla ${EVIL} · since 3h ago`, 'unranked', 'in use', '3 / 4 places busy', '1 from elsewhere', '1 reserved', 'switching Mid (35%)', `room for ${EVIL}`, `last load failed 2m ago: ${EVIL}`, 'cards 8.00 GB of 16.00 GB, 1.00 GB by others · memory 32.00 GB of 64.00 GB', `can load ${EVIL} (failed), Small`, 'no model loaded']) {
       expect(hosts).toContain(want);
     }
     expect(part('hosts')!.querySelector('[title*="256K"]')!.getAttribute('title')).toBe('256K context · 4 places · no images · loads in 60s');
@@ -123,9 +123,9 @@ describe('FleetCards', () => {
     const gateways = [...part('peers')!.querySelectorAll('article')];
     expect(gateways.map((c) => c.getAttribute('aria-label'))).toEqual([site.name]);
     expect(cards.map((c) => c.getAttribute('aria-label'))).toEqual(['gpu', `gpu (via peer ${site.name})`, `other (via peer ${site.name})`]);
-    expect(gateways[0].textContent!.replace(/\s+/g, ' ').trim()).toBe(`${site.name} ●healthy on hold its hosts: gpu, other Cholla 0.11.0`);
+    expect(gateways[0].textContent!.replace(/\s+/g, ' ').trim()).toBe(`${site.name} ●healthy paused from here its hosts: gpu, other Cholla 0.11.0`);
     for (const text of texts.slice(1)) {
-      for (const want of ['on hold here, gets no new requests', `tests ${EVIL}`, 'you may use 3, 1 in use, shared by 2 hosts', 'gets new chats once the hosts before it are 50% full']) expect(text).toContain(want);
+      for (const want of ['paused from here, gets no new requests from this Cholla', `tests ${EVIL}`, 'you may use 3, 1 in use, shared by 2 hosts', 'gets new chats once the hosts before it are 50% full']) expect(text).toContain(want);
     }
     for (const want of [`via peer ${site.name}`, '2 / 4 places busy', `Big-${EVIL}`, 'level 1 of 1 · in use', 'can load Small', `last load failed: ${EVIL}`, 'memory 32.00 GB of 64.00 GB', 'Saguaro 1.4.5']) expect(texts[1]).toContain(want);
     expect(texts[0]).not.toContain('via');
@@ -133,6 +133,26 @@ describe('FleetCards', () => {
     expect(cards[1].querySelector('a')!.getAttribute('href')).toBe('https://x.example');
     expect(part('ranking')!.textContent).toContain(`loaded on gpu (via peer ${site.name})`);
     expect(document.querySelector('img[onerror]')).toBeNull();
+  });
+
+  it('tells a hold from here from what the host says and from a hold of a linked gateway', async () => {
+    const north = { ...base, id: 'p', name: 'north', peer: true, type: 'openai-compatible', hosts: [{ id: 'x', name: 'far', type: 'saguaro', status: 'healthy', paused: 'held' }] };
+    const holds = [{ path: '/run/a.hold', note: 'a test' }];
+    await show(
+      {
+        endpoints: [
+          { ...base, name: 'busy', paused: 'held', host_paused: 'blocked', holds, host: { blocked: { reason: 'cards held' } } },
+          { ...base, id: 'b', name: 'idle', paused: 'held', holds },
+          { ...base, id: 'c', name: 'full', paused: 'blocked', host: { blocked: { reason: 'cards held' } } },
+          north,
+        ],
+      },
+      { enabled: false, clients: [], endpoints: [], waiting: 0 }, { links: [] }
+    );
+    const pauses = [...part('hosts')!.querySelectorAll('article')].map((c) => [...c.querySelectorAll('.card-pause')].map((p) => p.textContent!.replace(/\s+/g, ' ').trim()));
+    const here = 'paused from here, gets no new requests from this Cholla a test';
+    const itself = 'blocked, takes no new requests cards held';
+    expect(pauses).toEqual([[here, itself], [here], [itself], ['paused by peer north, which sends it no new requests']]);
   });
 
   it('tells a gateway from a host behind it with the same name', async () => {

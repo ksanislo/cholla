@@ -113,8 +113,11 @@ export interface EndpointSummary {
   min_latency_ms: number;
   max_latency_ms: number;
   active_connections: number;
-  // "held", or what the backend says it is doing, such as "loading".
+  // "held" by a hold of this Cholla, or what the backend says it is doing, such as "loading".
+  // For a host behind a linked gateway "held" is a hold of that one.
   paused?: string;
+  // What the backend says it is doing while it is held.
+  host_paused?: string;
   coming_model?: string;
   holds?: HoldStatus[];
   // Absent when the endpoint does not report them, [] when none is loaded.
@@ -297,6 +300,8 @@ export interface CatalogueHost {
   id: string;
   status: string;
   paused?: string;
+  // Set by shownHosts: the linked gateway whose hold it is, if it is not one of this Cholla.
+  paused_by?: string;
   // What its list of models covers: absent if it has not sent any.
   lists?: 'installed' | 'loaded' | 'offered';
   // Names. Absent when no keys are needed, and for a client's key.

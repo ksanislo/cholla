@@ -41,3 +41,30 @@ func TestHostStatus_Version(t *testing.T) {
 	asClient := domain.WithClient(t.Context(), &domain.Client{Name: "alice"})
 	assert.Nil(t, pausedStatus(asClient, peer).Host, "versions of other programs are for the operator")
 }
+
+// A hold is this Olla's own. What the host says about itself stays apart from it.
+func TestPausedStatus_HeldAndBusy(t *testing.T) {
+	t.Parallel()
+	holds := []domain.Hold{{Path: "/run/a.hold", Note: "a test"}}
+	host := &domain.Endpoint{Name: "s", Availability: domain.NewAvailability(func() []domain.Hold { return holds }, false, 0)}
+	etag := func() uint64 {
+		h := fnv.New64a()
+		status := pausedStatus(t.Context(), host)
+		hashPausedStatus(h, &status)
+		return h.Sum64()
+	}
+	got := pausedStatus(t.Context(), host)
+	assert.Equal(t, []string{"held", ""}, []string{got.Paused, got.HostPaused})
+	before := etag()
+	host.Availability.SetBackend(domain.BackendState{At: time.Now(), Paused: "loading", Coming: "m"})
+	got = pausedStatus(t.Context(), host)
+	assert.Equal(t, []string{"held", "loading"}, []string{got.Paused, got.HostPaused})
+	assert.Len(t, got.Holds, 1)
+	assert.NotEqual(t, before, etag(), "the page has to notice")
+	assert.Empty(t, pausedStatus(domain.WithClient(t.Context(), &domain.Client{Name: "alice"}), host).HostPaused)
+
+	free := &domain.Endpoint{Name: "s", Availability: domain.NewAvailability(nil, false, 0)}
+	free.Availability.SetBackend(domain.BackendState{At: time.Now(), Paused: "loading"})
+	got = pausedStatus(t.Context(), free)
+	assert.Equal(t, []string{"loading", ""}, []string{got.Paused, got.HostPaused}, "nothing is said twice")
+}

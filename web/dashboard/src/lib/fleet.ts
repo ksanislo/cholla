@@ -60,7 +60,7 @@ export const parseSettings = guarded((raw: unknown): DashboardSettings | null =>
 
 export interface HostCard {
   // A host behind a linked gateway says the same as an own one, but for holds and issues.
-  endpoint: PeerHost & Partial<Pick<EndpointSummary, 'issues' | 'holds' | 'url' | 'join_at_percent' | 'hosts' | 'peer'>>;
+  endpoint: PeerHost & Partial<Pick<EndpointSummary, 'issues' | 'holds' | 'host_paused' | 'url' | 'join_at_percent' | 'hosts' | 'peer'>>;
   load: EndpointLoad | null;
   links: SiteLink[];
   // The linked gateway that the host is behind.
@@ -139,6 +139,15 @@ export function hostCards(endpoints: EndpointSummary[], queue: QueueStats | null
     (c) => c.via || c.endpoint.loaded_models || c.endpoint.host?.version || c.endpoint.paused || c.links.length > 0 || (c.load && c.load.max_active > 0)
   );
   return known ? cards : cards.filter((c) => c.endpoint.peer);
+}
+
+/**
+ * Why a host gets no new requests. A hold is a file that one gateway looks at, and no state of
+ * the machine, so it says whose it is: by is the linked gateway, if it is not this one's.
+ */
+export function pausedText(why: string, by?: string): string {
+  if (why !== 'held') return why;
+  return by ? `paused by ${by}` : 'paused from here';
 }
 
 /** Which linked gateways are from another release than this one, in words, or "". */

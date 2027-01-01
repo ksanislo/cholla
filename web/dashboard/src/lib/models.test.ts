@@ -41,7 +41,7 @@ describe('what a host has', () => {
     expect(brief({ state: 'loaded', free: 3 }, on)).toBe('loaded, 3 free');
     expect(brief({ state: 'loaded', free: 0 }, on)).toBe('loaded, full');
     expect(brief({ state: 'loaded' }, on)).toBe('loaded');
-    expect(brief({ state: 'loaded', free: 3 }, { ...on, paused: 'held' })).toBe('loaded, on hold');
+    expect(brief({ state: 'loaded', free: 3 }, { ...on, paused: 'held' })).toBe('loaded, paused from here');
     expect(brief({ state: 'available' }, on)).toBe('there');
     expect(brief({ state: 'absent' }, on)).toBe('no');
     expect(brief({ state: 'installed', kept_away: 'only_when_loaded' }, on)).toBe('installed, not loaded for requests');
@@ -63,7 +63,7 @@ describe('what a host has', () => {
   });
 
   it('describes the host', () => {
-    expect([hostNote(on), hostNote({ ...on, status: 'offline' }), hostNote({ ...on, paused: 'held' }), hostNote({ ...on, status: 'offline', paused: 'loading' })]).toEqual(['', 'offline', 'on hold', 'loading']);
+    expect([hostNote(on), hostNote({ ...on, status: 'offline' }), hostNote({ ...on, paused: 'held' }), hostNote({ ...on, status: 'offline', paused: 'loading' })]).toEqual(['', 'offline', 'paused from here', 'loading']);
     expect(coversText({ ...on, lists: undefined })).toBe('nothing so far');
     expect(settingsText(on)).toBe('');
     expect(settingsText({ ...on, only_when_loaded: true, model_filter: { include: ['a*', 'b'], exclude: ['*x'] } })).toBe('only a*, b · not *x · never loads for a request');
@@ -82,6 +82,14 @@ describe('columns for linked gateways', () => {
       ['a', 2, 'held', ['agents'], false],
       ['b', 3, 'held', ['agents'], false],
     ]);
+  });
+
+  it('says whose hold it is', () => {
+    const held = { ...behind('a'), paused: 'held' };
+    const notes = (...all: CatalogueHost[]) => shownHosts(all).map((s) => hostNote(s.host));
+    expect(notes({ ...link, paused: undefined }, held)).toEqual(['paused by peer north']);
+    expect(notes(link, held)).toEqual(['paused from here']);
+    expect(notes(link, behind('a'))).toEqual(['paused from here']);
   });
 
   it('says where a host is only if another one has its name', () => {

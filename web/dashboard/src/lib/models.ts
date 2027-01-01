@@ -1,6 +1,6 @@
 // Pure view logic for the Models page. Names and labels come from hosts, so they are only
 // ever rendered as text.
-import { contextText, installedText } from './fleet';
+import { contextText, installedText, pausedText } from './fleet';
 import type { CatalogueHost, ModelHost, ModelMark, ModelSummary } from './types';
 
 /** "35B" as a number to sort by, 0 if unknown. A mixture such as "8x7B" is the product. */
@@ -40,8 +40,6 @@ export interface MarkText {
   order: number | undefined;
 }
 
-const pausedText = (why: string): string => (why === 'held' ? 'on hold' : why);
-
 /** What a cell of the table says. host is what else the endpoint says about the model there. */
 export function markText(mark: ModelMark | undefined, on: CatalogueHost, host?: ModelHost): MarkText {
   const more = host ? installedText({ ...host, model: '' }) : '';
@@ -60,7 +58,7 @@ export function markText(mark: ModelMark | undefined, on: CatalogueHost, host?: 
   }
   switch (mark?.state) {
     case 'loaded': {
-      if (on.paused) return cell('loaded', pausedText(on.paused), 'Loaded, but the host takes no new requests', 5);
+      if (on.paused) return cell('loaded', pausedText(on.paused, on.paused_by), on.paused === 'held' && !on.paused_by ? 'Loaded, but this Cholla sends the host no new requests' : 'Loaded, but the host takes no new requests', 5);
       const free = mark.free === undefined ? '' : mark.free > 0 ? `${mark.free} free` : 'full';
       return cell('loaded', free, mark.free === undefined ? 'Loaded' : `Loaded, with ${mark.free} free place${mark.free === 1 ? '' : 's'}`, 6 + (mark.free ?? 0));
     }
@@ -81,7 +79,7 @@ export function markText(mark: ModelMark | undefined, on: CatalogueHost, host?: 
 /** Why a host takes no requests at the moment, or "". */
 export function hostNote(h: CatalogueHost): string {
   if (h.status !== 'healthy' && h.paused !== 'loading' && h.paused !== 'switching') return h.status;
-  return h.paused ? pausedText(h.paused) : '';
+  return h.paused ? pausedText(h.paused, h.paused_by) : '';
 }
 
 /**
@@ -95,7 +93,8 @@ export function shownHosts(all: CatalogueHost[]): ShownHost[] {
     if (link < 0) return [{ host: h, index }];
     const { paused, clients, all_clients, model_filter, only_when_loaded } = all[link];
     const alone = all.filter((o) => o.via_id === h.via_id).length === 1;
-    return [{ host: { ...h, paused: h.paused || paused, clients, all_clients, model_filter, only_when_loaded }, index, link, alone }];
+    const paused_by = h.paused === 'held' && paused !== 'held' ? `peer ${h.via}` : undefined;
+    return [{ host: { ...h, paused: h.paused || paused, paused_by, clients, all_clients, model_filter, only_when_loaded }, index, link, alone }];
   });
 }
 

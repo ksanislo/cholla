@@ -16,6 +16,9 @@ type PausedStatus struct {
 	Host *domain.HostStatus `json:"host,omitempty"`
 	// Paused is "held", or what the backend says it is doing, such as "loading".
 	Paused string `json:"paused,omitempty"`
+	// HostPaused is what the backend says it is doing while it is held. A hold is this Olla's
+	// own, so that one does not say it for the other.
+	HostPaused string `json:"host_paused,omitempty"`
 	// ComingModel is the model that the backend is loading meanwhile.
 	ComingModel string       `json:"coming_model,omitempty"`
 	Holds       []HoldStatus `json:"holds,omitempty"`
@@ -40,6 +43,9 @@ func pausedStatus(ctx context.Context, endpoint *domain.Endpoint) PausedStatus {
 	}
 	status.ComingModel, status.Host = endpoint.Availability.Coming(), hostStatus(endpoint)
 	status.InstalledModels = notLoadedStatus(endpoint)
+	if status.Paused == "held" {
+		status.HostPaused = endpoint.Availability.PausedItself()
+	}
 	for _, hold := range endpoint.Availability.Holds() {
 		shown := HoldStatus{Path: hold.Path, Note: hold.Note}
 		if !hold.Since.IsZero() {
@@ -74,6 +80,7 @@ func installedStatus(model *domain.InstalledModel) domain.InstalledModelStatus {
 // hashPausedStatus skips the age, which changes without anything having happened.
 func hashPausedStatus(h hash.Hash, status *PausedStatus) {
 	hashEtagString(h, status.Paused)
+	hashEtagString(h, status.HostPaused)
 	hashEtagString(h, status.ComingModel)
 	hashHostStatus(h, status.Host)
 	for i := range status.InstalledModels {

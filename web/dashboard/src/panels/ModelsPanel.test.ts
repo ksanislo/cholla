@@ -79,7 +79,7 @@ describe('ModelsPanel hosts behind a linked gateway', () => {
       () => expect(models.data?.catalogue?.models[0]?.name).toBe('behind')
     );
     const heads = [...document.querySelectorAll('table.models th')].map((h) => h.textContent!.replace(/\s+/g, ' ').trim());
-    expect(heads.at(-1)).toContain('via peer gpu, on hold');
+    expect(heads.at(-1)).toContain('via peer gpu, paused by peer gpu');
     expect(heads.at(-2)).not.toContain('peer');
     const cells = [...document.querySelectorAll('td.model-host')];
     expect(cells.map((c) => (c as HTMLElement).dataset.mark)).toEqual(['absent', 'loaded']);

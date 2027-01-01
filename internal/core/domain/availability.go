@@ -225,6 +225,12 @@ func (a *Availability) Paused() string {
 	if len(a.Holds()) > 0 {
 		return "held"
 	}
+	return a.PausedItself()
+}
+
+// PausedItself is Paused without the holds, which are this Olla's own and say nothing about
+// what the backend does.
+func (a *Availability) PausedItself() string {
 	if state := a.backendState(backendMaxAge); state != nil && state.Paused != "" {
 		return state.Paused
 	}
