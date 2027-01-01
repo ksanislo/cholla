@@ -32,6 +32,27 @@ func (a *Availability) RememberedFrom() time.Time {
 	return time.Time{}
 }
 
+// ListFailed notes that the endpoint was asked for its models and did not say. What is known from
+// before then goes on counting, and no request waits for more.
+func (a *Availability) ListFailed() {
+	if a != nil {
+		a.listFailed.Store(true)
+	}
+}
+
+// ListAwaited reports whether what is known of the endpoint's models is from before this Olla was
+// started and the endpoint is still to be asked.
+func (a *Availability) ListAwaited() bool {
+	return !a.RememberedFrom().IsZero() && !a.listFailed.Load()
+}
+
+// MayLackModels reports whether the endpoint may no longer have the models that it is known for,
+// and would answer a request for one with an error that goes to the client. A Saguaro and another
+// Olla say in theirs that they have not begun, so such a request goes to the next host.
+func (e *Endpoint) MayLackModels() bool {
+	return !e.Peer && e.LoadedModelsFormat != LoadedModelsSaguaro && !e.Availability.RememberedFrom().IsZero()
+}
+
 // InstalledToRemember is the list of installed models without what is only true at the moment.
 func (a *Availability) InstalledToRemember() []InstalledModel {
 	models := slices.Clone(a.installedModels())

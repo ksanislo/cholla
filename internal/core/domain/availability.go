@@ -141,6 +141,7 @@ type Availability struct {
 	version       atomic.Pointer[string]
 	look          atomic.Pointer[firstLook]
 	remembered    atomic.Pointer[time.Time]
+	listFailed    atomic.Bool
 	peerHosts     atomic.Pointer[PeerHosts]
 	facts         sync.Map     // modelFacts by model name in lower case
 	failedLoads   sync.Map     // time.Time by model name in lower case
