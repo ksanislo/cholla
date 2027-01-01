@@ -279,7 +279,7 @@ func (l *LoadedModels) setTargets(ctx context.Context, endpoints []*domain.Endpo
 	choice := constants.GetModelChoice(ctx)
 	targets := make(map[string]string, len(endpoints))
 	for _, endpoint := range endpoints {
-		if choice.Levels() == nil || l.downgradeAfter <= 0 || endpoint.Peer || endpoint.Availability.OnlyWhenLoaded() {
+		if choice.Levels() == nil || l.downgradeAfter <= 0 || endpoint.Peer || endpoint.Availability.NeedsLoaded() {
 			continue
 		}
 		model, _, _ := choice.PickAmong(endpoint.URLString, func(string) bool { return false }, endpoint.Availability.MayLoad)

@@ -166,7 +166,7 @@ func (p *PrioritySelector) isFree(endpoint *domain.Endpoint, host *hostModels, m
 	active := p.activeRequests(endpoint)
 	host.expire(now, active, said)
 	if endpoint.Peer || active > 0 || said.Queued() > 0 || len(host.turns) > 0 || len(host.pending) > 0 || len(host.starting) > 0 || !host.known(now) ||
-		said.Paused() != "" || said.OnlyWhenLoaded() || !said.MayLoad(model) || said.DeclinedLoadSince(model, now.Add(-domain.FailedLoadPause)) {
+		said.Paused() != "" || said.NeedsLoaded() || !said.MayLoad(model) || said.DeclinedLoadSince(model, now.Add(-domain.FailedLoadPause)) {
 		return false
 	}
 	for _, at := range host.others {

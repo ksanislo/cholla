@@ -515,3 +515,14 @@ func TestGoBack_GivenUpIsNotWaitedFor(t *testing.T) {
 		assert.Equal(t, "a:big", f.askFor("a", wantSmall...))
 	})
 }
+
+// An instance that is only tried beside the live one has the same hosts, and must not change what
+// they have loaded.
+func TestGoBack_NotInATrial(t *testing.T) {
+	inGoBackFleet(t, func(t *testing.T, f *goBackFleet) {
+		f.endpoint("a").Availability = domain.NewAvailability(nil, false, 0).WithoutLoads()
+		f.report("big", "", "")
+		assert.Equal(t, "none", f.after(31*time.Minute, "big", "", "").look())
+		assert.Equal(t, "a:big", f.askFor("a", wantSmall...), "nor does anybody wait for it")
+	})
+}
