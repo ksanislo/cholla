@@ -12,6 +12,8 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 
 - **A network in `trusted_networks` may lie inside one of another client.** The smaller one counts there. Until now that was an error, and the wider network had to be cut up around a single address. See [A client without a key](docs/content/configuration/clients.md#a-client-without-a-key).
 
+- **A Saguaro's names for "whatever is loaded" are no longer listed as models.** These are `default` and aliases with a `*`, such as `*/*`. A `model_filter` that only hid them can go. If programs ask for `default`, set a [`default_model`](docs/content/configuration/reference.md#default-model), or they get a `404`.
+
 - **A chat that names a ranked model may be answered by a better one**, if the named one has no free place and no host can load it. Until now it waited. The name still comes first, so its model is loaded wherever that is possible. `or_better: false` for a client gives it exactly what it names. **For a client with `or_better: true` in the config, two things change:** the named model is now loaded before a better one is used, and a name that no host has is an unknown name, for which there is `default_model`. See [Naming a Model](docs/content/concepts/model-ranking.md#names).
 
 - **A chat that names no model gets a `400` if there are several to choose from** and no default. Until now Cholla picked one. With a single model nothing changes.

@@ -42,7 +42,33 @@ func learnInstalled(endpoint *domain.Endpoint, models []*domain.ModelInfo, body 
 	}
 	installed := parseInstalled(body, clock)
 	endpoint.Availability.SetInstalled(installed)
-	return withAliases(models, installed)
+	return withAliases(namesOfModels(models, body), installed)
+}
+
+// standsForAny reports whether a Saguaro means no certain model by an alias, but whatever it has
+// loaded. Listed here such a name would hide what it means at this Olla, and ask for no model.
+func standsForAny(alias string) bool {
+	return strings.Contains(alias, "*") || strings.EqualFold(alias, "default")
+}
+
+// namesOfModels leaves out those of models whose entries in the list are such aliases.
+func namesOfModels(models []*domain.ModelInfo, body []byte) []*domain.ModelInfo {
+	var listing struct {
+		Data []struct {
+			ID      string `json:"id"`
+			AliasOf string `json:"alias_of"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(body, &listing) != nil {
+		return models
+	}
+	extra := make(map[string]struct{})
+	for _, entry := range listing.Data {
+		if entry.AliasOf != "" && entry.AliasOf != entry.ID && standsForAny(entry.ID) {
+			extra[entry.ID] = struct{}{}
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(models), func(model *domain.ModelInfo) bool { _, ok := extra[model.Name]; return ok })
 }
 
 // keepWhileAway returns models with those of last that they lack, if endpoint is a Saguaro that
@@ -125,7 +151,7 @@ func parseInstalled(body []byte, clock hostClock) []domain.InstalledModel {
 		}
 		model.Error = entry.loadError(clock)
 		for _, alias := range entry.Aliases.or(nil) {
-			if alias != "" && len(model.Aliases) < maxReportedNames {
+			if alias != "" && !standsForAny(alias) && len(model.Aliases) < maxReportedNames {
 				model.Aliases = append(model.Aliases, alias)
 			}
 		}
