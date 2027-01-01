@@ -11,6 +11,9 @@ WorkingDirectory=/opt/olla
 # Logs go to the journal. The file system is read-only here, and Olla would otherwise
 # fail to start because it cannot create ./logs.
 Environment=OLLA_FILE_OUTPUT=false
+# /var/lib/olla, for the history of requests. Nothing to set in olla.yaml.
+StateDirectory=olla
+StateDirectoryMode=0700
 ExecStart=/opt/olla/olla -c /etc/olla/olla.yaml
 # Changed clients and endpoints count within seconds even without this.
 ExecReload=/bin/kill -HUP $MAINPID

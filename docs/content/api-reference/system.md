@@ -18,6 +18,7 @@ Internal endpoints for health monitoring, system status, and process information
 | GET | `/internal/stats/translators` | Translator usage and performance statistics |
 | GET | `/internal/stats/queue` | [Running and waiting requests](../concepts/queueing.md#watching-it), only a client's own with a client key |
 | GET | `/internal/stats/requests` | [What requests do and how long turns take](#get-internalstatsrequests), only a client's own with a client key |
+| GET | `/internal/stats/history` | [What groups of requests took over time](#get-internalstatshistory), never with a client key |
 | GET | `/internal/stats/sticky` | Sticky session statistics (returns `{"enabled":false}` when sticky sessions are disabled) |
 | GET | `/internal/process` | Process information and metrics |
 
@@ -616,6 +617,64 @@ A number that is not known is left out.
 | `models[].estimate` | A turn with the model's usual prompt. `seconds` is missing with fewer than five samples |
 | `classes[]` | The same measures by how much of the prompt had to be read: `<8k`, `8-64k`, `>64k`, `unknown` |
 | `recent[]` | Newest first: the fields of a live request except `state`, and `ended`, `end`, `stream`, `read_s`, `write_s`, `paused_s`, `thinking_tokens`. `read_may_wait` is set when the host did not report `read_s`, which may then include waiting there. `write_may_pause` is set when `write_s` may include pauses that the host did not report; otherwise `read_s` and `write_s` do not include `paused_s`. From a Saguaro also `cached_from` (`card`, `ram` or `file`) and `others_running` |
+
+---
+
+## GET /internal/stats/history
+
+What groups of requests took, hour by hour, and what has changed. [History](../concepts/request-statistics.md#history) explains it. It is for whoever runs this Olla: a client's key and a linked gateway get a `403`.
+
+### Request
+
+```bash
+curl "http://localhost:40114/internal/stats/history?from=2026-12-24T00:00:00Z&step=3h&by=host,rank&task=voice"
+```
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `from` | 24 hours ago | RFC 3339, rounded down to the hour. Files go back 90 days |
+| `step` | `1h` | Length of a point in time, in full hours. At most 200 points |
+| `by` | `task,host` | What a group is made of: `task`, `client`, `rank`, `host`, `model` |
+| `task`, `client`, `rank`, `host`, `model` | | Only requests with this value. An empty one means those without any |
+
+Any other parameter is a `400`. An answer is at most 30 seconds old.
+
+### Response
+
+```json
+{
+  "from": "2026-12-24T00:00:00Z", "to": "2026-12-31T10:12:00Z", "since": "2026-11-02T00:00:00Z", "step_s": 10800,
+  "by": ["host", "rank"], "on_disk": true, "more_groups": 0,
+  "groups": [
+    {"host": "gpu-1", "rank": "9", "count": 840, "ends": {"answer": 829, "refused": 11}, "refused": {"queue_full": 11},
+     "retried": 2, "went_ahead": 61, "paused": 0, "read_may_wait": 0,
+     "turn_s": {"mean": 1.1, "median": 0.9, "p90": 2.1, "samples": 829},
+     "split": {"line": 0.02, "queue": 0.05, "read": 0.6, "write": 0.43, "pause": 0, "unknown": 0},
+     "uncached_tokens": 610, "output_tokens": 38, "read_tps": 1010, "write_tps": 88,
+     "points": [{"t": "2026-12-24T00:00:00Z", "count": 15, "turns": 15, "lost": 0, "median": 0.9, "p90": 1.9,
+                 "split": {"line": 0.02, "queue": 0.05, "read": 0.6, "write": 0.4, "pause": 0, "unknown": 0}}]}
+  ],
+  "changes": [
+    {"host": "gpu-1", "rank": "9", "kind": "slower", "since": "2026-12-31T07:00:00Z", "now": 2.1, "before": 0.9,
+     "now_samples": 44, "before_samples": 760, "mostly": "reading",
+     "text": "p90 2.1 s, before 0.9 s, mostly reading"}
+  ]
+}
+```
+
+### Response Fields
+
+| Field | Description |
+|-------|-------------|
+| `since` | The oldest day or hour that anything is known of |
+| `on_disk`, `problem` | `false` while everything is lost at a restart, and why, if something is wrong |
+| `groups[]` | The 40 with the most requests, and `more_groups` that are not listed. An empty name means none, and `(other)` names that no host has or that were too many |
+| `ends`, `refused` | How requests ended, as in [`/internal/stats/requests`](#get-internalstatsrequests), with `refused` for those that this Olla turned away, by reason |
+| `turn_s`, `line_s`, `queue_s`, `read_s`, `write_s`, `pause_s` | Of requests that ended with an answer: in all, waiting here, waiting at the host, reading, writing, and the pause of those that were paused |
+| `split` | The same as shares of a mean turn, in seconds. `unknown` is what nobody reported |
+| `read_may_wait` | How many had a reading time that may include waiting at the host |
+| `points[]` | Steps in which something happened. `turns` is how many the times are of, `lost` how many failed or were refused |
+| `changes[]` | `kind` is `slower`, with the 90 % in seconds as `now` and `before`, or `failing`, with the shares of requests. They do not depend on `from` |
 
 ---
 

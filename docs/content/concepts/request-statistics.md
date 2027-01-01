@@ -22,7 +22,7 @@ For each request that was sent to a host:
 - how it ended: `answer`, `tool_call`, `token_limit`, `error`, `client_gone` or `unknown`
 - a chat's name, made up anew at each start, so that the turns of a chat can be added up
 
-Text of prompts and answers is never recorded, nor are keys. All of it is in memory only: the last 20,000 requests, and none after a restart. A request that is tried on a second host counts once, for the host that answered. One that never got to a host, because the [queue](queueing.md) refused it or the client left while it waited, is not recorded, only [counted](queueing.md#watching-it).
+Text of prompts and answers is never recorded, nor are keys. These records are in memory only: the last 20,000 requests, and none after a restart. What stays is the [history](#history), which has sums and no single request. A request that is tried on a second host counts once, for the host that answered. One that never got to a host, because the [queue](queueing.md) refused it or the client left while it waited, is not recorded, only [counted](queueing.md#watching-it).
 
 What is not known is left out and never counted as 0. Olla does not change a request to learn more, so:
 
@@ -54,6 +54,40 @@ usual waiting + uncached prompt / reading speed + usual output / writing speed
 
 Pauses are not part of it. How much a model writes per turn is taken from all hosts, the speeds and the waiting from the one host. With fewer than five turns for any part there is no estimate, so a host that does not report its reading times has none.
 
+## History {#history}
+
+The **History** page of the dashboard and [`GET /internal/stats/history`](../api-reference/system.md#get-internalstatshistory) say which group of requests got slower, since when, on which host, and where the time went. A group is any combination of task, client, [rank](ranks.md), host and model: voice on one host against voice on the other, or rank 2 against rank 9.
+
+For each group there are, over 24 hours, 7 or 30 days:
+
+- median and 90 % of the time per turn
+- where the time of a mean turn went: **waiting here**, **waiting at the host**, **reading**, **writing** and **paused**. What no host and no answer tells is **not known**
+- how the requests ended, and how many were refused and why, tried again on another host, [went ahead](queueing.md#overtake) or were paused. Unlike above, requests count that never got to a host. They are under "no host"
+
+**Changes** compares the running hour and the one before it with the week before. It names a group that is clearly slower, such as "p90 2.1 s, before 0.9 s, mostly reading", or that fails or is refused more often. It needs 20 requests now and 50 before, and a difference that chance does not explain, so a group with little to do is never named. The last day before is left out if the others say enough, since a change that began yesterday would otherwise soon look normal. Nobody is notified.
+
+Times are counted in steps of 9 %, so a median or 90 % is off by less than a tenth, also over many days.
+
+### Where it is kept {#history-folder}
+
+One file a day, with one line per hour and group: numbers, and names of tasks, clients, hosts and models. Never text, keys, addresses or chats. A model name that no host has is counted as `(other)`, whoever asks for it.
+
+There is usually nothing to set. Olla uses the first of these:
+
+1. [`history_folder`](../configuration/reference.md#history-folder), if it is set
+2. the folder that systemd gives with `StateDirectory=`. The container image uses `/app/data`: mount a volume there, or the history is gone with the container
+3. a folder beside the config file, named after it: `config-history` for `config.yaml`
+
+If it may not write in the last one, the history is in memory only and is lost at a restart. The log says so once, and how to change it.
+
+- Files are kept for 90 days and 64 MB in all, the oldest go first. A group takes 1 to 2 KB for each hour in which it has requests, so with more than some 20 groups in every hour, day and night, it is less than 90 days.
+- It is written every two minutes and at the end, so a crash loses little. A damaged line is skipped, the rest counts.
+- With a full disk or a folder that it cannot write to, Olla warns once, goes on in memory, and writes again when it can. No request waits for it.
+- Two Ollas never share a folder. The second one warns and keeps its own in memory.
+- An hour has at most 200 groups. Further ones are added up as `(other)`.
+
+Delete the files to forget it all, with Olla stopped.
+
 ## Hosts that say more
 
 A Saguaro that has `GET /requests` is asked every two seconds for the state of its requests, as long as some of them came from this Olla. Olla finds its own by the name it gives each attempt in `X-Saguaro-Request-Id`; a client cannot choose that name. This tells apart requests that wait there, are read, written or paused, and gives the host's own times. Older ones without the list work as before.
@@ -62,4 +96,4 @@ For other backends the live state is `waiting`, `reading` or `writing` for a str
 
 ## Who sees what
 
-A client's key shows the requests of that client only. Everybody else who may read the status API sees all of them, including the names of clients.
+A client's key shows the requests of that client only. Everybody else who may read the status API sees all of them, including the names of clients. The [history](#history) is not for clients at all: every client key and every linked gateway gets a `403`.

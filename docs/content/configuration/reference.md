@@ -759,6 +759,14 @@ quality:
 
 Duplicate or empty tier names, a model listed twice, and an unknown `degrade` value are rejected at startup and by `--validate-config`.
 
+### History Folder {#history-folder}
+
+Where the [history of requests](../concepts/request-statistics.md#history) is kept. A change needs a restart.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `history_folder` | string | [a folder that suits](../concepts/request-statistics.md#history-folder) | A folder for this Olla alone, made if it is not there. A relative one is relative to the main configuration. `off`: in memory only |
+
 ### Model Ranking File
 
 `model_ranking_file` names a YAML file with the ranking and the tasks. It replaces `quality_tiers`, needs `proxy.load_balancer: priority`, and is read again when it changes. See [Model Ranking and Tasks](../concepts/model-ranking.md).

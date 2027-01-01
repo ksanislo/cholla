@@ -2,7 +2,7 @@ FROM alpine:latest
 
 RUN apk --no-cache add ca-certificates tzdata wget && \
     adduser -D -s /bin/sh olla && \
-    mkdir -p /app/logs && \
+    mkdir -p /app/logs /app/data && \
     chown -R olla:olla /app
 
 WORKDIR /app
@@ -22,6 +22,9 @@ COPY config/models.yaml config/models.yaml
 COPY config/profiles/ config/profiles/
 
 RUN chown -R olla:olla /app
+
+# Where Olla keeps its history of requests. Mount a volume there to keep it over an update.
+ENV STATE_DIRECTORY=/app/data
 
 USER olla
 

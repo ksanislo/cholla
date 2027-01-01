@@ -243,12 +243,17 @@ services:
     image: ghcr.io/thushan/olla:latest
     user: "1000:1000"  # Non-root UID/GID
     read_only: true     # Read-only filesystem
+    volumes:
+      - olla_data:/app/data  # History of requests. Without it, in memory only
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
     cap_add:
       - NET_BIND_SERVICE  # Only if needed for low ports
+
+volumes:
+  olla_data:
 ```
 
 ### Kubernetes Security
@@ -274,6 +279,9 @@ spec:
       capabilities:
         drop:
         - ALL
+    volumeMounts:
+    - name: data  # History of requests. Without it, in memory only
+      mountPath: /app/data
     resources:
       limits:
         memory: "512Mi"
@@ -281,6 +289,10 @@ spec:
       requests:
         memory: "256Mi"
         cpu: "100m"
+  volumes:
+  - name: data
+    persistentVolumeClaim:
+      claimName: olla-data
 ```
 
 ### Process Isolation
@@ -297,6 +309,7 @@ ProtectSystem=strict
 ProtectHome=yes
 NoNewPrivileges=yes
 ReadWritePaths=/var/log/olla
+StateDirectory=olla
 ```
 
 ## Logging and Auditing

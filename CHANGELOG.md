@@ -2,6 +2,17 @@
 
 What is new in each version of Cholla. The numbers are explained in [Versions and releases](docs/content/about/versions.md). For Olla, which Cholla is based on, see its [release notes](docs/content/about/release-notes.md).
 
+## 0.16.0 - unreleased
+
+- **What got slower, since when, and on which host.** A new page, History, shows the time per turn of any group of requests over 24 hours, 7 or 30 days, and where it went: waiting here, waiting at the host, reading, writing, paused. Groups are made of task, client, rank, host and model, such as voice on one host against voice on the other. It counts refused requests with the reason, those tried again, and those that went ahead or were paused. Clear changes against the week before are named in words, if there are enough requests. The same is at `GET /internal/stats/history`. See [History](docs/content/concepts/request-statistics.md#history).
+- This is kept on disk for 90 days: numbers and names by the hour, never text, keys, addresses or chats. **Nothing has to be set** if Cholla may write beside its config file. With systemd add `StateDirectory=cholla` to the unit, and for a container mount a volume at `/app/data`. Otherwise it is in memory only, and the log says so. `history_folder` names another folder, `off` keeps it in memory.
+- Only whoever runs the gateway may see it, no client and no linked gateway.
+- **What the [ranks](docs/content/concepts/ranks.md) 0 to 9 mean** has a page of its own: 8 and 9 for answers that somebody is waiting for, 1 to 7 for normal work, and who decides if there are several.
+- A limit that a Saguaro has for the rank of a key is forgotten an hour after the last request that met it, so raising it there is noticed also on a full host. The warning about it no longer comes again because of requests that had been sent earlier.
+- What a Saguaro had read of a prompt before the request made room for another one no longer counts as cached in the statistics.
+
+An older version can be started again at any time. It warns about `history_folder` if that is set, and leaves the files alone.
+
 ## 0.15.1 - 2026-12-31
 
 - **Urgent requests keep to their preferred host.** A request of rank 8 or 9 of a task with `prefer_hosts` now goes ahead of less important ones on a listed host, before it takes a free place further down the list or on another host. So a voice assistant gets the host that answers it soonest, also while agents fill it. Until now any free place came first. Other ranks and tasks without `prefer_hosts` are as before. It needs `proxy.queue` and no new setting here, but the key that Cholla uses at a Saguaro needs `"max_priority": 9` there. See [Preferred hosts first](docs/content/concepts/queueing.md#preferred-first), also for two gateways that send at the same moment, and for what happens when nothing is free.

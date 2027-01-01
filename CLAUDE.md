@@ -39,7 +39,7 @@ Hexagonal architecture - domain (`internal/core`) → infrastructure (`internal/
 - `config/profiles/*.yaml` - one profile per backend type (ollama, vllm, vllm-mlx, rapid-mlx, saguaro, sglang, llamacpp, lemonade, litellm, lmdeploy, dmr, text-embeddings-inference, openai-compatible). `type: "openai"` aliases `openai-compatible`.
 - `config/models.yaml` - model configuration
 - `internal/core/` - domain layer: `domain/` (entities), `ports/` (interfaces), `constants/`
-- `internal/adapter/` - infrastructure: `balancer/`, `health/`, `resilience/` (circuit breaker), `proxy/` (`sherpa/`, `olla/`, shared `core/`), `registry/`, `translator/` (OpenAI ↔ provider), `unifier/`, `stats/`, `security/`, `discovery/`, `inspector/`, `metrics/`, `converter/`, `filter/`
+- `internal/adapter/` - infrastructure: `balancer/`, `health/`, `resilience/` (circuit breaker), `proxy/` (`sherpa/`, `olla/`, shared `core/`), `registry/`, `translator/` (OpenAI ↔ provider), `unifier/`, `stats/`, `security/`, `discovery/`, `inspector/`, `metrics/`, `history/`, `converter/`, `filter/`
 - `internal/app/` - `handlers/` (HTTP), `middleware/`, `services/`
 - `internal/` (other) - `config/`, `router/`, `logger/`, `version/`, `integration/`, `env/`, `util/`
 - `pkg/` - reusable: `container/` (DI), `eventbus/` (pub/sub), `pool/` (object pooling), `format/`, `nerdstats/`, `profiler/`
@@ -61,7 +61,7 @@ Hexagonal architecture - domain (`internal/core`) → infrastructure (`internal/
 - `test/scripts/logic/test-model-routing.sh` - routing & header tests
 
 ## API Endpoints
-**Internal** (`/internal/...`): `health`, `status`, `status/endpoints`, `status/models`, `stats/models`, `stats/translators`, `stats/sticky` (`{"enabled":false}` when off), `stats/queue`, `stats/requests` (`?recent=`), `process`. Plus `/version`.
+**Internal** (`/internal/...`): `health`, `status`, `status/endpoints`, `status/models`, `stats/models`, `stats/translators`, `stats/sticky` (`{"enabled":false}` when off), `stats/queue`, `stats/requests` (`?recent=`), `stats/history` (`?from=&step=&by=`, operator only), `process`. Plus `/version`.
 
 **Peers**: `/olla/fleet` (GET) reports this Olla's own hosts (loaded models, free slots) to another Olla; 503 when nothing is usable.
 
@@ -95,6 +95,7 @@ Hexagonal architecture - domain (`internal/core`) → infrastructure (`internal/
 - **Load balancing** - priority-based recommended for production. Optional `proxy.rank_routing` sends low-rank requests to the lowest-priority endpoint when all are full.
 - **Admission** - `balancer/admission.go` wraps the selector when `proxy.queue` or a client's `max_concurrent` is set. It finds and takes a place under one lock; the retry handler releases it exactly once per attempt.
 - **Request statistics** - `domain.RequestProgress` travels in the context: the retry handler notes each attempt, `proxy/core/answer.go` reads the answer as it passes (only when the engine asks for more, so it delays nothing), and `stats/request_log.go` keeps the last 20,000 records in memory, never text. `discovery/requests.go` adds a Saguaro's `GET /requests`, which also says what ranks others have running there (`domain/other_ranks.go`, used by `balancer/overtake.go`). `EstimateTurn` predicts a turn; routing does not use it.
+- **History of requests** - `adapter/history/` adds up what `stats/request_log.go` hands over (`Settled`) into one entry per hour and group (task, client, rank, host, model), with histograms of fixed buckets, and writes a file per day off the request path. `Config.HistoryPlace` finds the folder. A change of the format needs a new name of the files (`history-v1-`).
 - **Version management** - build-time injection via `internal/version`. `scripts/version.sh` is the only place that works the version out, from tags `cholla-v*`. The program is Cholla, but headers and paths keep the name Olla (`version.WireName`): linked gateways recognise forwarded requests by it. The fleet report carries `cholla_version`.
 
 ## Testing Strategy

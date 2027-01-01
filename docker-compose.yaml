@@ -9,6 +9,8 @@ services:
     volumes:
       # Mount your local config (comment out if using default)
       - ./config/config.local.yaml:/config/config.yaml:ro
+      # The history of requests, which the dashboard shows
+      - olla_data:/app/data
     environment:
       - OLLA_CONFIG_FILE=/config/config.yaml
       - OLLA_LOG_LEVEL=info
@@ -39,4 +41,5 @@ networks:
     driver: bridge
 
 volumes:
+  olla_data:
   ollama_data:
