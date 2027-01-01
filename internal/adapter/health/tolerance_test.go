@@ -55,7 +55,7 @@ func TestCheck_LoadingSaguaroIsPausedNotDown(t *testing.T) {
 		paused       string
 	}{
 		{`{"status":"loading"}`, domain.LoadedModelsSaguaro, domain.StatusHealthy, "loading"},
-		{`{"status":"failed"}`, domain.LoadedModelsSaguaro, domain.StatusUnhealthy, ""},
+		{`{"status":"failed"}`, domain.LoadedModelsSaguaro, domain.StatusHealthy, "failed"},
 		{`<html>`, domain.LoadedModelsSaguaro, domain.StatusUnhealthy, ""},
 		{`{"status":"loading"}`, "", domain.StatusUnhealthy, ""},
 	} {

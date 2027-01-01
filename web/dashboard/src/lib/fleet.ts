@@ -162,6 +162,14 @@ export function pausedText(why: string, by?: string): string {
   return by ? `paused by ${by}` : 'paused from here';
 }
 
+/** What a host is doing that takes no requests because of its model, such as "loading Mid". */
+export function modelStateText(state: string, e: Pick<EndpointSummary, 'coming_model' | 'installed_models'>): string {
+  // A failed host names the model in its list, if at all.
+  const model = e.coming_model || (state === 'failed' ? e.installed_models?.find((m) => m.error)?.model : undefined);
+  if (state === 'failed') return model ? `load failed: ${model}` : 'load failed';
+  return model ? `${state} ${model}` : state;
+}
+
 /** Which linked gateways are from another release than this one, in words, or "". */
 export function versionWarning(endpoints: EndpointSummary[], own: string | undefined): string {
   const others = endpoints.filter((e) => e.host?.version_differs).map((e) => `${e.name} has ${e.host?.version}`);

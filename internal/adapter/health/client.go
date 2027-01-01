@@ -157,11 +157,13 @@ func (hc *HealthClient) performSingleCheck(ctx context.Context, endpoint *domain
 	result.StatusCode = resp.StatusCode
 	result.Status = determineStatus(resp.StatusCode, result.Latency, nil, domain.ErrorTypeNone)
 
-	if why := loadingSaguaro(resp, endpoint); why != "" {
-		// It is up and will be back shortly. Pausing it keeps new requests away without
-		// the backoff and rediscovery that follow an outage.
+	if why := unreadySaguaro(resp, endpoint); why != "" {
+		// It is up. Pausing it keeps new requests away without the backoff and rediscovery that
+		// follow an outage, and its own report goes on telling the reason.
 		result.Status = domain.StatusHealthy
-		endpoint.Availability.PauseBackend(why)
+		if why != domain.PausedFailed || endpoint.Availability.PausedItself() != why {
+			endpoint.Availability.PauseBackend(why) // the report says more, so it stays
+		}
 	}
 
 	if resp.StatusCode == http.StatusTooManyRequests {
@@ -174,9 +176,9 @@ func (hc *HealthClient) performSingleCheck(ctx context.Context, endpoint *domain
 // maxHealthBody is more than any health report needs.
 const maxHealthBody = 64 << 10
 
-// loadingSaguaro returns what a Saguaro is busy with when its 503 says that it is starting
-// or changing its model, else "". One whose load failed stays down until somebody acts.
-func loadingSaguaro(resp *http.Response, endpoint *domain.Endpoint) string {
+// unreadySaguaro returns what a Saguaro is busy with when its 503 says that it is starting or
+// changing its model, or that this failed, else "".
+func unreadySaguaro(resp *http.Response, endpoint *domain.Endpoint) string {
 	if resp.StatusCode != http.StatusServiceUnavailable || endpoint.LoadedModelsFormat != domain.LoadedModelsSaguaro {
 		return ""
 	}
@@ -185,7 +187,7 @@ func loadingSaguaro(resp *http.Response, endpoint *domain.Endpoint) string {
 		return ""
 	}
 	switch status := gjson.GetBytes(body, "status").String(); status {
-	case "loading", "reloading", "updating":
+	case "loading", "reloading", "updating", domain.PausedFailed:
 		return status
 	default:
 		return ""

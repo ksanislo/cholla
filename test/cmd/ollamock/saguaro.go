@@ -26,6 +26,8 @@ const (
 const (
 	saguaroStatusOK     = "ok"
 	saguaroStatusFailed = "failed"
+	// saguaroStatusDead is a server that is up and healthy while its engine has gone.
+	saguaroStatusDead = "dead"
 
 	mockQuant = "mock-q4"
 
@@ -669,6 +671,9 @@ func writeSaguaroError(w http.ResponseWriter, detail map[string]any) {
 func (srv *mockServer) handleSaguaroHealth(w http.ResponseWriter, _ *http.Request) {
 	state, model, _ := srv.saguaro.current()
 	code := http.StatusOK
+	if state.Status == saguaroStatusDead {
+		state.Status = saguaroStatusOK
+	}
 	if state.Status == "loading" || state.Status == saguaroStatusFailed {
 		code = http.StatusServiceUnavailable
 	}
@@ -756,6 +761,8 @@ func (srv *mockServer) handleSaguaroCapacity(w http.ResponseWriter, _ *http.Requ
 		status = "unloaded"
 	case status == saguaroStatusOK:
 		status = "ready"
+	case status == saguaroStatusDead:
+		status = saguaroStatusFailed
 	}
 	s := srv.saguaro
 	s.mu.Lock()

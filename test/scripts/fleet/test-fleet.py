@@ -3543,6 +3543,56 @@ def scenario_machine_pages(f):
     f.check("an open page does not hold up a restart", took < 3 and not errors, (took, errors))
 
 
+def unable_host(f, state):
+    """Nobody waits for a host whose load failed or whose engine ended, with nothing loaded."""
+    def models(*names):
+        return {m: {"slots": 2, "context": 131072, "load_ms": 300} for m in names}
+
+    a, b, old = (Saguaro(f, n, [m]) for n, m in (("a", "big"), ("b", "mid"), ("old", "small")))
+    a.set(settle=False, capacity=True, installed=models("big", "mid", "only-a"))
+    b.set(settle=False, capacity=True, installed=models("big", "mid"))
+    f.start_olla([saguaro_endpoint(a, 100, 0, ["big", "mid", "only-a"]), saguaro_endpoint(b, 90, 0, ["big", "mid"]), saguaro_endpoint(old, 80, 0, ["small"])],
+                 proxy={"queue": QUEUE, "sticky_sessions": {"enabled": True}, "model_affinity": {"swap_protect": "1s"}},
+                 model_ranking_file=ranking_file(f, "ranking: [big, mid, small]\ntasks: {coding: mid, best: big, chat: small}\n"))
+
+    def shown(name):
+        return next(e for e in get_json(f.port, "/internal/status/endpoints")[1]["endpoints"] if e["name"] == name)
+
+    def timed(model):
+        later = Later(f, [user(f"{model} {time.monotonic()}")], model=model, stream=False)
+        return *later.result(25), round(getattr(later, "took", 99), 1)
+
+    chat = Chat(f, f"a chat of before it was {state}", "best")
+    first = chat.say().endpoint
+    f.close_streams()
+    a.set(settle=False, status=state)
+    old.set(settle=False, status="failed")
+    for after, label in ((0, "at once"), (4, "once that is known"), (12, "and later")):
+        time.sleep(after)
+        got = {m: timed(m) for m in ("coding", "mid", "chat", "big")}
+        f.check(f"another host answers {label}", first == "a" and all(g[:2] == ("b", 200) and g[2] < 4 for g in got.values()), (first, got))
+        got = {m: timed(m) for m in ("only-a", "small")}
+        f.check(f"a model that only such a host has is refused {label}", all(g[1] == 503 and g[2] < 3 for g in got.values()), got)
+    got = chat.say()
+    f.check("a chat that was there goes on elsewhere", (got.endpoint, got.status) == ("b", 200), (got.endpoint, got.status))
+    f.close_streams()
+    f.check("the status says so", [shown(n).get("paused") for n in ("a", "old")] == ["failed"] * 2, [shown(n) for n in ("a", "old")])
+    for host in (a, old):
+        host.set(settle=False, status="ok")
+    wait_for(lambda: not any(shown(n).get("paused") or shown(n)["status"] != "healthy" for n in ("a", "old")), 15, "them to be back")
+    f.check("once it works again it is used again", timed("only-a")[:2] == ("a", 200), shown("a"))
+
+
+def scenario_load_failed(f):
+    """The server is there only to say that the load failed, and its /health answers 503."""
+    unable_host(f, "failed")
+
+
+def scenario_engine_gone(f):
+    """The server is up and healthy, and only its /capacity says that there is no engine."""
+    unable_host(f, "dead")
+
+
 def scenario_listed_models(f):
     """What can be used is what the hosts report. Names in a file add nothing to it."""
     a, b = Mock(f, "a", ["big", "mid"], "big"), Mock(f, "b", ["other", "mid"], "other")

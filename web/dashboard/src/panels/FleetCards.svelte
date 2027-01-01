@@ -7,7 +7,7 @@
   import { overview } from '../lib/stores/overview.svelte';
   import { queue } from '../lib/stores/queue.svelte';
   import { settings } from '../lib/stores/settings.svelte';
-  import { allowedText, cardsText, clientLabel, hardwareText, hostCards, installedText, levelText, loadText, looseLinks, nameVia, partyOf, partyText, pausedText, places, rankingLevels, shortWait, versionWarning, viaText } from '../lib/fleet';
+  import { allowedText, cardsText, clientLabel, hardwareText, hostCards, installedText, levelText, loadText, looseLinks, modelStateText, nameVia, partyOf, partyText, pausedText, places, rankingLevels, shortWait, versionWarning, viaText } from '../lib/fleet';
   import { fmtAgo, fmtDuration, fmtInt } from '../lib/format';
   import { issueList } from '../lib/herd';
   import { jumpToEndpoint } from '../lib/jump-to-endpoint';
@@ -116,7 +116,7 @@
             <div class="card-pause"><strong>{pausedText('held', `peer ${via.name}`)}</strong>, which sends it no new requests</div>
           {:else if state}
             <div class="card-pause">
-              <strong>{state}</strong>{#if e.coming_model}{' '}{e.coming_model}{/if}{#if loadText(e.host, now)}{' '}({loadText(e.host, now)}){/if}, takes no new requests
+              <strong>{modelStateText(state, e)}</strong>{#if loadText(e.host, now)}{' '}({loadText(e.host, now)}){/if}, takes no new requests
               {#if e.host?.blocked?.reason}<div class="card-hold">{e.host.blocked.reason}{#if e.host.blocked.since}{' · '}since {fmtAgo(e.host.blocked.since, now)}{/if}</div>{/if}
             </div>
           {/if}

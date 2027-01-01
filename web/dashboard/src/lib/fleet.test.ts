@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { allowedText, hostCards, isWebUrl, levelText, looseLinks, parseQueue, parseSettings, partyOf, partyText, places, rankingLevels, shortWait, typeText } from './fleet';
+import { allowedText, hostCards, isWebUrl, levelText, looseLinks, modelStateText, parseQueue, parseSettings, partyOf, partyText, places, rankingLevels, shortWait, typeText } from './fleet';
 import type { EndpointSummary, ModelRanking, SiteLink } from './types';
 
 const host = (name: string, extra: Partial<EndpointSummary> = {}): EndpointSummary => ({
@@ -65,6 +65,17 @@ describe('places', () => {
     const over = places(load('a', { running: 6, others: 2, reserved_slots: 1 }));
     expect(over.own + over.others + over.reserved).toBe(100);
     expect(places(load('a', { max_active: 0, running: 2 })).text).toBe('2');
+  });
+});
+
+describe('modelStateText', () => {
+  it('names the model that is coming, or that could not be loaded', () => {
+    expect(modelStateText('loading', { coming_model: 'Mid' })).toBe('loading Mid');
+    expect(modelStateText('failed', { coming_model: 'Mid' })).toBe('load failed: Mid');
+    const installed = [{ model: 'Small' }, { model: 'Big', error: { message: 'no room' } }];
+    expect(modelStateText('failed', { installed_models: installed })).toBe('load failed: Big');
+    expect(modelStateText('failed', {})).toBe('load failed');
+    expect(modelStateText('blocked', { installed_models: installed })).toBe('blocked');
   });
 });
 

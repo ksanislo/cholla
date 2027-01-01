@@ -174,7 +174,11 @@ func (p *LoadedModelsPoller) olderSaguaro(ctx context.Context, endpoint *domain.
 		return report, "", false, err
 	}
 	if health.Status != "ok" {
-		return slotReport{paused: health.Status}, health.Model, false, nil
+		report.paused = health.Status
+		if health.Status == domain.PausedFailed {
+			report.coming = health.Model // what it could not load
+		}
+		return report, health.Model, false, nil
 	}
 	report, answered := p.readSlots(ctx, endpoint)
 	if report.context == 0 {

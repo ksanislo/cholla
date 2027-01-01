@@ -19,10 +19,11 @@ const (
 	FailedLoadPause = 5 * time.Minute
 
 	switchingModel = "switching"
-	failedLoad     = "failed"
 
 	// PausedBlocked is why an endpoint is paused that has nothing loaded and cannot load.
 	PausedBlocked = "blocked"
+	// PausedFailed is one that could not load its model, or whose engine has gone.
+	PausedFailed = "failed"
 )
 
 // InstalledModel is a model that a backend can load by itself when a request names it.
@@ -251,7 +252,7 @@ func (a *Availability) Swapping() bool { return a.expectedSwap() != nil }
 
 // settleSwap compares a report with the load that is expected.
 func (a *Availability) settleSwap(state *BackendState) {
-	if state.Paused == failedLoad && state.Coming != "" {
+	if state.Paused == PausedFailed && state.Coming != "" {
 		a.noteFailedLoad(state.Coming, state)
 	}
 	for _, model := range state.Loaded {
@@ -266,7 +267,7 @@ func (a *Availability) settleSwap(state *BackendState) {
 		return
 	}
 	switch {
-	case state.Paused == failedLoad:
+	case state.Paused == PausedFailed:
 		a.noteFailedLoad(swap.model, state)
 	case state.Paused != "" && (state.Coming == "" || a.canonicalOf(state.Coming) == swap.model):
 		next := &modelSwap{model: swap.model, asked: swap.asked, seen: state.At, patience: swap.patience}
@@ -289,7 +290,7 @@ func (a *Availability) settleSwap(state *BackendState) {
 // noteFailedLoad records that the backend could not load model, as state says.
 func (a *Availability) noteFailedLoad(model string, state *BackendState) {
 	at := time.Now()
-	if state.Paused == failedLoad && state.Error != nil {
+	if state.Paused == PausedFailed && state.Error != nil {
 		a.noteLoadError(model, state.Error)
 		if !state.Error.At.IsZero() {
 			// The backend goes on saying so until a load works, which must not put off the
@@ -342,7 +343,7 @@ func (a *Availability) MayLoad(model string) bool {
 // CannotServe reports whether waiting for the endpoint is pointless, because it could not
 // load any of models.
 func (a *Availability) CannotServe(models []string) bool {
-	if state := a.backendState(backendMaxAge); state != nil && state.Paused == failedLoad {
+	if state := a.backendState(backendMaxAge); state != nil && state.Paused == PausedFailed {
 		return true
 	}
 	return len(models) > 0 && !slices.ContainsFunc(models, a.MayLoad)
@@ -355,7 +356,7 @@ func (a *Availability) Arriving() string {
 	if coming == "" || len(a.Holds()) > 0 {
 		return ""
 	}
-	if state := a.backendState(backendMaxAge); state != nil && (state.Paused == failedLoad || state.Blocked != nil) {
+	if state := a.backendState(backendMaxAge); state != nil && (state.Paused == PausedFailed || state.Blocked != nil) {
 		return "" // a load that waits for another program may never come
 	}
 	return coming
