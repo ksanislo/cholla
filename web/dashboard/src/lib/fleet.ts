@@ -215,14 +215,18 @@ export function levelText(model: string, tier: string | undefined, ranking: Mode
 export interface RankedModel {
   model: string;
   loadedOn: string[];
-  missing: boolean;
 }
 export interface RankingLevel {
+  // Its number in the file, which also counts levels without a model that any host has.
+  level: number;
   models: RankedModel[];
   tasks: string[];
 }
 
-/** The levels, best first, with where each model is loaded and which tasks start there. */
+/**
+ * The levels, best first, with where each model is loaded and which tasks start there. What no
+ * host has is left out. A task that starts at such a level gets the next better one.
+ */
 export function rankingLevels(ranking: ModelRanking, endpoints: EndpointSummary[]): RankingLevel[] {
   const missing = new Set((ranking.missing_models ?? []).map(modelKey));
   const tasks = Object.entries(ranking.tasks ?? {}).sort(([a], [b]) => a.localeCompare(b));
@@ -230,19 +234,25 @@ export function rankingLevels(ranking: ModelRanking, endpoints: EndpointSummary[
     { name: e.peer ? `peer ${e.name}` : e.name, loaded: hostsTellModels(e) ? [] : e.loaded_models },
     ...(e.hosts ?? []).map((h) => ({ name: nameVia(h, e), loaded: h.loaded_models })),
   ]);
-  return (ranking.ranking ?? []).map((models) => ({
-    models: models.map((model) => ({
-      model,
-      loadedOn: hosts
-        .filter((h) => (h.loaded ?? []).some((l) => modelKey(l.model) === modelKey(model)))
-        .map((h) => h.name),
-      missing: missing.has(modelKey(model)),
-    })),
-    tasks: tasks.filter(([, atLeast]) => models.some((m) => modelKey(m) === modelKey(atLeast))).map(([name]) => {
+  const ranked = (model: string): RankedModel => ({
+    model,
+    loadedOn: hosts
+      .filter((h) => (h.loaded ?? []).some((l) => modelKey(l.model) === modelKey(model)))
+      .map((h) => h.name),
+  });
+  const tasksFrom = (models: string[]): string[] =>
+    tasks.filter(([, atLeast]) => models.some((m) => modelKey(m) === modelKey(atLeast))).map(([name]) => {
       const tokens = Number(ranking.task_contexts?.[name]) || 0;
       return tokens > 0 ? `${name} · ${contextText(tokens)}` : name;
-    }),
-  }));
+    });
+  const levels: RankingLevel[] = [];
+  (ranking.ranking ?? []).forEach((models, i) => {
+    const here = models.filter((m) => !missing.has(modelKey(m)));
+    if (here.length > 0) levels.push({ level: i + 1, models: here.map(ranked), tasks: [] });
+    levels.at(-1)?.tasks.push(...tasksFrom(models));
+  });
+  for (const level of levels) level.tasks.sort((a, b) => a.localeCompare(b));
+  return levels;
 }
 
 /** 262144 as "256K", in the powers of two that context sizes come in. */

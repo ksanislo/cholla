@@ -3543,6 +3543,29 @@ def scenario_machine_pages(f):
     f.check("an open page does not hold up a restart", took < 3 and not errors, (took, errors))
 
 
+def scenario_listed_models(f):
+    """What can be used is what the hosts report. Names in a file add nothing to it."""
+    a, b = Mock(f, "a", ["big", "mid"], "big"), Mock(f, "b", ["other", "mid"], "other")
+    f.start_olla([endpoint(a, 100, 1, ["big"]), endpoint(b, 50, 1, ["other"])], listing="2s",
+                 model_ranking_file=ranking_file(f, "ranking: [ghost, big, mid, other]\ntasks: {best: ghost, talk: other, only-big: big}\n"))
+
+    def lists():
+        catalogue = [m["name"] for m in get_json(f.port, "/internal/status/models?catalogue=true")[1]["catalogue"]["models"]]
+        unified = [m["id"] for m in get_json(f.port, "/olla/models")[1]["data"]]
+        return sorted(catalogue), sorted(unified), sorted(listed(f))
+
+    got = lists()
+    f.check("a name that only a file has is in no list", "ghost" not in str(got) and got[0] == ["big", "mid", "other"], got)
+    f.check("nor is a task that nothing can answer", "best" not in got[2] and {"talk", "only-big"} <= set(got[2]), got[2])
+    b.stop()
+    wait_for(lambda: f.healthy() == {"a"}, 20, "b to be missed")
+    time.sleep(4)  # two more readings of the lists
+    f.check("a host that is only off keeps its models", lists()[0] == ["big", "mid", "other"], lists())
+    f.change(lambda c: c["discovery"]["static"]["endpoints"].pop())
+    wait_for(lambda: "other" not in str(lists()), 15, "its model to go", seen=lists)
+    f.check("one that is removed takes them along", lists()[0] == ["big", "mid"], lists())
+
+
 def scenario_dashboard_at_root(f):
     """The address without a path shows the page to those who may see it, and nothing to others."""
     a = Mock(f, "a", ["m"], "m")

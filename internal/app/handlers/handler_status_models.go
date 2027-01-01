@@ -69,14 +69,12 @@ type ModelStatusResponse struct {
 	Timestamp      time.Time           `json:"timestamp"`
 	ModelsByFamily map[string][]string `json:"models_by_family"`
 	// Catalogue is only there when it was asked for.
-	Catalogue    *ModelCatalogue     `json:"catalogue,omitempty"`
-	RecentModels []ModelSummary      `json:"recent_models"`
-	ModelGroups  []ModelGroupSummary `json:"model_groups,omitempty"`
-	// RankedOnNoHost are models of the ranking that nothing has at the moment.
-	RankedOnNoHost []string `json:"ranked_on_no_host,omitempty"`
-	TotalModels    int      `json:"total_models"`
-	TotalFamilies  int      `json:"total_families"`
-	TotalEndpoints int      `json:"total_endpoints"`
+	Catalogue      *ModelCatalogue     `json:"catalogue,omitempty"`
+	RecentModels   []ModelSummary      `json:"recent_models"`
+	ModelGroups    []ModelGroupSummary `json:"model_groups,omitempty"`
+	TotalModels    int                 `json:"total_models"`
+	TotalFamilies  int                 `json:"total_families"`
+	TotalEndpoints int                 `json:"total_endpoints"`
 }
 
 func (a *Application) modelsStatusHandler(w http.ResponseWriter, r *http.Request) {
@@ -124,9 +122,6 @@ func (a *Application) modelsStatusHandler(w http.ResponseWriter, r *http.Request
 		RecentModels:   a.getRecentModels(allModels),
 	}
 
-	if status := a.rankingStatus.Load(); status != nil && domain.ClientFrom(ctx) == nil {
-		response.RankedOnNoHost = status.MissingModels
-	}
 	response.TotalFamilies = len(response.ModelsByFamily)
 
 	if detailed && groupBy == "family" {
@@ -638,7 +633,6 @@ func hashModelStatusResponse(resp *ModelStatusResponse) string {
 		}
 	}
 
-	hashEtagStringSlice(h, resp.RankedOnNoHost)
 	hashEtagInt64(h, int64(resp.TotalModels))
 	hashEtagInt64(h, int64(resp.TotalFamilies))
 	hashEtagInt64(h, int64(resp.TotalEndpoints))

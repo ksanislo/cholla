@@ -201,7 +201,7 @@ A file that is missing or has an error is **not used**: the last good version st
 - no task with the name that a client's `any_model` has
 - an unknown setting
 
-A ranked model that no host has is only a warning, because its host may be off. The status lists it under `missing_models`. Whether a task has the name of an unranked model can only be known once the hosts have been asked. A changed file is then refused; one read at startup stays in use, with a warning and the name under `shadowed_models`. This is about your own hosts only. What a [peer](peers.md#names) calls its models and tasks never makes a file invalid: your names count, and the log says which of the peer's are left out.
+A ranked model that no host has is no fault: the file only says which model is better, and what can be used is what the hosts report. Such a name is in no list of models and not on the dashboard. The log names them once after the start, and the status under `missing_models`, in case one is spelled wrong. Whether a task has the name of an unranked model can only be known once the hosts have been asked. A changed file is then refused; one read at startup stays in use, with a warning and the name under `shadowed_models`. This is about your own hosts only. What a [peer](peers.md#names) calls its models and tasks never makes a file invalid: your names count, and the log says which of the peer's are left out.
 
 Olla only needs permission to read the file. In a container, mount its directory rather than the file itself, or an editor that replaces the file goes unnoticed.
 

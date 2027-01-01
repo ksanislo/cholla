@@ -76,7 +76,6 @@ func TestModelsStatus_Extras(t *testing.T) {
 	}
 
 	got, models := get(nil)
-	assert.Equal(t, []string{"gone"}, got.RankedOnNoHost)
 	assert.Equal(t, map[string][]string{"qwen": {big}, "old": {small}}, got.ModelsByFamily)
 	first := models[big]
 	assert.Equal(t, []string{"35B", "3B", "Q4_K, Q8_0", "19.56 GB"}, []string{first.Params, first.ActiveParams, first.Quant, first.Size})
@@ -101,8 +100,7 @@ func TestModelsStatus_Extras(t *testing.T) {
 	assert.Equal(t, []string{"8B", "", "", ""}, []string{second.Params, second.ActiveParams, second.Quant, second.Size}, "nothing is made up")
 	assert.Equal(t, []string{"chat"}, second.Tasks)
 
-	got, models = get(&domain.Client{Name: "c", Keychain: map[string]domain.ClientCredential{"b": {}}})
-	assert.Empty(t, got.RankedOnNoHost)
+	_, models = get(&domain.Client{Name: "c", Keychain: map[string]domain.ClientCredential{"b": {}}})
 	first = models[big]
 	assert.Equal(t, []string{"b"}, first.Endpoints)
 	assert.Equal(t, ModelExtras{ActiveParams: "3B", Guessed: []string{"family", "params", "active_params", "quant"}}, first.ModelExtras, "a client gets what the name says")

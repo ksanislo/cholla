@@ -36,7 +36,8 @@ const (
 // RoomForFn returns what is known of the places for model on endpoint.
 type RoomForFn func(endpoint *domain.Endpoint, model string) domain.ModelRoom
 
-// ModelCatalogue is every model that any host has or the ranking names, against every host.
+// ModelCatalogue is every model that any host has, against every host. What only a file names is
+// not there: it cannot be used.
 type ModelCatalogue struct {
 	Hosts  []CatalogueHost  `json:"hosts"`
 	Models []CatalogueModel `json:"models"`
@@ -154,7 +155,6 @@ func (a *Application) modelCatalogue(ctx context.Context, modelMap map[string]*d
 	if unrestricted {
 		behind = hostsBehind(entries, endpointIDs)
 		summaries = append(summaries, onlyBehind(summaries, behind)...)
-		summaries = append(summaries, a.rankedOnly(summaries, entries)...)
 	}
 	a.addModelExtras(ctx, summaries, endpoints, endpointIDs, behind)
 
@@ -293,31 +293,6 @@ func nameOnOwnHosts(entries []catalogueEntry, name string) string {
 		}
 	}
 	return name
-}
-
-// rankedOnly returns the models of the ranking that are not among models, under any name.
-func (a *Application) rankedOnly(models []ModelSummary, entries []catalogueEntry) []ModelSummary {
-	quality := a.naming().quality
-	if quality == nil {
-		return nil
-	}
-	seen := make(map[string]struct{}, len(models))
-	for i := range models {
-		seen[config.QualityModelKey(models[i].Name)] = struct{}{}
-	}
-	var rest []ModelSummary
-	for _, tier := range quality.tiers {
-		for _, model := range tier.Models {
-			key := config.QualityModelKey(model)
-			_, done := seen[key]
-			if done || slices.ContainsFunc(entries, func(e catalogueEntry) bool { return e.nameOf(model) != model }) {
-				continue
-			}
-			seen[key] = struct{}{}
-			rest = append(rest, ModelSummary{Name: model, Endpoints: []string{}})
-		}
-	}
-	return rest
 }
 
 func (a *Application) catalogueHost(ctx context.Context, entry *catalogueEntry, endpointIDs map[string]string, unrestricted bool) CatalogueHost {

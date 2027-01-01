@@ -409,7 +409,6 @@ Query parameters:
 | `models_by_family` | object | Family name to sorted list of model names. A family that no backend reports is read from the name; what is left goes under `"unknown"` |
 | `recent_models` | array | Up to 10 models sorted by descending `last_seen_at` |
 | `catalogue` | object \| omitted | [Every model against every endpoint](#model-catalogue). Only present when `catalogue=true` |
-| `ranked_on_no_host` | []string \| omitted | Models of the [ranking](../concepts/model-ranking.md) that no endpoint has. Not shown to clients |
 | `model_groups` | array \| omitted | Per-family groups with detailed model records. Only present when `detailed=true&group=family` |
 
 **`recent_models[]` / `model_groups[].models[]` fields**:

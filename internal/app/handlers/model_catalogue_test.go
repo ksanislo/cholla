@@ -114,7 +114,7 @@ func TestModelCatalogue(t *testing.T) {
 	catalogue, marks, body := get(nil)
 	hosts, models := names(catalogue)
 	assert.Equal(t, []string{"away", "current", "filtered", "older", "picky", "silent", "peer"}, hosts)
-	assert.Equal(t, []string{big, small, "nowhere-70B-Q2_K", "old-thing", "Qwen1-uncut"}, models, "by level, and no alias or task")
+	assert.Equal(t, []string{big, small, "old-thing", "Qwen1-uncut"}, models, "by level, and no alias, no task and nothing that only the ranking has")
 	free := new(int64(3))
 	assert.Equal(t, map[string]ModelMark{
 		"current": {State: modelLoaded, Free: free}, "picky": {State: modelInstalled, KeptAway: keptUntilLoaded}, "older": {State: modelLoaded},
@@ -128,18 +128,13 @@ func TestModelCatalogue(t *testing.T) {
 	assert.Equal(t, ModelMark{State: modelAvailable, KeptAway: keptByFilter, Rule: "exclude: *-uncut"}, marks["Qwen1-uncut"]["filtered"])
 	assert.Equal(t, modelOffline, marks["old-thing"]["away"].State)
 	assert.Equal(t, modelAvailable, marks["old-thing"]["filtered"].State)
-	for name, mark := range marks["nowhere-70B-Q2_K"] {
-		assert.Contains(t, []string{modelAbsent, modelUnknown}, mark.State, name)
-	}
 
-	first, last := catalogue.Models[0], catalogue.Models[2]
+	first := catalogue.Models[0]
 	assert.Equal(t, 1, first.Level, "ranked by its alias")
 	assert.Equal(t, []string{"any", "coding"}, first.Tasks)
 	assert.Equal(t, []string{fast}, first.Aliases)
 	assert.Equal(t, "19.56 GB", first.Size)
-	assert.Equal(t, []any{3, "70B", "Q2_K", []string{"any"}}, []any{last.Level, last.Params, last.Quant, last.Tasks})
-	assert.Equal(t, []string{"family", "params", "quant"}, last.Guessed)
-	assert.Equal(t, "4.66 GB", catalogue.Models[4].Size, "also of a model that is kept away")
+	assert.Equal(t, "4.66 GB", catalogue.Models[3].Size, "also of a model that is kept away")
 
 	byName := map[string]CatalogueHost{}
 	for _, h := range catalogue.Hosts {

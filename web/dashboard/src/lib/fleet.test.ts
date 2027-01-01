@@ -71,7 +71,7 @@ describe('places', () => {
 describe('ranking', () => {
   const ranking: ModelRanking = {
     loaded_at: '', file: 'r.yaml', ranking: [['Big'], ['Mid', 'mid-code:latest']],
-    tasks: { default: 'Mid', coding: 'mid-code', best: 'Big' }, task_contexts: { best: 262144 }, missing_models: ['Big'],
+    tasks: { default: 'Mid', coding: 'mid-code', best: 'Big' }, task_contexts: { best: 262144 },
   };
   it('names levels, whatever the spelling', () => {
     expect(levelText('MID-code', 'Mid', ranking)).toBe('level 2 of 2');
@@ -82,8 +82,15 @@ describe('ranking', () => {
   it('joins tasks and hosts to levels', () => {
     const loaded = [{ model: 'mid', in_use: false, downgradable: false }];
     const [big, mid] = rankingLevels(ranking, [host('a', { loaded_models: loaded })]);
-    expect([big.tasks, big.models[0].missing]).toEqual([['best · 256K'], true]);
-    expect([mid.tasks, mid.models[0].loadedOn, mid.models[1].loadedOn]).toEqual([['coding', 'default'], ['a'], []]);
+    expect([big.level, big.tasks, big.models[0].loadedOn]).toEqual([1, ['best · 256K'], []]);
+    expect([mid.level, mid.tasks, mid.models[0].loadedOn, mid.models[1].loadedOn]).toEqual([2, ['coding', 'default'], ['a'], []]);
+  });
+  it('leaves out what no host has, and keeps its tasks with the next better level', () => {
+    const without = (...missing_models: string[]) => rankingLevels({ ...ranking, missing_models }, []).map((l) => [l.level, l.models.map((m) => m.model), l.tasks]);
+    expect(without('big')).toEqual([[2, ['Mid', 'mid-code:latest'], ['coding', 'default']]]);
+    expect(without('Mid')).toEqual([[1, ['Big'], ['best · 256K']], [2, ['mid-code:latest'], ['coding', 'default']]]);
+    expect(without('Mid', 'mid-code')).toEqual([[1, ['Big'], ['best · 256K', 'coding', 'default']]]);
+    expect(without('Big', 'Mid', 'mid-code')).toEqual([]);
   });
   it('shortens waits', () => {
     expect(['10m0s', '1h0m0s', '1h5m0s', '30s', '1m30s'].map(shortWait)).toEqual(['10m', '1h', '1h5m', '30s', '1m30s']);

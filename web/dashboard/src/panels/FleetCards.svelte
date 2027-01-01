@@ -241,15 +241,14 @@
       </div>
     {/if}
     <ol class="ranking" data-state={degraded(endpoints.status)}>
-      {#each levels as level, i}
+      {#each levels as level (level.level)}
         <li>
-          <span class="card-dim">{i + 1}</span>
+          <span class="card-dim">{level.level}</span>
           <div class="ranking-models">
             {#each level.models as m}
               <div>
                 <span class="model-name">{m.model}</span>
                 {#if m.loadedOn.length > 0}<span class="ranking-loaded">loaded on {m.loadedOn.join(', ')}</span>{/if}
-                {#if m.missing}<span class="card-dim">on no host</span>{/if}
               </div>
             {/each}
           </div>

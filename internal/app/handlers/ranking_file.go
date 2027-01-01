@@ -35,7 +35,8 @@ type RankingStatus struct {
 	Error string `json:"error,omitempty"`
 	// Ranking lists the levels, best first.
 	Ranking [][]string `json:"ranking"`
-	// MissingModels are on no host at the moment.
+	// MissingModels are on no host at the moment. That is no fault: the file only says which
+	// model is better. It helps to find a name that is spelled wrong.
 	MissingModels []string `json:"missing_models,omitempty"`
 	// UnknownHosts are preferred by a task and are no endpoint here. The file may be shared
 	// with an Olla that has them.
@@ -57,6 +58,8 @@ type rankingWatch struct {
 	problem  string              // as in the log
 	previous string
 	status   RankingStatus
+	// saidMissing is set once the log has the names that no host offers, or could have had them.
+	saidMissing bool
 }
 
 // WatchRanking applies changes to the ranking file until ctx ends. onChange hears of each new
@@ -177,7 +180,10 @@ func (w *rankingWatch) checkHosts(ctx context.Context) {
 		return
 	}
 	w.warnOnce("Task prefers a host that is not an endpoint here", "host", w.status.UnknownHosts)
-	w.warnOnce("Ranked model is on no host at the moment", "model", w.status.MissingModels)
+	if !w.saidMissing && len(w.status.MissingModels) > 0 {
+		w.app.logger.Info("The ranking also has names that no host offers now", "models", strings.Join(w.status.MissingModels, ", "))
+	}
+	w.saidMissing = true
 	w.warnOnce("Task has the name of a model, which can no longer be asked for", "model", w.status.ShadowedModels)
 }
 

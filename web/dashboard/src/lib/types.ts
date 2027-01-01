@@ -336,7 +336,6 @@ export interface ModelStatusResponse {
   models_by_family: Record<string, string[]>;
   recent_models: ModelSummary[];
   model_groups?: ModelGroupSummary[];
-  ranked_on_no_host?: string[];
   total_models: number;
   total_families: number;
   total_endpoints: number;
