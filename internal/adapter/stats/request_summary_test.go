@@ -126,3 +126,14 @@ func BenchmarkSummaries(b *testing.B) {
 		log.Summaries(nil)
 	}
 }
+
+// Some versions of Saguaro say of a request that stepped aside while its prompt was read that
+// all of it was cached and nothing was read. That must not look like a very fast host.
+func TestSummaries_ReadingThatWasLost(t *testing.T) {
+	t.Parallel()
+	lost := turnRecord("m", "a", 60_000, 10, 0.001, 1)
+	lost.CachedTokens, lost.PausedS, lost.TotalS = lost.PromptTokens, domain.Known(8.0), 40
+	log := logOf(append(repeated(lost, 10), repeated(turnRecord("m", "a", 1000, 10, 2, 1), 5)...)...)
+	assert.InDelta(t, 500, log.Summaries(nil).Models[0].ReadTPS.Value, 1e-9)
+	assert.False(t, logOf(repeated(lost, 10)...).Summaries(nil).Models[0].ReadTPS.Known)
+}
