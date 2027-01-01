@@ -364,11 +364,21 @@ part_power-after() {
 }
 
 part_boot() { # 5: only the old one is there
+  echo "- and is somebody's own, with a service that runs from it"
+  mkdir -p $D-old/data; echo precious >$D-old/data/x; cp /bin/sleep $D-old/worker
+  printf '[Service]\nWorkingDirectory=%s/data\nExecStart=%s/worker 1000000\n' $D-old $D-old >/etc/systemd/system/mine.service; systemctl daemon-reload; systemctl start mine
+  ok "stage" piped stage; ok "it is where it was" test -e $D-old/data/x -a ! -e $D
+  ok "its service starts again" systemctl restart mine; sleep 1; ok "and runs" systemctl is-active mine
+  own_settings; ok "test" staged test --nothing-live; no "it is not deleted unseen" "release-old" staged activate
+  ok "it is still there" grep precious $D-old/data/x; systemctl stop mine; rm -rf $D-old $D-staging
+  echo "- it is a release"
   ok "1.0.0 goes live" bring_up
   systemctl stop cholla; mv $D $D-old
   ok "the service starts" systemctl start cholla; sleep 2
   ok "from the old one" runs 1.0.0; ok "the folders" folders - 1.0.0 -
   kill -9 "$(pid)"; sleep 4; ok "a crash is no reason to change anything" folders - 1.0.0 -
+  systemctl stop cholla; mv $D $D-old
+  ok "a call finds it too" bash /www/deploy.sh stage 1.0.1; ok "the folders" folders 1.0.1 1.0.0 -; ok "it runs" runs 1.0.0
 }
 
 # as_before PID: nobody has restarted the gateway, and it answers

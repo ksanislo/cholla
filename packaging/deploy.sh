@@ -738,6 +738,9 @@ go_forward() {
   run_live
 }
 
+# put_by_us FOLDER: it is a release or a take-over of this tool, and not somebody's own folder.
+put_by_us() { complete "$1" || [[ -f $1/activated || -d $1/before-cholla ]]; }
+
 # place_folders undoes what was broken off between two renames. Sets $repaired.
 place_folders() {
   repaired='' useless=''
@@ -745,7 +748,7 @@ place_folders() {
     mv -T "$dir/replaced" "$dir-staging"
     repaired="the revert had not begun, nothing is changed"
   fi
-  if [[ ! -e $dir && -d $dir-old ]]; then
+  if [[ ! -e $dir && -d $dir-old ]] && { [[ -e $dir-staging/activating || -e $dir-staging/reverting ]] || put_by_us "$dir-old"; }; then
     mv -T "$dir-old" "$dir"
     repaired="$(name_of "$dir") is live"
   fi
