@@ -4284,7 +4284,9 @@ def scenario_history_full_disk(f):
     f.proc.send_signal(signal.SIGTERM)
     f.proc.wait(20)
     lines = [line for line in (f.dir / "olla.log").read_text().splitlines() if "no space left" in line]
-    f.check("requests go on with a full disk, with one warning", ok == [200] * 3 and len(lines) == 1 and f.proc.returncode == 0, (ok, lines, f.proc.returncode))
+    once = all(sum(what in line for line in lines) == 1 for what in ("history of requests", "which models the hosts have"))
+    f.check("requests go on with a full disk, with one warning for each thing that is lost", ok == [200] * 3 and once and len(lines) == 2 and f.proc.returncode == 0,
+            (ok, lines, f.proc.returncode))
 
 
 SCENARIOS = {n.removeprefix("scenario_"): fn for n, fn in list(globals().items()) if n.startswith("scenario_")}
