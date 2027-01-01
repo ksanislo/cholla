@@ -42,13 +42,13 @@ type rememberedHost struct {
 
 type rememberedModel struct {
 	*domain.ModelInfo
-	NameOnly bool `json:"name_only,omitempty"`
 	// Quant and Context are what the host last said of the model. They are for display only,
 	// since the host may say something else by the time it is asked again, and are left out
 	// when it says nothing. Neither name is used by domain.ModelInfo, so neither hides one of
 	// its own.
-	Quant   string `json:"quant,omitempty"`
-	Context int64  `json:"context,omitempty"`
+	Quant    string `json:"quant,omitempty"`
+	Context  int64  `json:"context,omitempty"`
+	NameOnly bool   `json:"name_only,omitempty"`
 }
 
 // Remembered keeps in a file what every endpoint last listed, so that the models of one that is
