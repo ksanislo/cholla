@@ -191,6 +191,83 @@ func TestChanges_Since(t *testing.T) {
 	})
 }
 
+// A change that only a part of the requests shows is traced back as far as one of all.
+func TestChanges_SinceOfASmallChange(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Now()
+		random := rand.New(rand.NewPCG(3, 4))
+		off, looks := 0, 0
+		for range 30 {
+			b := newBook(Place{})
+			for hour := range 7 * 24 {
+				slow := 0.05
+				if hour <= 12 {
+					slow = 0.25
+				}
+				for range 60 {
+					seconds := 2 + random.Float64()
+					if random.Float64() < slow {
+						seconds = 5 + random.Float64()
+					}
+					b.note(turn(now.Add(-time.Duration(hour)*time.Hour), "voice", "a", seconds))
+				}
+			}
+			for _, change := range ask(t, b.History, Query{}).Changes {
+				looks++
+				if away := change.Since.Sub(now.UTC().Truncate(time.Hour).Add(-12 * time.Hour)).Abs(); away > 3*time.Hour {
+					off++
+				}
+			}
+		}
+		require.Greater(t, looks, 20)
+		assert.LessOrEqual(t, off, looks/4, "of %d", looks)
+	})
+}
+
+// A busy time that comes every day is no change, unless it is worse than on the other days.
+func TestChanges_TheSameEveryDay(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		busyDays int // before today
+		today    float64
+		want     bool
+	}{
+		"every day":             {busyDays: 6, today: 8},
+		"on most days":          {busyDays: 4, today: 8},
+		"only yesterday":        {busyDays: 1, today: 8, want: true},
+		"worse than every day":  {busyDays: 6, today: 20, want: true},
+		"for the first time":    {today: 8, want: true},
+		"no longer as it was":   {busyDays: 6, today: 2},
+		"not yet on three days": {busyDays: -2, today: 8, want: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				now, b := time.Now(), newBook(Place{})
+				days := 6
+				if tt.busyDays < 0 { // it has only run for so long
+					tt.busyDays = -tt.busyDays
+					days = tt.busyDays
+				}
+				for hour := range days*24 + 1 {
+					seconds := 2.0
+					switch day := hour / 24; {
+					case hour == 0:
+						seconds = tt.today
+					case hour%24 == 0 && day <= tt.busyDays:
+						seconds = 8
+					}
+					for range 30 {
+						b.note(turn(now.Add(-time.Duration(hour)*time.Hour), "voice", "a", seconds))
+					}
+				}
+				assert.Equal(t, tt.want, len(ask(t, b.History, Query{}).Changes) > 0)
+			})
+		})
+	}
+}
+
 func TestChanges_ASteadyShareOfFailuresIsNone(t *testing.T) {
 	t.Parallel()
 	random := rand.New(rand.NewPCG(1, 2))

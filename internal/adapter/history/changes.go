@@ -3,6 +3,7 @@ package history
 import (
 	"fmt"
 	"math"
+	"slices"
 	"time"
 )
 
@@ -33,9 +34,11 @@ const (
 	// minLost is how many it takes: two or three happen to everybody.
 	minLost = 4
 
-	// An hour with fewer turns is skipped when the beginning is looked for, and so many of
-	// them in a row end the search.
-	minHour    = 5
+	// usualDays is on how many days there have to be minRecent turns at this time of the day
+	// to say what is usual at it. With fewer, one odd day would be most of them.
+	usualDays = 3
+
+	// So many hours without a request in a row end the search for the beginning.
 	maxSilence = 24
 )
 
@@ -126,43 +129,64 @@ func (c *compared) changes() (changes []Change) {
 		before.merge(&c.lastDay)
 	}
 	if change := compareLost(&recent, &before); change != nil {
-		share := change.Before
-		change.Since = beginning(hours, begin, func(b *brief) (n, all int64) { return b.lost, b.count }, func(n, all int64) bool {
-			return float64(n) > float64(all)*(share+change.Now)/2
-		})
+		change.Since = beginning(hours, begin, change.Before, change.Now, func(b *brief) (n, all int64) { return b.lost, b.count })
 		changes = append(changes, *change)
 	}
-	if change := compareTimes(&recent, &before); change != nil {
-		// A third above what was one tenth is not a usual hour.
-		change.Since = beginning(hours, begin, func(b *brief) (n, all int64) { return b.turn.above(change.Before), b.turn.n }, func(n, all int64) bool {
-			return 3*n > all
-		})
+	if change := compareTimes(&recent, &before); change != nil && !c.isUsualNow(change.Now) {
+		slow := func(b *brief) (n, all int64) { return b.turn.above(change.Before), b.turn.n }
+		share := float64(recent.Turn.above(change.Before)) / float64(recent.Turn.n)
+		change.Since = beginning(hours, begin, 0.1, share, slow)
 		changes = append(changes, *change)
 	}
 	return changes
 }
 
-// beginning walks back from begin for as long as the hours are bad as well.
-func beginning(hours map[time.Time]*brief, begin time.Time, count func(*brief) (n, all int64), bad func(n, all int64) bool) time.Time {
-	since, silent := begin, 0
-	if t := hours[begin]; t != nil {
-		if n, all := count(t); all >= minHour && !bad(n, all) {
-			return begin.Add(time.Hour) // it began in the running hour
+// isUsualNow reports whether p90 is no more than what most days have at this time of the day:
+// a busy hour that comes every day is no change.
+func (c *compared) isUsualNow(p90 float64) bool {
+	var days []float64
+	for at := c.begin.Add(-24 * time.Hour); !at.Before(c.begin.Add(-comparedHours)); at = at.Add(-24 * time.Hour) {
+		var turns histogram
+		for _, hour := range []time.Time{at, at.Add(time.Hour)} {
+			if b := c.hours[hour]; b != nil {
+				turns.merge(&b.turn)
+			}
+		}
+		if turns.n >= minRecent {
+			days = append(days, turns.quantile(0.9))
 		}
 	}
-	for hour := begin.Add(-time.Hour); silent < maxSilence; hour = hour.Add(-time.Hour) {
-		var n, all int64
-		if t := hours[hour]; t != nil {
-			n, all = count(t)
+	if len(days) < usualDays {
+		return false
+	}
+	slices.Sort(days)
+	return !isSlower(p90, days[(len(days)-1)/2])
+}
+
+func isSlower(p90, usual float64) bool { return p90 >= usual*slowerBy && p90-usual >= slowerByS }
+
+// beginning returns the hour from which on the share of bad requests was rather now than usual.
+// Each hour weighs as much as its requests tell between the two, so that a small change is found
+// as well as one that all of them show. The search ends where it is certain that all was well.
+func beginning(hours map[time.Time]*brief, begin time.Time, usual, now float64, count func(*brief) (bad, all int64)) time.Time {
+	// Never impossible, or a single request would decide.
+	usual = min(max(usual, 0.01), 0.98)
+	now = min(max(now, usual+0.01), 0.99)
+	ifBad, ifGood := math.Log(now/usual), math.Log((1-now)/(1-usual))
+	since, sum, most, silent := begin, 0.0, math.Inf(-1), 0
+	for hour := begin.Add(time.Hour); silent < maxSilence && (sum > most+math.Log(byChance) || math.IsInf(most, -1)); hour = hour.Add(-time.Hour) {
+		var bad, all int64
+		if b := hours[hour]; b != nil {
+			bad, all = count(b)
 		}
-		switch {
-		case all < minHour:
+		if all == 0 {
 			silent++
 			continue
-		case !bad(n, all):
-			return since
 		}
-		since, silent = hour, 0
+		silent = 0
+		if sum += float64(bad)*ifBad + float64(all-bad)*ifGood; sum >= most {
+			since, most = hour, sum
+		}
 	}
 	return since
 }
@@ -191,7 +215,7 @@ func compareTimes(recent, before *tally) *Change {
 		return nil
 	}
 	p90, usual := recent.Turn.quantile(0.9), before.Turn.quantile(0.9)
-	if p90 < usual*slowerBy || p90-usual < slowerByS || !moreThanChance(recent.Turn.above(usual), recent.Turn.n, 0.1) {
+	if !isSlower(p90, usual) || !moreThanChance(recent.Turn.above(usual), recent.Turn.n, 0.1) {
 		return nil
 	}
 	change := &Change{Kind: KindSlower, Now: p90, Before: usual, NowSamples: recent.Turn.n, BeforeSample: before.Turn.n}
