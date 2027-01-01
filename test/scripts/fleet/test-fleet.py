@@ -4334,7 +4334,9 @@ def scenario_go_back(f):
     # A load that fails: the host is as after any other failed load, and is left alone for a while.
     f.check("named again", ask("big") == ("a", 200, "big"))
     a.set(settle=False, installed=has("big", "small", small={"fails": True}))
-    wait_for(lambda: times("could not go back to the default model") == 1, after + 15, "the load to fail")
+    # Twice now the better one was wanted again at once, so it is kept for four times as long.
+    wait_for(lambda: times("could not go back to the default model") == 1, 4 * after + 15, "the load to fail")
+    f.check("it was kept for longer, as it has come back at once twice", f'"after":"{4 * after}s"' in log())
     a.set(settle=False, status="ok")
     wait_for(lambda: not card("a").get("paused"), 10, "the host to take requests again")
     got = ask("big")
