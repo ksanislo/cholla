@@ -2,7 +2,7 @@
 
 What is new in each version of Cholla. The numbers are explained in [Versions and releases](docs/content/about/versions.md). For Olla, which Cholla is based on, see its [release notes](docs/content/about/release-notes.md).
 
-## 0.15.1 - unreleased
+## 0.15.1 - 2026-12-31
 
 - **Urgent requests keep to their preferred host.** A request of rank 8 or 9 of a task with `prefer_hosts` now goes ahead of less important ones on a listed host, before it takes a free place further down the list or on another host. So a voice assistant gets the host that answers it soonest, also while agents fill it. Until now any free place came first. Other ranks and tasks without `prefer_hosts` are as before. It needs `proxy.queue` and no new setting here, but the key that Cholla uses at a Saguaro needs `"max_priority": 9` there. See [Preferred hosts first](docs/content/concepts/queueing.md#preferred-first), also for two gateways that send at the same moment, and for what happens when nothing is free.
 - **A Saguaro that gives Cholla's key a lower rank than asked for is noticed.** Without `"max_priority": 9` an urgent request went ahead there, paused nobody and waited in the host, and nothing said why. Cholla now counts with the rank that the host really uses, also in what it tells linked gateways, and logs a warning that says what to change. A rank in the endpoint's own `headers` counts as well.
