@@ -720,12 +720,27 @@ old_setup() {
   old_functions
 }
 
+part_program() { # what answers is a program that is no service
+  mkdir -p /srv/old/keys; cp -R /srv/peer/. /srv/old/; cp /www/cholla.yaml /www/ranking.yaml /srv/old/; cp /var/tmp/keys/* /srv/old/keys/; chown -R alice /srv/old
+  (cd /srv/old && exec setsid runuser -u alice -- ./cholla -c cholla.yaml >/srv/old/out 2>&1) &
+  for _ in $(seq 100); do answers small-chat && break; sleep 0.2; done; ok "the old one answers" answers small-chat; was=$(pgrep -u alice -x cholla)
+  ok "stage" piped stage 1.0.1; own_settings; ok "test" staged test
+  no "it is found before anything is set up" "(process $was) listens at $P and is no service" staged activate
+  ok "no service is there" test -z "$(systemctl cat cholla 2>/dev/null)" -a ! -e $D; nothing_open; ok "the old one still answers" answers small-chat
+  kill "$was"; while kill -0 "$was" 2>/dev/null; do sleep 0.1; done
+  ok "once it has ended" staged activate; ok "1.0.1 runs" runs 1.0.1
+}
+
 part_takeover() {
   old_setup
   ok "the old services run" old_runs
   ok "stage beside them" piped stage 1.0.2; own_settings
   ok "test against the old one" staged test --live $P
   no "not without being told" "not from this tool" staged activate
+  no "nor if only another one is named" "cholla.service that is not from this tool" staged activate --take-over cholla-house
+  sed -i 's/40114/40116/' $D-staging/settings/cholla.yaml; ok "on the port of the other one" staged test --live $P
+  no "which has to be named too" "of the service cholla-house listens at http://127.0.0.1:40116" staged activate --take-over cholla
+  ok "the old services still run" old_runs; sed -i 's/40116/40114/' $D-staging/settings/cholla.yaml; ok "test" staged test --live $P
   no "one that does not work" "did not work" staged activate --live $P --take-over cholla cholla-house; tail -1 /tmp/out | sed 's/^/      /'
   sleep 1; ok "the old services are back" old_runs; ok "nothing of it is left in the live folder" test ! -e $D/before-cholla
   ok "stage" bash -c "bash /www/deploy.sh stage 1.0.1 --replace"; own_settings; ok "test" staged test --live $P

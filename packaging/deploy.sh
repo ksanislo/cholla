@@ -89,6 +89,33 @@ port_taken() {
   run=$(property InvocationID)
   [[ -n $run ]] && grep -q 'address already in use' < <(journalctl "_SYSTEMD_INVOCATION_ID=$run" -n 50 --no-pager -o cat 2>/dev/null)
 }
+# holder ADDRESS: the process that listens there, if that is on this machine. systemd keeps the socket
+# for the service, and does not count. Nothing is said about one that cannot be seen from here.
+holder() {
+  local host=${1#*://} port ip a b c d at inode pid
+  host=${host%%/*} port=${host##*:} host=${host%:*}
+  [[ $port =~ ^[0-9]+$ ]] || return 0
+  ip=$(getent ahostsv4 "$host" | awk '{ print $1; exit }')
+  IFS=. read -r a b c d <<<"$ip"
+  [[ -n $d ]] || return 0
+  [[ $a == 127 ]] || awk -v ip="$ip" '$1 == "|--" { at = $2 } /host LOCAL/ && at == ip { found = 1 } END { exit !found }' /proc/net/fib_trie || return 0
+  printf -v port %04X "$port"
+  printf -v ip %02X%02X%02X%02X "$d" "$c" "$b" "$a"
+  while read -r at inode; do
+    # That address, or all of them, also in the form of version 6.
+    [[ $at == "$ip" || $at == 0000000000000000FFFF0000$ip || $at =~ ^0+$ ]] || continue
+    while IFS= read -r pid; do
+      pid=${pid#/proc/} pid=${pid%%/*}
+      if [[ $pid != 1 ]]; then echo "$pid"; return; fi
+    done < <(find /proc/[0-9]*/fd -lname "socket:\[$inode\]" 2>/dev/null || true)
+  done < <(cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk -v port=":$port" '$4 == "0A" && substr($2, length($2) - 4) == port { print substr($2, 1, length($2) - 5), $10 }')
+}
+# service_of PID: the name of its service, if it belongs to one of the machine and not of a user.
+service_of() {
+  local name
+  name=$(sed -nE 's|^[0-9]+:[^:]*:/([^/]+\.slice/)*([^/]+)\.service(/.*)?$|\2|p' "/proc/$1/cgroup" 2>/dev/null | sed -n 1p)
+  [[ $name == user@* ]] || printf '%s' "$name"
+}
 # need_room KILOBYTES FOLDER...: a full disk has to be found before anything is changed. What goes
 # away for it may be counted in $freed.
 need_room() {
@@ -955,6 +982,22 @@ no_way_back() {
   valid "$1" >/dev/null 2>&1 || echo "it does not accept its settings"
 }
 
+# port_is_free: nothing else listens where the staged one will. It would keep the port, and the new
+# service would try for ever.
+port_is_free() {
+  local address pid name what
+  address=$(program "$dir-staging" --trial address 2>/dev/null) || return 0 # valid says more about it
+  pid=$(holder "$address")
+  if [[ -n $pid ]]; then
+    name=$(service_of "$pid")
+    [[ -n $name && " cholla ${take_over[*]} " == *" $name "* ]] && return 0
+    what="$(cat "/proc/$pid/comm" 2>/dev/null || true) (process $pid)"
+    [[ -n $name ]] || fail "$what listens at $address and is no service, so it cannot be replaced. End it first. Nothing was changed"
+    fail "$what of the service $name listens at $address. If that is the gateway to be replaced, say --take-over with its name. Otherwise end it first. Nothing was changed"
+  fi
+  [[ -n $up || ${#take_over[@]} != 0 ]] || ! answers_at "$address" || fail "something answers at $address, and no process of this machine can be seen listening there. End it first. Nothing was changed"
+}
+
 print_or_odd() { fingerprint "$1" 2>/dev/null || echo odd; }
 
 # ready_to_activate also sets $print, for what is activated, and $was_down.
@@ -988,7 +1031,9 @@ ready_to_activate() {
   if [[ -d $dir-staging/replaced && -n $(foreign "$dir-staging/replaced") ]]; then
     fail "$dir-staging/replaced would be deleted, and it has files that this tool has not put there: $(foreign "$dir-staging/replaced" | sed -n 1,4p | xargs)"
   fi
-  if ((${#take_over[@]})); then
+  if [[ -e $unit && " ${take_over[*]} " != *" cholla "* ]] && ! ours; then
+    fail "there is a cholla.service that is not from this tool. --take-over cholla replaces it, and a revert brings it back"
+  elif ((${#take_over[@]})); then
     :
   elif complete "$dir"; then
     [[ $(print_or_odd "$dir") == "$(cat "$dir-staging/staged")" ]] ||
@@ -996,13 +1041,12 @@ ready_to_activate() {
     if { ! genuine "$dir" && ! lost_program; } || [[ $(cat "$dir-staging/staged") == odd ]]; then
       say "NOTE: the live release is damaged. $version replaces it, but afterwards there is no way back to it"
     fi
-  elif [[ -e $unit ]] && ! ours; then
-    fail "there is a cholla.service that is not from this tool. --take-over cholla replaces it, and a revert brings it back"
   elif [[ -d $dir && -z $fresh ]]; then
     ours || fail "$dir is there, but not from this tool, so there would be no way back"
     lost_program || say "NOTE: the live release is not complete. $version replaces it, but afterwards there is no way back to it"
   fi
   valid "$dir-staging" || fail "$version does not accept its settings, see above"
+  port_is_free
   need_room 10240 "$(dirname "$dir")" "$keep" "$units" "$log"
   [[ -z $fresh ]] || return 0
   if [[ -n $up ]]; then address=$(of_live --trial address); else address=$live_at; fi

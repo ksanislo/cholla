@@ -105,7 +105,7 @@ sudo /opt/cholla-staging/deploy.sh activate --take-over cholla
 - The copies become readable for the service only, whoever owned the files before.
 
 !!! warning "If something listens on the port already, give `--take-over`"
-    With the name of its service. Without it `activate` may go ahead, fail because the port is taken, and leave a service that tries again every 2 seconds. A program that is not a service cannot be taken over: end it after the test, right before `activate`.
+    With the name of its service. Without it `activate` refuses and names the program. One that is not a service cannot be taken over: end it after the test, right before `activate`.
 
 `activate --take-over cholla other-service` replaces services that were not made by this tool. Their service files and the folder that was there go to `/opt/cholla-old`, and `revert` brings them back. The services from before hand no port over, so connections are refused for a second or two, both ways.
 
