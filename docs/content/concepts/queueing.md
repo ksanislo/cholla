@@ -115,7 +115,7 @@ Olla goes through the list from the start and takes the first host where the req
 | The running answers are as important, or not streamed | The next host | They would not pause, so the request would only wait there |
 | The preferred host is full, but a place will soon be free | It goes ahead if it can, else to the next host | Nobody can tell when an answer ends. Olla does not wait for it |
 | The preferred host is still loading the model | The next host | A load can take minutes |
-| Others wait for the preferred host | Rank 8 goes to the next host, and rank 9 only if another of rank 9 waits | As [above](#overtake) |
+| One that waits for the preferred host has its turn first | Rank 8 goes to the next host, and rank 9 only if the other came with rank 9 too | As [above](#overtake) |
 | Several at once | Each needs an answer of its own that makes way, then the next host | Those sent a moment ago count at once |
 | A free host has a model that suits the task better | That host | The list decides between hosts that do equally well |
 | A host that is not in the list | Only after every free place | Nothing says that it is faster |

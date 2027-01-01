@@ -100,16 +100,23 @@ func TestOvertake_PreferredHostWithWorseModel(t *testing.T) {
 	})
 }
 
-// Who waits for the preferred host already is not passed, except by the highest rank.
+// One whose turn is first at the preferred host, because it has waited for long, is not passed
+// there, except by the highest rank.
 func TestOvertake_PreferredHostWaitedFor(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		g := newGate(t, queueConfig(), false, 1, 1)
-		g.report("m", "m")
-		g.elsewhere(0, 1, []int{5}, nil)
+		says := func() {
+			g.report("m", "m")
+			g.elsewhere(0, 1, []int{5}, nil)
+		}
+		says()
 		ctx, cancel := context.WithCancel(claims(modelCtx(t, "m"), 5))
 		defer cancel()
 		go func() { _, _ = g.Admit(ctx, &domain.Ticket{}, g.endpoints[:1]) }()
-		time.Sleep(time.Second)
+		for range 250 { // each minute raises it by a rank
+			time.Sleep(time.Second)
+			says()
+		}
 		g.take(voice(t, 8, "a"), "b")
 		g.take(voice(t, 9, "a"), "a")
 	})
