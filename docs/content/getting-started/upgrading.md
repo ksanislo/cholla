@@ -74,6 +74,6 @@ Cholla's usual port, 40114, lies in the range from which Linux takes ports for o
 
 ## Taking over an installation from before
 
-`activate --take-over cholla other-service` replaces services that were not made by this tool. Their service files and the folder that was there go to `/opt/cholla-old`, and `revert` brings them back.
+`activate --take-over cholla other-service` replaces services that were not made by this tool. Their service files and the folder that was there go to `/opt/cholla-old`, and `revert` brings them back. The services from before hand no port over, so connections are refused for a second or two, both ways.
 
 That folder may hold keys, backups or a history that exist nowhere else. So the next activation does not delete it before you have looked at it: `release-old` shows what is in it, with sizes, and gives a code. `release-old CODE` allows exactly that to be deleted. The same holds for anything else in the three folders that the tool has not put there.

@@ -226,8 +226,9 @@ part_wayback() { # 2, 3, 4, 6
   done
   ok "1.0.1 is ready" ready 1.0.1
   # Without anybody connected: the one who called it is killed right away.
-  setsid $D/deploy.sh activate >/dev/null 2>&1 & sleep 0.7; kill -9 -- -$! 2>/dev/null || kill -9 $!
-  sleep 2; settled; ok "it goes on without the caller" runs 1.0.1
+  setsid $D/deploy.sh activate >/dev/null 2>&1 &
+  for _ in $(seq 300); do systemctl is-active -q cholla-deploy && break; sleep 0.1; done; kill -9 -- -$! 2>/dev/null || kill -9 $!
+  sleep 2; ok "it ends" settled; ok "it goes on without the caller" runs 1.0.1
   ok "1.0.7 is ready" ready 1.0.7; ok "it goes live" tool activate
   ok "1.0.1 is ready" ready 1.0.1
   gap $D/deploy.sh activate; ok "one that does not stop is killed" runs 1.0.1; ok "no request lost" none_lost
@@ -310,7 +311,7 @@ part_apart() { # the staged one cannot touch anything of the live one
 }
 
 kill_tool() { systemctl kill -s KILL --kill-whom=main cholla-deploy 2>/dev/null || systemctl kill -s KILL --kill-who=main cholla-deploy; rm -f /run/cholla-deploy.pause-*; }
-settled() { for _ in $(seq 400); do flock -n /run/cholla-deploy.lock true && ! systemctl is-active -q cholla-deploy && [[ $(systemctl is-active cholla-deploy) != activating ]] && return; sleep 0.3; done; return 1; }
+settled() { for _ in $(seq 400); do flock -n /run/cholla-deploy.lock true && ! systemctl is-active -q cholla-deploy && [[ $(systemctl is-active cholla-deploy) != *activating && ! -e /etc/systemd/system/cholla-deploy-boot.service ]] && return; sleep 0.3; done; return 1; }
 part_kills() { # 5: the tool is killed
   ok "1.0.0 goes live" bring_up; ok "1.0.1 is ready" ready 1.0.1; ok "activate" tool activate
   for step in 1 2 3 4; do
