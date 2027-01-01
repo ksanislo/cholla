@@ -56,23 +56,21 @@ proxy:
 
 The log says at the start what is in force: `Requests are shared out by these settings`.
 
-- **A staged beta.2 never makes a host load the default model**, neither by itself nor by asking the live one for a name that nothing knows. It uses what is loaded, as with every other request of the [test](docs/content/getting-started/upgrading.md#what-the-test-compares).
-
-**Coming from beta.1 or an earlier version**, `deploy.sh test` reports as `BAD` what is meant to change here:
-
-- `the rank of NAME: a 9 counts as 5, live as 9`, for each client that has no `max_rank` of its own. Give `max_rank: 9` to those whose requests are urgent, and accept the rest
-- `an unknown name: 404 as live: but here 200`, if there is a default model
-
-```yaml
-# settings/trial.yaml, without what you do not want
-accept:
-  - "the rank of agents: a 9 counts as 5"
-  - "an unknown name: 404 as live: but here 200"
-```
-
-**Who can open what.** With the default config, which has no `clients`, the dashboard and the hosts' own pages open only on the machine that Cholla runs on. Networks in the `trusted_networks` of a client are added to that, for both, unless there are `allowed_cidrs` or a viewer key. A reverse proxy on the same machine that adds no header such as `X-Forwarded-For` makes all its visitors look like local ones, so they can open both too. With that header `/` and the hosts' pages are closed to them, unless the proxy has the viewer key.
+- **A staged beta.2 never makes a host load the default model**, neither by itself nor by asking the live one for a name that nothing knows, also if the two have different defaults. It uses what is loaded, as with every other request of the [test](docs/content/getting-started/upgrading.md#what-the-test-compares).
 
 - **The Models page shows the quant and the context of a model on a host that is off**, as long as that host said them before the last start of Cholla. Until now both were blank there after a restart, although the host was still listed with its models. The numbers are for the eye only: no choice of a host, no limit and no refusal uses them, since the host may say something else by the time it comes back.
+
+**Coming from beta.1 or an earlier version**, `deploy.sh test` reports as `BAD` what is meant to change here: `the rank of NAME: a 9 counts as 5, live as 9`, for each client that has no `max_rank` of its own. Give `max_rank: 9` to those whose requests are urgent, and accept the rest:
+
+```yaml
+# settings/trial.yaml
+accept:
+  - "the rank of agents: a 9 counts as 5"
+```
+
+It also says that it has not compared what becomes of unknown names, since these versions do not tell.
+
+**Who can open what.** With the default config, which has no `clients`, the dashboard and the hosts' own pages open only on the machine that Cholla runs on. Networks in the `trusted_networks` of a client are added to that, for both, unless there are `allowed_cidrs` or a viewer key. A reverse proxy on the same machine that adds no header such as `X-Forwarded-For` makes all its visitors look like local ones, so they can open both too. With that header `/` and the hosts' pages are closed to them, unless the proxy has the viewer key. **The container image lets in all private networks**, to the hosts' own pages with their settings as well. Where Docker puts the address of its bridge in place of the visitor's, that is everybody who can reach the port. To close these pages set `dashboard.machine_pages.addresses: none`, and for the dashboard too mount a config with narrower `allowed_cidrs`.
 
 ### In beta.1 already
 

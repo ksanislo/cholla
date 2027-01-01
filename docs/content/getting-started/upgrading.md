@@ -77,12 +77,14 @@ requests:                      # more requests to try
   - {client: agents, model: large-chat, endpoint: big-box}
 ```
 
-Coming from 0.17.0-beta.1 or an earlier version, two differences are meant. A client without a `max_rank` may now claim rank 5 at most: give `max_rank: 9` to those whose requests are urgent, and accept `the rank of NAME: a 9 counts as 5` for the others. With a default model, accept `an unknown name: 404 as live: but here 200`.
+Coming from 0.17.0-beta.1 or an earlier version, one difference is meant. A client without a `max_rank` may now claim rank 5 at most: give `max_rank: 9` to those whose requests are urgent, and accept `the rank of NAME: a 9 counts as 5` for the others. What becomes of unknown names is then not compared, since these versions do not tell.
 
 It finds the live one by itself, or you give `--live URL`. If there is none to compare with, say `--nothing-live`.
 
 !!! warning "A model has to be loaded"
     The test never makes a host load or switch a model, not even the [default model](../configuration/reference.md#default-model) that a host would go back to. So at least one host has to report a model that is loaded. A Saguaro and a linked gateway do so by themselves, llama-swap and llama.cpp with [`loaded_models_url` or `slots_url`](../configuration/reference.md). Otherwise no real answer can be checked, `test` and `activate` refuse, and you have to load a model first. Where no host ever reports what it has loaded, this tool can install Cholla, but not upgrade it.
+
+    Switch no model yourself while the test runs. It goes by what the hosts reported last, up to 2 seconds ago. If a host is switched just before a request for its former model, the request makes it switch back.
 
 ## The port
 

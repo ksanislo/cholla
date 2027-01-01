@@ -429,7 +429,10 @@ A failed check returns a body naming what failed and what Olla saw, with a match
   Widening the CIDR is a deliberate trade of exposure for convenience.
 - **The container image ships that trade already made.** Its `allowed_cidrs` covers
   the private ranges so the dashboard works through a published port, which also
-  admits anyone on the same LAN. Mount a config narrowing it to the bridge subnet
+  admits anyone on the same LAN, **to the [hosts' own pages](#machine-pages) with their
+  settings as well**. Where Docker puts the address of its bridge in place of the visitor's,
+  that is everybody who can reach the port. `dashboard.machine_pages.addresses: none` closes
+  these pages. Mount a config narrowing it to the bridge subnet
   if the host sits on an untrusted network.
 
 !!! warning "A reverse proxy on the same host defeats the loopback check"
