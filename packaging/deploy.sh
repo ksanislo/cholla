@@ -553,10 +553,13 @@ prove() {
   began=$(now)
   while :; do
     code=0
-    limit=$((began + patience - $(now))) program "$dir" --trial answer 2>/run/cholla-deploy.answer || code=$?
+    last=$((began + patience - $(now)))
+    limit=$((last > 0 ? last : 1)) program "$dir" --trial answer 2>/run/cholla-deploy.answer || code=$?
     [[ $code != 0 ]] || break
     [[ $(property MainPID) == "$pid" ]] || { say "it has crashed since it became healthy"; return 1; }
-    if ((code == 2 || code == 124)); then
+    # 2 is the program's word for it. And if time is up, the request was still waiting, whatever
+    # signal it took to end it.
+    if ((code == 2 || (code > 2 && $(now) >= began + patience))); then
       (($(now) < began + patience)) || { say "it is healthy, but no host has answered within $patience seconds: $(tail -1 /run/cholla-deploy.answer)"; break; }
     elif (($(now) >= began + proof)); then
       say "no host answers through it: $(tail -1 /run/cholla-deploy.answer)"

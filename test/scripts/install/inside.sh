@@ -251,6 +251,8 @@ part_live() { # the running one reads its own files between the renames and the 
   ok "other settings" tool stage --settings
   sed -i 's/old-name/new-name/' $D-staging/settings/ranking.yaml
   echo "another-key-of-the-test-00000000000000" >$D-staging/keys/agents.key
+  no "what cannot be compared with a new key has to be wanted" "has not passed" tool test; grep '^BAD' /tmp/out | sed 's/^/      /'
+  echo 'accept: ["names, places and contexts: cannot be compared", "the rank of agents: cannot be compared"]' >>$D-staging/settings/trial.yaml
   ok "test" tool test
   before=$(pid)
   ok "renamed, not restarted" until_paused 3 tool activate
