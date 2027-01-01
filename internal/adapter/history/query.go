@@ -232,13 +232,13 @@ type Answer struct {
 	From time.Time `json:"from"`
 	To   time.Time `json:"to"`
 	// Since is the oldest hour that anything is known of.
-	Since   *time.Time `json:"since,omitempty"`
-	By      []string   `json:"by"`
-	Groups  []Group    `json:"groups"`
-	Changes []Change   `json:"changes"`
+	Since *time.Time `json:"since,omitempty"`
 	// Problem says why nothing can be written at the moment.
-	Problem string `json:"problem,omitempty"`
-	StepS   int64  `json:"step_s"`
+	Problem string   `json:"problem,omitempty"`
+	By      []string `json:"by"`
+	Groups  []Group  `json:"groups"`
+	Changes []Change `json:"changes"`
+	StepS   int64    `json:"step_s"`
 	// MoreGroups is how many are not listed.
 	MoreGroups int `json:"more_groups"`
 	// OnDisk is false while everything is lost at the next restart.

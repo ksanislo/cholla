@@ -152,9 +152,9 @@ func TestHistory_SurvivesRestart(t *testing.T) {
 		require.Len(t, answer.Groups, 1)
 		assert.EqualValues(t, 5, answer.Groups[0].Count)
 		assert.Len(t, answer.Groups[0].Points, 2)
-	long := dayOf(now).AddDate(0, 0, -40)
-	require.NoError(t, os.WriteFile(second.folder.fileOf(long), []byte("{}"), 0o600))
-	assert.Equal(t, long, *ask(t, second.History, Query{}).Since)
+		long := dayOf(now).AddDate(0, 0, -40)
+		require.NoError(t, os.WriteFile(second.folder.fileOf(long), []byte("{}"), 0o600))
+		assert.Equal(t, long, *ask(t, second.History, Query{}).Since)
 		assert.True(t, answer.OnDisk)
 	})
 }
@@ -231,7 +231,7 @@ func TestHistory_CannotWrite(t *testing.T) {
 			t.Skip("everybody may write here")
 		}
 		parent, now := t.TempDir(), time.Now()
-		require.NoError(t, os.Chmod(parent, 0o500)) //nolint:gosec // a folder
+		require.NoError(t, os.Chmod(parent, 0o500))
 		t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
 
 		guess := newBook(Place{Folder: filepath.Join(parent, "h")})
@@ -251,7 +251,7 @@ func TestHistory_CannotWrite(t *testing.T) {
 		chosen.save(now)
 		assert.Equal(t, 1, strings.Count(chosen.log.String(), "level=WARN"))
 		assert.NotContains(t, ask(t, chosen.History, Query{}).Problem, parent, "the page shows it")
-		require.NoError(t, os.Chmod(parent, 0o700)) //nolint:gosec // a folder
+		require.NoError(t, os.Chmod(parent, 0o700))
 		chosen.save(now)
 		assert.True(t, ask(t, chosen.History, Query{}).OnDisk)
 	})

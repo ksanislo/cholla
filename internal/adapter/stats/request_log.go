@@ -46,14 +46,14 @@ type RequestLog struct {
 	awaited map[string]awaitedReport
 	// ended is a ring once it is full, with the oldest at next.
 	ended []endedRequest
-	next  int
-	seed  maphash.Seed
-	limit int
 	// settled are the records that nothing will change any more, for whoever calls Settled.
 	settled   []*domain.RequestRecord
-	settles   bool
+	next      int
+	seed      maphash.Seed
+	limit     int
 	summaryMu sync.Mutex
 	mu        sync.Mutex
+	settles   bool
 }
 
 // liveRequest is what the log knows of a request beyond its progress.

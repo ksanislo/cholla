@@ -59,13 +59,13 @@ func (r *RequestRecord) UncachedTokens() Maybe[int64] {
 
 // RequestOutcome is what the client got.
 type RequestOutcome struct {
-	Status     int // of the answer, 0 if there was none
-	Failed     bool
-	ClientGone bool
 	// Refused says in one word why Olla turned the request away, if it did.
 	Refused string
+	Status  int // of the answer, 0 if there was none
 	// HostStatus is what the host answered with, 0 if it did not. RequestLog sets it.
 	HostStatus int
+	Failed     bool
+	ClientGone bool
 	// ViaOlla is set for a request from another Olla. That one counts it if no host here gets
 	// it, and may try it here again.
 	ViaOlla bool

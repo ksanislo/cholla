@@ -205,7 +205,7 @@ func mostly(recent, before *tally) (part, why string) {
 
 // because tells more work from a lower speed.
 func because(tokens, tokensBefore, speed, speedBefore rate, what string) string {
-	const clear = 1.3
+	const enough = 1.3
 	now, then := tokens.perTurn(), tokensBefore.perTurn()
 	more := 1.0
 	if now.Known && then.Value > 0 {
@@ -217,9 +217,9 @@ func because(tokens, tokensBefore, speed, speedBefore rate, what string) string 
 		slower = before.Value / fast.Value
 	}
 	switch {
-	case more >= clear && more >= slower:
+	case more >= enough && more >= slower:
 		return fmt.Sprintf("%.0f tokens a turn %s, before %.0f", now.Value, what, then.Value)
-	case slower >= clear:
+	case slower >= enough:
 		return fmt.Sprintf("%.0f tokens/s, before %.0f", fast.Value, before.Value)
 	}
 	return ""
