@@ -886,7 +886,7 @@ ready_to_activate() {
   valid "$dir-staging" || fail "$version does not accept its settings, see above"
   [[ -z $fresh ]] || return 0
   if [[ -n $up ]]; then address=$(program "$dir" --trial address); else address=$live_at; fi
-  if [[ -n $address ]]; then program "$dir-staging" --trial loaded "$address" || fail "later $version could not show that it works. Nothing was changed"; fi
+  if [[ -n $address ]]; then program "$dir-staging" --trial loaded "$address" || fail "once it is live, $version could not show that it works. Nothing was changed"; fi
   if ! peers_well; then
     [[ -n $was_down ]] || fail "while this one restarts, the linked gateway has to be there. Nothing was changed"
     say "NOTE: the linked gateway is no help, but this one is down already"

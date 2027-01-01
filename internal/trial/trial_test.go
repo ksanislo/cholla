@@ -185,7 +185,10 @@ func TestTrial_LoadsNothing(t *testing.T) {
 	err := trial.One(t.Context())
 	require.ErrorContains(t, err, "Load a model first")
 	require.ErrorIs(t, err, ErrHosts)
+	require.NoError(t, trial.Loaded(t.Context()), "it has none of the hosts of this config")
+	trial.Config.Discovery.Static.Endpoints = []config.EndpointConfig{{Name: "host-1"}}
 	require.Error(t, trial.Loaded(t.Context()))
+	trial.Config.Discovery.Static.Endpoints = nil
 	assert.NotZero(t, trial.Run(t.Context()), out.String())
 	assert.False(t, asked, "it does not guess either, though models are listed")
 	trial.Local.Accept = []string{"Load a model first"}

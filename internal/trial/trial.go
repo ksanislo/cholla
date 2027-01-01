@@ -329,12 +329,17 @@ func (t *Trial) aModel() (string, error) {
 }
 
 // Loaded returns an error if the instance at t.Stage says that no host has a model loaded. If it does
-// not say anything, neither does this.
+// not say anything, neither does this, nor if it has none of the hosts here, as one that was only
+// installed.
 func (t *Trial) Loaded(ctx context.Context) error {
-	if t.findLoaded(ctx) != nil {
+	hosts, err := t.status(ctx, t.Stage)
+	if err != nil || t.findLoaded(ctx) != nil {
 		return nil //nolint:nilerr // there is another check for whether it works
 	}
-	_, err := t.aModel()
+	if !slices.ContainsFunc(t.Config.Discovery.Static.Endpoints, func(e config.EndpointConfig) bool { _, ok := hosts[e.Name]; return ok }) {
+		return nil
+	}
+	_, err = t.aModel()
 	return err
 }
 
