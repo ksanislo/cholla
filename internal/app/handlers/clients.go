@@ -175,7 +175,8 @@ func (a *Application) serveViewer(w http.ResponseWriter, r *http.Request, mux ht
 	// With an Origin it is another site's script, using the visitor's login, and an image or a
 	// link there says so in another way. The page's own files are no secret, and some browsers
 	// send an Origin for them.
-	data := pattern != dashboard.RootRoute && pattern != dashboard.DashboardRoute || r.URL.Path == dashboard.SettingsPath
+	page := pattern == dashboard.RootRoute || pattern == dashboard.DashboardRoute || pattern == dashboard.SlashlessDashboardRoute
+	data := !page || r.URL.Path == dashboard.SettingsPath
 	if _, ok := viewerRoutes[pattern]; !ok || !isRead(r) || data && (r.Header.Get("Origin") != "" || util.FromOtherSite(r.Header)) {
 		a.rejectClient(w, r, pattern, "", http.StatusForbidden, viewerPathRefused)
 		return

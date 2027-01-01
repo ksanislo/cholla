@@ -108,6 +108,9 @@ func TestStatistics_NotForPagesOfOtherSites(t *testing.T) {
 			assert.Equal(t, allowed, sendAs(h, "GET", path, "", "", from).Code == http.StatusOK, "%s %s", site, path)
 			assert.Equal(t, allowed, sendAs(h, "GET", path, "", "", from, proxied).Code == http.StatusOK, "%s %s with the viewer key", site, path)
 		}
+		for _, who := range []func(*http.Request){func(*http.Request) {}, proxied} {
+			assert.Equal(t, http.StatusTemporaryRedirect, sendAs(h, "GET", "/internal/ui", "", "", from, who).Code, "%s, without the slash", site)
+		}
 		// 503 is from a build without the page.
 		for _, path := range []string{"/", "/internal/ui/"} {
 			assert.Contains(t, []int{200, 503}, sendAs(h, "GET", path, "", "", from).Code, "%s %s", site, path)
