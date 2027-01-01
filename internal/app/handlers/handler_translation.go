@@ -647,6 +647,7 @@ func (a *Application) translationHandler(trans translator.RequestTranslator) htt
 
 		pr.model = modelName
 		pr.stats.Model = pr.model
+		pr.contentLength = int64(len(bodyBytes))
 
 		// Restore body so the inspector chain can read it for routing decisions.
 		// It was consumed by io.ReadAll above; model name is already captured via

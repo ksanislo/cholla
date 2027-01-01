@@ -168,6 +168,8 @@ type Application struct {
 	configStatus  atomic.Pointer[ConfigStatus]  // nil without a config file
 	rankingStatus atomic.Pointer[RankingStatus] // nil without a ranking file
 	pinnedModelFn func(ctx context.Context) string
+	// heldBodies is how many bytes of requests wait for hosts to be asked.
+	heldBodies  atomic.Int64
 	// seeksChatFn tells whether another list of chats may say where a conversation belongs.
 	seeksChatFn func(ctx context.Context, endpoints []*domain.Endpoint) bool
 	ownNamesFn  func(useOf func(name string) domain.NameUse)
