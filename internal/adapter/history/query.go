@@ -290,6 +290,12 @@ func (h *History) answer(q *Query, now time.Time) *Answer {
 	if compared.Before(from) {
 		from = compared
 	}
+	if h.folder != nil && h.folder.lock != nil {
+		// Of older days it is enough to know that there is a file.
+		if files, err := h.folder.days(); err == nil && len(files) > 0 && files[0].day.Before(dayOf(from)) {
+			answer.Since = &files[0].day
+		}
+	}
 	err := h.each(from, func(hour time.Time, g *group, t *tally) {
 		if answer.Since == nil || hour.Before(*answer.Since) {
 			answer.Since = &hour

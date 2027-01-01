@@ -152,6 +152,9 @@ func TestHistory_SurvivesRestart(t *testing.T) {
 		require.Len(t, answer.Groups, 1)
 		assert.EqualValues(t, 5, answer.Groups[0].Count)
 		assert.Len(t, answer.Groups[0].Points, 2)
+	long := dayOf(now).AddDate(0, 0, -40)
+	require.NoError(t, os.WriteFile(second.folder.fileOf(long), []byte("{}"), 0o600))
+	assert.Equal(t, long, *ask(t, second.History, Query{}).Since)
 		assert.True(t, answer.OnDisk)
 	})
 }
