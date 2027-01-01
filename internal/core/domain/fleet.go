@@ -72,8 +72,11 @@ type FleetReport struct {
 	Free int `json:"free"`
 	// Patience is for the reader of the report: how long an answer from this peer may take
 	// before something in between gives up, 0 if that is not known.
-	Patience  time.Duration `json:"-"`
-	Available bool          `json:"available"`
+	Patience time.Duration `json:"-"`
+	// Changing is set while the program there is being replaced, so that nobody replaces this
+	// one at the same time. Older ones leave it out.
+	Changing  bool `json:"changing,omitempty"`
+	Available bool `json:"available"`
 	// Waits is whether requests may wait here when the caller asks for it with a PeerWait.
 	Waits bool `json:"waits,omitempty"`
 	// Recalls is whether a request that waits here can be asked back, with FleetRecall.

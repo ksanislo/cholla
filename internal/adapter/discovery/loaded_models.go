@@ -324,7 +324,7 @@ func (p *LoadedModelsPoller) noteFleet(endpoint *domain.Endpoint, report *domain
 	contexts := make(map[string]domain.PeerContext, len(report.Models))
 	for i := range report.Models {
 		model := &report.Models[i]
-		contexts[model.ID] = domain.PeerContext{Tokens: max(0, model.Context), Open: model.ContextOpen}
+		contexts[model.ID] = domain.PeerContext{Tokens: max(0, model.Context), Open: model.ContextOpen, Loaded: model.Step == domain.FleetStepLoaded}
 	}
 	endpoint.Availability.SetPromised(contexts)
 	return p.sink.SetFleet(endpoint.URLString, report, asOf)

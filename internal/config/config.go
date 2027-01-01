@@ -473,6 +473,11 @@ func CheckFallbackCIDRs(config *Config) {
 
 //nolint:gocognit // flat env parsing logic, intentionally verbose
 func applyEnvOverrides(config *Config) {
+	if os.Getenv("OLLA_TRIAL") == "true" {
+		for i := range config.Discovery.Static.Endpoints {
+			config.Discovery.Static.Endpoints[i].NoLoads = true
+		}
+	}
 	if val := os.Getenv("OLLA_SERVER_HOST"); val != "" {
 		config.Server.Host = val
 	}

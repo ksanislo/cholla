@@ -1,0 +1,9 @@
+# The linked gateway of the test.
+server: {host: "127.0.0.1", port: 40115}
+discovery:
+  type: static
+  static:
+    endpoints:
+      - {name: host-3, url: "http://127.0.0.1:19002", type: saguaro}
+clients:
+  - {name: home, key: peer-key-of-the-test-000000000000}

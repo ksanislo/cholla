@@ -70,7 +70,7 @@ func (p *PrioritySelector) Fleet(ctx context.Context, endpoints []*domain.Endpoi
 		var hot, cold int // places where the model is loaded, and where it is not
 		for _, endpoint := range endpoints {
 			// The caller must not count on an endpoint that would refuse to load the model.
-			if len(endpoint.Availability.Loaded(offer.Candidates[endpoint.URLString])) == 0 {
+			if len(endpoint.Availability.Offered(offer.Candidates[endpoint.URLString])) == 0 {
 				continue
 			}
 			served = true

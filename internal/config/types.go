@@ -504,6 +504,9 @@ type EndpointConfig struct {
 	PauseWhenVRAMOtherGB float64 `yaml:"pause_when_vram_other_gb"`
 	// OnlyWhenLoaded never sends a request that would make the backend load a model.
 	OnlyWhenLoaded bool `yaml:"only_when_loaded"`
+	// NoLoads is the same for a trial beside the live instance, and is no setting: see
+	// Availability.WithoutLoads.
+	NoLoads bool `yaml:"-"`
 	// ModelSlots also reads the slots of each model that llama-swap runs, at the address its
 	// loaded_models_url gives. That counts requests which reach llama-swap without Olla.
 	ModelSlots   bool `yaml:"model_slots"`

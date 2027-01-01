@@ -157,7 +157,7 @@ func wantedModels(ctx context.Context, endpoint *domain.Endpoint, model string) 
 // exactly that, when the request leaves a choice of models.
 func pickLoaded(ctx context.Context, endpoint *domain.Endpoint) {
 	choice := constants.GetModelChoice(ctx)
-	if choice == nil || !endpoint.Availability.OnlyWhenLoaded() {
+	if choice == nil || !endpoint.Availability.NeedsLoaded() {
 		return
 	}
 	picked, _ := choice.Model(endpoint.URLString)

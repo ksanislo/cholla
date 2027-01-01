@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -86,6 +87,42 @@ func TestAvailability_Loaded(t *testing.T) {
 				t.Errorf("got %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// A trial beside the live instance must not load anything, whatever the settings allow.
+func TestAvailability_WithoutLoads(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	wanted := func(*Endpoint) []string { return []string{"M", "other"} }
+	a := NewAvailability(nil, false, 0)
+	all := []*Endpoint{{Name: "host", Availability: a}}
+	a.SetBackend(BackendState{At: now, Loaded: []string{"m"}, UnloadsAt: now.Add(20 * time.Second)})
+	if got := a.Loaded(wanted(nil)); len(got) != 2 {
+		t.Fatalf("usually all may be asked for, got %v", got)
+	}
+	a.WithoutLoads()
+	if got := a.Loaded(wanted(nil)); !slices.Equal(got, []string{"M"}) || len(AcceptingRequests(all, wanted)) != 1 {
+		t.Errorf("only the loaded one may, got %v", got)
+	}
+	if a.OnlyWhenLoaded() || !a.NeedsLoaded() {
+		t.Error("it is not reported as the setting")
+	}
+	if got := AcceptingRequests(all, func(*Endpoint) []string { return nil }); len(got) != 0 {
+		t.Error("a request without a model could load one")
+	}
+	a.SetBackend(BackendState{At: now, Loaded: []string{"m"}, UnloadsAt: now.Add(3 * time.Second)})
+	if got := a.Loaded(wanted(nil)); len(got) != 0 {
+		t.Errorf("it may be unloaded on the way, got %v", got)
+	}
+
+	peer := NewAvailability(nil, false, 0).WithoutLoads()
+	if got := peer.Loaded(wanted(nil)); len(got) != 0 {
+		t.Errorf("nothing known, got %v", got)
+	}
+	peer.SetPromised(map[string]PeerContext{"m": {Loaded: true}, "Other": {}})
+	if got := peer.Loaded(wanted(nil)); !slices.Equal(got, []string{"M"}) {
+		t.Errorf("a place where it is loaded, got %v", got)
 	}
 }
 

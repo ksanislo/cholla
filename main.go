@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -22,6 +23,7 @@ import (
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/env"
 	"github.com/thushan/olla/internal/logger"
+	"github.com/thushan/olla/internal/trial"
 	"github.com/thushan/olla/internal/util"
 	"github.com/thushan/olla/internal/version"
 	"github.com/thushan/olla/pkg/format"
@@ -59,6 +61,8 @@ var (
 	configFile         string
 	validateConfigFlag bool
 	newKeyFlag         bool
+	healthFlag         bool
+	trialFlag          string
 )
 
 func init() {
@@ -67,6 +71,8 @@ func init() {
 	flag.StringVar(&configFile, "c", "", "Config file path")
 	flag.StringVar(&configFile, "config", "", "Config file path")
 	flag.BoolVar(&newKeyFlag, "new-key", false, "Print a new random key for a client and its key_hash, then exit")
+	flag.BoolVar(&healthFlag, "health", false, "Ask the Cholla that runs with this config whether it answers, then exit with 0 or 1")
+	flag.StringVar(&trialFlag, "trial", "", "For the deploy tool: "+trialUsage)
 	flag.BoolVar(&validateConfigFlag, "validate-config", false, "Validate config.yaml, models.yaml and profiles, then exit without starting the server")
 }
 func main() {
@@ -79,6 +85,26 @@ func main() {
 		key, hash := security.NewClientKey()
 		fmt.Printf("key:      %s\nkey_hash: %s\n", key, hash)
 		fmt.Fprintln(os.Stderr, "\nGive the key to the client and put key_hash in its entry under clients. The key is not kept anywhere and cannot be shown again.")
+		return
+	}
+
+	if healthFlag {
+		if err := askHealth(configFile); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("healthy")
+		return
+	}
+
+	if trialFlag != "" {
+		if err := runTrial(trialFlag, configFile, flag.Args()); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			if errors.Is(err, trial.ErrHosts) {
+				os.Exit(2) // not this program's fault
+			}
+			os.Exit(1)
+		}
 		return
 	}
 

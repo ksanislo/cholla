@@ -1,0 +1,54 @@
+# Written by Cholla's deploy.sh, at every activate and revert, from the release that is live.
+# What a machine needs beyond it goes into settings/service.conf, which is added at the end.
+[Unit]
+Description=Cholla, a gateway for local LLM hosts
+Documentation=https://github.com/ksanislo/cholla
+Wants=network-online.target
+After=network-online.target
+# The address to listen on may appear late at boot, so it never gives up.
+StartLimitIntervalSec=0
+
+[Service]
+User=cholla
+Group=cholla
+# After a power cut in the middle of an activation, the release that was live before comes back:
+# the new one has not been proven. And if there is no live folder at all, the one before is it.
+# This is only for a start that deploy.sh does not watch, which is what "changing" tells.
+ExecStartPre=+/bin/sh -c 'if [ -e @DIR@/activating ] && [ ! -e /run/cholla/changing ] && [ -d @DIR@-old ] && [ ! -e @DIR@-old/before-cholla ] && [ ! -e @DIR@-staging ]; then mv -T @DIR@ @DIR@-staging; fi; [ -d @DIR@ ] || mv -T @DIR@-old @DIR@'
+# The - is for that start without a live folder. All paths in the settings are relative to it, so
+# that a release reads its own files whatever its folder is called at the moment.
+WorkingDirectory=-@DIR@
+# The journal has the log.
+Environment=OLLA_FILE_OUTPUT=false
+ExecStart=@DIR@/cholla -c settings/cholla.yaml
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=2
+TimeoutStopSec=15
+# Cholla leaves its listening socket with systemd. During a restart, connections wait in it
+# instead of being refused. Only "systemctl stop" closes it.
+NotifyAccess=main
+FileDescriptorStoreMax=1
+# /var/lib/cholla, for the history of requests. The rest of the disk is read-only for it.
+StateDirectory=cholla
+StateDirectoryMode=0750
+# /run/cholla, a place for hold files that members of the group may write.
+RuntimeDirectory=cholla
+RuntimeDirectoryMode=0775
+RuntimeDirectoryPreserve=yes
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+# Not PrivateTmp: hold files of other programs are often in /tmp. It is read-only all the same.
+PrivateTmp=no
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

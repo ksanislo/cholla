@@ -63,6 +63,7 @@ func TestLoadAhead_WhenItsTurnHasCome(t *testing.T) {
 		{"a request now and then", []int{16, 2}, nil, []string{"m"}, []int{1}, nil, "a", ""},
 		{"just below half", []int{16, 2}, nil, []string{"m"}, []int{7}, nil, "a", ""},
 		{"half", []int{16, 2}, nil, []string{"m"}, []int{8}, nil, "a", "b"},
+		{"only a trial", []int{16, 2}, nil, []string{"m"}, []int{15}, func(g *gate) { g.endpoints[1].Availability = domain.NewAvailability(nil, false, 0).WithoutLoads() }, "a", ""},
 		{"switched off", []int{16, 2}, nil, []string{"m"}, []int{15}, func(g *gate) { g.models.LoadEmptyAt(0) }, "a", ""},
 		{"a small host answers one request alone", []int{2, 16}, nil, []string{"m"}, []int{0}, nil, "a", ""},
 		{"and has help for the next", []int{2, 16}, nil, []string{"m"}, []int{1}, nil, "a", "b"},

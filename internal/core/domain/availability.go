@@ -30,6 +30,9 @@ const (
 	// loaded, for requests on their way and clocks that disagree about when idling began.
 	idleUnloadMargin = time.Minute
 
+	// trialUnloadMargin is the same for WithoutLoads, whose requests all go out at once.
+	trialUnloadMargin = 5 * time.Second
+
 	// PausedRetryAfter is what clients are told to wait when only paused endpoints could
 	// have served them. Nobody knows when a pause ends, so this is just a polite pace.
 	PausedRetryAfter = 30 * time.Second
@@ -164,6 +167,7 @@ type pauseRules struct {
 	idleUnload     time.Duration
 	mu             sync.Mutex
 	onlyWhenLoaded bool
+	noLoads        bool
 }
 
 type holdCheck struct {
@@ -447,9 +451,11 @@ type PeerContext struct {
 	Tokens int64
 	// Open is set if it has a host that does not say, which may take more.
 	Open bool
+	// Loaded is set if it has a free place where the model is loaded.
+	Loaded bool
 }
 
-// SetPromised records how long a request to a peer may be, by model.
+// SetPromised records what a peer says about its models.
 func (a *Availability) SetPromised(contexts map[string]PeerContext) {
 	if a == nil {
 		return
@@ -496,6 +502,28 @@ func (a *Availability) OnlyWhenLoaded() bool {
 	return rules != nil && rules.onlyWhenLoaded
 }
 
+// WithoutLoads keeps every request away that could make the endpoint load a model, for an
+// instance that is only being tried beside the live one. Unlike OnlyWhenLoaded it is no
+// setting, and what is reported about the endpoint stays the same.
+func (a *Availability) WithoutLoads() *Availability {
+	old := a.rules.Load()
+	a.rules.Store(&pauseRules{findHolds: old.findHolds, onlyWhenLoaded: old.onlyWhenLoaded, idleUnload: old.idleUnload, noLoads: true})
+	return a
+}
+
+// NeedsLoaded reports whether a request may only go here for what is loaded, for whatever reason.
+func (a *Availability) NeedsLoaded() bool {
+	return a.OnlyWhenLoaded() || a.noLoads()
+}
+
+func (a *Availability) noLoads() bool {
+	if a == nil {
+		return false
+	}
+	rules := a.rules.Load()
+	return rules != nil && rules.noLoads
+}
+
 // idleUnload is how long the backend keeps an idle model, 0 if unknown.
 func (a *Availability) idleUnload() time.Duration {
 	if rules := a.rules.Load(); rules != nil {
@@ -508,13 +536,30 @@ func (a *Availability) idleUnload() time.Duration {
 // apart from any that it has just failed to load, unless it only takes requests for what it
 // has loaded. Whatever is not known for certain counts as not loaded.
 func (a *Availability) Loaded(models []string) []string {
+	if !a.OnlyWhenLoaded() && a.noLoads() {
+		return a.loaded(a.Offered(models))
+	}
+	return a.Offered(models)
+}
+
+// Offered is Loaded for a report to others, in which a trial does not show.
+func (a *Availability) Offered(models []string) []string {
 	if !a.OnlyWhenLoaded() {
 		if slices.ContainsFunc(models, func(m string) bool { return !a.MayLoad(m) }) {
 			return slices.DeleteFunc(slices.Clone(models), func(m string) bool { return !a.MayLoad(m) })
 		}
 		return models
 	}
+	return a.loaded(models)
+}
+
+func (a *Availability) loaded(models []string) []string {
 	state := a.backendState(loadedMaxAge)
+	if state == nil && a.noLoads() {
+		// A peer reports in another way. It would load a model too, unless it has a place where
+		// that is loaded.
+		return slices.DeleteFunc(slices.Clone(models), func(m string) bool { return !a.promisedContext(m).Loaded })
+	}
 	if state == nil || state.Paused != "" || a.unloadsSoon(state) {
 		return nil
 	}
@@ -534,6 +579,9 @@ func (a *Availability) unloadsSoon(state *BackendState) bool {
 	margin, idle := idleUnloadMargin, a.idleUnload()
 	if idle > 0 {
 		margin = min(margin, idle/2)
+	}
+	if !a.OnlyWhenLoaded() {
+		margin = trialUnloadMargin
 	}
 	switch {
 	case state.StaysLoaded:
@@ -557,7 +605,7 @@ func AcceptingRequests(endpoints []*Endpoint, wanted func(*Endpoint) []string) [
 			continue
 		}
 		models := wanted(endpoint)
-		if len(endpoint.Availability.Loaded(models)) == 0 && (len(models) > 0 || endpoint.Availability.OnlyWhenLoaded()) {
+		if len(endpoint.Availability.Loaded(models)) == 0 && (len(models) > 0 || endpoint.Availability.NeedsLoaded()) {
 			continue
 		}
 		accepting = append(accepting, endpoint)
