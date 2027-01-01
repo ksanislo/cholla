@@ -203,13 +203,16 @@ func TestTrial_OneTellsWhoseFaultItIs(t *testing.T) {
 		header string
 		status int
 		hosts  bool
+		slow   bool
 	}{
-		"not now":            {"Retry-After", http.StatusServiceUnavailable, true},
-		"without a time":     {"", http.StatusServiceUnavailable, false},
-		"by the host":        {constants.HeaderXOllaEndpoint, http.StatusInternalServerError, true},
-		"by the gateway":     {"", http.StatusInternalServerError, false},
-		"it knows no key":    {"", http.StatusUnauthorized, false},
-		"too many at a time": {"", http.StatusTooManyRequests, true},
+		"not now":            {"Retry-After", http.StatusServiceUnavailable, true, false},
+		"without a time":     {"", http.StatusServiceUnavailable, false, false},
+		"by the host":        {constants.HeaderXOllaEndpoint, http.StatusInternalServerError, true, false},
+		"by the gateway":     {"", http.StatusInternalServerError, false, false},
+		"it knows no key":    {"", http.StatusUnauthorized, false, false},
+		"too many at a time": {"", http.StatusTooManyRequests, true, false},
+		"no host in reach":   {"", http.StatusBadGateway, false, false},
+		"the host is slow":   {"", http.StatusBadGateway, true, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -223,10 +226,17 @@ func TestTrial_OneTellsWhoseFaultItIs(t *testing.T) {
 				if tt.header != "" {
 					w.Header().Set(tt.header, "1")
 				}
+				if tt.slow {
+					time.Sleep(60 * time.Millisecond)
+				}
 				w.WriteHeader(tt.status)
 			}))
 			defer s.Close()
 			trial.Stage = s.URL
+			trial.Config.Proxy.ResponseHeaderTimeout = time.Hour
+			if tt.slow {
+				trial.Config.Proxy.ResponseHeaderTimeout = 50 * time.Millisecond
+			}
 			err := trial.One(t.Context())
 			require.Error(t, err)
 			assert.Equal(t, tt.hosts, errors.Is(err, ErrHosts), err)
@@ -382,6 +392,10 @@ func TestTrial_NewWarnings(t *testing.T) {
 		"with colours":           {"08:00 \x1b[33mWARN\x1b[0m something else", 1},
 		"accepted":               {"08:00 WARN all right, really", 0},
 		"by the trial's own key": {"08:00 WARN Client rejected", 0},
+		"another message":        {`{"timestamp":"2027-01-01 07:38:37","level":"WARN","msg":"Endpoint gone","ms":1200}`, 1},
+		"now an error":           {`{"timestamp":"2027-01-01 07:38:37","level":"ERROR","msg":"Endpoint slow","ms":1200}`, 1},
+		"the same, more to it":   {`{"timestamp":"2027-01-01 07:38:37","level":"WARN","msg":"Endpoint slow","ms":5,"host":"a"}`, 0},
+		"a slow host at a start": {`{"level":"WARN","msg":"Starting without all endpoints, the others are still being asked","waiting_for":["a"]}`, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

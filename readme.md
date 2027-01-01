@@ -69,9 +69,11 @@ curl http://localhost:40114/olla/proxy/v1/chat/completions \
 
 The dashboard is at <http://localhost:40114/>. By default Cholla listens on `localhost` only and asks for no key. Before you let others reach it, [give each client a key](docs/content/configuration/clients.md).
 
-**Release archives.** `make release-cholla` builds `cholla-X.Y.Z-OS-ARCH.tar.gz` for `linux-amd64`, `linux-arm64` and `darwin-arm64`. Where a [release](https://github.com/ksanislo/cholla/releases) has such an archive attached, unpack it and run `./olla --config my-config.yaml` inside its folder. Otherwise build from source as above.
+**Release archives.** `make release-cholla` builds `cholla-X.Y.Z-OS-ARCH.tar.gz` for `linux-amd64`, `linux-arm64` and `darwin-arm64`. Where a [release](https://github.com/ksanislo/cholla/releases) has such an archive attached, unpack it and run `./cholla --config my-config.yaml` inside its folder. Otherwise build from source as above.
 
-**Not available for Cholla:** container images, the install script and `go install`. Those named in Olla's material install Olla, without the additions above.
+**As a service.** On Linux with systemd, `deploy.sh` from a release installs Cholla, and later tests each upgrade beside the live one before it goes live: see [Installing and upgrading as a service](docs/content/getting-started/upgrading.md).
+
+**Not available for Cholla:** container images and `go install`. Those named in Olla's material install Olla, without the additions above.
 
 **Names.** The binary, the headers (`X-Olla-*`), the paths (`/olla/...`) and the environment variables (`OLLA_*`) keep Olla's names on purpose, so that clients and linked gateways go on working. Most of the documentation calls the program Olla for the same reason.
 

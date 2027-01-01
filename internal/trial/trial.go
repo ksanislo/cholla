@@ -18,6 +18,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	proxyconfig "github.com/thushan/olla/internal/adapter/proxy/config"
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/constants"
 )
@@ -293,7 +294,9 @@ func (t *Trial) One(ctx context.Context) error {
 		model = free
 	}
 	t.freeWait = wait
+	began := time.Now()
 	a, err := t.ask(ctx, t.Stage+chatPath, bearer(t.anyKey()), chat(model))
+	took := time.Since(began)
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return fmt.Errorf("%w: a request for %s has waited for an answer all the time", ErrHosts, model)
@@ -305,7 +308,9 @@ func (t *Trial) One(ctx context.Context) error {
 	err = fmt.Errorf("a request for %s was answered with %d", model, a.status)
 	// A host's own refusal has its name, and "not now" has a time to come back.
 	if a.header.Get(constants.HeaderXOllaEndpoint) != "" || a.status == http.StatusTooManyRequests ||
-		a.status == http.StatusServiceUnavailable && a.header.Get("Retry-After") != "" {
+		a.status == http.StatusServiceUnavailable && a.header.Get("Retry-After") != "" ||
+		a.status >= http.StatusInternalServerError && took >= cmp.Or(t.Config.Proxy.ResponseHeaderTimeout, proxyconfig.DefaultResponseHeaderTimeout) {
+		// The last is a host that took the request and has not begun its answer in time.
 		return fmt.Errorf("%w: %w", ErrHosts, err)
 	}
 	return err

@@ -12,13 +12,18 @@
 #        downloads the latest release, or that one, or the newest beta or candidate, and takes the
 #        live settings along. --settings changes only them: it copies the live release.
 #        Then edit DIR-staging/settings. --replace throws away what is in staging.
-#   sudo DIR/deploy.sh test [--live URL]
-#        runs it beside the live one and compares them
+#   sudo DIR/deploy.sh test [--live URL | --nothing-live]
+#        runs it beside the live one and compares them. No host is made to load a model for it, so
+#        one has to have one loaded. --nothing-live is for when there is nothing to compare with
 #   sudo DIR/deploy.sh activate [--take-over UNIT...]
-#        rm -r DIR-old; mv DIR DIR-old; mv DIR-staging DIR; restart. It goes back by itself if
-#        the new one does not answer. --take-over replaces services that are not from this tool.
+#        mv DIR DIR-old; mv DIR-staging DIR; restart. It goes back by itself if the new one does not
+#        work, and only after that is what was in DIR-old before gone. --take-over replaces services
+#        that are not from this tool.
 #   sudo DIR/deploy.sh revert
 #        mv DIR DIR-staging; mv DIR-old DIR; restart
+#   sudo DIR/deploy.sh release-old [CODE]
+#        shows what is in DIR-old if that is not from this tool. Only with the code that it gives
+#        may the next activation delete it
 #   sudo DIR/deploy.sh status
 #   sudo DIR/deploy.sh install     stage, test and activate in one go. On a new machine: install
 #   sudo DIR/deploy.sh uninstall   leaves the live settings, the keys and the history
@@ -31,16 +36,23 @@ umask 022
 export LC_ALL=C
 
 site=https://github.com/ksanislo/cholla api=https://api.github.com/repos/ksanislo/cholla
-unit=/etc/systemd/system/cholla.service
+units=/etc/systemd/system
+unit=$units/cholla.service
+at_boot=cholla-deploy-boot.service  # is there only while something is open
 mark="# Written by Cholla's deploy.sh"
 log=/var/log/cholla-deploy.log
-lock=/run/lock/cholla-deploy.lock
+lock=/run/cholla-deploy.lock          # not in /run/lock, where anybody could hold it
+keep=/var/lib/cholla-deploy         # this script for the next boot, and downloads. Root's only
 changing=/run/cholla/changing       # the service tells linked gateways about it
 copy=/run/cholla-deploy.sh          # the folder this script is in moves while it works
 command=/usr/local/bin/cholla
 proof=15                            # seconds for the new one to become healthy, and again to answer
+port_patience=30                    # seconds if something else has its port
+patience=60                         # seconds to answer if it is only the hosts that are busy
 watched=5                           # seconds that it has to stay up after that
 tested_for=$((4 * 3600))            # hosts and keys change, so a test is not good for ever
+# What this tool notes in the folders.
+notes=(release program.sums staged unfinished tested activated activating reverting deploy-released)
 
 say() { echo "cholla: $*"; }
 fail() { note_failure "$*"; echo "cholla: $*" >&2; exit 1; }
@@ -50,12 +62,37 @@ field() { sed -n "s/^$2=//p" "$1/release" 2>/dev/null; }
 name_of() { [[ ! -d $1 ]] && echo nothing || { local v; v=$(field "$1" version); echo "${v:-something not from this tool}"; }; }
 ours() { [[ -f $unit ]] && grep -qF "$mark" "$unit"; }
 property() { systemctl show cholla -p "$1" --value; }
+# The wall clock may be set at any time, which must not end a wait or keep it from ending.
+now() { local up; read -r up _ </proc/uptime; echo "${up%.*}"; }
+boot_id() { cat /proc/sys/kernel/random/boot_id; }
+# While nothing listens on a port, a connection to it can get that very port as its own, meets itself
+# and keeps the port from who wants to listen there. So questions come from below the kernel's range.
+from_below=(--local-port 20000-32000)
+answers_at() { [[ -n $1 ]] && curl -s "${from_below[@]}" -m 3 -o /dev/null "$1/internal/health"; }
+# port_note ADDRESS: the kernel gives ports in its range to outgoing connections, and as long as one
+# has the gateway's, nothing can listen there.
+port_note() {
+  local port=${1##*:} low high part reserved
+  port=${port%%/*}
+  [[ $port =~ ^[0-9]+$ ]] || return 0
+  read -r low high </proc/sys/net/ipv4/ip_local_port_range || return 0
+  ((port >= low && port <= high)) || return 0
+  reserved=$(cat /proc/sys/net/ipv4/ip_local_reserved_ports 2>/dev/null || true)
+  for part in ${reserved//,/ }; do ((port < ${part%-*} || port > ${part#*-})) || return 0; done
+  say "NOTE: the kernel may give port $port to an outgoing connection of any program, and then the gateway cannot start until that ends. This line in /etc/sysctl.d/90-cholla.conf, and then \"sysctl --system\", reserves it: net.ipv4.ip_local_reserved_ports = ${reserved:+$reserved,}$port"
+}
+# port_taken: the last start of the service failed because of that.
+port_taken() {
+  local run
+  run=$(property InvocationID)
+  [[ -n $run ]] && journalctl "_SYSTEMD_INVOCATION_ID=$run" -n 50 --no-pager -o cat 2>/dev/null | grep -q 'address already in use'
+}
 in_container() { systemd-detect-virt --container --quiet; }
 
 # Only for this tool's own tests: releases from a server on this machine, and only inside a
 # container. They are marked, and no other machine activates one.
 if [[ -n ${CHOLLA_TEST_RELEASES:-} ]]; then
-  [[ $CHOLLA_TEST_RELEASES == http://127.0.0.1:* ]] && in_container || { echo "CHOLLA_TEST_RELEASES is only for tests in a container" >&2; exit 1; }
+  [[ $CHOLLA_TEST_RELEASES =~ ^http://127\.0\.0\.1:[0-9]+$ ]] && in_container || { echo "CHOLLA_TEST_RELEASES is only for tests in a container" >&2; exit 1; }
   site=$CHOLLA_TEST_RELEASES api=$CHOLLA_TEST_RELEASES/api
 fi
 
@@ -71,33 +108,68 @@ kind_of() {
 # A link could lead to something that is not in the folder, so that there must be none.
 fingerprint() (
   cd "$1" || exit 1
-  odd=$(find . ! -type f ! -type d -print -quit)
+  odd=$(find . \( -path ./replaced -o -path ./older \) -prune -o ! -type f ! -type d -print -quit)
   [[ -z $odd ]] || { echo "cholla: $1/$odd is neither a file nor a folder" >&2; exit 1; }
   {
-    find . -type d ! -path './replaced*' -print0 | sort -z
-    find . -type f ! -path ./tested ! -path ./activated ! -path ./activating ! -path './replaced/*' -print0 | sort -z | xargs -0 sha256sum --
+    find . \( -path ./replaced -o -path ./older \) -prune -o -type d -print0 | sort -z
+    find . \( -path ./replaced -o -path ./older \) -prune -o -type f ! -path ./tested ! -path ./activated ! -path ./activating \
+      ! -path ./reverting ! -path ./unfinished ! -path ./deploy-released -print0 | sort -z | xargs -0 sha256sum --
   } | sha256sum | cut -d' ' -f1
 )
 
-# one_disk: a rename is only one step within a file system.
+# one_disk: a rename is only one step within a file system, and a mount in the way makes it fail.
 one_disk() {
   local folder place
   place=$(stat -c %d "$(dirname "$dir")")
   for folder in "$dir" "$dir-staging" "$dir-old"; do
     [[ ! -L $folder ]] || fail "$folder is a link, it has to be a folder"
     [[ ! -e $folder || $(stat -c %d "$folder") == "$place" ]] || fail "$folder is on another disk than $(dirname "$dir")"
+    ! awk -v at="$folder" '$5 == at || index($5, at "/") == 1 { found = 1 } END { exit !found }' /proc/self/mountinfo ||
+      fail "something is mounted at or in $folder, so that it cannot be renamed"
   done
 }
 
 # program FOLDER ARGUMENTS...: runs its cholla as the service would, without the sandbox.
+# limit is for how many seconds at most.
 program() (
   cd "$1" || exit 1
+  for name in $(compgen -e OLLA_); do unset "$name"; done
+  # By the environment and not as arguments, which everybody on the machine can read.
+  # Those that change how root's own commands run are left out.
+  while IFS= read -r pair; do
+    [[ ! $pair =~ ^[A-Za-z_][A-Za-z0-9_]*= || $pair =~ ^(PATH|IFS|ENV|SHELLOPTS|LD_[^=]*|BASH[^=]*)= ]] || export "${pair?}"
+  done < <(environment "$1")
   shift
-  settings=() known=()
-  read -ra settings <<<"$(property Environment)"
-  for s in "${settings[@]}"; do [[ $s != OLLA_[A-Z]*=* ]] || known+=("$s"); done
-  exec runuser -u cholla -- env "${known[@]}" "./cholla" -c settings/cholla.yaml "$@"
+  exec ${limit:+timeout -k 2 "$limit"} runuser -u cholla -- ./cholla -c settings/cholla.yaml "$@"
 )
+
+# environment FOLDER: the variables that the service gets, one in a line.
+environment() {
+  local line file
+  while IFS= read -r line; do
+    case $line in
+      Environment=*) words "${line#*=}" ;;
+      EnvironmentFile=*)
+        file=${line#*=}
+        [[ ! -r ${file#-} ]] || sed -nE "s/^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=([\"']?)(.*)\2[[:space:]]*$/\1=\3/p" "${file#-}"
+        ;;
+    esac
+  done < <(unit_of "$1" "$1")
+}
+
+# words TEXT: split at spaces that are not in quotes, as systemd does.
+words() {
+  local char word='' quote='' i
+  for ((i = 0; i < ${#1}; i++)); do
+    char=${1:i:1}
+    if [[ -n $quote ]]; then
+      if [[ $char == "$quote" ]]; then quote=; else word+=$char; fi
+    elif [[ $char == [\"\'] ]]; then quote=$char
+    elif [[ $char == [[:space:]] ]]; then [[ -z $word ]] || printf '%s\n' "$word"; word=
+    else word+=$char; fi
+  done
+  [[ -z $word ]] || printf '%s\n' "$word"
+}
 
 valid() {
   local report
@@ -123,7 +195,7 @@ genuine() { (cd "$1" && sha256sum -c --status --strict program.sums); }
 
 # ---- stage
 
-get() { curl -fsSL --retry 3 --connect-timeout 20 "$@"; }
+get() { curl -fsSL --proto "=${site%%:*}" --retry 3 --connect-timeout 20 "$@"; }
 
 find_version() {
   case $want in
@@ -144,14 +216,15 @@ find_version() {
 }
 
 download() {
-  local to=$dir-staging/download arch name sum
+  local to=$keep/download arch name sum
   case $(uname -m) in
     x86_64) arch=amd64 ;;
     aarch64 | arm64) arch=arm64 ;;
     *) fail "there is no release for $(uname -m)" ;;
   esac
   name=cholla-$version-linux-$arch
-  mkdir "$to"
+  rm -rf "${to:?}"
+  install -d -m 0700 "$keep" "$to"
   say "downloading $version"
   get -o "$to/archive" "$site/releases/download/cholla-v$version/$name.tar.gz" || fail "cannot download $name.tar.gz"
   get -o "$to/sums" "$site/releases/download/cholla-v$version/cholla-$version-checksums.txt" || fail "cannot download the checksums of $version"
@@ -162,38 +235,54 @@ download() {
   [[ -x $to/$name/cholla && -f $to/$name/deploy.sh && -f $to/$name/cholla.service ]] || fail "$version is from before this tool, which cannot deploy it"
   rm "$to/archive" "$to/sums"
   (cd "$to/$name" && find . -type f -print0 | sort -z | xargs -0 sha256sum --) >"$to/program.sums"
-  find "$to/$name" -mindepth 1 -maxdepth 1 -exec mv -t "$dir-staging" {} +
-  mv "$to/program.sums" "$dir-staging/"
-  rm -r "$to"
+  mv -T "$to/$name" "$to/release"
+  checksum=$sum
+}
+
+# unpack moves what download has got into staging.
+unpack() {
+  find "$keep/download/release" -mindepth 1 -maxdepth 1 -exec mv -t "$dir-staging" {} +
+  mv "$keep/download/program.sums" "$dir-staging/"
+  rm -rf "${keep:?}/download"
   {
     echo "version=$version"
-    echo "commit=$("$dir-staging/cholla" --version 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g' | grep -oiE 'commit[: ]+[0-9a-f]{7,40}' | grep -oE '[0-9a-f]{7,40}$' | head -1)"
-    echo "checksum=$sum"
+    echo "commit=$(runuser -u cholla -- "$dir-staging/cholla" --version 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g' | grep -oiE 'commit[: ]+[0-9a-f]{7,40}' | grep -oE '[0-9a-f]{7,40}$' | head -1)"
+    echo "checksum=$checksum"
     echo "from=$site"
   } >"$dir-staging/release"
 }
 
 stage() {
-  local part settled= base
+  local part settled= base names checksum
   one_disk
   if [[ -e $dir-staging ]]; then
     [[ -n $replace ]] || fail "$dir-staging holds $(name_of "$dir-staging") already. Go on with it, or throw it away with --replace"
-    rm -rf "$dir-staging"
+    names=$(foreign "$dir-staging" | head -4 | xargs)
+    [[ -z $names || -e $dir-staging/unfinished ]] || fail "$dir-staging has files that this tool has not put there: $names. Take them away first"
   fi
   id -u cholla >/dev/null 2>&1 ||
     useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin cholla
-  [[ -n $only_settings ]] || find_version
-  mkdir -p "$(dirname "$dir")"
-  trap 'rm -rf "$dir-staging"' EXIT # until it is complete
-  mkdir "$dir-staging"
+  # Everything is got and checked before anything that was staged is thrown away.
+  trap 'rm -rf "${keep:?}/download"' EXIT
   if [[ -n $only_settings ]]; then
     complete "$dir" || fail "there is no live release to copy"
+    genuine "$dir" || fail "the program in $dir is not the one that was released. Stage the version again: stage $(field "$dir" version)"
+  else
+    find_version
+    download
+  fi
+  rm -rf "${dir:?}-staging"
+  mkdir -p "$(dirname "$dir")"
+  trap 'rm -rf "${dir:?}-staging" "${keep:?}/download"' EXIT # until it is complete
+  mkdir "$dir-staging"
+  touch "$dir-staging/unfinished"
+  if [[ -n $only_settings ]]; then
     cp -R "$dir/." "$dir-staging/"
-    rm -rf "$dir-staging"/{staged,tested,activated,activating,replaced,before-cholla}
-    genuine "$dir-staging" || fail "the program in $dir is not the one that was released. Stage the version again: stage $(field "$dir" version)"
+    for part in "${notes[@]}"; do [[ $part == release || $part == program.sums || $part == unfinished ]] || rm -f "${dir:?}-staging/$part"; done
+    rm -rf "${dir:?}-staging"/{replaced,older,before-cholla}
     version=$(field "$dir" version)
   else
-    download
+    unpack
     for part in settings keys; do
       if [[ -d $dir/$part ]]; then cp -R "$dir/$part" "$dir-staging/"; settled=1; else mkdir "$dir-staging/$part"; fi
     done
@@ -203,8 +292,10 @@ stage() {
     fi
   fi
   if complete "$dir"; then
-    base=$(fingerprint "$dir") || fail "$dir cannot be read"
-    if [[ $base != "$(cat "$dir/activated" 2>/dev/null)" ]]; then
+    base=$(print_or_odd "$dir")
+    if [[ $base == odd ]]; then
+      say "NOTE: $dir has links in it or cannot be read. The settings and keys are taken as they are now"
+    elif [[ $base != "$(cat "$dir/activated" 2>/dev/null)" ]]; then
       say "NOTE: somebody has edited $dir after it was activated. The settings and keys are taken as they are now"
     fi
   else
@@ -213,9 +304,14 @@ stage() {
   rights "$dir-staging" "$who"
   if command -v restorecon >/dev/null; then restorecon -RF "$dir-staging" || true; fi
   echo "$base" >"$dir-staging/staged" # last, because it says that staging is complete
+  rm "${dir:?}-staging/unfinished"
   trap - EXIT
   record "$version, $(kind_of "$version")"
   say "$version is in $dir-staging, $(kind_of "$version"), with ${settled:+the live settings}$([[ -n $settled || -n $only_settings ]] || echo "the default settings"). Edit $dir-staging/settings if needed, then: sudo $me test"
+  port_note "$(program "$dir-staging" --trial address 2>/dev/null || true)"
+  if [[ -d $dir-old && -n $(not_ours "$dir-old") ]] && ! released "$dir-old"; then
+    say "NOTE: $dir-old is not deleted before you allow it, see: sudo $me release-old"
+  fi
 }
 
 # ---- test
@@ -235,7 +331,7 @@ free_port() {
 }
 
 test_staged() {
-  local print port staged faults=0 logs=/run/cholla-deploy.logs began streams=() took run place apart=
+  local print port staged address against faults=0 logs=/run/cholla-deploy.logs began streams=() took run place apart=
   complete "$dir-staging" || fail "$dir-staging holds nothing complete. Begin with: stage"
   genuine "$dir-staging" || fail "the program in $dir-staging is not the one that was released"
   one_disk
@@ -246,6 +342,18 @@ test_staged() {
     fail "paths in the settings have to be relative to the release, such as keys/name.key, or it would read the files of another one"
   fi
   valid "$dir-staging" || fail "$version does not accept its settings, see above"
+  port_note "$(program "$dir-staging" --trial address)"
+  if [[ -z $live_at ]]; then
+    if is_up; then address=$(program "$dir" --trial address); else address=$(program "$dir-staging" --trial address); fi
+    if answers_at "$address"; then live_at=$address; fi
+  fi
+  if [[ -n $nothing_live ]]; then
+    [[ -z $live_at ]] || fail "there is a live one at $live_at, so it is compared with that. Leave --nothing-live out"
+    against=nothing
+  else
+    [[ -n $live_at ]] || fail "nothing to compare: no live one answers at $address. If it is somewhere else, give --live URL. If there is really none, or it is down, say --nothing-live"
+    against=$live_at
+  fi
 
   trap stop_staged EXIT
   stop_staged
@@ -261,24 +369,25 @@ test_staged() {
     unit_of "$dir-staging" "$dir-staging" | grep -vE '^(ExecStartPre|FileDescriptorStoreMax|Restart|RuntimeDirectoryPreserve)=' |
       sed 's/^\(StateDirectory\|RuntimeDirectory\)=cholla$/\1=cholla-staging/'
     printf '\n[Service]\nReadWritePaths=\nBindPaths=\nReadOnlyPaths=-/run/cholla\n%s' "$apart"
-    printf 'Restart=no\nEnvironment=OLLA_SERVER_HOST=127.0.0.1 OLLA_SERVER_PORT=%s\n' "$port"
+    # OLLA_TRIAL keeps every request away that could make a host load a model.
+    printf 'Restart=no\nEnvironment=OLLA_SERVER_HOST=127.0.0.1 OLLA_SERVER_PORT=%s OLLA_TRIAL=true\n' "$port"
   } >/run/systemd/system/cholla-staging.service
   systemctl daemon-reload
   say "testing $version at $staged${live_at:+ against $live_at}"
   systemctl start cholla-staging || { journalctl -u cholla-staging -n 15 --no-pager -o cat >&2; fail "$version does not start"; }
   run=$(systemctl show cholla-staging -p InvocationID --value)
-  began=$SECONDS
+  began=$(now)
   until curl -fs -m 2 -o /dev/null "$staged/internal/health"; do
-    systemctl is-active --quiet cholla-staging && ((SECONDS < began + proof)) || { journalctl -u cholla-staging -n 15 --no-pager -o cat >&2; fail "$version does not become healthy"; }
+    systemctl is-active --quiet cholla-staging && (($(now) < began + proof)) || { journalctl -u cholla-staging -n 15 --no-pager -o cat >&2; fail "$version does not become healthy"; }
     sleep 0.2
   done
-  if [[ -z $live_at ]] && complete "$dir" && systemctl is-active --quiet cholla; then live_at=$(program "$dir" --trial address); fi
   program "$dir-staging" --trial all "$staged" ${live_at:+"$live_at"} || faults=1
 
-  mkdir -p "$logs"
+  install -d -o root -g cholla -m 0750 "$logs" # the journal is not for everybody
   journalctl "_SYSTEMD_INVOCATION_ID=$run" --no-pager -o cat >"$logs/staged" # not those of earlier tests
   journalctl -u cholla --since -7d --no-pager -o cat >"$logs/live" 2>/dev/null || true
-  chmod -R a+rX "$logs"
+  chown root:cholla "$logs"/*
+  chmod 0640 "$logs"/*
   program "$dir-staging" --trial log "$logs/staged" "$logs/live" || faults=1
 
   # An open page and a connection that is half way through a request must not hold up a restart.
@@ -296,12 +405,22 @@ test_staged() {
 
   ((faults == 0)) || fail "$version has not passed, see BAD above. Nothing was changed"
   [[ $(fingerprint "$dir-staging") == "$print" ]] || fail "$dir-staging was changed during the test. Test again"
-  echo "$print $(cat /etc/machine-id) $(date +%s)" >"$dir-staging/tested"
-  record "$version passed"
-  say "$version has passed. Within $((tested_for / 3600)) hours: sudo $me activate"
+  echo "$print $(cat /etc/machine-id) $(boot_id) $(now) $against" >"$dir-staging/tested"
+  record "$version passed, against $against"
+  say "$version has passed. Within $((tested_for / 3600)) hours, and before a restart of the machine: sudo $me activate"
 }
 
 # ---- activate and revert
+#
+# What is open while the folders are being changed is said by notes in them, which outlive a power
+# cut:
+#   DIR-staging/activating   an activation that has not got as far as DIR
+#   DIR/activating           it has, but the new release is not proven
+#   DIR/reverting            a revert that has not begun, or was taken back
+#   DIR-staging/reverting    it is in place, but the release before is not proven again. "up" in it
+#                            says that the other one worked
+# The one that was DIR-old goes along in "older" and is deleted only after the proof. Every state can be
+# finished or undone from there: by repair at the next call, and by boot before anything starts.
 
 # unit_of FOLDER PLACE: the service file of the release in FOLDER when it is at PLACE.
 unit_of() {
@@ -316,9 +435,9 @@ keep_before() {
   rm -rf "$to.new" "$to"
   mkdir -p "$to.new"
   for name; do
-    [[ -f /etc/systemd/system/$name.service ]] || fail "there is no /etc/systemd/system/$name.service"
-    cp -a "/etc/systemd/system/$name.service" "$to.new/"
-    [[ ! -d /etc/systemd/system/$name.service.d ]] || cp -a "/etc/systemd/system/$name.service.d" "$to.new/"
+    [[ -f $units/$name.service ]] || fail "there is no $units/$name.service"
+    cp -a "$units/$name.service" "$to.new/"
+    [[ ! -d $units/$name.service.d ]] || cp -a "$units/$name.service.d" "$to.new/"
     ! systemctl is-enabled --quiet "$name" || touch "$to.new/$name.enabled"
     ! systemctl is-active --quiet "$name" || touch "$to.new/$name.active"
   done
@@ -326,73 +445,124 @@ keep_before() {
 }
 before() { find "$1/before-cholla" -maxdepth 1 -name '*.service' -printf '%f\n' 2>/dev/null | sed 's/\.service$//' | sort; }
 
-# run_live: has systemd run what is in the live folder now, whatever ran before.
-run_live() {
-  local pid name end names
+put_unit() { # FILE NAME, in one step
+  cp -a "$1" "$units/$2.new"
+  mv -T "$units/$2.new" "$units/$2"
+}
+
+# place_units: the service files that belong to the live folder. The new ones are there before old ones
+# go, and it can be done again after it was broken off anywhere.
+place_units() {
+  local name names
   if [[ -d $dir/before-cholla ]]; then
-    # Back to services that are not from this tool. They must not find the port taken.
-    systemctl disable --quiet cholla 2>/dev/null || true
-    systemctl stop cholla 2>/dev/null || true
-    rm -f "$unit"
     names=$(before "$dir")
-    for name in $names; do cp -a "$dir/before-cholla/$name.service"* /etc/systemd/system/; done
-    systemctl daemon-reload
     for name in $names; do
-      [[ ! -e $dir/before-cholla/$name.enabled ]] || systemctl enable --quiet "$name"
-      [[ ! -e $dir/before-cholla/$name.active ]] || systemctl start "$name"
+      if [[ $name == cholla ]]; then continue; fi
+      put_unit "$dir/before-cholla/$name.service" "$name.service"
+      [[ ! -d $dir/before-cholla/$name.service.d ]] || cp -a "$dir/before-cholla/$name.service.d" "$units/"
     done
+    if [[ -f $dir/before-cholla/cholla.service ]]; then
+      [[ ! -d $dir/before-cholla/cholla.service.d ]] || cp -a "$dir/before-cholla/cholla.service.d" "$units/"
+      put_unit "$dir/before-cholla/cholla.service" cholla.service
+    elif ours; then
+      systemctl disable --quiet cholla 2>/dev/null || true
+      rm -f "$unit"
+    fi
+    systemctl daemon-reload
+    for name in $names; do [[ ! -e $dir/before-cholla/$name.enabled ]] || systemctl enable --quiet "$name"; done
     return
   fi
-  if [[ -d $dir-old/before-cholla ]]; then
-    names=$(before "$dir-old")
-    for name in $names; do
-      if [[ $name != cholla ]] || ! ours; then
-        systemctl disable --quiet "$name" 2>/dev/null || true
-        timeout 10 systemctl stop "$name" || systemctl kill -s KILL "$name" || true
-        rm -rf "/etc/systemd/system/$name.service" "/etc/systemd/system/$name.service.d"
-      fi
-    done
-  fi
+  complete "$dir" || return 0
   unit_of "$dir" "$dir" >"$unit.new"
-  mv "$unit.new" "$unit"
+  mv -T "$unit.new" "$unit"
+  [[ ! -d $dir-old/before-cholla || ! -e $dir/activating ]] || rm -rf "$unit.d" # it was for the old service
   systemctl daemon-reload
   systemctl enable --quiet cholla
+}
+
+# run_live: has systemd run what is in the live folder now, whatever ran before.
+run_live() {
+  local pid name end
+  if [[ -d $dir/before-cholla ]]; then
+    # Back to services that are not from this tool. They must not find the port taken.
+    if ours; then systemctl stop cholla 2>/dev/null || true; fi
+    place_units
+    for name in $(before "$dir"); do [[ ! -e $dir/before-cholla/$name.active ]] || systemctl start "$name" || true; done
+    return
+  fi
+  place_units
+  if [[ -e $dir/activating ]]; then
+    for name in $(before "$dir-old"); do
+      if [[ $name == cholla ]]; then continue; fi
+      systemctl disable --quiet "$name" 2>/dev/null || true
+      timeout 10 systemctl stop "$name" || systemctl kill -s KILL "$name" || true
+    done
+  fi
   pid=$(property MainPID)
   systemctl reset-failed cholla 2>/dev/null || true
   systemctl restart --no-block cholla
   # It gets 5 seconds to finish its answers. New connections wait meanwhile.
-  end=$((SECONDS + 5))
+  end=$(($(now) + 5))
   while [[ $pid != 0 && -e /proc/$pid ]]; do
-    if ((SECONDS >= end)); then kill -9 "$pid" 2>/dev/null || true; break; fi
+    if (($(now) >= end)); then kill -9 "$pid" 2>/dev/null || true; break; fi
     sleep 0.05
   done
 }
 
 runs_live() { local pid; pid=$(property MainPID); [[ $pid != 0 && /proc/$pid/exe -ef $dir/cholla ]]; }
 
+# is_up: the live release runs and is healthy. Many checks protect just that, and must not be in
+# the way when there is nothing to protect.
+is_up() { complete "$dir" && runs_live && program "$dir" --health >/dev/null 2>&1; }
+
 # runs_another: the folders were renamed, and the restart did not come any more.
-runs_another() { ours && systemctl is-active --quiet cholla && ! runs_live && genuine "$dir"; }
+runs_another() { ours && systemctl is-active --quiet cholla && ! runs_live && complete "$dir"; }
 
 # prove: it is healthy and stays so as the same process, and a host answers through it.
 prove() {
-  local end=$((SECONDS + proof)) pid=0 name
+  local end pid=0 name began code taken= ends=3 last
   if [[ -d $dir/before-cholla ]]; then
     sleep 3
     for name in $(before "$dir"); do [[ ! -e $dir/before-cholla/$name.active ]] || systemctl is-active --quiet "$name" || return 1; done
     return 0
   fi
+  began=$(now)
+  end=$((began + proof))
   while :; do
-    ((SECONDS < end)) || { say "it is not healthy after $proof seconds"; return 1; }
-    (($(property NRestarts) < 3)) || { say "it ends again and again"; return 1; } # a restart by hand counts from 0
+    if ! runs_live && port_taken; then
+      # That is not the fault of this release, and systemd starts it again every 2 seconds. What
+      # comes after that gets its full time.
+      last=$(property NRestarts)
+      if [[ -z $taken ]]; then say "its port is taken by something else. It is tried again for $port_patience seconds"; fi
+      taken=1
+      (($(now) < began + port_patience)) || { say "its port is still taken, which is no fault of this release. To see by what: ss -tanp | grep :$(program "$dir" --trial address | sed 's/.*://')"; return 1; }
+      end=$(($(now) + proof)) ends=$((last + 3))
+      sleep 0.5
+      continue
+    fi
+    (($(now) < end)) || { say "it is not healthy after $proof seconds"; return 1; }
+    (($(property NRestarts) < ends)) || { say "it ends again and again"; return 1; } # a restart by hand counts from 0
     sleep 0.2
     runs_live || continue
     pid=$(property MainPID)
     if program "$dir" --health >/dev/null 2>&1 && runs_live && [[ $(property MainPID) == "$pid" ]]; then break; fi
   done
   [[ -z $fresh ]] || { sleep 2; [[ $(property MainPID) == "$pid" ]]; return; } # a new machine may have no host yet
-  end=$((SECONDS + proof))
-  until program "$dir" --trial answer 2>/run/cholla-deploy.answer; do
-    ((SECONDS < end)) || { say "no host answers through it: $(tail -1 /run/cholla-deploy.answer)"; return 1; }
+  # Only what is this program's own doing counts against it. Hosts that are busy get more time, and
+  # after that it stays all the same.
+  began=$(now)
+  while :; do
+    code=0
+    limit=$((began + patience - $(now))) program "$dir" --trial answer 2>/run/cholla-deploy.answer || code=$?
+    [[ $code != 0 ]] || break
+    [[ $(property MainPID) == "$pid" ]] || { say "it has crashed since it became healthy"; return 1; }
+    if ((code == 2 || code == 124)); then
+      (($(now) < began + patience)) || { say "it is healthy, but no host has answered within $patience seconds: $(tail -1 /run/cholla-deploy.answer)"; break; }
+    elif (($(now) >= began + proof)); then
+      say "no host answers through it: $(tail -1 /run/cholla-deploy.answer)"
+      [[ -n $answered ]] || { say "that was so before, too"; break; }
+      return 1
+    fi
     sleep 0.5
   done
   # It serves already, so this costs nobody anything.
@@ -410,9 +580,10 @@ start_probe() {
   (
     exec 9>&-
     while :; do
-      curl -s -o /dev/null -m 30 -w '%{http_code} %{time_total}\n' "$probe_at/internal/health" >>/run/cholla-deploy.probe || true
+      echo "asks $(cut -d' ' -f1 /proc/uptime)"
+      curl -s "${from_below[@]}" -o /dev/null -m 30 -w '%{http_code} %{time_total}\n' "$probe_at/internal/health" || true
       sleep 0.1
-    done
+    done >>/run/cholla-deploy.probe
   ) &
   probe=$!
 }
@@ -423,19 +594,58 @@ stop_probe() {
   kill "$probe" 2>/dev/null || true
   wait "$probe" 2>/dev/null || true
   probe=
-  gap=$(awk '{ if ($1 == "200") { if ($2 > w) w = $2 } else lost++ } END { printf "longest wait %.1f s, %d of %d refused", w, lost, NR }' /run/cholla-deploy.probe)
+  gap=$(awk -v end="$(cut -d' ' -f1 /proc/uptime)" '
+    $1 == "asks" { asked = $2; n++; next }
+    { if ($1 == "200") { if ($2 > w) w = $2 } else lost++; asked = 0 }
+    END { if (asked && end - asked > 1) waits = sprintf(", and one still waits after %.0f s", end - asked); printf "longest wait %.1f s, %d of %d refused%s", w, lost, n, waits }' /run/cholla-deploy.probe)
 }
 
-# The folder is the service's. What is there is replaced and never followed, if it is a link.
-begin_changing() { rm -f "$changing"; (set -C; echo $$ >"$changing"); }
-done_changing() { rm -f "$changing"; }
+# begin_changing says that something is open, to linked gateways and to the next boot.
+begin_changing() {
+  local name after=cholla.service
+  for name in "${take_over[@]}" $(before "$dir-old"); do after+=" $name.service"; done
+  install -d -m 0700 "$keep"
+  cat "$self" >"$keep/deploy.sh"
+  cat >"$units/$at_boot.new" <<EOF
+$mark, only while something is being changed
+[Unit]
+Description=Undoes or finishes a deployment of Cholla that a power cut has broken off
+DefaultDependencies=yes
+Before=$after
+[Service]
+Type=oneshot
+ExecStart=/bin/bash $keep/deploy.sh run boot --dir $dir
+[Install]
+WantedBy=multi-user.target
+EOF
+  mv -T "$units/$at_boot.new" "$units/$at_boot"
+  mkdir -p "$units/multi-user.target.wants"
+  ln -sfn "$units/$at_boot" "$units/multi-user.target.wants/$at_boot"
+  # The folder is the service's. What is there is replaced and never followed, if it is a link.
+  mkdir -p "${changing%/*}"
+  rm -rf "$changing"
+  (set -C; echo $$ >"$changing")
+  open=1
+  sync
+}
+done_changing() {
+  rm -f "$units/multi-user.target.wants/$at_boot" "$units/$at_boot"
+  rm -rf "$keep" "$changing"
+  open=
+}
+
 settle() { # the live one is proven
-  local print
+  local print name
+  if [[ -e $dir/activating ]]; then
+    # The services from before are kept in DIR-old, and not needed any more.
+    for name in $(before "$dir-old"); do [[ $name == cholla ]] || rm -rf "$units/$name.service" "$units/$name.service.d"; done
+  fi
   # One that only came back keeps its own, so that an edit by hand is still seen.
-  if [[ -e $dir/activating || ! -e $dir/activated ]] && print=$(fingerprint "$dir"); then echo "$print" >"$dir/activated"; fi
-  rm -f "$dir/activating" "$dir/tested"
+  if [[ -e $dir/activating || ! -e $dir/activated ]] && complete "$dir" && print=$(fingerprint "$dir"); then echo "$print" >"$dir/activated"; fi
+  rm -f "$dir/activating" "$dir/reverting" "$dir/tested" "$dir/deploy-released" "$dir-staging/reverting" "$dir-staging/activating"
+  rm -rf --one-file-system "$dir/older"
   if [[ -d $dir/before-cholla ]]; then rm -rf "$dir/before-cholla" "$dir/activated"; rmdir "$dir" 2>/dev/null || true; fi
-  [[ -e $command && ! -L $command ]] || ! complete "$dir" || ln -sfn "$dir/cholla" "$command"
+  [[ -e $command || -L $command ]] || ! complete "$dir" || ln -s "$dir/cholla" "$command"
   sync
   done_changing
 }
@@ -448,32 +658,51 @@ go_back() {
     mv -T "$dir-staging" "$dir/replaced"; pause_here 5
   fi
   mv -T "$dir" "$dir-staging"; pause_here 6
-  mv -T "$dir-old" "$dir"; pause_here 7
+  # If the one before was down and damaged, and the one before that is not, then that one it is.
+  if [[ -n ${was_down:-} && -d $dir-staging/older && -n $(no_way_back "$dir-old") && -z $(no_way_back "$dir-staging/older") ]]; then
+    mv -T "$dir-staging/older" "$dir"
+  else
+    mv -T "$dir-old" "$dir"; pause_here 7
+    [[ ! -d $dir-staging/older ]] || mv -T "$dir-staging/older" "$dir-old"
+  fi
   rm -f "$dir-staging/activating" "$dir-staging/tested"
   run_live; pause_here 8
 }
 
-# repair: finishes or undoes what was broken off, by a kill or a power cut. Sets $repaired.
-repair() {
+# go_forward takes a revert back.
+go_forward() {
+  mv -T "$dir" "$dir-old"; pause_here 9
+  mv -T "$dir-staging" "$dir"; pause_here 10
+  [[ ! -d $dir/replaced ]] || mv -T "$dir/replaced" "$dir-staging"
+  run_live
+}
+
+# place_folders undoes what was broken off between two renames. Sets $repaired.
+place_folders() {
   repaired=
   if [[ -d $dir/replaced && ! -e $dir-staging ]]; then
-    mv -T "$dir/replaced" "$dir-staging" # a revert that had not begun yet
+    mv -T "$dir/replaced" "$dir-staging"
     repaired="the revert had not begun, nothing is changed"
   fi
   if [[ ! -e $dir && -d $dir-old ]]; then
     mv -T "$dir-old" "$dir"
     repaired="$(name_of "$dir") is live"
   fi
+  if [[ -d $dir-staging/older && ! -e $dir-old ]]; then mv -T "$dir-staging/older" "$dir-old"; fi
   if [[ -e $dir-staging/activating ]]; then
     rm -f "$dir-staging/activating" "$dir-staging/tested"
-    # It may be half deleted, and then it is no way back.
-    [[ ! -d $dir-old ]] || [[ -d $dir-old/before-cholla ]] || [[ $(fingerprint "$dir-old") == "$(cat "$dir-old/activated" 2>/dev/null)" ]] || rm -rf "$dir-old"
     repaired=${repaired:-"the activation had not begun, $(name_of "$dir") is still live"}
   fi
+}
+
+# repair: finishes or undoes what was broken off. Sets $repaired.
+repair() {
+  place_folders
   if [[ -d $dir/before-cholla && ! -e $dir/activating ]]; then
-    if ours; then run_live; else rm -rf "$dir/before-cholla"; rmdir "$dir" 2>/dev/null || true; fi
+    run_live
+    if prove; then settle; fi
     repaired=${repaired:-"the services from before run"}
-  elif complete "$dir" && { [[ -e $dir/activating || -n $repaired ]] || runs_another; }; then
+  elif complete "$dir" && { [[ -e $dir/activating || -e $dir/reverting || -e $dir-staging/reverting || -d $dir/older || -n $repaired ]] || runs_another; }; then
     if ! runs_live; then run_live; fi
     if prove; then
       settle
@@ -481,41 +710,193 @@ repair() {
     elif [[ -e $dir/activating && -d $dir-old ]]; then
       go_back
       prove && settle
-      repaired="it did not answer, $(name_of "$dir") is live again"
+      repaired="it did not work, $(name_of "$dir") is live again"
+    elif [[ $(cat "$dir-staging/reverting" 2>/dev/null) == up ]]; then
+      go_forward
+      prove && settle
+      repaired="the one before did not work, $(name_of "$dir") is live again"
     else
-      repaired="$repaired, but it does not answer"
+      repaired="$repaired, but it does not work"
     fi
   fi
+  # Whatever is still not right, it is in its place, and systemd goes on trying it.
+  rm -f "$dir/activating" "$dir/reverting" "$dir-staging/reverting"
   done_changing
 }
 
-# ready_to_activate also sets $print, for what is activated.
+# boot runs before the services, if something was open when the power went. An activation is
+# undone, since the new release is not proven. A revert is finished, and proven once it runs.
+boot() {
+  local name again=
+  place_folders
+  if [[ -e $dir/activating && -d $dir-old ]]; then
+    mv -T "$dir" "$dir-staging"
+    mv -T "$dir-old" "$dir"
+    [[ ! -d $dir-staging/older ]] || mv -T "$dir-staging/older" "$dir-old"
+    rm -f "$dir-staging/activating" "$dir-staging/tested"
+    repaired="the activation was broken off, $(name_of "$dir") is live again"
+  fi
+  rm -f "$dir/reverting"
+  place_units
+  [[ ! -e $dir/activating && ! -e $dir-staging/reverting ]] || again=1
+  record "after a power cut: ${repaired:-"$(name_of "$dir") is live"}"
+  # It may start only now that the files are right. This one is not waited for.
+  if [[ -d $dir/before-cholla ]]; then
+    for name in $(before "$dir"); do [[ ! -e $dir/before-cholla/$name.active ]] || systemctl start --no-block "$name"; done
+    [[ -n $again ]] || { rm -rf "${dir:?}/before-cholla" "${dir:?}/activated"; rmdir "$dir" 2>/dev/null || true; }
+  else
+    systemctl start --no-block cholla
+  fi
+  if [[ -z $again ]]; then done_changing; return; fi
+  cp "$keep/deploy.sh" "$copy"
+  systemd-run --quiet --no-block --collect --unit=cholla-deploy -p After=cholla.service -p Restart=on-abnormal -p RestartSec=1 \
+    bash "$copy" run repair --dir "$dir"
+}
+
+# ---- what may be deleted, and what is a way back
+
+# foreign FOLDER: the names in it that this tool has not put there.
+foreign() (
+  cd "$1" || exit 1
+  {
+    printf '%s\n' "${notes[@]}"
+    sed -nE 's|^[0-9a-f]{64} [ *]\./||p' program.sums 2>/dev/null || true
+  } >/run/cholla-deploy.known
+  find . -mindepth 1 \( -path ./settings -o -path ./keys -o -path ./replaced -o -path ./older \) -prune -o ! -type d -printf '%P\n' |
+    { grep -vxF -f /run/cholla-deploy.known || true; } | sort
+)
+
+# not_ours FOLDER: why it may hold something that is nowhere else, or nothing. This is for DIR-old, which every
+# activation deletes.
+not_ours() {
+  local names print
+  if [[ -d $1/before-cholla ]]; then echo "it is from before this tool, with the services $(before "$1" | xargs)"; return; fi
+  names=$(foreign "$1" | head -4 | xargs -r -d '\n' printf '%q ')
+  if [[ -n $names ]]; then echo "it has files that this tool has not put there: $names"; return; fi
+  complete "$1" || [[ -f $1/activated ]] || { echo "it is not from this tool"; return; }
+  ! complete "$1" || genuine "$1" || { echo "files of the release were changed in it"; return; }
+  print=$(fingerprint "$1" 2>/dev/null) || { echo "it cannot be read"; return; }
+  [[ $print == "$(cat "$1/activated" 2>/dev/null)" || $print == "$(cat "$dir/staged" 2>/dev/null)" ]] || echo "its settings or keys were changed by hand"
+}
+
+# listing FOLDER: a name for exactly what is in it, by names, sizes and times.
+listing() {
+  find "$1" -mindepth 1 ! -path "$1/deploy-released" \( -type d -printf '%P/\n' -o -printf '%P %s %T@ %l\n' \) | sort | sha256sum | cut -c1-8
+}
+released() { [[ -f $1/deploy-released && $(cat "$1/deploy-released") == "$(listing "$1")" ]]; }
+
+# may_go FOLDER: refuses if the next activation would delete something that is not this tool's.
+may_go() {
+  local why
+  [[ -d $1 ]] || return 0
+  why=$(not_ours "$1")
+  [[ -z $why ]] || released "$1" ||
+    fail "$1 would be deleted, and $why. Look what is in it: sudo $me release-old"
+}
+
+release_old() {
+  local why name files newest code size old=$dir-old
+  [[ -d $old ]] || fail "there is no $old"
+  why=$(not_ours "$old")
+  [[ -n $why ]] || { say "$old is a release that this tool has put there. The next activation deletes it, nothing has to be said"; return; }
+  code=$(listing "$old")
+  if [[ -n $want_code ]]; then
+    [[ $want_code == "$code" ]] || fail "$want_code is not for what is in $old now. Look again: sudo $me release-old"
+    echo "$code" >"$old/deploy-released"
+    record "$old may be deleted, $(du -sh "$old" | cut -f1): $why"
+    say "the next activation deletes $old. Until then a revert still goes back to it"
+    return
+  fi
+  echo "$old: $why. It has"
+  while IFS= read -r -d '' name; do
+    size=$(du -sh "$old/$name" | cut -f1)
+    files=$(find "$old/$name" ! -type d -printf x | wc -c)
+    newest=$(find "$old/$name" ! -type d -printf '%TY-%Tm-%Td\n' | sort | tail -1)
+    printf '  %7s  %6d files  newest %-10s  %q\n' "$size" "$files" "${newest:--}" "$name"
+  done < <(find "$old" -mindepth 1 -maxdepth 1 ! -name deploy-released -printf '%f\0' | sort -z)
+  echo "  $(du -sh "$old" | cut -f1) in all. Copy what you still need to another place."
+  echo "All of it goes at the next activation once you say so: sudo $me release-old $code"
+}
+
+# no_way_back FOLDER: why it cannot be gone back to, or nothing.
+no_way_back() {
+  local name
+  [[ -d $1 ]] || { echo "it is not there"; return; }
+  if [[ -d $1/before-cholla ]]; then
+    for name in $(before "$1"); do [[ ! -e $1/before-cholla/$name.active ]] || return 0; done
+    echo "none of the services in it was running"
+    return
+  fi
+  complete "$1" || { echo "it is not complete"; return; }
+  genuine "$1" || { echo "its program is damaged"; return; }
+  valid "$1" >/dev/null 2>&1 || echo "it does not accept its settings"
+}
+
+print_or_odd() { fingerprint "$1" 2>/dev/null || echo odd; }
+
+# ready_to_activate also sets $print, for what is activated, and $was_down.
 ready_to_activate() {
-  local host when tested
+  local host booted when against tested address up= name uptime
   complete "$dir-staging" || fail "$dir-staging holds nothing complete. Begin with: stage"
   version=$(field "$dir-staging" version)
   [[ $(field "$dir-staging" from) == https://github.com/* ]] || in_container || fail "$version is from a test and not from GitHub"
   one_disk
   genuine "$dir-staging" || fail "the program in $dir-staging is not the one that was released"
   print=$(fingerprint "$dir-staging") || fail "$dir-staging cannot be activated"
+  was_down=
+  if is_up; then up=1; elif ((${#take_over[@]} == 0)) && { ours || [[ -d $dir ]]; }; then was_down=1; fi
   if [[ -z $fresh ]]; then
     [[ -f $dir-staging/tested ]] || fail "$version has not been tested: sudo $me test"
-    read -r tested host when <"$dir-staging/tested"
+    read -r tested host booted when against <"$dir-staging/tested" || true
+    uptime=$(now)
     [[ $print == "$tested" ]] || fail "$dir-staging was changed after its test. Test again"
     [[ $host == "$(cat /etc/machine-id)" ]] || fail "$version was tested on another machine"
-    (($(date +%s) - when < tested_for && $(date +%s) >= when)) || fail "the test of $version is more than $((tested_for / 3600)) hours old. Test again"
+    [[ $booted == "$(boot_id)" ]] || fail "$version was tested before this machine was started again. Test again"
+    ((uptime - when < tested_for && uptime >= when)) || fail "the test of $version is more than $((tested_for / 3600)) hours old. Test again"
+    if [[ $against == nothing ]]; then
+      address=$(program "$dir-staging" --trial address)
+      [[ -z $up ]] && ! answers_at "$address" || fail "$version was tested with --nothing-live, but there is a live one. Test again"
+      for name in "${take_over[@]}"; do
+        ! systemctl is-active --quiet "$name" || fail "$version was tested with --nothing-live, but $name runs. Test again, with --live and its address"
+      done
+    fi
   fi
-  if complete "$dir"; then
-    genuine "$dir" || fail "the live program is damaged, so there would be no way back. See: status"
-    [[ $(fingerprint "$dir") == "$(cat "$dir-staging/staged")" ]] ||
+  may_go "$dir-old"
+  if [[ -d $dir-staging/replaced && -n $(foreign "$dir-staging/replaced") ]]; then
+    fail "$dir-staging/replaced would be deleted, and it has files that this tool has not put there: $(foreign "$dir-staging/replaced" | head -4 | xargs)"
+  fi
+  if ((${#take_over[@]})); then
+    :
+  elif complete "$dir"; then
+    [[ $(print_or_odd "$dir") == "$(cat "$dir-staging/staged")" ]] ||
       fail "the live one was changed after $version was staged, and that would be lost. Stage again, which takes the change along"
-  elif [[ -e $unit ]] && ! ours && ((${#take_over[@]} == 0)); then
+    if ! genuine "$dir" || [[ $(cat "$dir-staging/staged") == odd ]]; then
+      say "NOTE: the live release is damaged. $version replaces it, but afterwards there is no way back to it"
+    fi
+  elif [[ -e $unit ]] && ! ours; then
     fail "there is a cholla.service that is not from this tool. --take-over cholla replaces it, and a revert brings it back"
-  elif [[ -d $dir && -z $fresh ]] && ((${#take_over[@]} == 0)); then
-    fail "$dir is there, but not from this tool, so there would be no way back"
+  elif [[ -d $dir && -z $fresh ]]; then
+    ours || fail "$dir is there, but not from this tool, so there would be no way back"
+    say "NOTE: the live release is not complete. $version replaces it, but afterwards there is no way back to it"
   fi
   valid "$dir-staging" || fail "$version does not accept its settings, see above"
-  if [[ -z $fresh ]]; then program "$dir-staging" --trial peers || fail "while this one restarts, the linked gateway has to be there. Nothing was changed"; fi
+  [[ -z $fresh ]] || return 0
+  if [[ -n $up ]]; then address=$(program "$dir" --trial address); else address=$live_at; fi
+  if [[ -n $address ]]; then program "$dir-staging" --trial loaded "$address" || fail "later $version could not show that it works. Nothing was changed"; fi
+  if ! program "$dir-staging" --trial peers; then
+    [[ -n $was_down ]] || fail "while this one restarts, the linked gateway has to be there. Nothing was changed"
+    say "NOTE: the linked gateway is no help, but this one is down already"
+  fi
+}
+
+# answers_before notes whether a host answers through the one that is to go.
+answers_before() {
+  local code=0
+  answered=1
+  [[ -n ${fresh:-} ]] || ! complete "$dir" || {
+    limit=10 program "$dir" --trial answer 2>/dev/null || code=$?
+    ((code != 1)) || answered=
+  }
 }
 
 activate() {
@@ -523,10 +904,10 @@ activate() {
   ready_to_activate
   from=$(name_of "$dir")
   if complete "$dir" && runs_live; then address=$(program "$dir" --trial address); else address=$live_at; fi
-  mkdir -p /run/cholla
+  answers_before
   begin_changing
   # Both sides mark themselves before they look at the other, so that they cannot both go on.
-  if [[ -z $fresh ]] && ! program "$dir-staging" --trial peers >/dev/null; then done_changing; fail "the linked gateway is being changed right now. Nothing was changed"; fi
+  if [[ -z $fresh && -z $was_down ]] && ! program "$dir-staging" --trial peers >/dev/null; then done_changing; fail "the linked gateway is not there any more, see above. Nothing was changed"; fi
   rights "$dir-staging" # from here on nobody edits it
   if [[ $(fingerprint "$dir-staging") != "$print" ]]; then done_changing; fail "$dir-staging was changed just now. Test again"; fi
   if ((${#take_over[@]})); then mkdir -p "$dir"; keep_before "${take_over[@]}"; fi
@@ -538,7 +919,8 @@ activate() {
   sync
   start_probe "$address"
 
-  rm -rf "$dir-old"; pause_here 1
+  # DIR-old goes along until the new one is proven. If a rename fails, all of it can still be undone.
+  if [[ -d $dir-old ]]; then mv -T "$dir-old" "$dir-staging/older"; fi; pause_here 1
   if [[ -d $dir ]]; then mv -T "$dir" "$dir-old"; fi; pause_here 2
   mv -T "$dir-staging" "$dir"; pause_here 3
   run_live; pause_here 4
@@ -547,16 +929,16 @@ activate() {
     settle
     stop_probe
     record "$from -> $version, $gap"
-    say "$version is live, $gap. To go back: sudo $dir/deploy.sh revert"
+    say "$version is live, $gap.$([[ -n $(no_way_back "$dir-old") ]] && echo " There is no way back" || echo " To go back: sudo $dir/deploy.sh revert")"
     return
   fi
   journalctl -u cholla -n 15 --no-pager -o cat >&2 || true
-  [[ -d $dir-old ]] || { done_changing; stop_probe; fail "$version does not work, and there is nothing to go back to. See: journalctl -u cholla"; }
+  [[ -d $dir-old || -d $dir/older ]] || { rm -f "$dir/activating"; done_changing; stop_probe; fail "$version does not work, and there is nothing to go back to. See: journalctl -u cholla"; }
   go_back
   if prove; then settle; stop_probe; fail "$version did not work, $(name_of "$dir") is live again, $gap. The other is in $dir-staging"; fi
   done_changing
   stop_probe
-  fail "$version did not work, and $(name_of "$dir") does not answer now either, $gap. See: journalctl -u cholla"
+  fail "$version did not work, and $(name_of "$dir") does not work now either, $gap. See: journalctl -u cholla"
 }
 # Only the tests stop between two steps, to try a kill at each of them.
 pause_here() {
@@ -566,79 +948,115 @@ pause_here() {
 }
 
 revert() {
-  local from address= draft=
+  local from address= draft= why up= to
   [[ -d $dir-old ]] || fail "there is no $dir-old to go back to"
   one_disk
-  from=$(name_of "$dir")
-  ! complete "$dir" || ! runs_live || address=$(program "$dir" --trial address)
+  why=$(no_way_back "$dir-old")
+  [[ -z $why ]] || fail "$dir-old is no way back: $why. Nothing was changed. Another release can be staged, tested and activated"
+  from=$(name_of "$dir") to=$(name_of "$dir-old") was_down=
+  if complete "$dir" && runs_live; then address=$(program "$dir" --trial address); fi
+  if is_up; then up=up; fi
+  answers_before
   [[ ! -d $dir-staging ]] || draft=", what was there before is in $dir-staging/replaced"
-  mkdir -p /run/cholla
   begin_changing
+  [[ ! -d $dir ]] || echo "$up" >"$dir/reverting"
+  sync
   start_probe "$address"
   go_back
   if prove; then
     settle
     stop_probe
-    record "$from -> $(name_of "$dir"), $gap"
-    say "$(name_of "$dir") is live again, $gap. $from is in $dir-staging$draft"
+    record "$from -> $to, $gap"
+    say "$to is live again, $gap. $from is in $dir-staging$draft"
     return
   fi
+  if [[ -n $up ]]; then
+    go_forward
+    if prove; then settle; stop_probe; fail "$to did not work, $from is live again, $gap. The other is still in $dir-old"; fi
+    rm -f "$dir/reverting"
+    done_changing
+    stop_probe
+    fail "$to did not work, and $from does not work now either, $gap. See: journalctl -u cholla"
+  fi
+  rm -f "$dir-staging/reverting"
   done_changing
   stop_probe
-  fail "$(name_of "$dir") is in place again but does not answer, $gap. See: journalctl -u cholla"
+  fail "$to is in place again but does not work, and $from did not either, $gap. See: journalctl -u cholla. Another release can be staged, tested with --nothing-live and activated"
 }
 
 # ---- the rest
 
 status() {
-  local folder state when within
+  local folder state when within why
   for folder in "$dir-staging" "$dir" "$dir-old"; do
     printf '%-28s ' "$folder"
     if [[ ! -d $folder ]]; then echo "-"; continue; fi
     within=
     [[ ! -d $folder/replaced ]] || within+=". In replaced/: $(name_of "$folder/replaced"), put aside by a revert, goes at the next activation"
-    [[ ! -d $folder/before-cholla ]] || within+=". In before-cholla/: the services from before, $(before "$folder" | xargs), which a revert starts again. The next activation deletes this folder"
+    [[ ! -d $folder/before-cholla ]] || within+=". In before-cholla/: the services from before, $(before "$folder" | xargs), which a revert starts again"
+    if [[ $folder == "$dir-old" ]]; then
+      why=$(not_ours "$folder")
+      if [[ -n $why ]]; then released "$folder" && within+=". You have allowed the next activation to delete it" || within+=". The next activation waits until you have looked at it: $why. See release-old"; fi
+    fi
     if ! complete "$folder"; then echo "not complete, or not from this tool$within"; continue; fi
     state=
     genuine "$folder" || state=", THE PROGRAM IS NOT THE RELEASED ONE"
     if [[ $folder == "$dir-staging" ]]; then
       if [[ ! -f $folder/tested ]]; then state+=", not tested"
       elif [[ $(cut -d' ' -f1 "$folder/tested") != "$(fingerprint "$folder")" ]]; then state+=", changed after its test"
-      elif when=$(($(date +%s) - $(cut -d' ' -f3 "$folder/tested"))) && ((when > tested_for)); then state+=", its test is too old"
+      elif [[ $(cut -d' ' -f3 "$folder/tested") != "$(boot_id)" ]]; then state+=", tested before this machine was started again"
+      elif when=$(($(now) - $(cut -d' ' -f4 "$folder/tested"))) && ((when > tested_for)); then state+=", its test is too old"
       else state+=", tested $((when / 60)) minutes ago"; fi
     elif [[ -e $folder/activating ]]; then state+=", NOT PROVEN YET"
     elif [[ $(cat "$folder/activated" 2>/dev/null) != "$(fingerprint "$folder")" ]]; then state+=", CHANGED BY HAND after it was activated"; fi
     echo "$(field "$folder" version)  $(kind_of "$(field "$folder" version)")  commit $(field "$folder" commit)$state$within"
   done
   echo "service: $(systemctl is-active cholla 2>/dev/null || true)$(runs_live && echo ", runs the live release" || echo ", DOES NOT RUN THE LIVE RELEASE"), $(property NRestarts) restarts after a crash"
+  if complete "$dir"; then port_note "$(program "$dir" --trial address 2>/dev/null || true)"; fi
   [[ ! -e $log ]] || tail -n 5 "$log"
 }
 
 install_all() {
-  if complete "$dir"; then
+  if complete "$dir" || ours; then
     stage
     if [[ $(field "$dir" checksum) == "$(field "$dir-staging" checksum)" ]]; then rm -rf "$dir-staging"; say "$version is live already"; return; fi
     test_staged
     detached activate
     return
   fi
-  [[ ! -e $unit ]] || ours || fail "there is a cholla.service already. Use stage, test and activate --take-over cholla"
+  local address
+  [[ ! -e $unit ]] || fail "there is a cholla.service already. Use stage, test and activate --take-over cholla"
   [[ ! -d $dir || -d $dir/settings ]] || fail "$dir is there and not from this tool"
   stage
+  address=$(program "$dir-staging" --trial address)
+  ! answers_at "$address" || fail "something answers at $address already. Use test and activate --take-over with the name of its service"
   fresh=1
   detached activate
   say "the settings are in $dir/settings/cholla.yaml. To change them: sudo $dir/deploy.sh stage --settings"
 }
 
 uninstall() {
+  local name
+  may_go "$dir-old"
+  if [[ -d $dir-staging ]]; then
+    name=$(foreign "$dir-staging" | head -4 | xargs)
+    [[ -z $name ]] || fail "$dir-staging has files that this tool has not put there: $name. Take them away first"
+  fi
   if ours; then
     systemctl disable --now --quiet cholla
     rm -f "$unit"
     systemctl daemon-reload
   fi
   [[ $(readlink "$command" 2>/dev/null) != "$dir/cholla" ]] || rm -f "$command"
-  rm -rf "$dir-old" "$dir-staging"
-  [[ ! -d $dir ]] || find "$dir" -mindepth 1 -maxdepth 1 ! -name settings ! -name keys -exec rm -rf {} +
+  rm -rf --one-file-system "${dir:?}-old" "${dir:?}-staging"
+  if complete "$dir"; then
+    # Only what came with the release. What somebody has added stays.
+    sed -nE 's|^[0-9a-f]{64} [ *]\./||p' "$dir/program.sums" | while IFS= read -r name; do rm -f "${dir:?}/${name:?}"; done
+    for name in "${notes[@]}"; do rm -f "${dir:?}/${name:?}"; done
+    find "$dir" -mindepth 1 \( -path "$dir/settings" -o -path "$dir/keys" \) -prune -o -type d -empty -delete 2>/dev/null || true
+    name=$(print_or_odd "$dir")
+    echo "$name" >"$dir/activated" # a later installation knows that they are from here
+  fi
   record "done"
   say "removed. Yours are still there: $dir/settings $dir/keys /var/lib/cholla, and the user cholla"
 }
@@ -648,13 +1066,14 @@ uninstall() {
 detached() {
   local out=/run/cholla-deploy.out shown=0 size
   exec 9>&- # the job takes the lock
+  local job=(bash "$copy" run "$1" --dir "$dir" --who "$who" ${fresh:+--fresh} ${live_at:+--live "$live_at"} ${take_over[@]:+--take-over "${take_over[@]}"})
   cat "${self:-$dir-staging/deploy.sh}" >"$copy.new" # from a pipe there is only the one that was staged
   mv "$copy.new" "$copy"
   rm -f "$out" /run/cholla-deploy.result
   systemctl reset-failed cholla-deploy 2>/dev/null || true
   systemd-run --quiet --collect --unit=cholla-deploy -p Restart=on-abnormal -p RestartSec=1 \
     -p StandardOutput="append:$out" -p StandardError="append:$out" ${CHOLLA_TEST_RELEASES:+-E CHOLLA_TEST_RELEASES="$CHOLLA_TEST_RELEASES"} \
-    bash "$copy" run "$1" --dir "$dir" --who "$who" ${fresh:+--fresh} ${live_at:+--live "$live_at"} ${take_over[@]:+--take-over "${take_over[@]}"} ||
+    "${job[@]}" ||
     fail "systemd cannot start the job. Nothing was changed"
   while systemctl status cholla-deploy >/dev/null 2>&1 || [[ $(systemctl is-active cholla-deploy) == activating ]]; do show; sleep 0.2; done
   show
@@ -665,21 +1084,35 @@ show() {
   ((size <= shown)) || { tail -c +$((shown + 1)) "$out" | head -c $((size - shown)); shown=$size; }
 }
 
+# end_job: whatever ended it, nothing is left open, and who called it gets to know.
+end_job() {
+  local code=$1
+  trap - EXIT
+  set +e
+  [[ -z ${probe:-} ]] || kill "$probe" 2>/dev/null
+  if [[ -n ${open:-} && $action != repair ]]; then
+    exec 9>&-
+    bash "$copy" run repair --dir "$dir" --who "$who" || rm -rf "${changing:?}"
+  fi
+  echo "$code" >/run/cholla-deploy.result
+}
+
 take_lock() {
   exec 9>"$lock"
-  flock -n 9 || { action=; fail "another run is at work. See: status"; }
+  flock -n 9 || { action=; fail "another run is at work, or what was broken off is being put right. That takes up to two minutes. See: status"; }
 }
 
 main() {
   local here=${BASH_SOURCE[0]:-} given= first job=
-  action='' dir='' want=latest only_settings='' replace='' live_at='' fresh='' take_over=() version='' who=${SUDO_USER:-root}
+  action='' dir='' want=latest only_settings='' replace='' live_at='' nothing_live='' want_code='' open='' answered=1 fresh='' take_over=() version='' who=${SUDO_USER:-root}
   # From a pipe there is no file, and the release that is staged brings one.
   if [[ -n $here && -f $here ]]; then self=$(readlink -f "$here"); here=$(dirname "$self"); else self= here=; fi
   case ${1:-} in
     run) job=1; shift ;;
   esac
   case ${1:-} in
-    stage | test | activate | revert | status | install | uninstall) action=$1; shift ;;
+    stage | test | activate | revert | status | install | uninstall | release-old) action=$1; shift ;;
+    repair | boot) [[ -n $job ]] || fail "what is '$1'? See --help"; action=$1; shift ;;
     -h | --help | '') [[ -z $self ]] || sed -n '2,/^set /{/^set /d;s/^# \{0,1\}//;p}' "$self"; exit 0 ;;
     *) fail "what is '$1'? See --help" ;;
   esac
@@ -692,11 +1125,13 @@ main() {
       --fresh) [[ -n $job ]] || fail "what is '$1'? See --help"; fresh=1 ;;
       --pre) want=newest ;;
       --settings) only_settings=1 ;;
+      --nothing-live) [[ $action == test || $action == install ]] || fail "$action does not take $1"; nothing_live=1 ;;
       --replace) replace=1 ;;
       --take-over)
         while (($# > 1)) && [[ $2 != --* ]]; do take_over+=("${2%.service}"); shift; done
         ((${#take_over[@]})) || take_over=(cholla)
         ;;
+      [0-9a-f]*) if [[ $action == release-old && $1 =~ ^[0-9a-f]{8}$ ]]; then want_code=$1; shift; continue; fi ;;&
       [0-9]* | v[0-9]* | cholla-v[0-9]*) [[ $action == stage || $action == install ]] || fail "$action takes no version"; want=$1 ;;
       *) fail "what is '$1'? See --help" ;;
     esac
@@ -722,15 +1157,15 @@ main() {
   complete "$dir" || me=$dir-staging/deploy.sh
   if [[ $action == status ]]; then status; return; fi
   take_lock
-  if [[ -n $job ]]; then
-    trap 'rc=$?; [[ -z ${probe:-} ]] || kill "$probe" 2>/dev/null; echo "$rc" >/run/cholla-deploy.result' EXIT
-  fi
+  if [[ $action == boot ]]; then boot; return; fi
+  [[ -z $job ]] || trap 'end_job $?' EXIT
   repair
   if [[ -n $repaired ]]; then
     record "repaired: $repaired"
     say "an earlier run was broken off: $repaired"
-    [[ -z $job ]] || { [[ $action == activate && -f $dir/activated && ! -e $dir-staging ]]; return; }
+    [[ -z $job || $action == repair ]] || { [[ $action == activate && -f $dir/activated && ! -e $dir-staging ]]; return; }
   fi
+  [[ $action != repair ]] || return 0
   if [[ -z $self ]] && [[ $action != install && $action != stage ]]; then fail "from a pipe only install and stage work"; fi
   case $action in
     stage) stage ;;
@@ -738,6 +1173,7 @@ main() {
     activate | revert) if [[ -n $job ]]; then "$action"; else detached "$action"; fi ;;
     install) install_all ;;
     uninstall) uninstall ;;
+    release-old) release_old ;;
   esac
 }
 

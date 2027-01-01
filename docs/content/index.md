@@ -32,7 +32,7 @@ The [changelog](https://github.com/ksanislo/cholla/blob/HEAD/CHANGELOG.md) says 
 
 ## Start
 
-[Install it](getting-started/installation.md), then follow the [quick start](getting-started/quickstart.md). There are no container images of Cholla and no install script; those of Olla install Olla.
+[Install it](getting-started/installation.md), then follow the [quick start](getting-started/quickstart.md). There are no container images of Cholla; those of Olla, and its install script, install Olla.
 
 ## Core Concepts
 
