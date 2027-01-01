@@ -128,6 +128,8 @@ func (t *Trial) ranks(ctx context.Context) {
 			t.leftOut(fmt.Sprintf("the rank of %s: %v, and the live one the same", name, err))
 		case err != nil:
 			t.badf("the rank of %s: %v", name, err)
+		case errors.Is(liveErr, errBusy) && t.liveHasNoHost(ctx):
+			t.leftOut("the rank of " + name + ": the live one has no host that works")
 		case liveErr != nil:
 			t.badf("the rank of %s: cannot be compared, the live one: %v", name, liveErr)
 		case stage != live:
@@ -202,6 +204,20 @@ func (t *Trial) status(ctx context.Context, base string) (map[string]host, error
 		hosts[h.Name] = h
 	}
 	return hosts, nil
+}
+
+// liveHasNoHost reports whether the live one says that none works, as one does that was only installed.
+func (t *Trial) liveHasNoHost(ctx context.Context) bool {
+	hosts, err := t.status(ctx, t.Live)
+	if err != nil {
+		return false
+	}
+	for _, h := range hosts {
+		if h.Status == healthy {
+			return false
+		}
+	}
+	return true
 }
 
 // access tries every key that can be read, a wrong one and none.
