@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -130,6 +131,96 @@ func TestRemembered(t *testing.T) {
 	assert.Empty(t, listed(s, endpoints[0]))
 	assert.True(t, endpoints[0].Availability.RememberedFrom().IsZero())
 	kept.Close()
+}
+
+// oldRememberedModel is rememberedModel as a gateway before the quant and context fields were
+// there, to show that a file with them is still read.
+type oldRememberedModel struct {
+	*domain.ModelInfo
+	NameOnly bool `json:"name_only,omitempty"`
+}
+
+// TestRememberedModel_Wire checks that the two new fields are left out when the host says
+// nothing, and that a file either way is read by a gateway that knows only one of them.
+func TestRememberedModel_Wire(t *testing.T) {
+	t.Parallel()
+	size := "35B"
+	without := rememberedModel{ModelInfo: &domain.ModelInfo{Name: "m", Details: &domain.ModelDetails{ParameterSize: &size}}}
+	text, err := json.Marshal([]rememberedModel{without})
+	require.NoError(t, err)
+	assert.Equal(t, `[{"last_seen":"0001-01-01T00:00:00Z","details":{"parameter_size":"35B"},"name":"m"}]`, string(text), "nothing is written that is unknown")
+
+	with := rememberedModel{ModelInfo: &domain.ModelInfo{Name: "m"}, Quant: "Q4_K", Context: 4096}
+	text, err = json.Marshal([]rememberedModel{with})
+	require.NoError(t, err)
+	assert.Contains(t, string(text), `"quant":"Q4_K"`)
+	assert.Contains(t, string(text), `"context":4096`)
+
+	// A gateway of today reads a file written with the fields, even one that knows neither.
+	var old []oldRememberedModel
+	require.NoError(t, json.Unmarshal(text, &old))
+	require.Len(t, old, 1)
+	assert.Equal(t, "m", old[0].Name)
+	require.NotNil(t, old[0].ModelInfo)
+
+	// And an older file, without them, is read as before.
+	var back []rememberedModel
+	require.NoError(t, json.Unmarshal([]byte(`[{"name":"m","details":{"parameter_size":"35B"}}]`), &back))
+	require.Len(t, back, 1)
+	require.NotNil(t, back[0].Details)
+	assert.Equal(t, "35B", *back[0].Details.ParameterSize)
+	assert.Empty(t, back[0].Quant)
+	assert.Zero(t, back[0].Context)
+}
+
+// TestRemembered_QuantAndContext are written for a host that is on, and a look at it again
+// writes nothing new.
+func TestRemembered_QuantAndContext(t *testing.T) {
+	t.Parallel()
+	folder := filepath.Join(t.TempDir(), "state")
+	began := func() (*ModelDiscoveryService, *domain.Endpoint) {
+		endpoint := &domain.Endpoint{Name: "host", URLString: "http://host.invalid", Availability: domain.NewAvailability(nil, false, 0)}
+		registry := &listRegistry{mockModelRegistry: &mockModelRegistry{}, names: map[string][]string{}}
+		return NewModelDiscoveryService(nil, &mockEndpointRepository{healthyEndpoints: []*domain.Endpoint{endpoint}},
+			registry, DiscoveryConfig{}, createTestLogger()), endpoint
+	}
+	s, endpoint := began()
+	require.NoError(t, s.register(t.Context(), endpoint, []*domain.ModelInfo{{Name: "big"}}))
+	endpoint.Availability.SetInstalled([]domain.InstalledModel{{Name: "big", Quant: "Q4_K", Context: 4096}})
+	endpoint.Availability.SetBackend(domain.BackendState{At: time.Now(), Contexts: map[string]int64{"big": 8192}})
+	kept := NewRemembered(statefolder.New(folder))
+	t.Cleanup(kept.Close)
+	require.NoError(t, kept.Save(s, []*domain.Endpoint{endpoint}))
+	text, err := os.ReadFile(kept.path)
+	require.NoError(t, err)
+	var hosts []rememberedHost
+	require.NoError(t, json.Unmarshal(text, &hosts))
+	require.Len(t, hosts, 1)
+	require.Len(t, hosts[0].Models, 1)
+	// The host's own report is the newest of what it says.
+	assert.Equal(t, "Q4_K", hosts[0].Models[0].Quant)
+	assert.EqualValues(t, 8192, hosts[0].Models[0].Context)
+
+	first, err := os.Stat(kept.path)
+	require.NoError(t, err)
+	require.NoError(t, kept.Save(s, []*domain.Endpoint{endpoint}))
+	second, err := os.Stat(kept.path)
+	require.NoError(t, err)
+	assert.True(t, os.SameFile(first, second), "nothing new, nothing written")
+
+	// A file that has neither field is read, and shows nothing.
+	require.NoError(t, os.WriteFile(kept.path, []byte(`[{"seen":"2026-01-01T00:00:00Z","name":"host","at":"`+addressMark(endpoint)+`","models":[{"name":"big"}]}]`), 0o600))
+	kept.Close()
+	s2, endpoint2 := began()
+	kept = NewRemembered(statefolder.New(folder))
+	require.NoError(t, kept.Restore(t.Context(), s2, []*domain.Endpoint{endpoint2}))
+	require.NoError(t, kept.Save(s2, []*domain.Endpoint{endpoint2}))
+	text, err = os.ReadFile(kept.path)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(text, &hosts))
+	require.Len(t, hosts[0].Models, 1)
+	assert.NotContains(t, string(text), "quant")
+	assert.NotContains(t, string(text), "context")
 }
 
 func TestAddressMark(t *testing.T) {
