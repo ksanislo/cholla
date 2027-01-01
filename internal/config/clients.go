@@ -16,13 +16,16 @@ type ClientConfig struct {
 	// endpoint name. An endpoint that is not listed is never used for this client, except as
 	// MayUseAll says: nil means all endpoints, and an empty one none.
 	Keychain map[string]KeychainEntry `yaml:"keychain"`
-	// Hosts is AllHosts or empty. It is needed beside a Keychain that holds only exceptions.
-	Hosts string `yaml:"hosts,omitempty"`
 	// MaxRank caps the rank the client's requests may claim, 0 to 9. Nil means no cap.
 	MaxRank *int `yaml:"max_rank,omitempty"`
 	// SwapProtect replaces proxy.model_affinity.swap_protect for the client's chats.
 	SwapProtect *time.Duration `yaml:"swap_protect,omitempty"`
-	Name        string         `yaml:"name"`
+	// OrBetter lets a better ranked model answer when the client names a ranked one that has no
+	// free place and cannot be loaded. Without it Config.TakesBetter counts.
+	OrBetter *bool `yaml:"or_better,omitempty"`
+	// Hosts is AllHosts or empty. It is needed beside a Keychain that holds only exceptions.
+	Hosts string `yaml:"hosts,omitempty"`
+	Name  string `yaml:"name"`
 	// AnyModel is the task for requests that name no model, or one that nothing here knows.
 	AnyModel string `yaml:"any_model,omitempty"`
 	// Key is what the client sends to Olla. ${VAR} is expanded, as in endpoint auth.
@@ -45,9 +48,6 @@ type ClientConfig struct {
 	// AcceptWrongKey lets requests from TrustedNetworks in with an unknown key too, for
 	// programs that must be given one and send a made-up one.
 	AcceptWrongKey bool `yaml:"accept_wrong_key,omitempty"`
-	// OrBetter lets a better ranked model answer when the client names a ranked one that has no
-	// free place and cannot be loaded. Without it Config.TakesBetter counts.
-	OrBetter *bool `yaml:"or_better,omitempty"`
 	// AllowAllPaths lets the client use every path of the endpoints in its keychain, such
 	// as unloading models. Otherwise only inference and model information.
 	AllowAllPaths bool `yaml:"allow_all_paths,omitempty"`

@@ -225,7 +225,7 @@ func (a *Application) withAnyModel(ctx context.Context, body []byte) ([]byte, bo
 // knowsName reports whether name means something without a wildcard: a task, an alias, a
 // level, or a model on a host that the client may use, even if that host is away.
 func (a *Application) knowsName(ctx context.Context, named *modelNaming, name string) bool {
-	if _, isClass := config.CutQualityClass(name); isClass || named.levelRuleFor(ctx, name) != nil {
+	if _, isClass := config.CutQualityClass(name); isClass || named.levelRuleFor(name) != nil {
 		return true
 	}
 	if named.resolver != nil && named.resolver.IsAlias(name) {

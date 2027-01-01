@@ -49,8 +49,6 @@ type qualityFloor struct {
 	ranking *qualityRanking
 	// rule is set for a name that means "this model or a better one".
 	rule *config.LevelRule
-	// named is set if the rule is for a model that the request names itself, which comes first.
-	named bool
 	// noThinking reports whether the request asks model not to think; nil if that makes no
 	// difference.
 	noThinking func(model string) bool
@@ -63,6 +61,8 @@ type qualityFloor struct {
 	rank  int
 	// asked is the tier that the client itself asked for, or the worst one.
 	asked int
+	// named is set if the rule is for a model that the request names itself, which comes first.
+	named bool
 }
 
 // newQualityRanking returns nil when there is no ranking.
@@ -170,7 +170,7 @@ func (a *Application) readQualityFloor(r *http.Request, pr *proxyRequest) error 
 	}
 	var rule *config.LevelRule
 	if !isClass {
-		rule = named.levelRuleFor(r.Context(), pr.model)
+		rule = named.levelRuleFor(pr.model)
 	}
 	floor := &qualityFloor{ranking: quality}
 	// A header says itself how good the answer has to be.

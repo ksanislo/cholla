@@ -165,7 +165,7 @@ func (n *modelNaming) useOf(name string) domain.NameUse {
 
 // levelRuleFor returns what may answer for a name that stands for "this model or a better
 // one", or nil when it means exactly what it says.
-func (n *modelNaming) levelRuleFor(ctx context.Context, name string) *config.LevelRule {
+func (n *modelNaming) levelRuleFor(name string) *config.LevelRule {
 	if n.quality == nil {
 		return nil
 	}

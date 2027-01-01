@@ -3776,7 +3776,8 @@ def unable_host(f, state):
         got = {m: timed(m) for m in ("coding", "mid", "chat", "big")}
         f.check(f"another host answers {label}", first == "a" and all(g[:2] == ("b", 200) and g[2] < 4 for g in got.values()), (first, got))
         got = {m: timed(m) for m in ("only-a", "small")}
-        f.check(f"a model that only such a host has is refused {label}", all(g[1] == 503 and g[2] < 3 for g in got.values()), got)
+        f.check(f"a model that only such a host has is refused {label}", got["only-a"][1] == 503 and got["only-a"][2] < 3, got)
+        f.check(f"or answered by a better one {label}", got["small"][:2] == ("b", 200) and got["small"][2] < 3, got)
     got = chat.say()
     f.check("a chat that was there goes on elsewhere", (got.endpoint, got.status) == ("b", 200), (got.endpoint, got.status))
     f.close_streams()

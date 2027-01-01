@@ -120,7 +120,7 @@ func TestWatchRanking(t *testing.T) {
 			return *app.rankingStatus.Load()
 		}
 		task := func(name string) string {
-			if rule := app.naming(t.Context()).levelRuleFor(t.Context(), name); rule != nil {
+			if rule := app.naming(t.Context()).levelRuleFor(name); rule != nil {
 				return rule.Models[0]
 			}
 			return ""

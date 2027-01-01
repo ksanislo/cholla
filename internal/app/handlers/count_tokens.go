@@ -126,7 +126,7 @@ func (a *Application) modelsFor(ctx context.Context, name string) []string {
 	if _, isClass := config.CutQualityClass(name); isClass {
 		return nil
 	}
-	if rule := named.levelRuleFor(ctx, name); rule != nil {
+	if rule := named.levelRuleFor(name); rule != nil {
 		return rule.Models
 	}
 	if rule := named.betterRuleFor(ctx, name); rule != nil && a.knowsName(ctx, named, name) {
