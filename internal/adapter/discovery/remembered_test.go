@@ -220,9 +220,12 @@ func TestRemembered_QuantAndContext(t *testing.T) {
 	require.NoError(t, kept.Save(s2, []*domain.Endpoint{endpoint2}))
 	ext, err := os.ReadFile(kept.path)
 	require.NoError(t, err)
-	require.NoError(t, json.Unmarshal(ext, &hosts))
-	require.Len(t, hosts[0].Models, 1)
-	assert.Equal(t, "Q4_K", hosts[0].Models[0].Quant)
+	// A fresh slice, or the fields of the first decode stay and the check says nothing.
+	var again []rememberedHost
+	require.NoError(t, json.Unmarshal(ext, &again))
+	require.Len(t, again[0].Models, 1)
+	assert.Equal(t, "Q4_K", again[0].Models[0].Quant)
+	assert.EqualValues(t, 8192, again[0].Models[0].Context)
 
 	// A file that has neither field is read, and shows nothing.
 	require.NoError(t, os.WriteFile(kept.path, []byte(`[{"seen":"2026-01-01T00:00:00Z","name":"host","at":"`+addressMark(endpoint)+`","models":[{"name":"big"}]}]`), 0o600))
@@ -236,7 +239,7 @@ func TestRemembered_QuantAndContext(t *testing.T) {
 	ext, err = os.ReadFile(kept.path)
 	require.NoError(t, err)
 	assert.NotContains(t, string(ext), "quant")
-	assert.NotContains(t, text, "context")
+	assert.NotContains(t, string(ext), "context")
 }
 
 func TestAddressMark(t *testing.T) {
