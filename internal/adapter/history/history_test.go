@@ -71,7 +71,7 @@ func turn(at time.Time, task, host string, seconds float64) domain.RequestRecord
 func ask(t *testing.T, h *History, q Query) *Answer {
 	t.Helper()
 	clear(h.answers)
-	answer, err := h.Ask(q)
+	answer, err := h.Ask(t.Context(), q)
 	require.NoError(t, err)
 	return answer
 }
@@ -317,7 +317,8 @@ func TestHistory_Limits(t *testing.T) {
 		assert.EqualValues(t, 500+maxGroups+1, answer.Groups[0].Count, "none is lost")
 
 		old, edge := dayOf(now).AddDate(0, 0, -keptDays), dayOf(now).AddDate(0, 0, -keptDays+1)
-		for _, day := range []time.Time{old, edge} {
+		yesterday := dayOf(now).AddDate(0, 0, -1)
+		for _, day := range []time.Time{old, edge, yesterday} {
 			require.NoError(t, os.WriteFile(b.folder.fileOf(day), []byte("{}"), 0o600))
 		}
 		b.save(now)
@@ -375,4 +376,54 @@ func TestHistory_RunsAndStops(t *testing.T) {
 		off.Stop()
 		assert.Contains(t, off.log.String(), "history_folder is off")
 	})
+}
+
+// A clock that is a year ahead for a while must not cost what was kept.
+func TestHistory_WrongClock(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Now()
+		b := newBook(Place{Folder: t.TempDir()})
+		b.note(turn(now, "voice", "a", 2))
+		b.save(now)
+		for day := 1; day < 30; day++ {
+			require.NoError(t, os.WriteFile(b.folder.fileOf(dayOf(now).AddDate(0, 0, -day)), []byte("{}"), 0o600))
+		}
+		for range 5 {
+			b.note(turn(now.AddDate(1, 0, 0), "voice", "a", 2))
+			b.save(now.AddDate(1, 0, 0))
+		}
+		files, err := b.folder.days()
+		require.NoError(t, err)
+		assert.Len(t, files, 31, "all, and one of next year")
+
+		// On its second wrong day it cannot be told from a long break, but they go one by one.
+		b.save(now.AddDate(1, 0, 1))
+		files, err = b.folder.days()
+		require.NoError(t, err)
+		assert.GreaterOrEqual(t, len(files), 30)
+
+		answer := ask(t, b.History, Query{})
+		require.Len(t, answer.Groups, 1)
+		assert.EqualValues(t, 1, answer.Groups[0].Count, "nothing from a time to come")
+	})
+}
+
+func TestHistory_NeverWritesThroughALink(t *testing.T) {
+	t.Parallel()
+	folder, now := t.TempDir(), time.Now()
+	elsewhere := filepath.Join(t.TempDir(), "precious")
+	require.NoError(t, os.WriteFile(elsewhere, []byte("precious"), 0o600))
+	if err := os.Symlink(elsewhere, filepath.Join(folder, tempName)); err != nil {
+		t.Skip(err)
+	}
+	b := newBook(Place{Folder: folder})
+	b.note(turn(now, "voice", "a", 2))
+	b.save(now)
+	text, err := os.ReadFile(elsewhere)
+	require.NoError(t, err)
+	assert.Equal(t, "precious", string(text))
+	info, err := os.Lstat(b.folder.fileOf(dayOf(now)))
+	require.NoError(t, err)
+	assert.True(t, info.Mode().IsRegular())
 }

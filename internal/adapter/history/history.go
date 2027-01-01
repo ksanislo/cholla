@@ -30,6 +30,12 @@ const (
 	// to shut down may be used up already.
 	stopWait = 3 * time.Second
 
+	// maxQuestions are answered at once, since each may read all files. Others wait for
+	// turnWait, and are then told to come back after RetryAfter.
+	maxQuestions = 2
+	turnWait     = 3 * time.Second
+	RetryAfter   = 5 * time.Second
+
 	// maxGroups is how many groups an hour has before the rest is put together.
 	maxGroups = 200
 	// maxInMemory bounds the entries that no file has, some 1 to 5 KB each.
@@ -66,11 +72,18 @@ type History struct {
 	done    chan struct{}
 	stop    chan struct{}
 	answers map[string]keptAnswer
+	// turns has a place for each question that is being answered, and closing is closed once
+	// none will be any more.
+	turns   chan struct{}
+	closing chan struct{}
 	problem string
 	place   Place
 	stopped sync.Once
-	// mu is never held while a request waits for it.
+	closed  sync.Once
+	// mu is never held while a request waits for it, nor while a question reads files.
 	mu sync.Mutex
+	// owned is set while the folder is ours and nobody else's.
+	owned bool
 }
 
 // day is what is in memory of one day.
@@ -90,7 +103,7 @@ func New(source Source, place Place, knows func(model string) bool, logger logge
 	h := &History{
 		source: source, place: place, knows: knows, logger: logger,
 		days: make(map[time.Time]*day), models: make(map[string]string), answers: make(map[string]keptAnswer),
-		done: make(chan struct{}), stop: make(chan struct{}),
+		done: make(chan struct{}), stop: make(chan struct{}), turns: make(chan struct{}, maxQuestions), closing: make(chan struct{}),
 	}
 	if place.Folder != "" && !place.Off {
 		h.folder = &folder{path: place.Folder}
@@ -104,8 +117,13 @@ func (h *History) Start() {
 	go h.run()
 }
 
+// EndQuestions ends those that are being answered, and refuses new ones. A server that stops
+// would wait for them.
+func (h *History) EndQuestions() { h.closed.Do(func() { close(h.closing) }) }
+
 // Stop writes what there is, or gives up after a moment.
 func (h *History) Stop() {
+	h.EndQuestions()
 	h.stopped.Do(func() { close(h.stop) })
 	select {
 	case <-h.done:
@@ -126,9 +144,7 @@ func (h *History) run() {
 		case <-h.stop:
 			h.collect(true)
 			h.save(time.Now())
-			if h.folder != nil {
-				h.folder.close()
-			}
+			h.release()
 			return
 		case <-ticker.C:
 			h.collect(false)
@@ -275,18 +291,30 @@ func (h *History) saveDays(now time.Time) error {
 		return err
 	}
 	h.mu.Lock()
+	h.owned = true
 	h.day(dayOf(now)) // so that what is there of today is read, and its groups count
 	dates := slices.SortedFunc(maps.Keys(h.days), time.Time.Compare)
 	h.mu.Unlock()
 	for _, date := range dates {
 		if err := h.saveDay(date, now); err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
-				h.folder.close() // the folder is gone, and with it the lock
+				h.release() // the folder is gone, and with it the lock
 			}
 			return err
 		}
 	}
 	return h.folder.prune(now)
+}
+
+// release gives the folder up.
+func (h *History) release() {
+	if h.folder == nil {
+		return
+	}
+	h.mu.Lock()
+	h.owned = false
+	h.mu.Unlock()
+	h.folder.close()
 }
 
 // saveDay writes one day, and forgets it if nothing more will come.
@@ -319,25 +347,33 @@ func (h *History) saveDay(date, now time.Time) error {
 	return nil
 }
 
-// load adds the file of a day to what is in memory of it, the first time.
+// load adds the file of a day to what is in memory of it, the first time. Only the goroutine
+// that saves calls it, so the day cannot be loaded meanwhile.
 func (h *History) load(date time.Time) error {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	day := h.days[date]
-	if day == nil || day.loaded {
+	needed := h.days[date] != nil && !h.days[date].loaded
+	h.mu.Unlock()
+	if !needed {
 		return nil
 	}
 	var entries []*entry
 	var foreign [][]byte
-	damaged, err := h.folder.read(date, func(e *entry, line []byte, pure bool) {
+	damaged, err := h.folder.read(date, func(e *entry, line []byte, pure bool) error {
 		if pure {
 			entries = append(entries, e)
 		} else {
 			foreign = append(foreign, bytes.Clone(line))
 		}
+		return nil
 	})
 	if err != nil {
 		return err // and the file stays as it is
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	day := h.days[date]
+	if day == nil {
+		return nil // too much was in memory
 	}
 	for _, e := range entries {
 		day.of(e.Hour, e.group).merge(&e.tally)

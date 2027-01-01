@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/thushan/olla/internal/adapter/history"
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/util"
 )
 
 const historyPath = "/internal/stats/history"
@@ -30,6 +32,11 @@ func (a *Application) historyHandler(w http.ResponseWriter, r *http.Request) {
 		a.rejectClient(w, r, historyPath, name, http.StatusForbidden, "the history of requests is only for whoever runs this Olla")
 		return
 	}
+	// It may take some work, which no other site's page may cause by showing an image from here.
+	if util.FromOtherSite(r.Header) {
+		a.rejectClient(w, r, historyPath, "", http.StatusForbidden, "the history of requests is not for pages of other sites")
+		return
+	}
 	if a.history == nil {
 		http.Error(w, "no history is kept", http.StatusNotFound)
 		return
@@ -37,9 +44,17 @@ func (a *Application) historyHandler(w http.ResponseWriter, r *http.Request) {
 	query, err := historyQuery(r)
 	var answer *history.Answer
 	if err == nil {
-		answer, err = a.history.Ask(query)
+		answer, err = a.history.Ask(r.Context(), query)
 	}
-	if err != nil {
+	switch {
+	case err == nil:
+	case r.Context().Err() != nil:
+		return // nobody is there any more
+	case errors.Is(err, history.ErrBusy):
+		w.Header().Set(constants.HeaderRetryAfter, strconv.Itoa(int(history.RetryAfter/time.Second)))
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	default:
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -67,8 +82,10 @@ func historyQuery(r *http.Request) (query history.Query, err error) {
 		query.By = strings.Split(by, ",")
 	}
 	query.Where = make(map[string]string)
-	for name := range values {
+	for name, given := range values {
 		switch {
+		case len(given) > 1:
+			return query, errors.New("a parameter is given twice, by takes several names with commas between them")
 		case slices.Contains(history.Names, name):
 			query.Where[name] = values.Get(name)
 		case name != "from" && name != "step" && name != "by":

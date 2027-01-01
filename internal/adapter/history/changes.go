@@ -24,11 +24,14 @@ const (
 	slowerBy  = 1.5
 	slowerByS = 0.3
 
-	// certain is how many standard deviations a share has to be above what chance gives.
-	certain = 3
+	// byChance is how often chance alone may give as much as what is named, in one look at one
+	// group. It is what lies beyond three standard deviations.
+	byChance = 0.00135
 
 	// lostShare is the least share of failed or refused requests that is worth saying.
 	lostShare = 0.05
+	// minLost is how many it takes: two or three happen to everybody.
+	minLost = 4
 
 	// An hour with fewer turns is skipped when the beginning is looked for, and so many of
 	// them in a row end the search.
@@ -69,39 +72,69 @@ type Change struct {
 	BeforeSample int64   `json:"before_samples"`
 }
 
-// moreThanChance reports whether n of all are clearly more than share of them.
+// moreThanChance reports whether n or more of all would hardly happen if each had a chance of
+// share.
 func moreThanChance(n, all int64, share float64) bool {
-	expected := share * float64(all)
-	return float64(n) > expected+certain*math.Sqrt(expected*(1-share))
+	if float64(n) <= share*float64(all) {
+		return false
+	}
+	if share <= 0 || n > all {
+		return true
+	}
+	logGamma := func(x int64) float64 {
+		value, _ := math.Lgamma(float64(x) + 1)
+		return value
+	}
+	p := math.Exp(logGamma(all) - logGamma(n) - logGamma(all-n) + float64(n)*math.Log(share) + float64(all-n)*math.Log1p(-share))
+	// From here on each further one is less likely than the one before.
+	sum := 0.0
+	for k := n; k <= all && p > byChance/1e6; k++ {
+		sum += p
+		p *= float64(all-k) / float64(k+1) * share / (1 - share)
+	}
+	return sum < byChance
 }
 
-// compare looks for what got worse in the hours of a group.
-func compare(hours map[time.Time]*tally, now time.Time) (changes []Change) {
-	begin := now.UTC().Truncate(time.Hour).Add(-recentHours)
-	var recent, before, lastDay tally
-	for hour, t := range hours {
-		switch {
-		case !hour.Before(begin):
-			recent.merge(t)
-		case !hour.Before(begin.Add(-leftOutHours)):
-			lastDay.merge(t)
-		default:
-			before.merge(t)
-		}
+// compared is what the changes of a group are made of.
+type compared struct {
+	// begin is when what is recent begins.
+	begin                   time.Time
+	hours                   map[time.Time]*brief
+	recent, before, lastDay tally
+}
+
+func (c *compared) add(hour time.Time, t *tally) {
+	switch {
+	case hour.Before(c.begin.Add(-comparedHours)):
+		return
+	case !hour.Before(c.begin):
+		c.recent.merge(t)
+	case !hour.Before(c.begin.Add(-leftOutHours)):
+		c.lastDay.merge(t)
+	default:
+		c.before.merge(t)
 	}
+	addAt(c.hours, hour, t)
+}
+
+// changes looks for what got worse.
+func (c *compared) changes() (changes []Change) {
+	hours, begin, recent, before := c.hours, c.begin, c.recent, c.before
 	if before.Turn.n < minBefore {
-		before.merge(&lastDay)
+		before = tally{}
+		before.merge(&c.before)
+		before.merge(&c.lastDay)
 	}
 	if change := compareLost(&recent, &before); change != nil {
 		share := change.Before
-		change.Since = beginning(hours, begin, func(t *tally) (n, all int64) { return t.lost(), t.count() }, func(n, all int64) bool {
+		change.Since = beginning(hours, begin, func(b *brief) (n, all int64) { return b.lost, b.count }, func(n, all int64) bool {
 			return float64(n) > float64(all)*(share+change.Now)/2
 		})
 		changes = append(changes, *change)
 	}
 	if change := compareTimes(&recent, &before); change != nil {
 		// A third above what was one tenth is not a usual hour.
-		change.Since = beginning(hours, begin, func(t *tally) (n, all int64) { return t.Turn.above(change.Before), t.Turn.n }, func(n, all int64) bool {
+		change.Since = beginning(hours, begin, func(b *brief) (n, all int64) { return b.turn.above(change.Before), b.turn.n }, func(n, all int64) bool {
 			return 3*n > all
 		})
 		changes = append(changes, *change)
@@ -110,7 +143,7 @@ func compare(hours map[time.Time]*tally, now time.Time) (changes []Change) {
 }
 
 // beginning walks back from begin for as long as the hours are bad as well.
-func beginning(hours map[time.Time]*tally, begin time.Time, count func(*tally) (n, all int64), bad func(n, all int64) bool) time.Time {
+func beginning(hours map[time.Time]*brief, begin time.Time, count func(*brief) (n, all int64), bad func(n, all int64) bool) time.Time {
 	since, silent := begin, 0
 	if t := hours[begin]; t != nil {
 		if n, all := count(t); all >= minHour && !bad(n, all) {
@@ -136,12 +169,15 @@ func beginning(hours map[time.Time]*tally, begin time.Time, count func(*tally) (
 
 func compareLost(recent, before *tally) *Change {
 	n, all, allBefore := recent.lost(), recent.count(), before.count()
-	if all < minRecent || allBefore < minBefore {
+	if n < minLost || all < minRecent || allBefore < minBefore {
 		return nil
 	}
-	share, usual := float64(n)/float64(all), float64(before.lost())/float64(allBefore)
-	// At least one in a hundred, since none so far does not mean never.
-	if share < lostShare || share < 2*usual || !moreThanChance(n, all, max(usual, 0.01)) {
+	lost := float64(before.lost())
+	share, usual := float64(n)/float64(all), lost/float64(allBefore)
+	// The usual share is only known from some requests and may be higher. At least one in a
+	// hundred, since none so far does not mean never.
+	atMost := max((lost+math.Sqrt(lost+1))/float64(allBefore), 0.01)
+	if share < lostShare || share < 2*usual || !moreThanChance(n, all, atMost) {
 		return nil
 	}
 	return &Change{

@@ -1,6 +1,9 @@
 package history
 
 import (
+	"context"
+	"math/rand/v2"
+	"strconv"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -64,17 +67,18 @@ func TestAsk_Groups(t *testing.T) {
 
 		for name, q := range map[string]Query{
 			"group":  {By: []string{"colour"}},
+			"twice":  {By: []string{"task", "host", "task"}},
 			"filter": {Where: map[string]string{"colour": "red"}},
 			"step":   {Step: 90 * time.Minute},
 			"short":  {From: now.AddDate(0, 0, -30)},
 			"future": {From: now.Add(2 * time.Hour)},
 		} {
-			_, err := b.Ask(q)
+			_, err := b.Ask(t.Context(), q)
 			assert.Error(t, err, name)
 		}
-		first, err := b.Ask(Query{})
+		first, err := b.Ask(t.Context(), Query{})
 		require.NoError(t, err)
-		second, err := b.Ask(Query{})
+		second, err := b.Ask(t.Context(), Query{})
 		require.NoError(t, err)
 		assert.Same(t, first, second)
 	})
@@ -184,5 +188,182 @@ func TestChanges_Since(t *testing.T) {
 		changes := ask(t, b.History, Query{}).Changes
 		require.Len(t, changes, 1)
 		assert.Equal(t, begin, changes[0].Since)
+	})
+}
+
+func TestChanges_ASteadyShareOfFailuresIsNone(t *testing.T) {
+	t.Parallel()
+	random := rand.New(rand.NewPCG(1, 2))
+	for _, tt := range []struct {
+		share          float64
+		recent, before int
+	}{{0.01, 20, 500}, {0.01, 20, 5000}, {0.01, 100, 5000}, {0.01, 60, 100}, {0.03, 30, 60}, {0.05, 100, 1000}, {0.2, 50, 300}} {
+		draw := func(n int) *tally {
+			of := &tally{Ends: map[domain.RequestEnd]int64{domain.EndAnswer: 0}}
+			for range n {
+				if random.Float64() < tt.share {
+					of.Ends[domain.EndError]++
+				} else {
+					of.Ends[domain.EndAnswer]++
+				}
+			}
+			return of
+		}
+		const looks = 2000
+		named := 0
+		for range looks {
+			if compareLost(draw(tt.recent), draw(tt.before)) != nil {
+				named++
+			}
+		}
+		assert.LessOrEqual(t, named, looks*3/1000, "%+v", tt)
+	}
+	bad := &tally{Ends: map[domain.RequestEnd]int64{domain.EndAnswer: 26, domain.EndError: 4}}
+	good := &tally{Ends: map[domain.RequestEnd]int64{domain.EndAnswer: 500, domain.EndError: 5}}
+	assert.NotNil(t, compareLost(bad, good))
+}
+
+func TestMoreThanChance(t *testing.T) {
+	t.Parallel()
+	assert.False(t, moreThanChance(2, 20, 0.1), "what was to be expected")
+	assert.False(t, moreThanChance(6, 20, 0.1), "1.1 %")
+	assert.False(t, moreThanChance(7, 20, 0.1), "0.24 %")
+	assert.True(t, moreThanChance(8, 20, 0.1), "0.04 %")
+	assert.True(t, moreThanChance(20, 20, 0.1))
+	assert.False(t, moreThanChance(20, 20, 1))
+	assert.False(t, moreThanChance(100_900, 1_000_000, 0.1), "0.13 % is at 900")
+	assert.True(t, moreThanChance(101_000, 1_000_000, 0.1))
+	assert.True(t, moreThanChance(900_000, 1_000_000, 0.1))
+}
+
+// withFiles has a few days on disk and something in memory.
+func withFiles(t *testing.T, now time.Time) *book {
+	t.Helper()
+	b := newBook(Place{Folder: t.TempDir()})
+	for day := 5; day >= 0; day-- {
+		b.note(turn(now.AddDate(0, 0, -day), "voice", "a", 2), turn(now.AddDate(0, 0, -day), "voice", "b", 2))
+	}
+	b.save(now)
+	require.Len(t, b.days, 1)
+	return b
+}
+
+func TestAsk_HoldsNothingUpWhileItReads(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	b := withFiles(t, now)
+	q := Query{From: now.AddDate(0, 0, -6), Step: 24 * time.Hour}
+	require.NoError(t, q.check(now))
+	looks := 0
+	answer, err := b.answer(&q, now, func() error {
+		looks++
+		b.note(turn(now, "voice", "a", 2))
+		b.save(now)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Greater(t, looks, 5)
+	assert.EqualValues(t, 7, answer.Groups[0].Count, "as it was when it began to read, after the first look")
+}
+
+// The first save takes a file into memory while a question reads it.
+func TestAsk_CountsNothingTwice(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	first := withFiles(t, now)
+	first.folder.close()
+	b := newBook(Place{Folder: first.folder.path})
+	require.NoError(t, b.folder.open())
+	b.owned = true
+	b.note(turn(now, "voice", "a", 2), turn(now.AddDate(0, 0, -2), "voice", "a", 2))
+	q := Query{From: now.AddDate(0, 0, -6), Step: 24 * time.Hour}
+	require.NoError(t, q.check(now))
+	for _, at := range []int{1, 3, 6} {
+		looks := 0
+		answer, err := b.answer(&q, now, func() error {
+			if looks++; looks == at {
+				b.save(now)
+			}
+			return nil
+		})
+		require.NoError(t, err)
+		require.Len(t, answer.Groups, 2)
+		assert.EqualValues(t, 8, answer.Groups[0].Count, "saved at look %d", at)
+		assert.EqualValues(t, 6, answer.Groups[1].Count)
+	}
+}
+
+func TestAsk_EndsWithWhoeverAsked(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	b := withFiles(t, now)
+	ctx, cancel := context.WithCancel(t.Context())
+	q := Query{}
+	require.NoError(t, q.check(now))
+	looks := 0
+	_, err := b.answer(&q, now, func() error {
+		if looks++; looks == 3 {
+			cancel()
+		}
+		return ctx.Err()
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, 3, looks, "no further line is read")
+}
+
+func TestAsk_FewAtOnce(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := newBook(Place{})
+		b.note(turn(time.Now(), "voice", "a", 2))
+		for range maxQuestions {
+			b.turns <- struct{}{}
+		}
+		start := time.Now()
+		_, err := b.Ask(t.Context(), Query{})
+		require.ErrorIs(t, err, ErrBusy)
+		assert.Equal(t, turnWait, time.Since(start))
+
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		_, err = b.Ask(ctx, Query{})
+		require.ErrorIs(t, err, context.DeadlineExceeded, "nobody waits any more")
+
+		time.AfterFunc(time.Second, func() { <-b.turns })
+		answer, err := b.Ask(t.Context(), Query{})
+		require.NoError(t, err)
+		assert.Len(t, answer.Groups, 1)
+
+		b.turns <- struct{}{}
+		start = time.Now()
+		_, err = b.Ask(t.Context(), Query{})
+		require.NoError(t, err, "what is known needs no turn")
+		time.AfterFunc(time.Second, b.EndQuestions)
+		_, err = b.Ask(t.Context(), Query{By: []string{"rank"}})
+		require.ErrorIs(t, err, ErrBusy)
+		assert.Equal(t, time.Second, time.Since(start), "a stop does not wait")
+	})
+}
+
+func TestAsk_ManyGroups(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := newBook(Place{})
+		now := time.Now()
+		for hour := range 20 {
+			for i := range 100 {
+				record := turn(now.Add(-time.Duration(hour)*time.Hour), "", "a", 2)
+				record.Client = "client-" + strconv.Itoa(100*hour+i)
+				b.note(record)
+			}
+		}
+		for range 3 {
+			b.note(turn(now, "", "a", 2))
+		}
+		answer := ask(t, b.History, Query{By: []string{"client"}})
+		assert.Equal(t, Other, *answer.Groups[0].Client)
+		assert.EqualValues(t, 2003-maxGathered-2, answer.Groups[0].Count)
+		assert.Equal(t, "someone", *answer.Groups[1].Client, "those with the most requests now have a group of their own")
+		assert.Equal(t, maxGathered+1-maxAnswerGroups, answer.MoreGroups)
 	})
 }

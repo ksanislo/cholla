@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/thushan/olla/internal/adapter/history"
+	"github.com/thushan/olla/internal/adapter/security"
 	"github.com/thushan/olla/internal/adapter/stats"
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
@@ -71,8 +72,66 @@ func TestHistoryHandler_Query(t *testing.T) {
 	assert.InDelta(t, 3*3600, got["step_s"], 0)
 	assert.Len(t, got["groups"], 1)
 	assert.Equal(t, []any{}, got["changes"])
-	for _, query := range []string{"?by=x", "?from=yesterday", "?step=1", "?step=5m", "?colour=red", "?from=2000-01-01T00:00:00Z"} {
+	for _, query := range []string{"?by=x", "?from=yesterday", "?step=1", "?step=5m", "?colour=red", "?from=2000-01-01T00:00:00Z", "?by=host,host", "?by=host&by=task", "?host=a&host=b"} {
 		w = get(query)
 		assert.Equal(t, http.StatusBadRequest, w.Code, query)
 	}
+}
+
+// An image on any page that somebody opens here would be a question, without an Origin.
+func TestStatistics_NotForPagesOfOtherSites(t *testing.T) {
+	t.Parallel()
+	const viewerKey = "viewer-key-0123456789"
+	f, _ := newClientFleet(t, true, nil)
+	f.app.Config.Dashboard.Enabled = true
+	f.app.Config.Dashboard.ViewerKeyFile = writeKey(t, viewerKey)
+	f.app.mountDashboard()
+	withHistory(f.app)
+	mux := http.NewServeMux()
+	f.app.routeRegistry.WireUp(mux)
+	clients, err := security.NewClientRegistry(f.app.Config)
+	require.NoError(t, err)
+	f.app.SetMembers(&Members{Config: f.app.Config, Clients: clients})
+	h := f.app.RequireClientKey(mux)
+	for site, allowed := range map[string]bool{"": true, "none": true, "same-origin": true, "same-site": false, "cross-site": false} {
+		from := func(r *http.Request) {
+			r.RemoteAddr, r.Host = "127.0.0.1:5000", "localhost"
+			if site != "" {
+				r.Header.Set("Sec-Fetch-Site", site)
+			}
+		}
+		proxied := func(r *http.Request) {
+			r.Header.Set("X-Forwarded-For", "203.0.113.9")
+			r.Header.Set(constants.HeaderXOllaViewerKey, viewerKey)
+		}
+		for _, path := range []string{historyPath, "/internal/stats/requests", "/internal/stats/queue"} {
+			assert.Equal(t, allowed, sendAs(h, "GET", path, "", "", from).Code == http.StatusOK, "%s %s", site, path)
+			assert.Equal(t, allowed, sendAs(h, "GET", path, "", "", from, proxied).Code == http.StatusOK, "%s %s with the viewer key", site, path)
+		}
+		// 503 is from a build without the page.
+		for _, path := range []string{"/", "/internal/ui/"} {
+			assert.Contains(t, []int{200, 503}, sendAs(h, "GET", path, "", "", from).Code, "%s %s", site, path)
+			assert.Contains(t, []int{200, 503}, sendAs(h, "GET", path, "", "", from, proxied).Code, "%s %s with the viewer key", site, path)
+		}
+	}
+
+	// Also where no keys are in use and everybody may read the statistics.
+	r := httptest.NewRequest("GET", historyPath, nil)
+	r.Header.Set("Sec-Fetch-Site", "cross-site")
+	w := httptest.NewRecorder()
+	f.app.historyHandler(w, r)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestHistoryHandler_Busy(t *testing.T) {
+	t.Parallel()
+	f, _ := newClientFleet(t, true, nil)
+	withHistory(f.app)
+	f.app.history.EndQuestions()
+	f.app.history.EndQuestions()
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", historyPath+"?by=model", nil)
+	f.app.historyHandler(w, r)
+	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+	assert.Equal(t, "5", w.Header().Get("Retry-After"))
 }

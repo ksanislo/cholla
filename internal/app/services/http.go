@@ -406,6 +406,7 @@ func (s *HTTPService) Stop(ctx context.Context) error {
 	}()
 
 	if s.history != nil {
+		s.history.EndQuestions()
 		defer s.history.Stop() // after the last request
 	}
 

@@ -101,8 +101,8 @@ func (f *folder) days() ([]dayFile, error) {
 }
 
 // read calls each with every entry of day that can be read, and with its line. A day without a
-// file has none. Lines that are damaged are left out.
-func (f *folder) read(day time.Time, each func(e *entry, line []byte, pure bool)) (damaged int, err error) {
+// file has none. Lines that are damaged are left out. An error of each ends it.
+func (f *folder) read(day time.Time, each func(e *entry, line []byte, pure bool) error) (damaged int, err error) {
 	file, err := os.Open(f.fileOf(day))
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
@@ -122,7 +122,9 @@ func (f *folder) read(day time.Time, each func(e *entry, line []byte, pure bool)
 		}
 		if line = bytes.TrimSpace(line); len(line) > 0 {
 			if e, pure, parseErr := parseEntry(line, day); parseErr == nil {
-				each(e, line, pure)
+				if err = each(e, line, pure); err != nil {
+					return damaged, err
+				}
 			} else {
 				damaged++
 			}
@@ -151,8 +153,13 @@ func (f *folder) write(day time.Time, text []byte) error {
 	return nil
 }
 
+// writeFile makes a new file. What is left of an earlier try goes first: it could also be a link
+// to a file elsewhere, which must not be written to.
 func writeFile(name string, text []byte) error {
-	file, err := os.OpenFile(name, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, filePermissions)
+	if err := os.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	file, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, filePermissions)
 	if err != nil {
 		return err
 	}
@@ -160,8 +167,11 @@ func writeFile(name string, text []byte) error {
 	return errors.Join(err, file.Sync(), file.Close())
 }
 
-// prune deletes what is too old, and the oldest files while all together are too large. That
-// of today stays.
+// prune deletes the oldest file if it is too old, or if all together are too large. That of
+// today stays.
+//
+// The age counts from the newest file before today's, and one file goes at a time, so that a
+// clock that is wrong for a while does not cost everything.
 func (f *folder) prune(now time.Time) error {
 	days, err := f.days()
 	if err != nil {
@@ -172,16 +182,16 @@ func (f *folder) prune(now time.Time) error {
 		size += file.size
 	}
 	today := dayOf(now)
+	var newest time.Time
 	for _, file := range days {
-		if !file.day.Before(today) || size <= maxFolderSize && today.Sub(file.day) < keptDays*24*time.Hour {
-			break
+		if file.day.Before(today) {
+			newest = file.day
 		}
-		if err := os.Remove(f.fileOf(file.day)); err != nil {
-			return err
-		}
-		size -= file.size
 	}
-	return nil
+	if newest.IsZero() || size <= maxFolderSize && newest.Sub(days[0].day) < (keptDays-1)*24*time.Hour {
+		return nil
+	}
+	return os.Remove(f.fileOf(days[0].day))
 }
 
 // notWritable reports whether err means that Olla may not write there at all, rather than that
