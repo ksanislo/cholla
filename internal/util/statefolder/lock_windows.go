@@ -1,4 +1,4 @@
-package history
+package statefolder
 
 import (
 	"os"
@@ -21,4 +21,5 @@ func lockFile(name string) (held *os.File, busy bool, err error) {
 	return os.NewFile(uintptr(handle), name), false, nil
 }
 
-func syncFolder(string) {}
+// Sync does nothing here, where a folder cannot be written out by itself.
+func Sync(string) {}

@@ -19,6 +19,7 @@ import (
 
 	"github.com/thushan/olla/internal/core/domain"
 	"github.com/thushan/olla/internal/logger"
+	"github.com/thushan/olla/internal/util/statefolder"
 )
 
 const (
@@ -54,6 +55,8 @@ type Source interface {
 type Place struct {
 	// Folder is empty for none.
 	Folder string
+	// Lock is that of Folder, if other parts of this Olla write there too.
+	Lock *statefolder.Lock
 	// Chosen is set if somebody asked for that folder. Otherwise it is a guess, which is
 	// dropped if Olla may not write there.
 	Chosen bool
@@ -108,7 +111,10 @@ func New(source Source, place Place, knows func(model string) bool, logger logge
 		done: make(chan struct{}), stop: make(chan struct{}), turns: make(chan struct{}, maxQuestions), closing: make(chan struct{}),
 	}
 	if place.Folder != "" && !place.Off {
-		h.folder = &folder{path: place.Folder}
+		if place.Lock == nil {
+			place.Lock = statefolder.New(place.Folder)
+		}
+		h.folder = &folder{path: place.Folder, lock: place.Lock}
 	}
 	return h
 }
@@ -279,7 +285,7 @@ func (h *History) save(now time.Time) {
 		return
 	}
 	err := h.saveDays(now)
-	if err != nil && !h.place.Chosen && h.folder.lock == nil && notWritable(err) {
+	if err != nil && !h.place.Chosen && !h.folder.held && notWritable(err) {
 		h.mu.Lock()
 		h.folder = nil
 		h.mu.Unlock()

@@ -14,6 +14,7 @@ import contextlib
 import datetime
 import gzip
 import http.client
+import http.server
 import itertools
 import json
 import os
@@ -3788,6 +3789,153 @@ def scenario_remembered_models(f):
     f.check("one that is no longer configured is not known", "big" not in hosts()[0] and ask("big")[0] == 404, hosts())
     stop()
     f.check("and is forgotten", "big" not in saved.read_text(), saved.read_text())
+
+
+class PlainHost:
+    """A server that knows nothing but its models, and says 404 to others. Its list may take a while."""
+
+    def __init__(self, name, models, port=None):
+        self.name, self.models, self.list_takes, self.asked = name, list(models), 0, []
+        self.port = port or free_port()
+        self.start()
+
+    def start(self):
+        host = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def answer(self, status, body):
+                body = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                if self.path != "/v1/models":
+                    return self.answer(200, {"status": "ok"})
+                time.sleep(host.list_takes)
+                self.answer(200, {"object": "list", "data": [{"id": m, "object": "model"} for m in host.models]})
+
+            def do_POST(self):
+                model = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["model"]
+                host.asked.append(model)
+                if model not in host.models:
+                    return self.answer(404, {"error": {"message": f"no model {model}", "type": "NotFoundError"}})
+                self.answer(200, {"id": "x", "object": "chat.completion", "model": model, "choices": [
+                    {"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "hi"}}]})
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", self.port), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def endpoint(self, priority):
+        return {"name": self.name, "url": f"http://127.0.0.1:{self.port}", "type": "openai-compatible", "priority": priority,
+                "max_active": 4, "model_url": "/v1/models", "health_check_url": "/health", "check_interval": "2s", "check_timeout": "1s"}
+
+
+def scenario_old_lists(f):
+    """A model that a host no longer has after a start is asked of another one, and no client gets its 404."""
+    for queue in (QUEUE, {"enabled": False}):
+        how = "with the queue" if queue is QUEUE else "without the queue"
+        s, b = PlainHost("s", ["x", "y"]), PlainHost("b", ["x"])
+
+        def start():
+            f.start_olla([s.endpoint(100), b.endpoint(50)], proxy={"queue": queue}, wait=False)
+            wait_for(lambda: f.healthy() >= {"b"}, 10, "b to be found")
+
+        def stop():
+            f.close_streams()
+            f.proc.send_signal(signal.SIGTERM)
+            f.proc.wait(40)
+
+        def ask(model):
+            return host_and_status(f.send([user("hello")], model))
+
+        def ask_for(seconds, model):
+            ends, got = time.monotonic() + seconds, []
+            while time.monotonic() < ends:
+                got.append(ask(model))
+                f.close_streams()
+                time.sleep(0.02)
+            return got
+
+        start()
+        wait_for(lambda: ask("x") == ("s", 200) and ask("y") == ("s", 200), 10, "the lists")
+        stop()
+        s.models, s.list_takes = ["y"], 1
+        start()
+        got = ask_for(2, "x")
+        f.check(f"{how}: one whose list is new gets it", set(got) == {("b", 200)}, got)
+        stop()
+
+        s.models, b.list_takes = ["x", "y"], 0
+        start()
+        wait_for(lambda: ask("x") == ("s", 200), 10, "the lists")
+        stop()
+        s.models, b.list_takes = ["y"], 0.5
+        start()
+        got = ask_for(2, "x")
+        f.check(f"{how}: while all are old it waits for the first new one", set(got) == {("b", 200)}, got)
+        f.check(f"{how}: one that only the old list has is asked there", ask("y") == ("s", 200))
+        stop()
+
+        s.models = ["x", "y"]
+        start()
+        wait_for(lambda: ask("x") == ("s", 200), 10, "the lists")
+        stop()
+        s.stop()
+        start()
+        time.sleep(3)
+        s.models, s.asked = ["y"], []
+        s.start()
+        got = ask_for(8, "x")
+        f.check(f"{how}: one that comes back later without it is not asked", set(got) == {("b", 200)} and "x" not in s.asked, got)
+        f.check(f"{how}: and it is used again", ask("y") == ("s", 200))
+        stop()
+        s.stop()
+        b.stop()
+
+
+def scenario_shared_state_folder(f):
+    """Another gateway that uses the same folder takes nothing away from what this one remembers."""
+    a, off = PlainHost("a", ["m"]), PlainHost("off", ["far"])
+    folder = {"history_folder": str(f.dir / "shared")}
+    saved = f.dir / "shared" / "hosts-v1.json"
+
+    def status(g, model):
+        r = g.send([user("hello")], model)
+        g.close_streams()
+        return r.status
+
+    def stop(g):
+        g.proc.send_signal(signal.SIGTERM)
+        g.proc.wait(40)
+
+    f.start_olla([a.endpoint(100), off.endpoint(50)], wait=False, **folder)
+    wait_for(lambda: saved.exists() and "far" in saved.read_text(), 25, "the lists to be saved")
+    other = f.sibling("other")
+    other.start_olla([a.endpoint(100)], wait=False, **folder)
+    wait_for(lambda: other.healthy() >= {"a"}, 10, "the other gateway")
+    time.sleep(17)  # it looks every 15 s whether there is something to save
+    stop(other)
+    said = (other.dir / "olla.log").read_text()
+    f.check("the other one says once that it does not save", said.count("Another Olla uses the folder of the history") == 1)
+    f.check("and has left the file alone", "far" in saved.read_text(), saved.read_text())
+    off.stop()
+    stop(f)
+    f.start_olla([a.endpoint(100), off.endpoint(50)], wait=False, **folder)
+    wait_for(lambda: f.healthy() >= {"a"}, 10, "the gateway again")
+    f.check("the host that is off is still known", status(f, "far") == 503)
+    a.stop()
 
 
 def scenario_dashboard_at_root(f):
