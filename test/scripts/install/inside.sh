@@ -491,7 +491,7 @@ part_down() { # a way to a release that works, whatever is broken
   chmod 0644 /run/cholla-deploy.lock # as an earlier version has left it
   runuser -u alice -- sh -c 'exec 9</run/cholla-deploy.lock; flock 9; touch /tmp/holds; exec sleep 300' & for _ in $(seq 50); do [[ ! -e /tmp/holds ]] || break; sleep 0.1; done
   no "who has opened it before is named" "alice keeps /run/cholla-deploy.lock open" tool test
-  kill "$(pgrep -u alice -x sleep)"; ok "after that it works" tool test; ok "and is for root only" mode /run/cholla-deploy.lock "600 root root"
+  pkill -u alice -x sleep; ok "after that it works" tool test; ok "and is for root only" mode /run/cholla-deploy.lock "600 root root"
   runuser -u cholla -- mkdir -p /run/cholla/changing/x
   ok "nor be in the way" tool test; ok "activate" tool activate; ok "1.0.1 runs" runs 1.0.1
   ok "the next one" ready 1.0.1-rc.1
@@ -510,7 +510,7 @@ PY
   sleep 0.5; ok "nor while it makes the mark again and again" tool activate; ok "1.0.1-rc.1 runs" runs 1.0.1-rc.1
   ok "and back" tool revert; ok "1.0.1 runs" runs 1.0.1
   touch /var/tmp/enough; wait; rm -rf /run/cholla/changing; nothing_open; rm /var/tmp/enough
-  ok "stage" tool stage --settings
+  ok "stage" tool stage --settings --replace
   printf '[Service]\nEnvironment="AGENTS=agents-key-of-the-test-0000000000000000" OLLA_MARKER=visible-secret\n' >$D-staging/settings/service.conf
   sed -i 's|key_file: keys/agents.key|key: "${AGENTS}"|' $D-staging/settings/cholla.yaml
   runuser -u alice -- python3 - >/tmp/seen <<'PY' &
