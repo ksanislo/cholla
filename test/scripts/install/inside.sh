@@ -16,6 +16,8 @@ pid() { systemctl show cholla -p MainPID --value; }
 version() { sed -n 's/^version=//p' "$1/release"; }
 ask() { curl -s -o /dev/null -m 10 -w '%{http_code}' -H "Authorization: Bearer $(cat "${2:-/var/tmp/keys}/agents.key")" -H 'Content-Type: application/json' -d "{\"model\":\"$1\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}" $P/olla/proxy/v1/chat/completions; }
 answers() { [[ $(ask "$1") == 200 ]]; }
+# lists NAME [KEYS]: the ranking in force has NAME. An answer shows nothing, as a task "default" takes unknown names too
+lists() { curl -sf -m 10 -H "Authorization: Bearer $(cat "${2:-/var/tmp/keys}/agents.key")" $P/olla/proxy/v1/models | grep -q "\"$1\""; }
 # runs VERSION: it is live, it is what runs, and a host answers through it
 runs() { [[ $(version $D) == "$1" && /proc/$(pid)/exe -ef $D/cholla ]] && systemctl is-active -q cholla && answers small-chat || { version $D; readlink "/proc/$(pid)/exe"; ask small-chat; grep -i ":9CB2 " /proc/net/tcp; journalctl -u cholla -n 5 --no-pager -o cat; false; }; }
 only_three() { local all; all=$(cd /opt && ls -d cholla* | grep -vxE 'cholla|cholla-old|cholla-staging'); [[ -z $all ]] || { echo "$all"; false; }; }
@@ -256,7 +258,7 @@ part_peers() { # 3
 }
 
 part_live() { # the running one reads its own files between the renames and the restart
-  ok "1.0.0 goes live" bring_up; ok "old-name is an alias" answers old-name
+  ok "1.0.0 goes live" bring_up; ok "old-name is an alias" lists old-name
   ok "other settings" tool stage --settings
   sed -i 's/old-name/new-name/' $D-staging/settings/ranking.yaml
   echo "another-key-of-the-test-00000000000000" >$D-staging/keys/agents.key
@@ -267,13 +269,14 @@ part_live() { # the running one reads its own files between the renames and the 
   ok "renamed, not restarted" until_paused 3 tool activate
   sleep 8 # longer than it takes to notice a changed file
   ok "still the same process" test "$before" = "$(pid)"
-  ok "it keeps its ranking" answers old-name
-  ok "and not the new one" test "$(ask new-name)" != 200
+  ok "it keeps its ranking" lists old-name
+  ok "and not the new one" fails lists new-name
   ok "it keeps its keys" test "$(ask small-chat)" = 200
   ok "and does not take the new ones" test "$(ask small-chat $D/keys)" = 401
   go_on
   ok "after the restart the new ones count" test "$(ask new-name $D/keys)$(ask new-name)" = 200401
-  ok "revert" tool revert; ok "settings and keys are back too" answers old-name
+  ok "also the ranking" lists new-name $D/keys; ok "instead of the old one" fails lists old-name $D/keys
+  ok "revert" tool revert; ok "settings and keys are back too" lists old-name
   ok "the history survives" test -n "$(ls /var/lib/cholla/cholla-history)"
 }
 
