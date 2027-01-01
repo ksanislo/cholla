@@ -172,10 +172,10 @@ class Mock:
 class Saguaro(Mock):
     """A mock Saguaro. The first model is the real one, the others are aliases of it."""
 
-    def __init__(self, fleet, name, models, slots=2):
+    def __init__(self, fleet, name, models, slots=2, tps=1):
         self.fleet, self.name, self.port = fleet, name, free_port()
         self.args = [fleet.mock_bin, "--addr", f"127.0.0.1:{self.port}", "--name", name, "--saguaro", str(slots),
-                     "--models", ",".join(models), "--tps", "1", "--stream-chunks", "60"]
+                     "--models", ",".join(models), "--tps", str(tps), "--stream-chunks", "60"]
         self.start()
 
     control = "/_mock/saguaro"
@@ -4542,6 +4542,39 @@ def scenario_go_back_restart(f):
     r = f.send([user("hi")], "any")
     time.sleep(10)
     f.check("the next start uses what was loaded", (r.status, r.model, a.stats()["swaps"]) == (200, "small", 1), (r.status, r.model, a.stats()))
+
+
+def scenario_trial_default(f):
+    """A trial of settings with another default model does not make the live one load its own."""
+    a = Saguaro(f, "a", ["small"], tps=100)
+    a.set(settle=False, capacity=True, installed={n: {"slots": 2, "context": 131072, "load_ms": 300} for n in ("big", "small")})
+    f.start_olla([saguaro_endpoint(a, 100, 0, ["big", "small"])], default_model="big")
+    live, live_port = json.loads((f.dir / "olla.yaml").read_text()), f.port
+    left = "an unknown name: the live one was not asked, it means big there"
+
+    def staged(name, **change):
+        """The output of a trial with settings that differ by change."""
+        config = {**live, **change}
+        config["server"] = {**live["server"], "port": free_port()}
+        path, address = f.dir / f"{name}.yaml", f"http://127.0.0.1:{config['server']['port']}"
+        path.write_text(json.dumps(config))
+        tried = f.spawn([f.olla_bin, "-c", str(path)], name, env={"OLLA_TRIAL": "true"})
+        wait_for(lambda: get_json(config["server"]["port"], "/internal/health")[0] == 200, 20, f"{name} to be up")
+        out = subprocess.run([f.olla_bin, "-c", str(path), "--trial", "all", address, f"http://127.0.0.1:{live_port}"],
+                             capture_output=True, text=True, timeout=120, check=False).stdout
+        tried.terminate()
+        tried.wait(10)
+        return out
+
+    out = staged("another", default_model="small")
+    f.check("the live one is not asked, and the output says so", left in out, out)
+    f.check("no host has loaded anything", a.stats()["swaps"] == 0, a.stats())
+    f.check("the live one still answers with what is loaded", f.send([user("hi")], "small").model == "small")
+    f.send([user("hi")], "big")
+    wait_for(lambda: a.stats()["swaps"] == 1, 10, "big to be loaded")
+    time.sleep(2.5)
+    out = staged("loaded")
+    f.check("with its default loaded they are compared", "ok    an unknown name: 200 as live" in out, out)
 
 
 def scenario_go_back_taken(f):

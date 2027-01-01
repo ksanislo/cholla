@@ -41,6 +41,7 @@ type gateway struct {
 	clients []string // who may use host-1, default: agents and home
 	full    bool
 	state   string // of host-1, default: healthy
+	unknown string // what names that it does not know mean, "-" if it does not tell
 }
 
 // status is that of every endpoint. A second host is the same with another name.
@@ -50,7 +51,11 @@ func (g gateway) status() string {
 	if g.more != "" {
 		hosts += fmt.Sprintf(`,{"name":"host-2","status":%q,"model_count":1,"loaded_models":[]}`, g.more)
 	}
-	return `{"endpoints":[` + hosts + `]}`
+	unknown := fmt.Sprintf(`,"unknown_names":{"answered_by":%q}`, g.unknown)
+	if g.unknown == "-" {
+		unknown = ""
+	}
+	return `{"endpoints":[` + hosts + `]` + unknown + `}`
 }
 
 func (g gateway) catalogue() string {
@@ -234,6 +239,50 @@ func TestTrial_AnUnknownNameLoadsNothing(t *testing.T) {
 		trial.Run(t.Context())
 		assert.Equal(t, tt.want == "", asked, "%s: %s", name, out)
 		assert.Contains(t, out.String(), tt.want, name)
+	}
+}
+
+// What such a name means at the live one is for that one to say. The settings that are tried may
+// have another default model, or none.
+func TestTrial_TheLiveOneIsNotMadeToLoad(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		live gateway
+		want string // why it was not asked
+	}{
+		"it has no default":                {live: gateway{}},
+		"its default is loaded":            {live: gateway{unknown: "small-chat"}},
+		"its default is not loaded":        {gateway{unknown: "large-chat", more: healthy}, "it means large-chat there"},
+		"its default is not in its report": {gateway{unknown: "elsewhere"}, "it means elsewhere there"},
+		"it does not tell":                 {gateway{unknown: "-"}, "it does not tell"},
+		"a task might have to be loaded":   {gateway{full: true}, "one of its tasks may answer it"},
+	} {
+		for _, here := range []string{"", "small-chat"} {
+			asked := 0
+			tt.live.models, tt.live.places = 1, 2
+			tt.live.refuses = func(r *http.Request) int {
+				if r.URL.Path == chatPath {
+					body, _ := io.ReadAll(r.Body)
+					r.Body = io.NopCloser(bytes.NewReader(body))
+					if bytes.Contains(body, []byte("a-name-that-nothing-knows")) {
+						asked++
+					}
+				}
+				return 0
+			}
+			trial, out := prepared(t, gateway{models: 1, places: 2}, tt.live)
+			trial.Config.DefaultModel = here
+			require.NoError(t, trial.findLoaded(t.Context()))
+			trial.names(t.Context())
+			trial.sum()
+			if tt.want == "" {
+				assert.Equal(t, 1, asked, "%s: %s", name, out)
+				continue
+			}
+			assert.Zero(t, asked, "%s: %s", name, out)
+			assert.Contains(t, out.String(), "an unknown name: the live one was not asked, "+tt.want, name)
+			assert.Contains(t, out.String(), "ok    an unknown name", "the new one is tried all the same")
+		}
 	}
 }
 

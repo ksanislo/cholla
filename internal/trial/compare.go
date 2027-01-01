@@ -286,21 +286,46 @@ func (t *Trial) freeModel(ctx context.Context, base, key string) (string, error)
 	}
 }
 
-// tasksAreFree reports whether the live one could answer what stands for other names without a
-// load, or all of its tasks if it has nothing of that name.
-func (t *Trial) tasksAreFree(ctx context.Context, task string) bool {
+// liveMayLoad says why a name that nothing knows may make the live one load a model, or is "" if
+// it cannot. What it means there is for the live one to say: the settings here may be others. Its
+// default is told, and a client's any_model or an alias with a * can be any of its tasks.
+func (t *Trial) liveMayLoad(ctx context.Context) string {
+	var said struct {
+		Unknown *struct {
+			AnsweredBy string `json:"answered_by"`
+		} `json:"unknown_names"`
+	}
+	// A client is not told, but a visitor of the dashboard from this machine may be.
+	for _, reader := range []http.Header{t.asReader(), nil} {
+		if err := t.read(ctx, t.Live+endpointsPath, reader, &said); err == nil && said.Unknown != nil {
+			break
+		}
+	}
+	if said.Unknown == nil {
+		return "it does not tell what such a name means there, and might load a model for it"
+	}
+	means := said.Unknown.AnsweredBy
 	for end := time.Now().Add(t.freeWait); ; {
 		var report domain.FleetReport
 		err := t.read(ctx, t.Live+domain.FleetPath, bearer(t.anyKey()), &report)
-		named := func(m domain.FleetModel) bool { return strings.EqualFold(m.ID, task) }
-		has := slices.ContainsFunc(report.Models, named)
-		if err == nil && !slices.ContainsFunc(report.Models, func(m domain.FleetModel) bool {
-			return (has && named(m) || !has && m.Kind == domain.FleetKindQuality) && m.Step != domain.FleetStepLoaded
-		}) {
-			return true
+		free, listed := err == nil, means == ""
+		for i := range report.Models {
+			m := &report.Models[i]
+			isDefault := strings.EqualFold(m.ID, means)
+			_, level := config.CutQualityClass(m.ID)
+			listed = listed || isDefault
+			if (isDefault || m.Kind == domain.FleetKindQuality && !level) && m.Step != domain.FleetStepLoaded {
+				free = false
+			}
 		}
-		if time.Now().After(end) || ctx.Err() != nil {
-			return false
+		switch {
+		case free && listed:
+			return ""
+		case time.Now().After(end) || ctx.Err() != nil:
+			if means == "" {
+				return "one of its tasks may answer it, and not all of them have a free place where a model is loaded"
+			}
+			return "it means " + means + " there, and that or one of its tasks has no free place where a model is loaded"
 		}
 		time.Sleep(500 * time.Millisecond)
 	}

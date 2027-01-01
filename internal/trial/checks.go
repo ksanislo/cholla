@@ -333,17 +333,20 @@ func (t *Trial) names(ctx context.Context) {
 		return
 	}
 	body := chat(unknown)
-	if t.Live == "" {
+	why := ""
+	if t.Live != "" {
+		why = t.liveMayLoad(ctx)
+	}
+	if t.Live == "" || why != "" {
 		t.try(ctx, "an unknown name", t.anyKey(), chatPath, body, func(a *answer) string {
 			if a.status >= http.StatusInternalServerError {
 				return answered(a)
 			}
 			return ""
 		})
-		return
-	}
-	if !t.tasksAreFree(ctx, stands) {
-		t.leftOut("an unknown name: the live one might have to load a model for it or wait for a place")
+		if why != "" {
+			t.leftOut("an unknown name: the live one was not asked, " + why)
+		}
 		return
 	}
 	live, err := t.ask(ctx, t.Live+chatPath, bearer(t.anyKey()), body)
