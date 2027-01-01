@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -48,13 +49,17 @@ type rememberedModel struct {
 // off are known after a start too. A request for such a model is then told to come back,
 // and not that there is no such model, after which programs give up.
 type Remembered struct {
-	lock  *statefolder.Lock
-	path  string
-	saved []byte
-	// readOnly is set if this run is not to write the file, which has something in it that it
-	// does not know: another Olla writes there, or it could not be read.
+	lock *statefolder.Lock
+	path string
+	// theirs is what another Olla had written when this one got the file, by name and mark. It
+	// counts for endpoints that have said nothing in this run.
+	theirs map[string]rememberedHost
+	saved  []byte
+	// readOnly is set if the file could not be read: this run does not know what is in it.
 	readOnly bool
-	damaged  bool
+	// inUse is set while another Olla writes the file, which has to be read again after that.
+	inUse   bool
+	damaged bool
 }
 
 // NewRemembered takes the lock of the folder for the file, which is made when it is needed.
@@ -65,18 +70,30 @@ func NewRemembered(lock *statefolder.Lock) *Remembered {
 // addressMark tells whether the endpoint is where it was, and no more than that: so many
 // addresses have the same mark that none can be worked out from it.
 func addressMark(endpoint *domain.Endpoint) string {
-	sum := sha256.Sum256([]byte(endpoint.Name + "\x00" + strings.ToLower(endpoint.URLString)))
+	sum := sha256.Sum256([]byte(endpoint.Name + "\x00" + oneSpelling(endpoint.URLString)))
 	return hex.EncodeToString(sum[:2])
 }
+
+// oneSpelling is the same for addresses that differ only in how they are written.
+func oneSpelling(address string) string {
+	address = strings.ToLower(address)
+	if parsed, err := url.Parse(address); err == nil {
+		if port := parsed.Port(); port == "80" && parsed.Scheme == "http" || port == "443" && parsed.Scheme == "https" {
+			parsed.Host = strings.TrimSuffix(parsed.Host, ":"+port)
+			address = parsed.String()
+		}
+	}
+	return strings.TrimRight(address, "/")
+}
+
+func (h *rememberedHost) key() string { return h.Name + "\x00" + h.At }
 
 // Restore gives endpoints that have not been asked yet what they had, as far as their present
 // settings let it through. One at another address may be another machine, and gets nothing. The
 // error is statefolder.ErrInUse if all went well, but another Olla writes the file.
 func (r *Remembered) Restore(ctx context.Context, s *ModelDiscoveryService, endpoints []*domain.Endpoint) error {
-	// Only now and not again later: what this Olla would write then lacks the other's hosts.
-	// Any other error is met again when something is to be saved.
-	held := r.lock.Hold(r)
-	r.readOnly = errors.Is(held, statefolder.ErrInUse)
+	held := r.lock.Hold(r) // any other error is met again when something is to be saved
+	r.inUse = errors.Is(held, statefolder.ErrInUse)
 	hosts, err := r.read()
 	if err != nil {
 		return err
@@ -109,7 +126,7 @@ func (r *Remembered) Restore(ctx context.Context, s *ModelDiscoveryService, endp
 		}
 		failed = errors.Join(failed, s.registerFiltered(ctx, endpoint, func() []*domain.ModelInfo { return models }))
 	}
-	if failed == nil && r.readOnly {
+	if failed == nil && r.inUse {
 		return held
 	}
 	return failed
@@ -144,12 +161,28 @@ func (r *Remembered) read() (hosts []rememberedHost, err error) {
 // Save writes what the endpoints list now, if that has changed. One that is no longer
 // configured is not among them, and so is forgotten.
 func (r *Remembered) Save(s *ModelDiscoveryService, endpoints []*domain.Endpoint) error {
+	if r.inUse {
+		if err := r.takeOver(); err != nil {
+			if errors.Is(err, statefolder.ErrInUse) {
+				return nil // that has been said
+			}
+			return withoutPath(err)
+		}
+	}
 	if r.readOnly {
-		return nil // said at the start
+		return nil // said when it was read
 	}
 	hosts := make([]rememberedHost, 0, len(endpoints))
 	for _, endpoint := range endpoints {
-		if host, ok := s.toRemember(endpoint); ok {
+		host, ok := s.toRemember(endpoint)
+		if theirs, known := r.theirs[host.key()]; known {
+			if ok && endpoint.Availability.RememberedFrom().IsZero() {
+				delete(r.theirs, host.key()) // it has said itself what it has
+			} else {
+				host, ok = theirs, true
+			}
+		}
+		if ok {
 			hosts = append(hosts, host)
 		}
 	}
@@ -162,6 +195,7 @@ func (r *Remembered) Save(s *ModelDiscoveryService, endpoints []*domain.Endpoint
 		return nil
 	}
 	if err := r.lock.Hold(r); err != nil {
+		r.inUse = errors.Is(err, statefolder.ErrInUse)
 		return withoutPath(err)
 	}
 	if r.damaged {
@@ -174,6 +208,23 @@ func (r *Remembered) Save(s *ModelDiscoveryService, endpoints []*domain.Endpoint
 		return withoutPath(err)
 	}
 	r.saved = text
+	return nil
+}
+
+// takeOver gets the file once no other Olla uses it, with what that one has written.
+func (r *Remembered) takeOver() error {
+	if err := r.lock.Hold(r); err != nil {
+		return err
+	}
+	hosts, err := r.read()
+	r.inUse = false
+	if err != nil && !r.damaged {
+		return err
+	}
+	r.theirs = make(map[string]rememberedHost, len(hosts))
+	for i := range hosts {
+		r.theirs[hosts[i].key()] = hosts[i]
+	}
 	return nil
 }
 
