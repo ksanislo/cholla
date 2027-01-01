@@ -88,7 +88,7 @@ func TestFleetReport_Context(t *testing.T) {
 	t.Parallel()
 	small, large, silent, peer := sizedHost("small", 100, false), sizedHost("large", 500, false), sizedHost("silent", 0, false), sizedHost("peer", 0, false)
 	peer.Peer = true
-	peer.Availability.SetPromised(map[string]int64{"m": 900})
+	peer.Availability.SetPromised(map[string]domain.PeerContext{"m": {Tokens: 900}})
 	app := &Application{
 		Config: config.DefaultConfig(), logger: &mockStyledLogger{}, statsCollector: &mockStatsCollector{},
 		discoveryService: &mockDiscoveryServiceWithHealthy{endpoints: []*domain.Endpoint{small, large, silent, peer}},
@@ -96,14 +96,14 @@ func TestFleetReport_Context(t *testing.T) {
 			"http://small": {"m"}, "http://large": {"m"}, "http://silent": {"m", "other"}, "http://peer": {"m"},
 		}},
 	}
-	contexts := func(ctx context.Context) map[string]int64 {
-		got := map[string]int64{}
+	contexts := func(ctx context.Context) map[string]domain.PeerContext {
+		got := map[string]domain.PeerContext{}
 		for _, model := range app.fleetReport(ctx).Models {
-			got[model.ID] = model.Context
+			got[model.ID] = domain.PeerContext{Tokens: model.Context, Open: model.ContextOpen}
 		}
 		return got
 	}
-	assert.Equal(t, map[string]int64{"m": 500, "other": 0}, contexts(t.Context()), "a peer's hosts are not ours to promise")
+	assert.Equal(t, map[string]domain.PeerContext{"m": {Tokens: 500, Open: true}, "other": {Open: true}}, contexts(t.Context()), "a peer's hosts are not ours to promise")
 	only := &domain.Client{Name: "c", Keychain: map[string]domain.ClientCredential{"small": {}}}
-	assert.Equal(t, map[string]int64{"m": 100}, contexts(domain.WithClient(t.Context(), only)), "nor is a host that the caller may not use")
+	assert.Equal(t, map[string]domain.PeerContext{"m": {Tokens: 100}}, contexts(domain.WithClient(t.Context(), only)), "nor is a host that the caller may not use")
 }

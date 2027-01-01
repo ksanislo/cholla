@@ -30,8 +30,8 @@ type FleetOffer struct {
 	Candidates map[string][]string
 	ID         string
 	Kind       string
-	// Context is how long a request for it may surely be, or 0 if that is not known.
-	Context int64
+	// Context is how long a request for it may be.
+	Context domain.PeerContext
 }
 
 // Fleet reports what a request for each offer would meet on endpoints right now. It uses
@@ -65,7 +65,7 @@ func (p *PrioritySelector) Fleet(ctx context.Context, endpoints []*domain.Endpoi
 
 	for _, offer := range offers {
 		offerCtx := constants.WithModelChoice(ctx, domain.NewModelChoice(offer.Candidates, nil))
-		model := domain.FleetModel{ID: offer.ID, Object: "model", OwnedBy: "olla", Kind: offer.Kind, Context: offer.Context}
+		model := domain.FleetModel{ID: offer.ID, Object: "model", OwnedBy: "olla", Kind: offer.Kind, Context: offer.Context.Tokens, ContextOpen: offer.Context.Open}
 		served := false
 		var hot, cold int // places where the model is loaded, and where it is not
 		for _, endpoint := range endpoints {

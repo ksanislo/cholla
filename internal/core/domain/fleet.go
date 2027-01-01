@@ -109,6 +109,8 @@ type FleetModel struct {
 	// Context is how long a request may surely be on the host that takes the longest, in
 	// tokens, held ones included. It is absent if none says, and in reports of older versions.
 	Context int64 `json:"context,omitempty"`
+	// ContextOpen is set if a host with it does not say how long a request may be there.
+	ContextOpen bool `json:"context_open,omitempty"`
 }
 
 // FleetSlots counts the requests each step can take. FleetStepShared has no bound and

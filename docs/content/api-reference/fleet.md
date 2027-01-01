@@ -59,6 +59,7 @@ With `?after=<revision>&wait=20s` the answer comes as soon as the report differs
 | `data[].free` | Slots at that step; `-1` for no limit |
 | `data[].places` | How many requests can run at once, free or not, on the hosts that have it loaded, or on all that could load it if none has; `-1` for no limit. Absent before 0.11.1 |
 | `data[].context` | How long a request may surely be, in tokens, on the host that takes the longest. Hosts that are held or down for now count, and so does `context_size`. Absent when none says, and before 0.15.0 |
+| `data[].context_open` | `true` if a host with it does not say how long a request may be. A `context_size` that the other side has set for this Olla stands for that host |
 | `data[].slots` | Slots at each step |
 | `data[].overtake` | How many requests of each rank, 0 to 9, a full host would take by letting [less important ones wait](../concepts/queueing.md#overtake), up to the caller's `max_rank`. Absent when none |
 

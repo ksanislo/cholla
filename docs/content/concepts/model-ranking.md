@@ -82,7 +82,7 @@ A host qualifies with a model if the context it [reports](load-balancing.md#limi
 - a host that promises more than works in practice
 - a host that cannot say, such as a llama-swap whose models have not all been loaded since Olla started. Until a model has been loaded once, `context_size` stands for it. For models that are never reported, make it the smallest that applies
 
-A [linked gateway](peers.md) needs no `context_size`. It says how long a request may be on the best of its hosts, and is told the length with each request for such a task, so that only a host with that much answers there. One before 0.15.0 does neither: set `context_size` to what all of its hosts have.
+A [linked gateway](peers.md) needs no `context_size`. It says how long a request may be on the best of its hosts, and is told the length with each request for such a task, so that only a host with that much answers there. If one of its hosts does not say how much it has, set `context_size` to what that one takes: it then counts even if the others report less, and only such a host gets the requests that are too long for them. One before 0.15.0 does neither: set `context_size` to what all of its hosts have.
 
 If every host that qualifies is full, held or down, the request waits or gets a `503` as usual. If none qualifies at all it gets a `404` with the code `context_unavailable` at once, and the task is not listed.
 

@@ -70,7 +70,7 @@ func TestReliableContext(t *testing.T) {
 
 func TestReliableContext_Peer(t *testing.T) {
 	e := &Endpoint{Peer: true, Availability: NewAvailability(nil, false, 0)}
-	e.Availability.SetPromised(map[string]int64{"M": 9, "older": 0})
+	e.Availability.SetPromised(map[string]PeerContext{"M": {Tokens: 9}, "older": {}, "mixed": {Tokens: 9, Open: true}, "silent": {Open: true}})
 	check := func(model string, configured, want int64) {
 		t.Helper()
 		e.ContextSize = configured
@@ -83,10 +83,15 @@ func TestReliableContext_Peer(t *testing.T) {
 	check("m", 10, 9)
 	check("older", 0, 0)
 	check("older", 8, 8)
+	check("mixed", 0, 9)
+	check("mixed", 8, 8)
+	check("mixed", 10, 10) // the operator vouches for the host that does not say
+	check("silent", 0, 0)
+	check("silent", 10, 10)
 	if e.Availability.ContextOf("m") != 0 {
 		t.Error("it says nothing about what is too long there")
 	}
-	e.Availability.SetPromised(map[string]int64{"m": 0})
+	e.Availability.SetPromised(map[string]PeerContext{"m": {}})
 	check("m", 0, 0)
 	e.Availability = nil
 	check("m", 7, 7)

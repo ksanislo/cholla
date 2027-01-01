@@ -84,14 +84,16 @@ func (a *Application) withHighestRank(ctx context.Context) context.Context {
 	return ctx
 }
 
-// longest is how long a request may surely be on one of endpoints, in tokens, or 0 if none says.
-func longest(endpoints []*domain.Endpoint, candidates map[string][]string) (tokens int64) {
+// longest is how long a request may be on one of endpoints.
+func longest(endpoints []*domain.Endpoint, candidates map[string][]string) (said domain.PeerContext) {
 	for _, endpoint := range endpoints {
 		for _, model := range candidates[endpoint.URLString] {
-			tokens = max(tokens, endpoint.ReliableContext(model))
+			tokens := endpoint.ReliableContext(model)
+			said.Tokens = max(said.Tokens, tokens)
+			said.Open = said.Open || tokens == 0
 		}
 	}
-	return tokens
+	return said
 }
 
 // fleetOffers lists every name a request may use with the models behind it on endpoints.

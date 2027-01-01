@@ -1294,6 +1294,26 @@ def scenario_peers_context(f):
     f.check("and comes back with it", got == (200, "peer", [0, 0, 1]), got)
 
 
+def scenario_peers_context_silent(f):
+    """One host behind the peer says how long a request may be, another does not. The context_size set for the peer stands for the second."""
+    for name, size in (("without", None), ("with", 524288)):
+        g = f.sibling(name)
+        near, small, silent = Saguaro(g, "near", ["m"]), Saguaro(g, "small", ["m"]), Mock(g, "silent", ["m"], "m")
+        for host in (near, small):
+            host.set(settle=False, capacity=True, context=262144)
+        y = pair(g, [saguaro_endpoint(near, 100, 0, ["m"])], [saguaro_endpoint(small, 100, 0, ["m"]), endpoint(silent, 50, 0, ["m"])],
+                 x_side={"model_ranking_file": ranking_file(g, "ranking: [m]\ntasks:\n  coding-512: {at_least: m, context: 524288}\n"),
+                         "peer": {"context_size": size} if size else {}})
+        wait_for(lambda: fleet_report(y)[1].get("m", {}).get("context") == 262144, 20, "the report")
+        said = fleet_report(y)[1]["m"]
+        f.check(f"{name}: the report says that one does not say", said.get("context_open") is True, said)
+        time.sleep(2.5)
+        text = f"long {name} {time.monotonic()}"
+        r = g.send([user(text)], "coding-512", timeout=20)
+        got = r.status, r.endpoint, ran_on((near, small, silent), text)
+        f.check(f"{name} a context_size for the peer", got == ((200, "peer", "silent") if size else (404, None, None)), (got, r.body))
+
+
 def scenario_peers_context_older(f):
     """An older gateway says nothing about lengths. The context_size that is set for it counts, as ever."""
     if not f.old_peer:
@@ -3369,7 +3389,7 @@ def scenario_dashboard_at_root(f):
         got = {p: ask(f, p)[0] for p in files}
         f.check("with its files", len(got) > 1 and set(got.values()) == {200}, got)
     for what, headers in (("a program with a key", bearer(client)), ("one with a wrong key", bearer("wrong")), ("another host name", {"Host": "evil.example"}),
-                          ("a visitor of a proxy", {"X_Forwarded_For": "203.0.113.9"}), ("another site's script", {"Origin": "https://evil.example"})):
+                          ("a visitor of a proxy", {"X_Forwarded_For": "203.0.113.9"}), ("one of a proxy that only tells the protocol", {"X_Forwarded_Proto": "https"}), ("another site's script", {"Origin": "https://evil.example"})):
         got = ask(f, **headers), ask(off, **headers)
         f.check(f"{what} gets what it gets without a dashboard", got[0] == got[1] and got[0][0] in (401, 404), got)
     got = ask(off)[0], ask(f, method="POST")[0], ask(f, "/nothing")[0], ask(f, "/v1/models")[0]

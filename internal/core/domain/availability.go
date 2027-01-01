@@ -116,7 +116,7 @@ type modelFacts struct {
 	context  int64
 	slots    int64
 	// promised is what a peer's hosts surely take. Its own rules decide about longer requests.
-	promised int64
+	promised PeerContext
 	// unproven is set when the backend says that context may be too much for its memory.
 	unproven bool
 	// untried is set when context comes from a list and the model may never have run there.
@@ -431,22 +431,29 @@ func (a *Availability) ContextProven(model string) bool {
 	return a != nil && !a.factsOf(model).unproven
 }
 
-// SetPromised records how long a request to a peer may surely be, by model. One without a
-// number promises nothing.
-func (a *Availability) SetPromised(contexts map[string]int64) {
+// PeerContext is what a peer says about how long a request for a model may be there.
+type PeerContext struct {
+	// Tokens surely fit on its largest host, or it is 0 if none says.
+	Tokens int64
+	// Open is set if it has a host that does not say, which may take more.
+	Open bool
+}
+
+// SetPromised records how long a request to a peer may be, by model.
+func (a *Availability) SetPromised(contexts map[string]PeerContext) {
 	if a == nil {
 		return
 	}
-	for model, tokens := range contexts {
-		if model = strings.ToLower(model); a.factsOf(model).promised != tokens {
-			a.updateFacts(model, func(facts *modelFacts) { facts.promised = tokens })
+	for model, said := range contexts {
+		if model = strings.ToLower(model); a.factsOf(model).promised != said {
+			a.updateFacts(model, func(facts *modelFacts) { facts.promised = said })
 		}
 	}
 }
 
-func (a *Availability) promisedContext(model string) int64 {
+func (a *Availability) promisedContext(model string) PeerContext {
 	if a == nil {
-		return 0
+		return PeerContext{}
 	}
 	return a.factsOf(model).promised
 }

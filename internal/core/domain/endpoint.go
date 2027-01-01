@@ -124,11 +124,16 @@ func (e *Endpoint) GetHealthCheckURLString() string {
 }
 
 // ReliableContext is how long a request for model may surely be here, in tokens, or 0 if
-// nobody says. The operator's own number stands in for a backend that does not know.
+// nobody says. The operator's own number stands in for a backend that does not know, and for a
+// peer's host that does not.
 func (e *Endpoint) ReliableContext(model string) int64 {
 	reported, proven := e.Availability.ContextOf(model), e.Availability.ContextProven(model)
 	if e.Peer {
-		reported, proven = e.Availability.promisedContext(model), true
+		said := e.Availability.promisedContext(model)
+		if said.Open && e.ContextSize > 0 {
+			return e.ContextSize
+		}
+		reported, proven = said.Tokens, true
 	}
 	switch {
 	case reported == 0:
