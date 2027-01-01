@@ -3661,7 +3661,7 @@ def scenario_downgrade(f):
     needed = time.monotonic()
     f.check("the better model is needed", got == "Big", got)
     got = set()
-    while time.monotonic() - needed < 4:
+    while time.monotonic() - needed < 2:  # so that the long one begins well before the 5 s are over
         got.add(ask("any"))
         time.sleep(0.5)
     f.check("so lesser work uses it for now", got == {"Big"}, got)
