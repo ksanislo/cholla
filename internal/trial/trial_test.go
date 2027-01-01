@@ -275,6 +275,14 @@ func TestTrial_Compare(t *testing.T) {
 			assert.Contains(t, strings.Join(c.left, "\n"), tt.left)
 		})
 	}
+	// A client with a new key that the live one does not know, and then nobody it knows.
+	trial, _ := prepared(t, with(two, func(g *gateway) { g.gone = "old-name" }), two)
+	trial.Config.Clients = append([]config.ClientConfig{{Name: "changed"}}, trial.Config.Clients...)
+	trial.keys["changed"] = "another-key-00000000000000"
+	assert.Contains(t, trial.compare(t.Context()).wrong, "the name old-name is gone")
+	delete(trial.keys, "agents")
+	assert.Contains(t, strings.Join(trial.compare(t.Context()).wrong, "\n"), "names, places and contexts: cannot be compared")
+
 	trial, out := prepared(t, with(one, func(g *gateway) { g.gone = "old-name" }), two)
 	trial.Local.Accept = []string{"host-2 is gone", "no model large-chat"}
 	assert.Equal(t, 1, trial.Run(t.Context()), out.String())
