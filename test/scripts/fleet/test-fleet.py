@@ -1779,6 +1779,9 @@ def scenario_peers_wait(f):
     held = [agents[1].reply, y.send([user("agent")], stream=True, headers=RANK[2])]
     agents = [Later(y, [user(f"behind {i}")], headers=RANK[2]) for i in range(2)]
     wait_for(lambda: waiting() == (0, 2), 5, "agents to wait")
+    # A place that f still takes for free would be tried first, and that one then joins the line
+    # of the others there as one more.
+    wait_for(lambda: get_json(f.port, "/olla/places?model=m")[1]["places_total"] == 0, 5, "the first Olla to hear that the second is full")
     four = [Later(f, [user(f"four {i}")], headers=RANK[5]) for i in range(4)]
     wait_for(lambda: waiting() == (4, 4), 5, "four to wait", waiting)
     f.check("one waits there for each of its places, the others here", queue_stats(y)["waiting"] == 4)

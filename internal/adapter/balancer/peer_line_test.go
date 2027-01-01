@@ -484,3 +484,38 @@ func TestPeerLine_EndsWithTheShutdown(t *testing.T) {
 		place.Release()
 	})
 }
+
+// The report of a peer is a moment old, so a request may go to a place that is taken by then.
+// When it comes back, those that came later stand in line there, one for each place. It still
+// joins them instead of waiting behind them here. That is one more in line than the peer has
+// places, until one of them begins, and nobody waits longer for it.
+func TestPeerLine_RefusedFirstStillJoins(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := lineGate(t, queueConfig(), false, "b")
+		defer g.Close()
+		peer, ctx := g.endpoints[1], modelCtx(t, "m")
+		g.reports(peer, 1, 2, true, true)
+		ticket := &domain.Ticket{}
+		first := g.line(ctx, ticket)
+		if first == nil || first.Line != nil {
+			t.Fatalf("got %+v, want the place that the report shows", first)
+		}
+		time.Sleep(time.Millisecond)
+		g.reports(peer, 0, 2, true, true)
+		second, third := g.inLine(ctx, &domain.Ticket{}), g.inLine(ctx, &domain.Ticket{})
+		if place := g.line(ctx, &domain.Ticket{}); place != nil {
+			t.Fatalf("got %+v, want to wait here, since the line there is long enough", place)
+		}
+
+		ticket.Decline(peer.URLString, time.Now().Add(2*time.Second))
+		first.Release()
+		first = g.line(ctx, ticket)
+		wantLine(t, first, "b", 20*time.Second)
+		if place := g.line(ctx, &domain.Ticket{}); place != nil {
+			t.Errorf("a later one joins them too: %+v", place)
+		}
+		second.Began()
+		third.Began()
+		wantLine(t, g.line(ctx, &domain.Ticket{}), "b", 20*time.Second)
+	})
+}
