@@ -138,6 +138,7 @@ nav:
         - vs LocalAI: compare/localai.md
   - Getting Started:
       - Installation: getting-started/installation.md
+      - Installing and Upgrading as a Service: getting-started/upgrading.md
       - Quick Start: getting-started/quickstart.md
       - Configuration: configuration/overview.md
   - Concepts:

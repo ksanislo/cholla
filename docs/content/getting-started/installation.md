@@ -16,6 +16,14 @@ Get Cholla running on your system. The binary is called `olla`, and so are its s
 
 ## Installation Methods
 
+=== "As a Service"
+
+    On Linux with systemd, for a gateway that others depend on. This also does all later upgrades, see [Installing and upgrading as a service](upgrading.md):
+
+    ```bash
+    curl -fsSL https://github.com/ksanislo/cholla/releases/latest/download/deploy.sh | sudo bash -s -- install
+    ```
+
 === "From Source"
 
     ```bash
@@ -29,12 +37,12 @@ Get Cholla running on your system. The binary is called `olla`, and so are its s
 
 === "Release Archive"
 
-    `make release-cholla` builds `cholla-X.Y.Z-OS-ARCH.tar.gz`, for example `cholla-0.10.1-linux-amd64.tar.gz`. Each holds the binary, the default settings and the profiles. Where a [release](https://github.com/ksanislo/cholla/releases) has such an archive attached:
+    `make release-cholla` builds `cholla-X.Y.Z-OS-ARCH.tar.gz`, for example `cholla-0.17.0-linux-amd64.tar.gz`. Each holds the binary, the default settings and the profiles. Where a [release](https://github.com/ksanislo/cholla/releases) has such an archive attached:
 
     ```bash
-    tar -xzf cholla-0.10.1-linux-amd64.tar.gz
-    cd cholla-0.10.1-linux-amd64
-    ./olla --version
+    tar -xzf cholla-0.17.0-linux-amd64.tar.gz
+    cd cholla-0.17.0-linux-amd64
+    ./cholla --version
     ```
 
     If it has none, build from source.
@@ -54,7 +62,7 @@ Get Cholla running on your system. The binary is called `olla`, and so are its s
     docker run -t --name cholla -p 40114:40114 ghcr.io/thushan/olla:local-amd64
     ```
 
-The install script, the images at `ghcr.io/thushan/olla:latest` and `go install github.com/thushan/olla@latest` all belong to Olla. `go install` cannot be used for Cholla, because the module keeps Olla's path.
+Olla's own install script, the images at `ghcr.io/thushan/olla:latest` and `go install github.com/thushan/olla@latest` all belong to Olla. `go install` cannot be used for Cholla, because the module keeps Olla's path.
 
 ## Verification
 

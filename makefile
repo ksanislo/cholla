@@ -76,7 +76,7 @@ build-release: build-web
 build-platform:
 	@CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) go build -trimpath $(LDFLAGS) -o "$(OUT)" .
 
-# Check and build a release of Cholla into ./dist (V=0.9.1). Tags and publishes nothing.
+# Check and build a release of Cholla into ./dist (V=0.9.1-beta.1, -rc.1 or 0.9.1). Tags and publishes nothing.
 release-cholla:
 	@MAKE="$(MAKE)" bash ./scripts/release-cholla.sh "$(V)"
 
@@ -604,7 +604,7 @@ help:
 	@echo "Available targets:"
 	@echo "  build           - Build optimised binary with version info"
 	@echo "  build-release   - Build release binary (static, optimised)"
-	@echo "  release-cholla  - Check and build a release into ./dist/ (V=0.9.1), without publishing it"
+	@echo "  release-cholla  - Check and build a release into ./dist/ (V=0.9.1-beta.1, -rc.1 or 0.9.1), without publishing it"
 	@echo "  run             - Run with version info"
 	@echo "  run-debug       - Run with debug logging"
 	@echo "  test            - Run all tests"

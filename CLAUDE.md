@@ -20,7 +20,7 @@ make build           # Optimised binary   make build-local  # Fast build to ./bu
 make run             # Run                make run-debug    # Run with debug logging
 make docker-build-local        # Build amd64 image locally (no goreleaser)
 make docker-build-local-arm64  # Build ARM64 image locally (no goreleaser)
-make release-cholla V=0.9.1  # Check and build a release into dist/; tags and publishes nothing
+make release-cholla V=0.9.1-beta.1  # Check and build into dist/; tags and publishes nothing. -rc.N next, and the release only on the rc's commit
 make ci              # Full CI pipeline locally
 make help            # All targets
 ```
@@ -97,6 +97,7 @@ Hexagonal architecture - domain (`internal/core`) → infrastructure (`internal/
 - **Admission** - `balancer/admission.go` wraps the selector when `proxy.queue` or a client's `max_concurrent` is set. It finds and takes a place under one lock; the retry handler releases it exactly once per attempt.
 - **Request statistics** - `domain.RequestProgress` travels in the context: the retry handler notes each attempt, `proxy/core/answer.go` reads the answer as it passes (only when the engine asks for more, so it delays nothing), and `stats/request_log.go` keeps the last 20,000 records in memory, never text. `discovery/requests.go` adds a Saguaro's `GET /requests`, which also says what ranks others have running there (`domain/other_ranks.go`, used by `balancer/overtake.go`). `EstimateTurn` predicts a turn; routing does not use it.
 - **History of requests** - `adapter/history/` adds up what `stats/request_log.go` hands over (`Settled`) into one entry per hour and group (task, client, rank, host, model), with histograms of fixed buckets, and writes a file per day off the request path. `Config.HistoryPlace` finds the folder. A change of the format needs a new name of the files (`history-v1-`).
+- **Deployment** - `packaging/deploy.sh` is the only way a live install changes: three folders (`X-staging`, `X`, `X-old`), stage, test, activate, revert. `internal/trial` compares the staged one with the live one (`--trial`), and `OLLA_TRIAL` keeps it from making a host load a model (`Availability.WithoutLoads`). Try changes with `test/scripts/install/test-install.sh` (docker, systemd).
 - **Version management** - build-time injection via `internal/version`. `scripts/version.sh` is the only place that works the version out, from tags `cholla-v*`. The program is Cholla, but headers and paths keep the name Olla (`version.WireName`): linked gateways recognise forwarded requests by it. The fleet report carries `cholla_version`.
 
 ## Testing Strategy
