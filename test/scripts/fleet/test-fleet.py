@@ -835,18 +835,22 @@ def scenario_peers_down(f):
     wait_for(lambda: fleet_report(y)[1]["m2"]["step"] == "loaded", 10, "loaded models reported")
     time.sleep(2.2)
 
+    # A check every 2 s, looked at once a second, comes after 3 s at the latest. A host of one's own
+    # is down with the first that fails, a peer with the third (offline_after).
+    check, margin = 3, 2
+    peer_down = 3 * check
     c.proc.kill()
     c.proc.wait(5)
     r = f.send([user("retry at home")], model="m2")
     f.check("a request the peer had no host for is retried", (r.status, r.endpoint) == (200, "a"), (r.status, r.endpoint, r.body[:200]))
-    took = wait_for(lambda: "peer" not in f.healthy(), 10, "peer without hosts seen as down")
-    f.check(f"a peer without hosts goes down ({took:.1f}s)", took < 8)
+    took = wait_for(lambda: "peer" not in f.healthy(), peer_down + margin, "peer without hosts seen as down")
+    f.check(f"a peer without hosts goes down ({took:.1f}s)", took < peer_down + 1)
     f.check("it reports 503", fleet_report(y) == (503, {}), fleet_report(y))
     r = y.send([user("borrow a host")], model="m2")
     f.check("its own users still reach the other side", (r.status, r.endpoint) == (200, "peer"), (r.status, r.endpoint))
 
     a.proc.kill()
-    wait_for(lambda: not f.healthy() and not y.healthy(), 10, "both sides down")
+    wait_for(lambda: not f.healthy() and not y.healthy(), check + peer_down + margin, "both sides down")
     time.sleep(3)
     f.check("two Ollas without hosts do not keep each other up", not f.healthy() and not y.healthy())
     start = time.monotonic()
