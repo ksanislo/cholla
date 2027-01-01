@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -95,6 +96,39 @@ func (c *Config) CutTaskRanks(ranking *ModelRanking) (tasks []string, most int) 
 		}
 	}
 	return tasks, most
+}
+
+// ClientRankCut is a task that a client is bound to get, but not with the rank of the task.
+type ClientRankCut struct {
+	Client, Task  string
+	Rank, Highest int
+}
+
+// ClientRankCuts lists the clients, each by itself, whose requests run with a lower rank than the
+// task that they are for: the one that stands in for names that nothing knows, or every task if
+// none has a rank that the client may claim.
+func (c *Config) ClientRankCuts(ranking *ModelRanking) []ClientRankCut {
+	if ranking == nil || len(ranking.Tasks) == 0 {
+		return nil
+	}
+	var cuts []ClientRankCut
+	for i := range c.Clients {
+		client := &c.Clients[i]
+		highest := c.HighestRank(client)
+		above := func(task string) bool {
+			rank := ranking.Tasks[task].Rank
+			return rank != nil && *rank > highest
+		}
+		tasks := slices.DeleteFunc(slices.Sorted(maps.Keys(ranking.Tasks)), func(task string) bool { return !above(task) })
+		if client.AnyModel != "" || len(tasks) < len(ranking.Tasks) {
+			standIn := cmp.Or(client.AnyModel, c.DefaultModel, DefaultModelName)
+			tasks = slices.DeleteFunc(tasks, func(task string) bool { return task != standIn })
+		}
+		for _, task := range tasks {
+			cuts = append(cuts, ClientRankCut{Client: client.Name, Task: task, Rank: *ranking.Tasks[task].Rank, Highest: highest})
+		}
+	}
+	return cuts
 }
 
 const clientsKey = "clients"

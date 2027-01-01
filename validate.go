@@ -158,6 +158,10 @@ func cutRankNotes(cfg *config.Config) []string {
 		notes = append(notes, fmt.Sprintf("task %q has rank %d, but no client may claim more than %d, so it runs with that; set max_rank for the client that is to have it",
 			task, *cfg.Ranking().Tasks[task].Rank, most))
 	}
+	for _, cut := range cfg.ClientRankCuts(cfg.Ranking()) {
+		notes = append(notes, fmt.Sprintf("client %q gets task %q with rank %d and not its %d; set max_rank: %d for the client if that is meant",
+			cut.Client, cut.Task, cut.Highest, cut.Rank, cut.Rank))
+	}
 	return notes
 }
 

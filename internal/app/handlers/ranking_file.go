@@ -176,6 +176,10 @@ func (w *rankingWatch) checkHosts(ctx context.Context) {
 	if cut, most := w.app.config(ctx).CutTaskRanks(w.ranking); len(cut) > 0 {
 		w.warnOnce("Task has a rank that no client may claim, so it runs with "+strconv.Itoa(most)+"; set max_rank for the client that is to have it", "task", cut)
 	}
+	for _, cut := range w.app.config(ctx).ClientRankCuts(w.ranking) {
+		w.warnOnce("Client "+strconv.Quote(cut.Client)+" gets a task with rank "+strconv.Itoa(cut.Highest)+" and not its "+strconv.Itoa(cut.Rank)+
+			"; set max_rank for the client if that is meant", "task", []string{cut.Task})
+	}
 	if time.Since(w.app.StartTime) < rankingGrace {
 		return
 	}
@@ -202,8 +206,8 @@ func (w *rankingWatch) unknownHosts(ctx context.Context) []string {
 
 func (w *rankingWatch) warnOnce(message, kind string, names []string) {
 	for _, name := range names {
-		if _, done := w.warned[kind+name]; !done {
-			w.warned[kind+name] = struct{}{}
+		if _, done := w.warned[message+name]; !done {
+			w.warned[message+name] = struct{}{}
 			w.app.logger.Warn(message, kind, name, "file", w.file)
 		}
 	}
