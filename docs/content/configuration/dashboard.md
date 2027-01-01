@@ -139,7 +139,7 @@ the SPA is covered in [Development Setup](../development/setup.md#optional-bun-1
 
 ## Configuration
 
-The shipped default enables the dashboard with a loopback-only access policy:
+The default opens the dashboard to this machine, and to [networks that need no key](#networks). As an access policy it is this, which then counts alone:
 
 ```yaml
 dashboard:
@@ -159,7 +159,7 @@ requests get the default `404`, so the mount point is not discoverable when disa
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `dashboard.enabled` | bool | `true` | Whether the page is there, at `/` and `/internal/ui/` |
-| `dashboard.access_policy.allowed_cidrs` | []string | `["127.0.0.0/8", "::1/128"]` | CIDR allowlist matched against the TCP source address. Must be non-empty when enabled |
+| `dashboard.access_policy.allowed_cidrs` | []string | `["127.0.0.0/8", "::1/128"]`, and [networks that need no key](#networks) | CIDR allowlist matched against the TCP source address. Must be non-empty when enabled |
 | `dashboard.access_policy.allowed_hosts` | []string | `["localhost"]` | Hostname allowlist matched against the `Host` header (port stripped, case-insensitive). May be empty: IP-literal Hosts are always accepted |
 | `dashboard.title` | string | `""` | Shown instead of `Cholla` |
 | `dashboard.links` | []object | `[]` | `name`, `url` and optionally `endpoint`. See [Title and links](#title-and-links) |
@@ -176,9 +176,28 @@ Startup fails if `allowed_cidrs` is empty or a CIDR does not parse.
 
 ## Widening access
 
+### Networks that need no key {#networks}
+
+Whoever may use Olla [without a key](clients.md#a-client-without-a-key) may also open the dashboard, so their network is written once:
+
+```yaml
+clients:
+  - name: house
+    trusted_networks: ["192.0.2.0/24"]
+```
+
+- **The [hosts' own pages](#machine-pages) come along with it,** with chats, models and settings. `dashboard.machine_pages.addresses: none` leaves them out.
+- **An `access_policy` in the config counts alone,** also one with only `allowed_hosts`. So to keep the dashboard to this machine, write the default below. To open it by a host name as well, write the networks and the names there.
+- A client with a key opens it for nobody.
+- With a [`viewer_key_file`](#behind-a-reverse-proxy-that-does-the-login) a network is not enough.
+- Only the address of the connection counts. A request that came through a proxy does not get in this way.
+- It follows the clients [without a restart](clients.md#changes). When a network is taken away, the page is closed to it at once, and so is what runs on a host's page.
+
+The log names the networks at the start and when they change. The [warning about whatever forwards to Olla](clients.md#a-client-without-a-key) counts for the dashboard too.
+
 ### LAN access
 
-Add the client subnet, plus any non-IP hostname you will type into the browser:
+With your own `access_policy`, add the client subnet, plus any non-IP hostname you will type into the browser:
 
 ```yaml
 dashboard:

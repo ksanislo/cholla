@@ -8,7 +8,7 @@
 // the viewer key (see RequireClientKey), the dashboard relies entirely on the two
 // network-layer checks here, both of which must pass per request:
 //  1. the TCP source (r.RemoteAddr, never a proxy header) is inside an allowed
-//     CIDR;
+//     CIDR, or, if the config has no access policy, in a network of a client without a key;
 //  2. r.Host (port stripped, case-insensitive) is either an IP literal or
 //     appears in allowed_hosts (IP-literal Hosts are always accepted because
 //     DNS rebinding requires the browser to have resolved a hostname).
@@ -88,7 +88,6 @@ func accessMiddleware(cfg config.DashboardConfig, log logger.StyledLogger, next 
 	for _, h := range cfg.AccessPolicy.AllowedHosts {
 		allowedHosts[strings.ToLower(normaliseHost(h))] = struct{}{}
 	}
-	parsed := cfg.ParsedCIDRs()
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if IsViewer(r.Context()) {
@@ -105,7 +104,7 @@ func accessMiddleware(cfg config.DashboardConfig, log logger.StyledLogger, next 
 		// allowed_cidrs is an access control that a spoofable header must not be able to satisfy.
 		clientIP := util.GetClientIP(r, false, nil)
 
-		if !ipInAnyCIDR(clientIP, parsed) {
+		if !addressAllowed(&cfg, r) {
 			reject(w, log, warnLog, "ip not in allowed range", "dashboard.access_policy.allowed_cidrs", clientIP, r.Host)
 			return
 		}
@@ -137,7 +136,7 @@ func IsViewer(ctx context.Context) bool {
 // Permits reports whether the access policy would let r open the dashboard. cfg must
 // already be validated.
 func Permits(cfg config.DashboardConfig, r *http.Request) bool {
-	if !ipInAnyCIDR(util.GetClientIP(r, false, nil), cfg.ParsedCIDRs()) {
+	if !addressAllowed(&cfg, r) {
 		return false
 	}
 	host := normaliseHost(r.Host)
@@ -241,6 +240,13 @@ func normaliseHost(host string) string {
 		return host[1 : len(host)-1]
 	}
 	return host
+}
+
+// addressAllowed is the first check: by allowed_cidrs, or by a network that gets in without a
+// key anyway. Through a proxy the address is that of the proxy, which says nothing about who
+// is behind it, so there the second never counts.
+func addressAllowed(cfg *config.DashboardConfig, r *http.Request) bool {
+	return ipInAnyCIDR(util.GetClientIP(r, false, nil), cfg.ParsedCIDRs()) || !util.ViaProxy(r.Header) && cfg.OpenTo(r.RemoteAddr)
 }
 
 // ipInAnyCIDR reports whether ip is inside any of the parsed CIDRs. A nil or

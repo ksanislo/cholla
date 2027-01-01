@@ -94,26 +94,41 @@ func (r *ClientRegistry) FromNetwork(req *http.Request) (client *AuthenticatedCl
 	if len(r.networks) == 0 || util.ViaProxy(req.Header) || len(req.Header.Values("Origin")) > 0 {
 		return nil, false
 	}
-	peer, err := netip.ParseAddrPort(req.RemoteAddr)
+	entry, ok := r.networkOf(req.RemoteAddr)
+	if !ok {
+		return nil, false
+	}
+	wrongKey = hasCredential(req.Header)
+	if entry == nil || wrongKey && !entry.acceptWrongKey || entry.client.Client.Removed() {
+		return nil, wrongKey
+	}
+	return entry.client, wrongKey
+}
+
+// networkOf returns whose network a connection from remoteAddr comes from, or nil. ok is false if
+// that is no address.
+func (r *ClientRegistry) networkOf(remoteAddr string) (entry *networkClient, ok bool) {
+	peer, err := netip.ParseAddrPort(remoteAddr)
 	if err != nil {
 		return nil, false
 	}
 	addr := peer.Addr().Unmap().WithZone("")
-	wrongKey = hasCredential(req.Header)
 	for i := range r.networks {
-		entry := &r.networks[i]
-		if !slices.ContainsFunc(entry.networks, func(n netip.Prefix) bool { return n.Contains(addr) }) {
-			continue
+		if slices.ContainsFunc(r.networks[i].networks, func(n netip.Prefix) bool { return n.Contains(addr) }) {
+			return &r.networks[i], true
 		}
-		if wrongKey && !entry.acceptWrongKey {
-			return nil, true
-		}
-		if entry.client.Client.Removed() {
-			return nil, wrongKey
-		}
-		return entry.client, wrongKey
 	}
-	return nil, wrongKey
+	return nil, true
+}
+
+// LetsIn reports whether a connection from remoteAddr needs no key. Whether somebody else is
+// behind it is for the caller to check.
+func (r *ClientRegistry) LetsIn(remoteAddr string) bool {
+	if r == nil {
+		return false
+	}
+	entry, _ := r.networkOf(remoteAddr)
+	return entry != nil && !entry.client.Client.Removed()
 }
 
 // Networks describes who gets in without a key, for a warning at startup.

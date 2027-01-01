@@ -307,6 +307,7 @@ func NewApplication(
 		StartTime:          time.Now(),
 	}
 	app.liveNaming.Store(naming)
+	cfg.Dashboard.LetsIn = app.letsIn
 	return app, nil
 }
 

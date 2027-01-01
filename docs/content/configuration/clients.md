@@ -139,7 +139,7 @@ Everybody on these networks is this one client, with its keychain and limits. A 
 
 - **Only the address of the connection counts**, never a header. A request that says it came through a proxy (`X-Forwarded-*`, `X-Real-IP`, `Forwarded`, `Via` and similar) needs a key, and so does one from a web page (`Origin`).
 - **Only private ranges are accepted**, the smaller the better. `0.0.0.0/0`, `::/0`, public ranges and overlaps between clients are errors, as are a key, `show_hosts` or `allow_all_paths` in the same entry.
-- **Only inference and model lists are open.** `/internal/`, `/version` and `/olla/fleet` are not.
+- **Inference and model lists are open, and the [dashboard](dashboard.md#networks)** with its data and the hosts' own pages, unless the config has an `access_policy`. `/olla/fleet` is not.
 - An unknown key gets a `401` unless `accept_wrong_key` is set. Then the first one is logged.
 - Olla warns at startup and names the networks.
 

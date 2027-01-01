@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/thushan/olla/internal/app/handlers/dashboard"
@@ -78,6 +79,43 @@ type machinePages struct {
 	// stopping ends with the program.
 	stopping context.Context //nolint:containedctx // it outlives every request, and ends them
 	stop     context.CancelFunc
+	// open are the requests that are running.
+	open   map[*openPage]struct{}
+	openMu sync.Mutex
+}
+
+type openPage struct {
+	request *http.Request
+	end     func()
+}
+
+// keep notes a request until forget is called.
+func (m *machinePages) keep(r *http.Request, end func()) (forget func()) {
+	page := &openPage{request: r, end: end}
+	m.openMu.Lock()
+	m.open[page] = struct{}{}
+	m.openMu.Unlock()
+	// The clients may have changed since this one was let in.
+	if !m.mayOpen(r) {
+		end()
+	}
+	return func() {
+		m.openMu.Lock()
+		delete(m.open, page)
+		m.openMu.Unlock()
+	}
+}
+
+// recheck ends the requests of visitors who may no longer open the pages, once the clients have
+// changed. A stream there lasts as long as the page is open, which may be for days.
+func (m *machinePages) recheck() {
+	m.openMu.Lock()
+	defer m.openMu.Unlock()
+	for page := range m.open {
+		if !m.mayOpen(page.request) {
+			page.end()
+		}
+	}
 }
 
 // withoutTrace hides the trace by which ReverseProxy passes on what a host sends ahead of its
@@ -105,7 +143,7 @@ func newMachinePages(a *Application) *machinePages {
 		first, _, _ := strings.Cut(strings.TrimPrefix(route, "/"), "/")
 		taken[first] = struct{}{}
 	}
-	m := &machinePages{app: a, taken: taken}
+	m := &machinePages{app: a, taken: taken, open: make(map[*openPage]struct{})}
 	m.stopping, m.stop = context.WithCancel(context.Background())
 	if a.Config.Dashboard.Enabled {
 		addresses, login := "nobody", "nobody"
@@ -250,10 +288,12 @@ func (m *machinePages) serve(w http.ResponseWriter, r *http.Request) bool {
 	// as long as the page is open, and an upload as long as the visitor likes.
 	ctx, cancel := context.WithCancel(withMachine(r.Context(), endpoint, rest))
 	defer cancel()
-	defer context.AfterFunc(m.stopping, func() {
+	end := func() {
 		cancel()
 		_ = control.SetReadDeadline(time.Now())
-	})()
+	}
+	defer context.AfterFunc(m.stopping, end)()
+	defer m.keep(r, end)()
 	m.proxy.ServeHTTP(w, r.WithContext(ctx))
 	return true
 }
