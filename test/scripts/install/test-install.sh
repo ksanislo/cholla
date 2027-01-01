@@ -49,7 +49,7 @@ CGO_ENABLED=0 go build -o "$work/www/peer" .
 image=cholla-install-test:${base//[:\/]/-}
 docker build -q --build-arg "BASE=$base" -t "$image" $here >/dev/null
 wait_up() {
-  for _ in $(seq 100); do docker exec "$1" systemctl is-system-running 2>/dev/null | grep -qE 'running|degraded' && return; sleep 0.2; done
+  for _ in $(seq 600); do docker exec "$1" systemctl is-system-running 2>/dev/null | grep -qE 'running|degraded' && return; sleep 0.2; done
   echo "the container does not start"; exit 1
 }
 result=0
