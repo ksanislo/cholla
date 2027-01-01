@@ -417,6 +417,26 @@ func TestAsk_TheSameWhileBusy(t *testing.T) {
 	})
 }
 
+// Before and after a restart, clients may have begun with another spelling.
+func TestAsk_OneModelInTwoSpellings(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	upper := turn(now, "voice", "a", 2)
+	upper.Model = "Real-Model"
+	first := withFiles(t, now)
+	first.folder.close()
+	b := newBook(Place{Folder: first.folder.path})
+	require.NoError(t, b.folder.open())
+	b.owned = true
+	b.note(upper)
+	for range 2 { // before and after today's file is taken into memory
+		answer := ask(t, b.History, Query{By: []string{"model"}, From: now.AddDate(0, 0, -6), Step: 24 * time.Hour})
+		require.Len(t, answer.Groups, 1)
+		assert.EqualValues(t, 13, answer.Groups[0].Count)
+		b.save(now)
+	}
+}
+
 func TestAsk_ManyGroups(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

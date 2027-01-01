@@ -406,11 +406,12 @@ type gathering struct {
 	q        *Query
 	since    *time.Time
 	groups   map[group]*gathered
+	models   map[string]string // the first spelling by the lower case, which does not count
 	overflow bool
 }
 
 func newGathering(q *Query, now time.Time) *gathering {
-	g := &gathering{q: q, now: now, recent: now.UTC().Truncate(time.Hour).Add(-recentHours), groups: make(map[group]*gathered)}
+	g := &gathering{q: q, now: now, recent: now.UTC().Truncate(time.Hour).Add(-recentHours), groups: make(map[group]*gathered), models: make(map[string]string)}
 	g.from = g.recent.Add(-comparedHours)
 	if q.From.Before(g.from) {
 		g.from = q.From
@@ -429,6 +430,11 @@ func (g *gathering) add(hour time.Time, of *group, t *tally) {
 		return
 	}
 	key := of.project(g.q.By)
+	if key.Model != "" {
+		lower := strings.ToLower(key.Model)
+		g.models[lower] = cmp.Or(g.models[lower], key.Model)
+		key.Model = g.models[lower]
+	}
 	if g.groups[key] == nil && len(g.groups) >= maxGathered {
 		key, g.overflow = otherGroup.project(g.q.By), true
 	}
