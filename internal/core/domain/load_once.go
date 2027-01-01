@@ -10,6 +10,7 @@ import (
 // have the model loaded again and again, where that of a client has somebody who needs the answer.
 type LoadOnce struct {
 	cancel context.CancelFunc
+	model  atomic.Pointer[string] // the one it was sent for first
 	sent   atomic.Int32
 	gaveUp atomic.Bool
 }
@@ -40,8 +41,12 @@ func MayLoad(ctx context.Context, endpoint *Endpoint, model string) bool {
 	}
 	switch once.sent.Add(1) {
 	case 1:
+		once.model.Store(&model)
 		return true
 	case 2:
+		if *once.model.Load() != model {
+			break // what the host has now would do for a client, but there is none
+		}
 		if state := endpoint.Availability.Report(); state != nil && (len(state.Loaded) == 0 || endpoint.Availability.IsLoaded(model)) {
 			return true
 		}

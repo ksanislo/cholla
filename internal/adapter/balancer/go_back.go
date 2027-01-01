@@ -202,6 +202,26 @@ func (p *PrioritySelector) IsNeeded(endpoint *domain.Endpoint) bool {
 	return false
 }
 
+// ForgetLoad says that endpoint is not to load model any more, where somebody else has it load
+// another or use what it has. Requests would go on waiting for it otherwise.
+func (p *PrioritySelector) ForgetLoad(endpoint *domain.Endpoint, model string) {
+	if l := p.loadedModels; l != nil {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.forgetLoad(l.host(endpoint.URLString), endpoint, normaliseModelName(model))
+	}
+}
+
+// forgetLoad is ForgetLoad under the lock. What the endpoint itself says counts more.
+func (l *LoadedModels) forgetLoad(host *hostModels, endpoint *domain.Endpoint, model string) {
+	report := endpoint.Availability.Report()
+	if _, starting := host.starting[model]; starting || report != nil && report.Paused != "" && normaliseModelName(report.Coming) == model {
+		return
+	}
+	delete(host.pending, model)
+	endpoint.Availability.ForgetLoad(model)
+}
+
 // GoBackFailed leaves endpoint alone for a while. If it has a better model all the same, that was
 // loaded for somebody at once, or has never gone, and is kept as if it had just come.
 func (p *PrioritySelector) GoBackFailed(endpoint *domain.Endpoint) {
@@ -214,6 +234,7 @@ func (p *PrioritySelector) GoBackFailed(endpoint *domain.Endpoint) {
 			if tier, ranked := l.tierOf(plainName(endpoint, model)); ranked && tier < host.back.tier {
 				l.noteReturn(host, model, now)
 				host.since[model] = now
+				l.forgetLoad(host, endpoint, host.back.model)
 			}
 		}
 	}

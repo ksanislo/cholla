@@ -22,6 +22,8 @@ const (
 
 	// PausedBlocked is why an endpoint is paused that has nothing loaded and cannot load.
 	PausedBlocked = "blocked"
+	// PausedForCards is one whose cards somebody else uses.
+	PausedForCards = "cards in use by another program"
 	// PausedFailed is one that could not load its model, or whose engine has gone.
 	PausedFailed = "failed"
 )
@@ -50,6 +52,7 @@ type modelSwap struct {
 	model string    // in lower case
 	// patience is for how long the backend may be silent.
 	patience time.Duration
+	begun    bool // the backend has named the model as the one it loads
 }
 
 // SetInstalled records every model that the backend has, or nil if it only tells what it has
@@ -250,6 +253,31 @@ func (a *Availability) expectedSwap() *modelSwap {
 // for, during which it may close its port.
 func (a *Availability) Swapping() bool { return a.expectedSwap() != nil }
 
+// Withheld reports whether the endpoint is kept from taking requests by something else than its
+// own loading, such as a hold. Nobody knows when that ends.
+func (a *Availability) Withheld() bool {
+	if a == nil {
+		return false
+	}
+	if a.Removed() || len(a.Holds()) > 0 {
+		return true
+	}
+	state := a.backendState(backendMaxAge)
+	return state != nil && (state.Paused == PausedBlocked || state.Paused == PausedForCards)
+}
+
+// ForgetLoad says that model is no longer expected to be loaded, unless the backend itself says so.
+func (a *Availability) ForgetLoad(model string) {
+	if a == nil {
+		return
+	}
+	a.swapMu.Lock()
+	defer a.swapMu.Unlock()
+	if swap := a.swap.Load(); swap != nil && swap.model == a.canonicalOf(model) {
+		a.swap.Store(nil)
+	}
+}
+
 // settleSwap compares a report with the load that is expected.
 func (a *Availability) settleSwap(state *BackendState) {
 	if state.Paused == PausedFailed && state.Coming != "" {
@@ -270,14 +298,17 @@ func (a *Availability) settleSwap(state *BackendState) {
 	case state.Paused == PausedFailed:
 		a.noteFailedLoad(swap.model, state)
 	case state.Paused != "" && (state.Coming == "" || a.canonicalOf(state.Coming) == swap.model):
-		next := &modelSwap{model: swap.model, asked: swap.asked, seen: state.At, patience: swap.patience}
+		next := &modelSwap{model: swap.model, asked: swap.asked, seen: state.At, patience: swap.patience, begun: swap.begun || state.Coming != ""}
 		if state.Load != nil && state.Load.ETA > 0 {
 			next.patience = patienceFor(state.Load.ETA)
 		}
 		a.swap.Store(next)
 		return
-	case state.Paused != "", slices.Contains(state.Loaded, swap.model):
-		// Somebody else's load took its place, or it is done.
+	case slices.Contains(state.Loaded, swap.model):
+		// It is done.
+	case state.Paused != "", swap.begun && len(state.Loaded) > 0:
+		// Somebody else's load took its place, which the report may show only when it is done.
+		a.lostLoads.Store(swap.model, state.At)
 	case state.Running > 0 || state.At.Sub(swap.asked) < swapStart:
 		return // it has not begun yet
 	default:
@@ -308,6 +339,17 @@ func (a *Availability) loadFailed(model string) bool {
 		failed = latest(failed, said.At)
 	}
 	return !failed.IsZero() && time.Since(failed) < FailedLoadPause
+}
+
+// LostLoadSince reports whether the backend has loaded something else since then, in place of
+// model, which a request of this Olla had asked for.
+func (a *Availability) LostLoadSince(model string, then time.Time) bool {
+	if a == nil {
+		return false
+	}
+	at, _ := a.lostLoads.Load(a.canonicalOf(model))
+	lost, ok := at.(time.Time)
+	return ok && lost.After(then)
 }
 
 // DeclineLoad notes that the backend has just refused to load model for a request.

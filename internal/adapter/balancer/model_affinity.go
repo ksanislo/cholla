@@ -89,6 +89,7 @@ type pendingLoad struct {
 	// since is when the model was first selected. Later selections do not move it, or a busy
 	// model would never be confirmed.
 	since time.Time
+	last  time.Time // the latest selection
 	// after holds when each other model was first selected after the last selection of this one.
 	after map[string]time.Time
 	// overtaken is when the first report was asked for that showed a model selected after this
@@ -249,7 +250,7 @@ func (h *hostModels) expire(now time.Time, active int64, said *domain.Availabili
 	for model, load := range h.pending {
 		// With nothing running there, no request can still be waiting for the load.
 		age := now.Sub(load.since)
-		if age > pendingLoadMax || (active == 0 && (load.missed || age > pendingLoadGrace)) || said.DeclinedLoadSince(model, load.since) {
+		if age > pendingLoadMax || (active == 0 && (load.missed || age > pendingLoadGrace || said.LostLoadSince(model, load.last))) || said.DeclinedLoadSince(model, load.since) {
 			delete(h.pending, model)
 		}
 	}
@@ -701,6 +702,9 @@ func (l *LoadedModels) record(ctx context.Context, endpoint *domain.Endpoint, na
 			clear(host.pending)
 		}
 		host.pending[model] = &pendingLoad{since: now, after: make(map[string]time.Time)}
+	}
+	if load, ok := host.pending[model]; ok {
+		load.last = now
 	}
 }
 

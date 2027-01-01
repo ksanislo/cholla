@@ -286,6 +286,13 @@ func (s *ProxyServiceWrapper) IsComing(endpoint *domain.Endpoint, model string) 
 	return ok && priority.IsComing(endpoint, model)
 }
 
+// ForgetLoad says that nobody has the endpoint load the model any more.
+func (s *ProxyServiceWrapper) ForgetLoad(endpoint *domain.Endpoint, model string) {
+	if priority, ok := s.innerBalancer.(*balancer.PrioritySelector); ok {
+		priority.ForgetLoad(endpoint, model)
+	}
+}
+
 // GoBackFailed notes that the endpoint could not.
 func (s *ProxyServiceWrapper) GoBackFailed(endpoint *domain.Endpoint) {
 	if priority, ok := s.innerBalancer.(*balancer.PrioritySelector); ok {
