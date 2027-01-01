@@ -733,7 +733,8 @@ part_fallback() { # the old service has a stand-in, which would push something e
   printf '[Unit]\nConflicts=fake-llm.service\n[Service]\nExecStart=/bin/sleep 1000000\n' >/etc/systemd/system/old-swap.service
   mkdir /etc/systemd/system/cholla-house.service.d
   printf '[Unit]\nOnFailure=old-swap.service\n[Service]\nExecStartPre=/bin/echo WARN the lamp of this machine is broken\nTimeoutStopSec=45\n' >/etc/systemd/system/cholla-house.service.d/mine.conf
-  sed -i 's/shutdown_timeout: 2s/shutdown_timeout: 25s/' /srv/old/cholla.yaml
+  # It must not give up on the slow host and ask the other one, which it does after 30 s otherwise.
+  sed -i 's/shutdown_timeout: 2s/shutdown_timeout: 25s/; s/load_balancer: priority}/load_balancer: priority, response_header_timeout: 300s}/' /srv/old/cholla.yaml
   systemctl daemon-reload; systemctl restart cholla cholla-house; systemctl start fake-llm; sleep 3
   ok "the old services run" old_runs
   stands() { systemctl is-active -q fake-llm && ! systemctl is-active -q old-swap || { systemctl status cholla-house old-swap fake-llm -n 4 --no-pager; false; }; }
@@ -746,10 +747,10 @@ part_fallback() { # the old service has a stand-in, which would push something e
   rm $D-staging/settings/service.conf; ok "test" staged test --live $P
   echo "- a take-over that has to kill the old one, which has an answer under way"
   hosts '{"mode":"slow","latency_ms":120000}'
-  curl -s -o /dev/null -m 130 -H "Authorization: Bearer $(cat /var/tmp/keys/agents.key)" -H 'Content-Type: application/json' -d '{"model":"small-chat","messages":[{"role":"user","content":"hi"}]}' http://127.0.0.1:40116/olla/proxy/v1/chat/completions &
+  curl -s -o /dev/null -m 130 -H "Authorization: Bearer $(cat /var/tmp/keys/agents.key)" -H 'Content-Type: application/json' -d '{"model":"small-chat","messages":[{"role":"user","content":"hi"}]}' http://127.0.0.1:40116/olla/proxy/v1/chat/completions & long=$!
   sleep 1; hosts '{"mode":"ok"}' # the answer under way stays slow, and the linked gateway has to find its hosts well again
   for _ in $(seq 60); do curl -fs -o /dev/null -H "Authorization: Bearer $(cat /var/tmp/keys/peer.token)" 127.0.0.1:40115/olla/fleet && break; sleep 1; done
-  ok "renamed" until_paused 2 staged activate --live $P --take-over cholla cholla-house; job=$!; rm -f /run/cholla-deploy.pause-*
+  ok "renamed" until_paused 2 staged activate --live $P --take-over cholla cholla-house; job=$!; ok "the answer is still under way" kill -0 $long; rm -f /run/cholla-deploy.pause-*
   ok "the take-over" wait "$job"; grep ^cholla: /tmp/paused.out | sed 's/^/      /'
   ok "it had to be killed" bash -c "journalctl -u cholla-house --no-pager -o cat | grep -i 'status=9\|SIGKILL'"
   ok "1.0.1 runs" runs 1.0.1; ok "the stand-in was not started" stands; ok "nothing of it stays" bash -c "! ls /run/systemd/system/*/zz-cholla-deploy.conf"
