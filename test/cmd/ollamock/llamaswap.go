@@ -6,12 +6,13 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
 )
 
-// modelServerPath is where the resident model's own server is found.
+// modelServerPath is where the resident model's own server is found, under the model's name.
 const modelServerPath = "/_model"
 
 const (
@@ -211,7 +212,8 @@ func (srv *mockServer) inference(inner http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// handleModelSlots answers for the model's own server, which is this one under another path.
+// handleModelSlots answers for the model's own server, which is this one under another path. That
+// of a model that has gone answers nobody: llama-swap starts each on a port of its own.
 func (srv *mockServer) handleModelSlots(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Authorization") != "" {
 		writeJSON(w, http.StatusTeapot, map[string]string{"error": "the proxy's key was sent to the model"})
@@ -220,6 +222,9 @@ func (srv *mockServer) handleModelSlots(w http.ResponseWriter, r *http.Request) 
 	srv.swap.mu.Lock()
 	state, busy, model := srv.swap.slots, srv.swap.inFlight+srv.swap.slots.Busy, srv.swap.loaded
 	srv.swap.mu.Unlock()
+	if r.PathValue("model") != model {
+		panic(http.ErrAbortHandler) // closes the connection without an answer
+	}
 	if own, ok := state.Models[model]; ok {
 		state.Slots, state.Context = own.Slots, own.Context
 		state.AdvisedContext = own.Context
@@ -262,7 +267,7 @@ func (srv *mockServer) handleRunning(w http.ResponseWriter, r *http.Request) {
 			"model":       srv.swap.loaded,
 			"state":       srv.swap.state,
 			"cmd":         "",
-			"proxy":       "http://" + r.Host + modelServerPath,
+			"proxy":       "http://" + r.Host + modelServerPath + "/" + url.PathEscape(srv.swap.loaded),
 			"ttl":         0,
 			"name":        "",
 			"description": "",

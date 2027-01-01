@@ -133,7 +133,7 @@ With `capacity: true` it behaves like version 1.4.5. It serves `GET /capacity` (
 - One model is resident at a time. `--loaded` names the one resident at startup; the default is none.
 - A chat, completion or messages request for another model waits until active requests finish, then swaps. Loading takes `--load-delay-ms`.
 - `GET /running` lists the resident model as `{"running":[{"model":"...","state":"starting|ready",...}]}`.
-- The `proxy` in that list is this mock under another path, whose `/slots` shows the active requests. `POST /_mock/swap` sets `busy` (slots taken by requests from elsewhere), `slots`, `context`, `models` (`{"name": {"slots": 1, "context": 4096}}`, for models that differ) and the capacity settings below.
+- The `proxy` in that list is this mock under another path, whose `/slots` shows the active requests. Each model has its own, which closes the connection once the model is gone. `POST /_mock/swap` sets `busy` (slots taken by requests from elsewhere), `slots`, `context`, `models` (`{"name": {"slots": 1, "context": 4096}}`, for models that differ) and the capacity settings below.
 - A model outside `--models` is a 404.
 - On SIGTERM it stops accepting connections at once and gives active requests 30s to finish (10s in normal mode).
 - `GET /_mock/stats` gains a `llama_swap` object: `loaded`, `in_flight`, `peak_in_flight`, `waiting`, `loads` and `swaps` (loads that evicted another model). `POST /_mock/reset` clears the counters but not the resident model.
