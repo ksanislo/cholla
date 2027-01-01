@@ -57,6 +57,9 @@ type HTTPService struct {
 	proxySvc         *ProxyServiceWrapper
 	discoverySvc     *DiscoveryService
 	securitySvc      *SecurityService
+	listener         net.Listener
+	served           chan struct{} // closed when nothing is accepted any more
+	arrivals         arrivals
 }
 
 // NewHTTPService creates a new HTTP service
@@ -228,8 +231,12 @@ func (s *HTTPService) Start(ctx context.Context) error {
 		"writeTimeout", writeTimeout,
 		"idleTimeout", idleTimeout)
 
+	s.arrivals.watch(s.server)
+	s.listener, s.served = ln, make(chan struct{})
 	go func() {
-		if serr := s.server.Serve(ln); serr != nil && !errors.Is(serr, http.ErrServerClosed) {
+		defer close(s.served)
+		// net.ErrClosed is how Stop begins.
+		if serr := s.server.Serve(ln); serr != nil && !errors.Is(serr, http.ErrServerClosed) && !errors.Is(serr, net.ErrClosed) {
 			s.logger.Error("HTTP server error", "error", serr)
 		}
 	}()
@@ -415,6 +422,11 @@ func (s *HTTPService) Stop(ctx context.Context) error {
 			s.application.CloseFleetWaits()
 		}
 
+		if s.listener != nil {
+			_ = s.listener.Close()
+			<-s.served
+			s.arrivals.wait(shutdownCtx)
+		}
 		if err := s.server.Shutdown(shutdownCtx); err != nil {
 			s.logger.Error("HTTP server shutdown error", "error", err)
 			return err
