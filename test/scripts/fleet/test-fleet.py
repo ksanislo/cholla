@@ -3894,6 +3894,74 @@ def scenario_history(f):
     f.check("the folder that systemd gives is used", bool(list(state.glob("olla-history/history-v1-*.jsonl"))), list(state.rglob("*")))
 
 
+def scenario_history_questions(f):
+    """Many questions about all days, from programs that have gone: they end, and hold up neither
+    other questions, nor what is written, nor a stop."""
+    a = Mock(f, "a", ["m"], "m", tps=1000)
+    folder = f.dir / "olla-history"
+    folder.mkdir()
+    today = datetime.datetime.now(datetime.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    times = {"b": [n for i in range(40, 80) for n in (i, 2)], "s": 99.5}
+    for back in range(1, 89):
+        day = today - datetime.timedelta(days=back)
+        with open(folder / f"history-v1-{day:%Y-%m-%d}.jsonl", "w") as out:
+            for hour in range(24):
+                for i in range(15):
+                    entry = {"hour": f"{day + datetime.timedelta(hours=hour):%Y-%m-%dT%H:%M:%SZ}", "task": f"t{i % 3}", "client": f"c{i % 5}", "host": f"h{i}",
+                             "model": f"m{back % 20}", "rank": 5, "ends": {"answer": 80}, "turn": times, "line": times, "queue": times, "read": times, "write": times}
+                    out.write(json.dumps(entry, separators=(",", ":")) + "\n")
+    f.start_olla([endpoint(a, 100, 8, ["m"])])
+    size = sum(p.stat().st_size for p in folder.iterdir())
+    wait_for(lambda: history(f)[1]["on_disk"], 10, "the folder to be taken")
+    since = f"from={today - datetime.timedelta(days=88):%Y-%m-%dT%H:%M:%SZ}&step=24h"
+
+    def leave(count):
+        for order in itertools.islice(itertools.permutations(["task", "client", "rank", "host", "model"]), count):
+            conn = http.client.HTTPConnection("127.0.0.1", f.port)
+            conn.request("GET", f"/internal/stats/history?{since}&by={','.join(order)}")
+            yield conn
+
+    gone = list(leave(20))
+    time.sleep(0.3)
+    for conn in gone:
+        conn.close()
+    start = time.monotonic()
+    status, got = history(f, "by=host,task")  # which nobody has asked before
+    took = time.monotonic() - start
+    f.check("a question after 20 that nobody waits for is answered soon", status == 200 and took < 2, f"{took:.1f}s, {status}")
+    f.check("with the days before", sum(g["count"] for g in got["groups"]) > 0, got)
+
+    start = time.monotonic()
+    conn = next(leave(1))
+    f.check("one of them takes a while", conn.getresponse().status == 200)
+    conn.close()
+    whole = time.monotonic() - start
+
+    waiting = list(leave(6))
+    answers = [conn.getresponse() for conn in waiting]
+    codes = [r.status for r in answers]
+    f.check("of many at once some are told to come back", set(codes) <= {200, 503} and 200 in codes
+            and all(r.headers.get("Retry-After") for r in answers if r.status == 503), codes)
+    for conn in waiting:
+        conn.close()
+    memory = int(re.search(r"VmHWM:\s+(\d+)", pathlib.Path(f"/proc/{f.proc.pid}/status").read_text())[1]) // 1024 if sys.platform == "linux" else 0
+
+    f.send([user("the last one")])
+    busy = list(leave(10))
+    time.sleep(0.3)
+    start = time.monotonic()
+    f.proc.send_signal(signal.SIGTERM)
+    f.proc.wait(20)
+    stopped = time.monotonic() - start
+    for conn in busy:
+        conn.close()
+    f.check("a stop does not wait for them", stopped < 1, f"{stopped:.1f}s")
+    written = folder / f"history-v1-{datetime.datetime.now(datetime.timezone.utc):%Y-%m-%d}.jsonl"
+    log = (f.dir / "olla.log").read_text()
+    f.check("and writes all", written.exists() and '"m"' in written.read_text() and "not written completely" not in log)
+    print(f"      history_questions: {size >> 20} MB of files read in {whole:.1f}s, {took:.2f}s after 20 that left, stopped in {stopped:.2f}s, at most {memory} MB of memory", flush=True)
+
+
 def scenario_history_full_disk(f):
     """A disk without any room, which is a small one in a mount namespace of its own."""
     alone = ["unshare", "--user", "--map-root-user", "--mount"]
