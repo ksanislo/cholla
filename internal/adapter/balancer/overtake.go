@@ -79,12 +79,26 @@ func (p *PrioritySelector) runningOn(endpoint *domain.Endpoint) rankCounts {
 	return running
 }
 
-// sentRank is the rank that a backend goes by for the request.
+// sentRank is the rank that a request has for a backend that does not limit it.
 func sentRank(ctx context.Context) int {
 	if rank, _ := constants.GetRequestRank(ctx); rank.Claimed {
 		return rank.Sent()
 	}
 	return defaultQueueRank // it is not told one, and this is what it assumes
+}
+
+// rankAt is the rank that endpoint goes by for the request.
+func rankAt(ctx context.Context, endpoint *domain.Endpoint) int {
+	return rankThere(ctx, endpoint, sentRank(ctx))
+}
+
+// rankThere is what endpoint makes of rank: a header in the config comes before it, and the key
+// that the request carries may be limited to less.
+func rankThere(ctx context.Context, endpoint *domain.Endpoint, rank int) int {
+	if fixed, ok := constants.FixedRank(ctx, endpoint); ok {
+		rank = fixed
+	}
+	return min(rank, endpoint.RankLimit(domain.ClientFrom(ctx)))
 }
 
 // displaceable returns how many of the running requests on endpoint would make way for one
@@ -133,7 +147,6 @@ func (p *PrioritySelector) overtake(ctx context.Context, endpoints []*domain.End
 	if len(endpoints) == 0 || !p.weighsModels(ctx, endpoints) {
 		return nil
 	}
-	rank := sentRank(ctx)
 	l := p.loadedModels
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -143,7 +156,7 @@ func (p *PrioritySelector) overtake(ctx context.Context, endpoints []*domain.End
 		if blocked(endpoint) {
 			continue
 		}
-		if o, ok := p.overtakingOn(ctx, l, endpoint, rank, now); ok {
+		if o, ok := p.overtakingOn(ctx, l, endpoint, rankAt(ctx, endpoint), now); ok {
 			found = append(found, o)
 		}
 	}
@@ -174,7 +187,7 @@ func (p *PrioritySelector) goAhead(ctx context.Context, candidates []swapCandida
 		choice.Pick(chosen.URLString, chosenModel(candidates)(chosen))
 	}
 	if p.logger != nil {
-		p.logger.Info("Request goes ahead of a running one on a full host", "endpoint", chosen.Name, "rank", sentRank(ctx), "lowest_running", lowest)
+		p.logger.Info("Request goes ahead of a running one on a full host", "endpoint", chosen.Name, "rank", rankAt(ctx, chosen), "lowest_running", lowest)
 	}
 }
 
@@ -188,8 +201,8 @@ func (p *PrioritySelector) goAhead(ctx context.Context, candidates []swapCandida
 //
 // blocked is what keeps the request from a free place, and behind from going ahead.
 func (p *PrioritySelector) overtakePreferred(ctx context.Context, endpoints []*domain.Endpoint, blocked, behind func(*domain.Endpoint) bool, look bool) *domain.Endpoint {
-	hosts, rank := domain.RequestTaskFrom(ctx).PreferHosts, sentRank(ctx)
-	if len(hosts) == 0 || rank < domain.UrgentRank || len(endpoints) == 0 || !p.weighsModels(ctx, endpoints) {
+	hosts := domain.RequestTaskFrom(ctx).PreferHosts
+	if len(hosts) == 0 || sentRank(ctx) < domain.UrgentRank || len(endpoints) == 0 || !p.weighsModels(ctx, endpoints) {
 		return nil
 	}
 	l := p.loadedModels
@@ -219,7 +232,7 @@ func (p *PrioritySelector) overtakePreferred(ctx context.Context, endpoints []*d
 		if behind(c.endpoint) || (!c.endpoint.Peer && !c.reported) {
 			continue
 		}
-		o, ok := p.overtakingOn(ctx, l, c.endpoint, rank, now)
+		o, ok := p.overtakingOn(ctx, l, c.endpoint, rankAt(ctx, c.endpoint), now)
 		if !ok || o.c.cost > best {
 			continue // the list decides among models that suit as well, no more
 		}
@@ -326,7 +339,7 @@ func (p *PrioritySelector) overtakers(ctx context.Context, endpoint *domain.Endp
 	}
 	running := p.runningOn(endpoint)
 	for rank := range domain.MaxRank + 1 {
-		more := beyond(endpoint, &running, max(domain.MinSentRank, min(rank, highest)), active, limit)
+		more := beyond(endpoint, &running, rankThere(ctx, endpoint, max(domain.MinSentRank, min(rank, highest))), active, limit)
 		if more == 0 {
 			continue
 		}

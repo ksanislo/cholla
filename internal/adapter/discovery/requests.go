@@ -18,7 +18,8 @@ const requestsPath = "/requests"
 type RequestSink interface {
 	// ExpectsNews reports whether there is a request of ours that endpoint may know more of.
 	ExpectsNews(endpoint string) bool
-	NoteHostRequests(endpoint string, report domain.HostRequests)
+	// NoteHostRequests returns our requests that turned out to have a lower rank there.
+	NoteHostRequests(endpoint string, report domain.HostRequests) []domain.LoweredRank
 	// OwnRequests returns the IDs under which endpoint may list requests of ours.
 	OwnRequests(endpoint string) map[string]struct{}
 }
@@ -81,5 +82,8 @@ func (p *LoadedModelsPoller) pollRequests(ctx context.Context, endpoint *domain.
 		own := p.requests.OwnRequests(endpoint.Name)
 		endpoint.Availability.SetOtherRanks(domain.OthersIn(answer.Live, func(id string) bool { _, ok := own[id]; return ok }, asOf))
 	}
-	p.requests.NoteHostRequests(endpoint.Name, answer.HostRequests)
+	for _, lowered := range p.requests.NoteHostRequests(endpoint.Name, answer.HostRequests) {
+		p.logger.Warn("Host gives requests a lower rank than they ask for, so they go ahead of fewer others there. Set \"max_priority\": 9 for the key in the host's settings",
+			"endpoint", endpoint.Name, "client", lowered.Client, "sent_rank", lowered.Sent, "used_rank", lowered.Used)
+	}
 }

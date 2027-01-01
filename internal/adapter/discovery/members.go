@@ -123,6 +123,9 @@ func takeState(endpoint, before *domain.Endpoint) {
 		// With another key a refusal may be over, and a shorter interval counts at once.
 		endpoint.NextCheckTime, endpoint.RateLimitedUntil = time.Now(), time.Time{}
 	}
+	if credentialsDiffer(endpoint, before) {
+		endpoint.Availability.ForgetRankLimits()
+	}
 }
 
 func credentialsDiffer(a, b *domain.Endpoint) bool {

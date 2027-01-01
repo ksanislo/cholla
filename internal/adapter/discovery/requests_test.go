@@ -32,8 +32,9 @@ func (r *recordingRequests) ExpectsNews(string) bool { return !r.quiet }
 
 func (r *recordingRequests) OwnRequests(string) map[string]struct{} { return r.own }
 
-func (r *recordingRequests) NoteHostRequests(_ string, report domain.HostRequests) {
+func (r *recordingRequests) NoteHostRequests(_ string, report domain.HostRequests) []domain.LoweredRank {
 	r.reports = append(r.reports, report)
+	return nil
 }
 
 func TestPollRequests_Contract(t *testing.T) {

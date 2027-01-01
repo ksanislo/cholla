@@ -124,6 +124,10 @@ Olla goes through the list from the start and takes the first host where the req
 
 It needs no setting besides the list and the rank, which the task can have itself: `rank: 9`. Linked gateways can be in the list too. Without the queue nobody goes ahead.
 
+- **The key that Olla uses at a Saguaro needs `"max_priority": 9`** in that host's settings. Otherwise an urgent request has rank 5 at most there, and no agent of rank 5 pauses for it. Olla notices from the host's list of requests, counts with the lower rank from then on, and logs a warning that names the endpoint, the client and both ranks. The first request may have waited in the host by then. After the setting has changed, the next request with a higher rank shows it. A rank that the config fixes in the endpoint's `headers` counts from the start.
+- **Two gateways at the same moment** can count on the same answer. One of the two requests then waits in the host, although a place is free elsewhere.
+- **When nothing is free anywhere,** the list decides alone, so the request may go ahead on a listed host whose model suits the task less well than that of another full host.
+
 ### When it does not wait
 
 | Case | Answer |

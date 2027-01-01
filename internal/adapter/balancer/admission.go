@@ -716,7 +716,7 @@ func (a *Admission) dispatch(live []*domain.Endpoint) {
 		if w.line != nil {
 			w.place = a.handOver(w, endpoint, turn)
 		} else {
-			w.place = a.occupy(w.load, endpoint, w.ticket, sentRank(w.ctx), turn)
+			w.place = a.occupy(w.load, endpoint, w.ticket, rankAt(w.ctx, endpoint), turn)
 			a.full[endpoint.URLString] = a.priority.surelyFull(endpoint)
 		}
 		if undo != nil {
@@ -923,7 +923,7 @@ func (a *Admission) takeBack(h *handover, live []*domain.Endpoint, now time.Time
 		return // the last one was not even seen
 	}
 	number := h.w.ticket.Number
-	kept := &reservation{giveBack: a.fill(endpoint, h.w.ticket, sentRank(h.w.ctx))}
+	kept := &reservation{giveBack: a.fill(endpoint, h.w.ticket, rankAt(h.w.ctx, endpoint))}
 	kept.expires = time.AfterFunc(reservedFor, func() {
 		a.mu.Lock()
 		defer a.mu.Unlock()
@@ -1038,7 +1038,7 @@ func (a *Admission) handOver(w *waiter, endpoint *domain.Endpoint, turn *turnEnd
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if a.leaveLine(h) {
-			h.running = a.occupy(w.load, endpoint, &ticket, sentRank(w.ctx), turn)
+			h.running = a.occupy(w.load, endpoint, &ticket, rankAt(w.ctx, endpoint), turn)
 			a.unreserve(ticket.Number)
 		}
 	})
@@ -1214,7 +1214,7 @@ func (a *Admission) admitNow(ctx context.Context, endpoints []*domain.Endpoint) 
 	if err != nil {
 		return nil, fmt.Errorf("endpoint selection failed: %w", err)
 	}
-	return a.occupy(load, endpoint, &domain.Ticket{}, sentRank(ctx), nil), nil
+	return a.occupy(load, endpoint, &domain.Ticket{}, rankAt(ctx, endpoint), nil), nil
 }
 
 func (a *Admission) logWaiting(w *waiter, waiting int) {

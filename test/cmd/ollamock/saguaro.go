@@ -43,6 +43,8 @@ type saguaroState struct {
 	Installed map[string]mockInstalled `json:"installed"`
 	// Fail is an answer that replaces those to inference requests, or nil.
 	Fail *mockFailure `json:"fail"`
+	// RankCeiling is the highest rank that any key may have, nil for no limit.
+	RankCeiling *int `json:"rank_ceiling"`
 	// Status is what /health reports. Anything but "ok" also turns requests away.
 	Status string `json:"status"`
 	// Refuse is one of the constants above, or empty.
@@ -297,6 +299,9 @@ func (srv *mockServer) saguaroInference(w http.ResponseWriter, r *http.Request, 
 	}
 	number, answers := s.seen, s.model
 	turn := &mockTurn{began: time.Now(), number: number, rank: rankOf(r.Header)}
+	if s.state.RankCeiling != nil {
+		turn.rank = min(turn.rank, *s.state.RankCeiling)
+	}
 	if status == saguaroStatusOK && takes {
 		s.beginRow(turn, r.Header, resolveStream(req.Stream, false))
 	}

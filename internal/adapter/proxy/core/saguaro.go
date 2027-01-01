@@ -326,17 +326,8 @@ func SetModelHeader(out http.Header, endpoint *domain.Endpoint, model string) {
 
 // fixesRank reports whether the config gives endpoint a header that tells it a rank.
 func fixesRank(ctx context.Context, endpoint *domain.Endpoint) bool {
-	if len(endpoint.Headers) == 0 {
-		return false
-	}
-	rank, _ := constants.GetRequestRank(ctx)
-	for own := range endpoint.Headers {
-		same := func(name string) bool { return constants.SameHeader(own, name) }
-		if slices.ContainsFunc(constants.RankHeaders, same) || slices.ContainsFunc(rank.Headers, same) {
-			return true
-		}
-	}
-	return false
+	_, fixed := constants.FixedRank(ctx, endpoint)
+	return fixed
 }
 
 // dropHeader also removes X_Name, which some servers read as X-Name.

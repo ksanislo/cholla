@@ -60,10 +60,16 @@ func (l *RequestLog) OwnRequests(endpoint string) map[string]struct{} {
 }
 
 // NoteHostRequests takes in what endpoint says about its requests. Those that are not ours,
-// or were sent to another host in the meantime, are ignored.
-func (l *RequestLog) NoteHostRequests(endpoint string, report domain.HostRequests) {
+// or were sent to another host in the meantime, are ignored. It returns those that show that
+// their key has a limit for the rank there.
+func (l *RequestLog) NoteHostRequests(endpoint string, report domain.HostRequests) (lowered []domain.LoweredRank) {
 	if l == nil {
-		return
+		return nil
+	}
+	noteRank := func(sent *domain.SentRank, row *domain.HostRequest) {
+		if sent.Note(row.Rank) {
+			lowered = append(lowered, domain.LoweredRank{Client: sent.Client, Sent: sent.Rank, Used: int(row.Rank.Value)})
+		}
 	}
 	now := time.Now()
 	rows := make(map[string]*domain.HostRequest, len(report.Live)+len(report.Ended))
@@ -82,6 +88,7 @@ func (l *RequestLog) NoteHostRequests(endpoint string, report domain.HostRequest
 		if row := rows[at.HostID]; at.HostID != "" && at.Host == endpoint && row != nil {
 			kept := *row
 			entry.report, entry.reportAt = &kept, now
+			noteRank(at.Rank, row)
 			l.live[progress] = entry
 		}
 	}
@@ -91,10 +98,12 @@ func (l *RequestLog) NoteHostRequests(endpoint string, report domain.HostRequest
 			continue
 		}
 		delete(l.awaited, id)
+		noteRank(awaited.rank, row)
 		if ended := &l.ended[awaited.place]; ended.record == awaited.record {
 			ended.record = withHostReport(awaited.record, row)
 		}
 	}
+	return lowered
 }
 
 // await keeps in mind that a host may still report an ended request. The caller holds the lock.

@@ -566,9 +566,12 @@ func (h *RetryHandler) executeProxyAttempt(ctx context.Context, w *ResponseStart
 	ctx, tries := countTries(ctx, r.Header)
 
 	pickLoaded(ctx, place.Endpoint)
-	domain.RequestProgressFrom(ctx).Attempt(place.Endpoint, ResolvedModelName(ctx, place.Endpoint, requestedModel(stats)))
+	progress := domain.RequestProgressFrom(ctx)
+	progress.Attempt(place.Endpoint, ResolvedModelName(ctx, place.Endpoint, requestedModel(stats)))
+	if rank, told := constants.ToldRank(ctx, place.Endpoint); told && place.Endpoint.IsSaguaro() {
+		progress.SendsRank(domain.NewSentRank(place.Endpoint, domain.ClientFrom(ctx), rank))
+	}
 	if place.Line != nil {
-		progress := domain.RequestProgressFrom(ctx)
 		progress.JoinLine()
 		// A peer that has not given it back by then runs it, and an answer in one piece may
 		// take long to show.

@@ -90,6 +90,7 @@ type RequestProgress struct {
 	host       string
 	model      string
 	hostID     string
+	rank       *SentRank
 	answer     AnswerFacts
 	attempts   int
 	hostStatus int
@@ -106,7 +107,9 @@ type RequestSnapshot struct {
 	RequestAbout
 	Host string
 	// HostID names the last attempt to the host; empty for hosts that do not use it.
-	HostID   string
+	HostID string
+	// Rank is what the host was told, or nil if nothing.
+	Rank     *SentRank
 	Answer   AnswerFacts
 	Attempts int
 	// HostStatus is what the host answered with, 0 before that.
@@ -155,6 +158,17 @@ func (p *RequestProgress) Attempt(endpoint *Endpoint, model string) {
 	p.sent, p.firstToken = time.Now(), time.Time{}
 	p.host, p.model, p.hostID = endpoint.Name, model, hostID
 	p.answer, p.stream, p.hostStatus = AnswerFacts{}, false, 0
+	p.rank = nil
+}
+
+// SendsRank notes which rank the current attempt tells its host.
+func (p *RequestProgress) SendsRank(rank *SentRank) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.rank = rank
 }
 
 const (
@@ -269,7 +283,7 @@ func (p *RequestProgress) Snapshot() RequestSnapshot {
 	about := p.about
 	about.Model = p.model
 	return RequestSnapshot{
-		RequestAbout: about, Sent: p.sent, FirstToken: p.firstToken, Host: p.host, HostID: p.hostID,
+		RequestAbout: about, Sent: p.sent, FirstToken: p.firstToken, Host: p.host, HostID: p.hostID, Rank: p.rank,
 		Answer: p.answer, Attempts: p.attempts, Stream: p.stream, HostStatus: p.hostStatus, MayPause: p.mayPause, InLine: p.inLine,
 	}
 }

@@ -1479,6 +1479,53 @@ def scenario_voice_first(f):
     f.check("the agents wait in the host", (capacity["slots"]["busy"], capacity["paused"]) == (2, 2), capacity)
 
 
+def scenario_voice_rank_limit(f):
+    """The preferred host gives the gateway's key a lower rank than it asks for. Then it does not count on going ahead there."""
+    a, b = Saguaro(f, "a", ["m"], 1), Mock(f, "b", ["m"], "m")
+    a.set(settle=False, capacity=True, request_state="real", rank_ceiling=5, extra={"priority_range": [0, 9]})
+    queue = {"queue": {**QUEUE, "max_wait": "1s"}}
+    other = f.sibling("other")
+    other.start_olla([saguaro_endpoint(a, 100, 0, ["m"])], proxy=queue)
+    f.start_olla([saguaro_endpoint(a, 100, 0, ["m"]), endpoint(b, 50, 4, ["m"])], proxy=queue,
+                 model_ranking_file=ranking_file(f, "ranking: [m]\ntasks:\n  voice: {at_least: m, rank: 9, prefer_hosts: [a]}\n"))
+
+    def voice():
+        return host_and_status(f.send([user(f"limit {time.monotonic()}")], "voice"))
+
+    def warnings():
+        return [e for line in (f.dir / "olla.log").read_text().splitlines() if "lower rank than they ask for" in line and (e := json.loads(line))]
+
+    def others():
+        return next(e for e in get_json(f.port, "/internal/stats/queue")[1]["endpoints"] if e["name"] == "a").get("others")
+
+    f.check("the first one goes to the free host", voice() == ("a", 200))
+    wait_for(warnings, 10, "the warning")
+    said = [(w.get("endpoint"), w.get("sent_rank"), w.get("used_rank")) for w in warnings()]
+    f.check("the log says what the host makes of the rank", said == [("a", 9, 5)], warnings())
+    agent = other.send([user("agent")], "m", stream=True, headers={"X-Saguaro-Rank": "5"})
+    f.check("an agent of that rank fills the host", agent.status == 200, agent.status)
+    wait_for(lambda: others() == 1, 10, "it to be seen")
+    time.sleep(0.5)
+    got = voice()
+    f.check("so the next one takes the free place elsewhere", got == ("b", 200), got)
+    agent.close()
+    wait_for(lambda: not others(), 10, "it to be gone")
+    f.check("another request adds no second warning", voice() == ("a", 200))
+    time.sleep(2.5)
+    f.check("and it stays at one", len(warnings()) == 1, warnings())
+
+    a.set(settle=False, rank_ceiling=9)
+    f.check("the key may have the full rank now", voice() == ("a", 200))
+    time.sleep(2.5)
+    agent = other.send([user("agent")], "m", stream=True, headers={"X-Saguaro-Rank": "5"})
+    wait_for(lambda: others() == 1, 10, "the agent to be seen")
+    time.sleep(0.5)
+    r = f.send([user("ahead")], "voice", stream=True)
+    f.check("which is noticed, and it goes ahead", host_and_status(r) == ("a", 200), host_and_status(r))
+    r.close()
+    agent.close()
+
+
 def scenario_saguaro_line(f):
     """A host that takes more requests than it has places says which of them waits."""
     s = Saguaro(f, "s", ["m"], 1)

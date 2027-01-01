@@ -59,6 +59,7 @@ type liveRequest struct {
 // awaitedReport is where the record of an ended request is.
 type awaitedReport struct {
 	record *domain.RequestRecord
+	rank   *domain.SentRank
 	place  int
 }
 
@@ -195,7 +196,7 @@ func (l *RequestLog) Finish(progress *domain.RequestProgress, outcome domain.Req
 	}
 	place := l.file(endedRequest{record: record, keys: entry.keys})
 	if at.HostID != "" && !reported {
-		l.await(at.HostID, awaitedReport{record: record, place: place})
+		l.await(at.HostID, awaitedReport{record: record, rank: at.Rank, place: place})
 	}
 }
 

@@ -121,3 +121,53 @@ func TestOvertake_PreferredHostWaitedFor(t *testing.T) {
 		g.take(voice(t, 9, "a"), "a")
 	})
 }
+
+// What the host makes of the rank counts, not what the request asks for.
+func TestOvertake_RankThere(t *testing.T) {
+	limited := func(e *domain.Endpoint) {
+		domain.NewSentRank(e, nil, 9).Note(domain.Known[int64](5))
+	}
+	for name, tt := range map[string]struct {
+		change  func(e *domain.Endpoint)
+		running int
+		want    string
+	}{
+		"full rank":                    {change: func(*domain.Endpoint) {}, running: 5, want: "a"},
+		"the key is limited":           {change: limited, running: 5, want: "b"},
+		"which is enough here":         {change: limited, running: 4, want: "a"},
+		"fixed in the config":          {change: func(e *domain.Endpoint) { e.Headers = map[string]string{"X-Saguaro-Rank": "5"} }, running: 5, want: "b"},
+		"fixed, and enough":            {change: func(e *domain.Endpoint) { e.Headers = map[string]string{"X-Saguaro-Rank": "5"} }, running: 4, want: "a"},
+		"fixed, and limited even more": {change: func(e *domain.Endpoint) { limited(e); e.Headers = map[string]string{"X-Saguaro-Rank": "high"} }, running: 5, want: "b"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				g := newGate(t, queueConfig(), false, 1, 1)
+				g.report("m", "m")
+				g.elsewhere(0, 1, []int{tt.running}, nil)
+				tt.change(g.endpoints[0])
+				offers := []FleetOffer{{ID: "m", Candidates: map[string][]string{g.endpoints[0].URLString: {"m"}}}}
+				byRank := g.selector.Fleet(t.Context(), g.endpoints[:1], offers).Models[0].Overtake
+				if told := byRank != nil && byRank[9] > 0; told != (tt.want == "a") {
+					t.Errorf("another Olla is told %v", byRank)
+				}
+				g.take(voice(t, 9, "a"), tt.want)
+			})
+		})
+	}
+}
+
+// One that runs with less than it asked for makes way like others of that rank.
+func TestOvertake_LimitedOnesMakeWay(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := newGate(t, queueConfig(), false, 1)
+		g.report("m")
+		g.elsewhere(0, 1, nil, nil)
+		domain.NewSentRank(g.endpoints[0], nil, 9).Note(domain.Known[int64](5))
+		g.take(claims(modelCtx(t, "m"), 9), "a")
+		if _, err := g.Admit(claims(modelCtx(t, "m"), 5), &domain.Ticket{NoWait: true}, g.endpoints); err == nil {
+			t.Error("both have rank 5 there")
+		}
+		g.endpoints[0].Availability.ForgetRankLimits()
+		g.take(claims(modelCtx(t, "m"), 9), "a")
+	})
+}

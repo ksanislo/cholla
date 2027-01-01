@@ -127,6 +127,7 @@ type modelFacts struct {
 // whether it is healthy. Every copy of an Endpoint shares one, so it is current even in a
 // list made when a request arrived. A nil Availability restricts nothing.
 type Availability struct {
+	keyRanks      keyRanks
 	rules         atomic.Pointer[pauseRules]
 	backend       atomic.Pointer[BackendState]
 	installed     atomic.Pointer[[]InstalledModel]
