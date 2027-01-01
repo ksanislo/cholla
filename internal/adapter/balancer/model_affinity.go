@@ -68,7 +68,7 @@ type hostModels struct {
 	// pending holds models a selected request will load.
 	pending map[string]*pendingLoad
 	// turns holds until when each model counts as in use after a pinned conversation's turn.
-	turns map[string]time.Time
+	turns map[string]*chatTurns
 	// since holds when each loaded model was first seen, needs what requests have needed it for,
 	// by the models that would have done, and others when somebody who does not go through this
 	// Olla last used it.
@@ -214,7 +214,9 @@ func (l *LoadedModels) NoteUse(endpointURL string, models []string) {
 		if l.loadsAlongside(model) {
 			continue
 		}
-		host.turns[normaliseModelName(model)], host.touched = now.Add(l.swapProtect), now
+		turns := host.turnsOf(normaliseModelName(model))
+		turns.unnamed = later(turns.unnamed, now.Add(l.swapProtect))
+		turns.until, host.touched = later(turns.until, turns.unnamed), now
 		host.noteOthers(model, now)
 	}
 }
@@ -228,7 +230,7 @@ func (l *LoadedModels) host(endpointURL string) *hostModels {
 	host, ok := l.hosts[endpointURL]
 	if !ok {
 		host = &hostModels{
-			pending: make(map[string]*pendingLoad), turns: make(map[string]time.Time),
+			pending: make(map[string]*pendingLoad), turns: make(map[string]*chatTurns),
 			since: make(map[string]time.Time), needs: make(map[string]map[string]*need), others: make(map[string]time.Time),
 		}
 		l.hosts[endpointURL] = host
@@ -251,8 +253,8 @@ func (h *hostModels) expire(now time.Time, active int64, said *domain.Availabili
 			delete(h.pending, model)
 		}
 	}
-	for model, until := range h.turns {
-		if !now.Before(until) {
+	for model, turns := range h.turns {
+		if !now.Before(turns.until) {
 			delete(h.turns, model)
 		}
 	}
@@ -309,6 +311,7 @@ func (h *hostModels) answerable() map[string]struct{} {
 // swapCandidate is one endpoint as the ranking sees it.
 type swapCandidate struct {
 	touched  time.Time
+	recent   time.Time // until when recent chats need what it holds, zero if none do
 	endpoint *domain.Endpoint
 	model    string // the one to ask for
 	replaces []string
@@ -609,8 +612,17 @@ func (p *PrioritySelector) swapCandidate(ctx context.Context, l *LoadedModels, e
 	candidate.replaces = slices.Sorted(maps.Keys(models))
 	candidate.inUse = candidate.busy
 	for model := range models {
-		if _, ok := host.turns[model]; ok {
-			candidate.inUse = true
+		turns, ok := host.turns[model]
+		if !ok {
+			continue
+		}
+		until := turns.until
+		if !candidate.hot {
+			// What the chat had here cannot answer it any more, so it is of no use to it.
+			until = turns.byOthers(ctx)
+		}
+		if now.Before(until) {
+			candidate.inUse, candidate.recent = true, later(candidate.recent, until)
 		}
 	}
 	host.noteAhead(&candidate, now)
@@ -664,8 +676,13 @@ func (l *LoadedModels) record(ctx context.Context, endpoint *domain.Endpoint, na
 		return
 	}
 	if constants.GetStickyKey(ctx) != "" {
-		if until := now.Add(l.protectFor(ctx)); until.After(host.turns[model]) {
-			host.turns[model] = until
+		if protect := l.protectFor(ctx); protect > 0 {
+			host.turnsOf(model).note(ctx, now.Add(protect), now)
+		}
+		for other, turns := range host.turns {
+			if other != model {
+				turns.drop(ctx)
+			}
 		}
 	}
 	l.noteRun(ctx, host, model, enoughOn(ctx, endpoint), now)

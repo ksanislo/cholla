@@ -27,7 +27,11 @@ const common = (r: Raw) => ({
   output_tokens: maybe(r.output_tokens),
 });
 
-const live = (r: Raw): LiveRequest => ({ ...common(r), state: str(r.state) });
+const live = (r: Raw): LiveRequest => ({
+  ...common(r),
+  state: str(r.state),
+  waits_for: isObj(r.waits_for) ? { host: str(r.waits_for.host), model: str(r.waits_for.model), until: str(r.waits_for.until) } : undefined,
+});
 
 const ended = (r: Raw): EndedRequest => ({
   ...common(r),

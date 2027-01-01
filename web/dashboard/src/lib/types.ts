@@ -471,6 +471,8 @@ export interface LiveRequest {
   id: string;
   started: string;
   state: string;
+  // Set while only recent chats with another model on a host keep it waiting.
+  waits_for?: { host: string; model: string; until: string };
   model: string;
   host: string;
   client: string;
@@ -484,7 +486,7 @@ export interface LiveRequest {
   output_tokens?: number;
 }
 
-export interface EndedRequest extends Omit<LiveRequest, 'state'> {
+export interface EndedRequest extends Omit<LiveRequest, 'state' | 'waits_for'> {
   ended: string;
   end: string;
   read_s?: number;

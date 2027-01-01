@@ -195,6 +195,8 @@ type waiter struct {
 	line *domain.PeerWait
 	// handover is set on the copy that stands for a request which waits at a peer.
 	handover *handover
+	// waitsFor is the host of the last domain.WaitFor, for the log.
+	waitsFor string
 	// home is where its conversation is, if that is known.
 	home chatHome
 	rank int
@@ -780,7 +782,13 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 		opts.last = w.anywhere
 		evictBusy := w.anywhere || w.passes || now.Sub(w.ticket.Arrived) >= busyModelPatience
 		opts.evictBusy = evictBusy && orBetter(w.ctx) == nil || a.priority.overdue(w.ctx, now)
+		var waits *domain.WaitFor
+		opts.waits = &waits
 		endpoint = a.priority.selectPlace(w.ctx, candidates, opts)
+		opts.waits = nil
+		if !look {
+			a.noteWaitFor(w, waits, now)
+		}
 		if endpoint == nil && evictBusy && !opts.evictBusy {
 			// Before what others are running has to end, a better model will do.
 			if endpoint = a.placeWithBetter(w, live, opts, now); endpoint == nil {

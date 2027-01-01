@@ -95,6 +95,7 @@ type RequestProgress struct {
 	model      string
 	hostID     string
 	rank       *SentRank
+	waitFor    *WaitFor
 	answer     AnswerFacts
 	attempts   int
 	hostStatus int
@@ -114,7 +115,9 @@ type RequestSnapshot struct {
 	// HostID names the last attempt to the host; empty for hosts that do not use it.
 	HostID string
 	// Rank is what the host was told, or nil if nothing.
-	Rank     *SentRank
+	Rank *SentRank
+	// WaitFor is set while that is what keeps the request waiting.
+	WaitFor  *WaitFor
 	Answer   AnswerFacts
 	Attempts int
 	// HostStatus is what the host answered with, 0 before that.
@@ -161,11 +164,30 @@ func (p *RequestProgress) Attempt(endpoint *Endpoint, model string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.attempts++
+	p.waitFor = nil
 	p.mayPause, p.inLine = mayPause, false
 	p.sent, p.firstToken = time.Now(), time.Time{}
 	p.host, p.model, p.hostID = endpoint.Name, model, hostID
 	p.answer, p.stream, p.hostStatus = AnswerFacts{}, false, 0
 	p.rank = nil
+}
+
+// WaitFor is why a request waits although a host has nothing to do: what that has loaded cannot
+// answer the request, and other chats have used it lately and may go on.
+type WaitFor struct {
+	Until time.Time `json:"until"` // unless one of them goes on
+	Host  string    `json:"host"`
+	Model string    `json:"model"`
+}
+
+// WaitFor notes what the request waits for, nil if it is nothing special.
+func (p *RequestProgress) WaitFor(what *WaitFor) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.waitFor = what
 }
 
 // SendsRank notes which rank the current attempt tells its host.
@@ -312,6 +334,6 @@ func (p *RequestProgress) Snapshot() RequestSnapshot {
 	return RequestSnapshot{
 		RequestAbout: about, Sent: p.sent, FirstToken: p.firstToken, Host: p.host, HostID: p.hostID, Rank: p.rank,
 		Answer: p.answer, Attempts: p.attempts, Stream: p.stream, HostStatus: p.hostStatus, MayPause: p.mayPause, InLine: p.inLine,
-		WentAhead: p.wentAhead,
+		WentAhead: p.wentAhead, WaitFor: p.waitFor,
 	}
 }
