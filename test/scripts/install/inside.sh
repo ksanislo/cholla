@@ -371,6 +371,33 @@ part_boot() { # 5: only the old one is there
   kill -9 "$(pid)"; sleep 4; ok "a crash is no reason to change anything" folders - 1.0.0 -
 }
 
+# as_before PID: nobody has restarted the gateway, and it answers
+as_before() { [[ $(pid) == "$1" ]] && answers small-chat || { echo "was $1, is $(pid)"; systemctl status cholla -n 5 --no-pager; false; }; }
+part_hand() { # somebody replaces files and renames folders by hand, and the gateway runs on
+  ok "1.0.0 goes live" bring_up; ok "1.0.1 is ready" ready 1.0.1; ok "activate" tool activate; was=$(pid)
+  echo "- the program is replaced by the same one, as from a backup"
+  cp $D/cholla /opt/new; mv /opt/new $D/cholla
+  ok "status says so" bash -c "$D/deploy.sh status | grep 'PROGRAM FILE WAS REPLACED'"
+  ok "stage" tool stage 1.0.1-rc.1; ok "says that nothing is restarted" grep "nothing is restarted for that" /tmp/prev; ok "nothing was" as_before "$was"
+  ok "test" tool test; ok "nothing was restarted" as_before "$was"
+  echo "- by one that does not run"
+  cp /bin/false /opt/new; mv /opt/new $D/cholla
+  ok "release-old" tool release-old; sleep 3; ok "nothing was restarted" as_before "$was"
+  ok "stage" tool stage 1.0.2 --replace; ok "nothing was restarted" as_before "$was"
+  ok "test finds the live one" tool test; ok "nothing was restarted" as_before "$was"
+  no "one that crashes: the way back is there all the same" "1.0.2 did not work, 1.0.1 is live again" tool activate; grep "way back" /tmp/out | sed 's/^/      /'
+  ok "1.0.1 runs" runs 1.0.1; ok "its own file is back" bash -c "! $D/deploy.sh status | grep 'NOT THE RELEASED ONE\|REPLACED\|BY HAND'"
+  echo "- it is deleted"
+  was=$(pid); rm $D/cholla
+  ok "stage" tool stage 1.0.1-rc.1 --replace; ok "test" staged test; ok "nothing was restarted" as_before "$was"
+  ok "activate" staged activate; ok "it runs" runs 1.0.1-rc.1; was=$(pid); rm $D/cholla
+  ok "revert" $D/deploy.sh revert; ok "1.0.1 runs" runs 1.0.1; ok "the other is whole again" test -x $D-staging/cholla
+  echo "- the folders are renamed"
+  rm -rf $D-staging; was=$(pid); mv $D $D-old; cp -a $D-old $D
+  ok "a call" tool release-old; ok "says where it runs" grep "runs from $D-old and not from $D" /tmp/prev; ok "nothing was restarted" as_before "$was"
+  kill -STOP "$was"; ok "if it does not answer" tool release-old; ok "the next call puts it right" runs 1.0.1; nothing_open
+}
+
 part_down() { # a way to a release that works, whatever is broken
   ok "1.0.0 goes live" bring_up; ok "1.0.1 is ready" ready 1.0.1; ok "activate" tool activate
   echo "- the one before is damaged"

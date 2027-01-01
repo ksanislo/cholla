@@ -62,7 +62,7 @@ sudo /opt/cholla/deploy.sh revert             # back, if you do not like it
 After a power cut in the middle of a change, the release that worked before runs again. `status` shows what is where.
 
 !!! warning "Never replace files of the live release by hand"
-    Not the program in `/opt/cholla` either, and not with the same file from a backup. The tool then takes the running one for another release, and its next call, whichever it is, restarts the gateway. If the new file does not run, the gateway is down until you `revert`. If `status` says that the live release does not run although the gateway answers, find out why before you call anything else.
+    The gateway goes on with the program that it has, and the next start takes the file that is there, which may not run. `status` and every other call say so, and none of them restarts a gateway that answers because of it. The next `activate` or `revert` puts the program that runs back into its folder first, so that the way back works.
 
 ## What the test compares
 

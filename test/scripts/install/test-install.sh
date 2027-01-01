@@ -16,7 +16,7 @@ trap cleanup EXIT
 base=${1:-debian:13}
 shift || true
 parts=("$@")
-((${#parts[@]})) || parts=(release untested compare noload wayback down busy clock port peers live apart kills power boot takeover powertakeover first)
+((${#parts[@]})) || parts=(release untested compare noload wayback hand down busy clock port peers live apart kills power boot takeover powertakeover first)
 
 # Without it the dashboard answers 503, which the trial finds.
 [[ -f internal/app/handlers/dashboard/dist/index.html ]] || make build-web >/dev/null

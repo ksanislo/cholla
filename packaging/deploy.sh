@@ -141,7 +141,7 @@ program() (
     [[ ! $pair =~ ^[A-Za-z_][A-Za-z0-9_]*= || $pair =~ ^(PATH|IFS|ENV|SHELLOPTS|LD_[^=]*|BASH[^=]*)= ]] || export "${pair?}"
   done < <(environment "$1")
   shift
-  exec ${limit:+timeout -k 2 "$limit"} runuser -u cholla -- ./cholla -c settings/cholla.yaml "$@"
+  exec ${limit:+timeout -k 2 "$limit"} runuser -u cholla -- "${binary:-./cholla}" -c settings/cholla.yaml "$@"
 )
 
 # environment FOLDER: the variables that the service gets, one in a line.
@@ -345,7 +345,7 @@ test_staged() {
   valid "$dir-staging" || fail "$version does not accept its settings, see above"
   port_note "$(program "$dir-staging" --trial address)"
   if [[ -z $live_at ]]; then
-    if is_up; then address=$(program "$dir" --trial address); else address=$(program "$dir-staging" --trial address); fi
+    if is_up; then address=$(of_live --trial address); else address=$(program "$dir-staging" --trial address); fi
     if answers_at "$address"; then live_at=$address; fi
   fi
   if [[ -n $nothing_live ]]; then
@@ -510,22 +510,65 @@ run_live() {
   done
 }
 
-runs_live() { local pid; pid=$(property MainPID); [[ $pid != 0 && /proc/$pid/exe -ef $dir/cholla ]]; }
+# runs_live: the service runs the release in DIR, also if its file was replaced or deleted since. The
+# process goes on with the one it has. Its path follows a rename of the folder.
+runs_live() {
+  local pid exe
+  pid=$(property MainPID)
+  exe=$(readlink "/proc/$pid/exe" 2>/dev/null) || return 1
+  [[ /proc/$pid/exe -ef $dir/cholla || ${exe% (deleted)} == "$(readlink -f "$dir")/cholla" ]]
+}
+runs_its_file() { local pid; pid=$(property MainPID); [[ $pid != 0 && /proc/$pid/exe -ef $dir/cholla ]]; }
+
+# of_live ARGUMENTS...: runs the program of the live release. If its file is not the one that runs,
+# it may be anything, and the process is asked for its own.
+of_live() {
+  local binary=
+  if ! runs_its_file && runs_live; then binary=/proc/$(property MainPID)/exe; fi
+  program "$dir" "$@"
+}
 
 # is_up: the live release runs and is healthy. Many checks protect just that, and must not be in
 # the way when there is nothing to protect.
-is_up() { complete "$dir" && runs_live && program "$dir" --health >/dev/null 2>&1; }
+is_up() { [[ -d $dir ]] && runs_live && of_live --health >/dev/null 2>&1; }
 
-# runs_another: the folders were renamed, and the restart did not come any more.
+# lost_program: what runs is the released program of DIR, but its file is another one now, or gone.
+lost_program() {
+  local sum
+  ! runs_its_file && runs_live || return 1
+  sum=$(sed -nE 's|^([0-9a-f]{64}) [ *]\./cholla$|\1|p' "$dir/program.sums" 2>/dev/null || true)
+  [[ -n $sum && $(sha256sum <"/proc/$(property MainPID)/exe") == "$sum "* ]] || return 1
+  [[ ! -f $dir/cholla || $(sha256sum <"$dir/cholla") != "$sum "* ]]
+}
+# keep_program: the release that runs is the way back, so it gets its program again.
+keep_program() {
+  lost_program || return 0
+  if cp "/proc/$(property MainPID)/exe" "$dir/cholla.new" && chmod 0755 "$dir/cholla.new" && mv -T "$dir/cholla.new" "$dir/cholla"; then
+    say "the program in $dir was not the one that runs. It is again, for the way back"
+  else
+    rm -f "$dir/cholla.new"
+  fi
+}
+
+# runs_another: the service runs from another folder, and nothing answers. Without a note of a change
+# that was broken off, a gateway that answers is left alone, wherever it runs from.
 # One that ends again and again is none: between two starts there is no process, or not yet this program.
-# So the process is looked at only once. Its path follows a rename, and may be another one to the
-# same file.
+# So the process is looked at only once.
 runs_another() {
-  local pid exe
+  local pid exe folder address
   ours && complete "$dir" || return 1
   pid=$(property MainPID)
   exe=$(readlink "/proc/$pid/exe" 2>/dev/null) || return 1
-  [[ ${exe% (deleted)} == */cholla && ! $exe -ef $dir/cholla ]]
+  exe=${exe% (deleted)}
+  [[ $exe == */cholla && $exe != "$(readlink -f "$dir")/cholla" && ! /proc/$pid/exe -ef $dir/cholla ]] || return 1
+  for folder in "$dir" "${exe%/cholla}"; do
+    address=$(program "$folder" --trial address 2>/dev/null) || continue
+    if answers_at "$address"; then
+      say "NOTE: the gateway runs from ${exe%/cholla} and not from $dir. It answers, so nothing is restarted. The next start takes what is in $dir"
+      return 1
+    fi
+  done
+  [[ -z $(no_way_back "$dir") ]] # or a restart would only make it worse
 }
 
 # prove: it is healthy and stays so as the same process, and a host answers through it.
@@ -555,7 +598,7 @@ prove() {
     sleep 0.2
     runs_live || continue
     pid=$(property MainPID)
-    if program "$dir" --health >/dev/null 2>&1 && runs_live && [[ $(property MainPID) == "$pid" ]]; then break; fi
+    if of_live --health >/dev/null 2>&1 && runs_live && [[ $(property MainPID) == "$pid" ]]; then break; fi
   done
   [[ -z $fresh ]] || { sleep 2; [[ $(property MainPID) == "$pid" ]]; return; } # a new machine may have no host yet
   # Only what is this program's own doing counts against it. Hosts that are busy get more time, and
@@ -564,7 +607,7 @@ prove() {
   while :; do
     code=0
     last=$((began + patience - $(now)))
-    limit=$((last > 0 ? last : 1)) program "$dir" --trial answer 2>/run/cholla-deploy.answer || code=$?
+    limit=$((last > 0 ? last : 1)) of_live --trial answer 2>/run/cholla-deploy.answer || code=$?
     [[ $code != 0 ]] || break
     [[ $(property MainPID) == "$pid" ]] || { say "it has crashed since it became healthy"; return 1; }
     # 2 is the program's word for it. And if time is up, the request was still waiting, whatever
@@ -722,7 +765,9 @@ repair() {
     if prove; then settle; fi
     repaired=${repaired:-"the services from before run"}
   elif complete "$dir" && { [[ -e $dir/activating || -e $dir/reverting || -e $dir-staging/reverting || -d $dir/older || -n $repaired ]] || runs_another; }; then
-    if ! runs_live; then run_live; fi
+    # Once the folders were renamed, what runs has to be the file that is there now. Otherwise it is
+    # enough that it runs from there.
+    if ! runs_its_file && { [[ -e $dir/activating || -e $dir-staging/reverting ]] || ! runs_live; }; then run_live; fi
     if prove; then
       settle
       repaired=${repaired:-"$(name_of "$dir") is live and answers"}
@@ -737,6 +782,9 @@ repair() {
     else
       repaired="${repaired:-"$(name_of "$dir") is live"}, but it does not work" useless=1
     fi
+  fi
+  if [[ -z ${job:-} ]] && ! runs_its_file && runs_live; then
+    say "NOTE: the program in $dir was replaced or deleted while the gateway runs. It goes on with the one it has, and nothing is restarted for that. The next start takes what is there"
   fi
   # Whatever is still not right, it is in its place, and systemd goes on trying it.
   rm -f "$dir/activating" "$dir/reverting" "$dir-staging/reverting"
@@ -889,18 +937,18 @@ ready_to_activate() {
   elif complete "$dir"; then
     [[ $(print_or_odd "$dir") == "$(cat "$dir-staging/staged")" ]] ||
       fail "the live one was changed after $version was staged, and that would be lost. Stage again, which takes the change along"
-    if ! genuine "$dir" || [[ $(cat "$dir-staging/staged") == odd ]]; then
+    if { ! genuine "$dir" && ! lost_program; } || [[ $(cat "$dir-staging/staged") == odd ]]; then
       say "NOTE: the live release is damaged. $version replaces it, but afterwards there is no way back to it"
     fi
   elif [[ -e $unit ]] && ! ours; then
     fail "there is a cholla.service that is not from this tool. --take-over cholla replaces it, and a revert brings it back"
   elif [[ -d $dir && -z $fresh ]]; then
     ours || fail "$dir is there, but not from this tool, so there would be no way back"
-    say "NOTE: the live release is not complete. $version replaces it, but afterwards there is no way back to it"
+    lost_program || say "NOTE: the live release is not complete. $version replaces it, but afterwards there is no way back to it"
   fi
   valid "$dir-staging" || fail "$version does not accept its settings, see above"
   [[ -z $fresh ]] || return 0
-  if [[ -n $up ]]; then address=$(program "$dir" --trial address); else address=$live_at; fi
+  if [[ -n $up ]]; then address=$(of_live --trial address); else address=$live_at; fi
   if [[ -n $address ]]; then program "$dir-staging" --trial loaded "$address" || fail "once it is live, $version could not show that it works. Nothing was changed"; fi
   if ! peers_well; then
     [[ -n $was_down ]] || fail "while this one restarts, the linked gateway has to be there. Nothing was changed"
@@ -926,7 +974,7 @@ answers_before() {
   local code=0
   answered=1
   [[ -n ${fresh:-} ]] || ! complete "$dir" || {
-    limit=10 program "$dir" --trial answer 2>/dev/null || code=$?
+    limit=10 of_live --trial answer 2>/dev/null || code=$?
     ((code != 1)) || answered=
   }
 }
@@ -935,14 +983,14 @@ activate() {
   local from address= print
   ready_to_activate
   from=$(name_of "$dir")
-  if complete "$dir" && runs_live; then address=$(program "$dir" --trial address); else address=$live_at; fi
+  if [[ -d $dir ]] && runs_live; then address=$(of_live --trial address); else address=$live_at; fi
   answers_before
   begin_changing
   # Both sides mark themselves before they look at the other, so that they cannot both go on.
   if [[ -z $fresh && -z $was_down ]] && ! peers_well quiet; then done_changing; fail "the linked gateway is not there any more, see above. Nothing was changed"; fi
   rights "$dir-staging" # from here on nobody edits it
   if [[ $(fingerprint "$dir-staging") != "$print" ]]; then done_changing; fail "$dir-staging was changed just now. Test again"; fi
-  if ((${#take_over[@]})); then mkdir -p "$dir"; keep_before "${take_over[@]}"; fi
+  if ((${#take_over[@]})); then mkdir -p "$dir"; keep_before "${take_over[@]}"; else keep_program; fi
   if [[ -d $dir-staging/replaced ]]; then
     say "what a revert had put aside in $dir-staging/replaced is deleted now"
     rm -rf "$dir-staging/replaced"
@@ -986,11 +1034,12 @@ revert() {
   why=$(no_way_back "$dir-old")
   [[ -z $why ]] || fail "$dir-old is no way back: $why. Nothing was changed. Another release can be staged, tested and activated"
   from=$(name_of "$dir") to=$(name_of "$dir-old") was_down=
-  if complete "$dir" && runs_live; then address=$(program "$dir" --trial address); fi
+  if [[ -d $dir ]] && runs_live; then address=$(of_live --trial address); fi
   if is_up; then up=up; fi
   answers_before
   [[ ! -d $dir-staging ]] || draft=", what was there before is in $dir-staging/replaced"
   begin_changing
+  keep_program
   [[ ! -d $dir ]] || echo "$up" >"$dir/reverting"
   sync
   start_probe "$address"
@@ -1043,7 +1092,7 @@ status() {
     elif [[ $(cat "$folder/activated" 2>/dev/null) != "$(fingerprint "$folder")" ]]; then state+=", CHANGED BY HAND after it was activated"; fi
     echo "$(field "$folder" version)  $(kind_of "$(field "$folder" version)")  commit $(field "$folder" commit)$state$within"
   done
-  echo "service: $(systemctl is-active cholla 2>/dev/null || true)$(runs_live && echo ", runs the live release" || echo ", DOES NOT RUN THE LIVE RELEASE"), $(property NRestarts) restarts after a crash"
+  echo "service: $(systemctl is-active cholla 2>/dev/null || true)$(if runs_its_file; then echo ", runs the live release"; elif runs_live; then echo ", runs the live release, BUT ITS PROGRAM FILE WAS REPLACED OR DELETED SINCE"; else echo ", DOES NOT RUN THE LIVE RELEASE"; fi), $(property NRestarts) restarts after a crash"
   if complete "$dir"; then port_note "$(program "$dir" --trial address 2>/dev/null || true)"; fi
   [[ ! -e $log ]] || tail -n 5 "$log"
 }
