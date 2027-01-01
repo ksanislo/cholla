@@ -1773,7 +1773,9 @@ def scenario_peers_wait_return(f):
 def scenario_peers_wait_limits(f):
     """Requests that wait at the peer come back to it again and again, which counts for its request limits."""
     default = {"global_requests_per_minute": 1000, "per_ip_requests_per_minute": 100, "burst_size": 50}
-    for name, limits in {"default": default, "tight": {**default, "per_ip_requests_per_minute": 30, "burst_size": 10}}.items():
+    # How many go to the peer before it says that it is full is chance. Two are certain within the
+    # first seconds, the one that holds its place and one in line, and the latter comes back after 20.
+    for name, limits in {"default": default, "tight": {**default, "per_ip_requests_per_minute": 2, "burst_size": 2}}.items():
         g = f.sibling(name)
         a, c = (Mock(g, host, ["m"], "m", chunks=200) for host in "ac")
         queue = {"proxy": {"queue": {**QUEUE, "max_wait": "120s"}}}
