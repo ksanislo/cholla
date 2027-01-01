@@ -228,15 +228,17 @@ func newAuthenticatedClient(c *config.ClientConfig, endpoints map[string]*config
 		return nil, fmt.Errorf("swap_protect must be >= 0, got %v", *c.SwapProtect)
 	}
 
+	highest := cfg.HighestRank(c)
 	client := &domain.Client{
 		Name:     c.Name,
-		MaxRank:  c.MaxRank,
+		MaxRank:  &highest,
 		Keychain: make(map[string]domain.ClientCredential, len(c.Keychain)),
 
 		MaxConcurrent: c.MaxConcurrent,
 		LeaveFree:     c.LeaveFree,
 		SwapProtect:   c.SwapProtect,
 		OrBetter:      c.TakesBetter(),
+		UsualMaxRank:  c.MaxRank == nil,
 		AnyModel:      c.AnyModel,
 		AllowAllPaths: c.AllowAllPaths,
 		ShowHosts:     c.ShowHosts,
@@ -490,7 +492,7 @@ func (c *AuthenticatedClient) describe() string {
 	fmt.Fprintf(&text, "%d %d %d %d %q %t %t %t", c.perMinute, c.burst, client.MaxConcurrent, client.LeaveFree, client.AnyModel,
 		client.OrBetter, client.AllowAllPaths, client.ShowHosts)
 	if client.MaxRank != nil {
-		fmt.Fprintf(&text, " rank %d", *client.MaxRank)
+		fmt.Fprintf(&text, " rank %d %t", *client.MaxRank, client.UsualMaxRank)
 	}
 	if client.SwapProtect != nil {
 		fmt.Fprintf(&text, " protect %d", *client.SwapProtect)

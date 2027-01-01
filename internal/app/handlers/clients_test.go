@@ -499,6 +499,52 @@ func TestClients_MaxRank(t *testing.T) {
 	}
 }
 
+// Without a max_rank a client may claim what normal work has. What nobody has written is no reason
+// to refuse a body that cannot be checked.
+func TestClients_UsualMaxRank(t *testing.T) {
+	t.Parallel()
+	nine := 9
+	for _, tt := range []struct {
+		name, claim string
+		written     *int
+		usual       int
+		want        string
+	}{
+		{"above", "9", nil, 5, "5"},
+		{"word", "high", nil, 5, "normal"},
+		{"within", "2", nil, 5, "2"},
+		{"nothing", "", nil, 5, ""},
+		{"written", "9", &nine, 5, "9"},
+		{"a higher default for everybody", "9", nil, 7, "7"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f, h := newClientFleet(t, true, func(c *config.Config) {
+				c.Clients[0].MaxRank = tt.written
+				c.Proxy.RankRouting = config.RankRoutingConfig{Headers: []string{"X-Priority-Rank"}, DefaultRank: tt.usual}
+			})
+			w := sendAs(h, "POST", "/olla/proxy/v1/chat/completions", aliceKey, chatBody("mistral-small3.2"), func(r *http.Request) {
+				if tt.claim != "" {
+					r.Header.Set("X-Priority-Rank", tt.claim)
+				}
+			})
+			require.Equal(t, 200, w.Code, w.Body.String())
+			hits := f.ollama.recorded()
+			require.Len(t, hits, 1)
+			assert.Equal(t, tt.want, hits[0].header.Get("X-Priority-Rank"))
+		})
+	}
+
+	limit := 5
+	usual := domain.WithClient(t.Context(), &domain.Client{Name: "bob", MaxRank: &limit, UsualMaxRank: true})
+	r := httptest.NewRequest(http.MethodPost, "/", http.NoBody)
+	r.Header.Set("X-Priority-Rank", "9")
+	got, err := rankApp().capRank(usual, r, []byte("--form"))
+	require.NoError(t, err)
+	assert.Equal(t, "--form", string(got))
+	assert.Equal(t, "5", r.Header.Get("X-Priority-Rank"), "the headers are capped all the same")
+}
+
 func TestCapRank_WhatCannotBeChecked(t *testing.T) {
 	t.Parallel()
 	limit := 3

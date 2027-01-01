@@ -358,7 +358,7 @@ proxy:
 - **Limits matter.** Without `max_active` or `priority_busy_threshold` no endpoint is ever full, so ranks change nothing.
 - **An endpoint's own `headers`** come before anything the client sent or Olla made of it. If they contain a rank, such as `X-Saguaro-Priority: low`, every other rank header and the body fields `rank`, `priority` and `body_field` are taken out for that endpoint, also with `body_field: ""`. Routing still uses what the client sent.
 - **Check your clients first.** Some backends give a `priority` field another meaning, for example lower is more important. A value from 0 to 9 would be read as a rank. Set `body_field: ""` to use headers only.
-- **Ranks are not authenticated.** Any client can claim any rank, unless it has a [`max_rank`](../configuration/clients.md#capping-priority).
+- **Ranks are not authenticated.** Without `clients` anybody can claim any rank. With them each has a [`max_rank`](../configuration/clients.md#capping-priority), 5 unless set.
 
 The rank used is returned in `X-Olla-Rank` and logged as `rank` and `rank_band`.
 

@@ -857,7 +857,7 @@ Require a key to use Olla, and decide which endpoints each user may reach. Empty
 | `clients[].hosts` | string | | `all`: the keychain has only exceptions, and the client may use [every other endpoint](clients.md#all-hosts) too |
 | `clients[].trusted_networks` | []string | | Networks whose requests need no key, instead of `key`. Private ranges only |
 | `clients[].accept_wrong_key` | bool | `false` | Requests from there with an unknown key count as well |
-| `clients[].max_rank` | int | none | Highest [rank](../concepts/ranks.md) (0 to 9) the client may claim |
+| `clients[].max_rank` | int | `5`, or `default_rank` if that is higher | Highest [rank](../concepts/ranks.md) (0 to 9) the client may claim |
 | `clients[].max_concurrent` | int | `0` | Requests the client may [run at once](../concepts/queueing.md#limits-per-client). `0`: no limit |
 | `clients[].leave_free` | int | `0` | Places that [`/olla/places`](../api-reference/places.md) advises the client to leave to others. Limits nothing |
 | `clients[].keychain.<endpoint>.max_concurrent` | int | `0` | The same on one endpoint |

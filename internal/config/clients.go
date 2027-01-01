@@ -3,6 +3,8 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,7 +18,8 @@ type ClientConfig struct {
 	// endpoint name. An endpoint that is not listed is never used for this client, except as
 	// MayUseAll says: nil means all endpoints, and an empty one none.
 	Keychain map[string]KeychainEntry `yaml:"keychain"`
-	// MaxRank caps the rank the client's requests may claim, 0 to 9. Nil means no cap.
+	// MaxRank caps the rank the client's requests may claim, 0 to 9. Nil means
+	// Config.HighestRank.
 	MaxRank *int `yaml:"max_rank,omitempty"`
 	// SwapProtect replaces proxy.model_affinity.swap_protect for the client's chats.
 	SwapProtect *time.Duration `yaml:"swap_protect,omitempty"`
@@ -62,6 +65,36 @@ func (c *ClientConfig) TakesBetter() bool { return c.OrBetter != nil && *c.OrBet
 // TakesBetter is the same for clients that do not say.
 func (c *Config) TakesBetter() bool {
 	return c.ModelRankingFile != "" && c.Proxy.LoadBalancer == queueLoadBalancer
+}
+
+// UsualMaxRank is the cap of a client without a max_rank: normal work. What is above goes ahead of
+// others, which somebody has to have been given.
+const UsualMaxRank = 5
+
+// HighestRank is the rank that client may claim. A default_rank above the usual cap counts, as it
+// was set for everybody.
+func (c *Config) HighestRank(client *ClientConfig) int {
+	if client.MaxRank != nil {
+		return *client.MaxRank
+	}
+	return max(UsualMaxRank, c.Proxy.RankRouting.DefaultRank)
+}
+
+// CutTaskRanks names the tasks of ranking whose rank no client may have, so that they always run
+// with less, and says what the most is that any may.
+func (c *Config) CutTaskRanks(ranking *ModelRanking) (tasks []string, most int) {
+	if len(c.Clients) == 0 || ranking == nil {
+		return nil, 0
+	}
+	for i := range c.Clients {
+		most = max(most, c.HighestRank(&c.Clients[i]))
+	}
+	for _, name := range slices.Sorted(maps.Keys(ranking.Tasks)) {
+		if rank := ranking.Tasks[name].Rank; rank != nil && *rank > most {
+			tasks = append(tasks, name)
+		}
+	}
+	return tasks, most
 }
 
 const clientsKey = "clients"

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -171,6 +172,9 @@ func (w *rankingWatch) checkHosts(ctx context.Context) {
 		if w.onOwnHost(ctx, name) {
 			w.status.ShadowedModels = append(w.status.ShadowedModels, name)
 		}
+	}
+	if cut, most := w.app.config(ctx).CutTaskRanks(w.ranking); len(cut) > 0 {
+		w.warnOnce("Task has a rank that no client may claim, so it runs with "+strconv.Itoa(most)+"; set max_rank for the client that is to have it", "task", cut)
 	}
 	if time.Since(w.app.StartTime) < rankingGrace {
 		return

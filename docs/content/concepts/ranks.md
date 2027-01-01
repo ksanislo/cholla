@@ -42,7 +42,7 @@ Keep 8 and 9 for requests that somebody waits for. If everything is urgent, noth
 From strongest to weakest:
 
 1. A rank in an endpoint's own [`headers`](../configuration/reference.md#custom-outbound-headers-headers). It counts on that host for everybody, even above a `max_rank`. In Olla's line it changes nothing.
-2. The client's [`max_rank`](../configuration/clients.md#capping-priority). It only lowers.
+2. The client's [`max_rank`](../configuration/clients.md#capping-priority), 5 if not set. It only lowers.
 3. The [task's](model-ranking.md) `rank`, whatever the request says.
 4. The request itself, in a header or a body field.
 5. `default_rank`, 5 unless changed. It counts here only. The host is told nothing then and uses its own default, unless the client's `max_rank` is below `default_rank`: then the host is told that limit.

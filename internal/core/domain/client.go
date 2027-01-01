@@ -26,6 +26,9 @@ type Client struct {
 	Generation uint64 `json:"-"`
 	// LeaveFree is how many places the client is advised to leave to others.
 	LeaveFree int
+	// UsualMaxRank is set if nobody has written MaxRank for the client. A body that cannot be
+	// checked for a claim is then no reason to refuse a request.
+	UsualMaxRank bool
 	// OrBetter lets better ranked models answer for the one that a request names.
 	OrBetter bool
 	// AllowAllPaths lifts the restriction to inference and model information.

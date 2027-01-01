@@ -225,12 +225,11 @@ func (a *Application) capRank(ctx context.Context, r *http.Request, body []byte)
 	if len(fields) == 0 || len(body) == 0 {
 		return body, nil
 	}
-	if util.BodyEncoding(r.Header) != "" {
-		return nil, errRankBodyEncoded
-	}
-	// Strictly JSON, so that every parser finds the same fields in it.
-	if !bytes.HasPrefix(bytes.TrimLeft(body, " \t\r\n"), []byte("{")) || !utf8.Valid(body) || !util.ValidJSON(body) {
-		return nil, errRankBodyNotJSON
+	if err := checkable(r.Header, body); err != nil {
+		if domain.ClientFrom(ctx).UsualMaxRank {
+			return body, nil // such as an upload, which nobody has meant to forbid
+		}
+		return nil, err
 	}
 	claimed := false
 	for _, field := range fields {
@@ -242,6 +241,18 @@ func (a *Application) capRank(ctx context.Context, r *http.Request, body []byte)
 		body = addBodyRank(body, cfg.BodyField, *limit)
 	}
 	return body, nil
+}
+
+// checkable reports why the ranks in body cannot be found with certainty, if that is so.
+func checkable(header http.Header, body []byte) error {
+	if util.BodyEncoding(header) != "" {
+		return errRankBodyEncoded
+	}
+	// Strictly JSON, so that every parser finds the same fields in it.
+	if !bytes.HasPrefix(bytes.TrimLeft(body, " \t\r\n"), []byte("{")) || !utf8.Valid(body) || !util.ValidJSON(body) {
+		return errRankBodyNotJSON
+	}
+	return nil
 }
 
 // dropHeaderVariants removes X_Name, which CGI-style servers read as X-Name.
