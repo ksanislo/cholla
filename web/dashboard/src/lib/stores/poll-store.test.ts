@@ -181,3 +181,53 @@ describe('createPollStore: onTick callback', () => {
     expect(ticks.length).toBe(0);
   });
 });
+
+describe('createPollStore: a 503 that says when to come back', () => {
+  function busy(seconds = '5'): FetchLike {
+    return { ...jsonResponse(null, { status: 503 }), headers: { get: (k: string) => (k === 'Retry-After' ? seconds : null) } };
+  }
+
+  async function polled(answers: FetchLike[], intervalMs = 60_000) {
+    vi.useFakeTimers();
+    const { createPollStore } = await import('./poll-store.svelte');
+    const { pollScheduler } = await import('../poll-scheduler');
+    const fetched = vi.fn(async () => answers.shift() ?? busy());
+    global.fetch = fetched as unknown as typeof fetch;
+    const store = createPollStore<StatusResponse>({ name: 'test-busy', url: '/busy', intervalMs });
+    pollScheduler.start();
+    store.start();
+    await vi.advanceTimersByTimeAsync(0);
+    return { store, fetched, end: () => (pollScheduler.stop(), vi.useRealTimers()) };
+  }
+
+  it('is asked again then, not a minute later, and is no failure', async () => {
+    const { store, fetched, end } = await polled([busy(), jsonResponse(SAMPLE_BODY)]);
+    expect([store.status, store.error]).toEqual(['loading', null]);
+    await vi.advanceTimersByTimeAsync(4_990);
+    expect(fetched).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(700);
+    expect([fetched.mock.calls.length, store.status]).toEqual([2, 'ok']);
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(fetched).toHaveBeenCalledTimes(2);
+    end();
+  });
+
+  it('is a failure if it never ends, and keeps what is shown', async () => {
+    const { store, end } = await polled([jsonResponse(SAMPLE_BODY)]);
+    store.refresh();
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect([store.status, store.error]).toEqual(['ok', null]);
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect([store.status, store.hasData]).toEqual(['error', true]);
+    end();
+  });
+
+  it('is a failure at once if it says nothing useful', async () => {
+    for (const seconds of ['', '0', 'Thu, 31 Dec 2026 10:00:00 GMT', '3600']) {
+      vi.resetModules();
+      const { store, end } = await polled([busy(seconds)]);
+      expect(store.status, seconds).toBe('error');
+      end();
+    }
+  });
+});

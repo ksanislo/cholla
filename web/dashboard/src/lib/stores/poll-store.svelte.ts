@@ -7,6 +7,15 @@
 import type { PollStatus } from '../types';
 import { pollScheduler, STALE_MULTIPLIER } from '../poll-scheduler';
 
+/** How often in a row a 503 with Retry-After is only a wait and not a failure. */
+const MAX_WAITS = 3;
+
+/** What a 503 says about when to come back, in milliseconds, or undefined. */
+function retryAfterMs(resp: Response): number | undefined {
+  const seconds = Number(resp.headers.get('Retry-After') ?? NaN);
+  return resp.status === 503 && seconds > 0 ? seconds * 1000 : undefined;
+}
+
 export interface PollStoreOptions<T> {
   /** scheduler job name */
   name: string;
@@ -54,7 +63,9 @@ export function createPollStore<T>(opts: PollStoreOptions<T>): PollStore<T> {
   let etag: string | null = $state(null); // for If-None-Match / 304 handling
   let etagOf = ''; // the URL that the tag belongs to
 
-  async function tick(signal: AbortSignal): Promise<void> {
+  let waits = 0;
+
+  async function tick(signal: AbortSignal): Promise<void | number> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     const target = typeof url === 'string' ? url : url();
     if (target !== etagOf) etag = null;
@@ -78,6 +89,13 @@ export function createPollStore<T>(opts: PollStoreOptions<T>): PollStore<T> {
       if (newEtag) etag = newEtag;
       onSuccess(null);
       return;
+    }
+
+    const after = retryAfterMs(resp);
+    if (after !== undefined && after < intervalMs) {
+      // Busy, which is no failure: what is shown stays as it is for now.
+      if (!signal.aborted && ++waits > MAX_WAITS) onFailure(new Error(`HTTP ${resp.status}`));
+      return after;
     }
 
     if (!resp.ok) {
@@ -115,6 +133,7 @@ export function createPollStore<T>(opts: PollStoreOptions<T>): PollStore<T> {
   // cached data untouched but still advances the success clock.
   function onSuccess(body: T | null): void {
     if (body !== null) data = body;
+    waits = 0;
     error = null;
     status = 'ok';
     lastUpdated = new Date();

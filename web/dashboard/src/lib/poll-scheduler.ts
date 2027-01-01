@@ -16,7 +16,8 @@ const JITTER = 0.12;
 const BACKGROUND_BACKOFF = 4; // multiplied against the configured interval
 export const STALE_MULTIPLIER = 3; // last success older than 3*interval => stale
 
-type TickFn = (signal: AbortSignal) => void | Promise<void>;
+/** May give the milliseconds after which to run again, if that is not the usual interval. */
+type TickFn = (signal: AbortSignal) => void | number | Promise<void | number>;
 
 interface Job {
   intervalMs: number;
@@ -110,7 +111,7 @@ class PollScheduler {
     }
   }
 
-  #scheduleNext(name: string, immediate: boolean = false): void {
+  #scheduleNext(name: string, immediate: boolean = false, soonMs?: number): void {
     if (!this.#started || !this.#active.has(name)) return;
     const job = this.#jobs.get(name);
     if (!job) return;
@@ -119,7 +120,9 @@ class PollScheduler {
     const base = hidden ? job.intervalMs * BACKGROUND_BACKOFF : job.intervalMs;
     // Jitter is +/- so the long-run average matches the configured interval.
     const jitter = (Math.random() * 2 - 1) * JITTER * base;
-    const delay = immediate ? 0 : Math.max(500, base + jitter);
+    let delay = immediate ? 0 : Math.max(500, base + jitter);
+    // Never before the time that was named, and several tabs not all at once.
+    if (soonMs !== undefined) delay = soonMs * (1 + Math.random() * JITTER);
 
     const id = setTimeout(() => {
       this.#run(name);
@@ -137,8 +140,9 @@ class PollScheduler {
     const ctrl = new AbortController();
     this.#inflight.set(name, ctrl);
 
+    let soonMs: number | undefined;
     try {
-      await job.tick(ctrl.signal);
+      soonMs = (await job.tick(ctrl.signal)) ?? undefined;
     } finally {
       // Only the run that still owns the current controller may clear
       // inflight and schedule the next tick. A superseded run (aborted
@@ -150,7 +154,7 @@ class PollScheduler {
         this.#inflight.delete(name);
         // Re-arm only if the job is still active. A stop(name) that aborted
         // us also removed it from #active, so the chain ends here.
-        if (this.#active.has(name)) this.#scheduleNext(name);
+        if (this.#active.has(name)) this.#scheduleNext(name, false, soonMs);
       }
     }
   }
