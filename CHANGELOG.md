@@ -4,6 +4,10 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 
 ## 0.17.0 - unreleased
 
+- **Cholla installs itself as a service, and an upgrade is tested before it goes live.** On Linux with systemd, `deploy.sh` from the release installs Cholla in `/opt/cholla`. Every later change, of the version or only of the settings, goes the same way: `stage` puts it into `/opt/cholla-staging`, `test` runs it beside the live one and compares the two, `activate` swaps the folders, and `revert` swaps them back. If the new one does not work, the one before comes back by itself, also after a power cut. `activate --take-over` replaces a service that was set up by hand, and nothing from before is deleted unless you have allowed it. To upgrade, the tool needs a host that reports a model as loaded. See [Installing and upgrading as a service](docs/content/getting-started/upgrading.md).
+
+- **No connection is refused during a restart**, if the service comes from `deploy.sh`: the open port stays with systemd meanwhile, and requests wait in it until the new process takes over. Linked gateways are told that this one is being changed.
+
 - **Each Saguaro's own page through Cholla.** The card of every own Saguaro links to `/NAME/` on the address that the dashboard was opened with, and the whole page works there: chats, models, settings. Nothing has to be set, and the host may be one that only Cholla can reach. The key for the host stays in Cholla. See [The hosts' own pages](docs/content/configuration/dashboard.md#machine-pages).
 
 - **Only models that a host really has are shown.** A name that is only in the ranking file no longer has a row on the Models page or a line in the ranking, and no warning in the log for each. It appears by itself once a host reports it, and goes again when none does. A host that is only off keeps its models, [also over a restart of Cholla](docs/content/concepts/health-checking.md#at-the-start): what each host last listed is remembered in the folder of the history, and its card says when it was last seen. So a request for such a model gets a `503` with `Retry-After`, not a `404`, after which programs give up. `ranked_on_no_host` is gone from `/internal/status/models`.
@@ -18,9 +22,13 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 
 - **`model_aliases` and `dashboard.links` take effect while Cholla runs**, as clients and hosts do. Requests that are running or waiting keep the aliases they came in with.
 
+- `--health` asks the running instance of a config whether it is well, for scripts and container checks. `--trial` is what `deploy.sh test` uses.
+
+- There are betas and release candidates: `0.17.0-beta.1`, `0.17.0-rc.1`. [Versions](docs/content/about/versions.md) has what they mean. Linked gateways from before read them correctly.
+
 - A host that comes up within the first minute after a start is used within about three seconds. It could take ten and more.
 
-- **A stop no longer waits 5 seconds for connections that never sent a request**, such as those that browsers keep ready. They are closed at once. Running requests are finished as before.
+- **A stop answers every request on a connection that it has accepted**, also one that comes in just then, which was closed without an answer before. And it no longer waits 5 seconds for connections that never send anything, such as those that browsers keep ready. Running requests are finished as before.
 
 - A `503` because no host can take the request at the moment always has `Retry-After`, also in the first seconds after a start. The ranking names the tasks that no host can answer. Requests from pages of other sites to a host's own page are logged when they are refused.
 
