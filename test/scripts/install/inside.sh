@@ -243,7 +243,9 @@ part_peers() { # 3
   ok "1.0.0 is ready" ready 1.0.0
   systemctl stop peer
   no "the linked gateway is down" "is not well" tool activate
-  ok "a revert does not ask for it" tool revert; ok "1.0.0 runs" runs 1.0.0
+  (sleep 4; systemctl start peer) &
+  ok "it is back after 4 s" tool activate; ok "1.0.0 runs" runs 1.0.0; wait; systemctl stop peer
+  ok "a revert does not ask for it" tool revert; ok "1.0.1 runs" runs 1.0.1
 }
 
 part_live() { # the running one reads its own files between the renames and the restart
@@ -288,7 +290,7 @@ part_apart() { # the staged one cannot touch anything of the live one
     sed -i '/^history_folder/d' $D-staging/settings/cholla.yaml
     echo "history_folder: $folder" >>$D-staging/settings/cholla.yaml
     printf '[Service]\nReadWritePaths=/srv/hist /tmp\n' >$D-staging/settings/service.conf
-    tool test >/tmp/test.out 2>&1 &
+    tool test --nothing-live >/tmp/test.out 2>&1 & # it is stopped
     for _ in $(seq 200); do s=$(systemctl show cholla-staging -p MainPID --value); [[ $s != 0 && /proc/$s/exe -ef $D-staging/cholla ]] && break; sleep 0.05; done
     in_staged() { nsenter -t "$s" -m -- "$@"; }
     no "the staged one sees none of the history in $folder" "No such file" in_staged ls $folder/hosts-v1.json

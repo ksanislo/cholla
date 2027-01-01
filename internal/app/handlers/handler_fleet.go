@@ -78,8 +78,6 @@ func (a *Application) fleetReport(ctx context.Context) *domain.FleetReport {
 	return &report
 }
 
-// withHighestRank has places kept for more important requests not count as free for a caller
-// that cannot send any.
 // beingChanged reports whether the deploy tool is at work here. It says so with a file in the
 // service's runtime folder, which systemd names.
 func beingChanged() bool {
@@ -91,6 +89,8 @@ func beingChanged() bool {
 	return err == nil
 }
 
+// withHighestRank has places kept for more important requests not count as free for a caller
+// that cannot send any.
 func (a *Application) withHighestRank(ctx context.Context) context.Context {
 	if limit := rankCap(ctx); limit != nil && a.config(ctx).ReservesSlots() {
 		return constants.WithRequestRank(ctx, domain.RequestRank{Rank: *limit})

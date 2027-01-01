@@ -47,6 +47,7 @@ changing=/run/cholla/changing       # the service tells linked gateways about it
 copy=/run/cholla-deploy.sh          # the folder this script is in moves while it works
 command=/usr/local/bin/cholla
 proof=15                            # seconds for the new one to become healthy, and again to answer
+peer_patience=12                    # seconds for a linked gateway to be well
 port_patience=30                    # seconds if something else has its port
 patience=60                         # seconds to answer if it is only the hosts that are busy
 watched=5                           # seconds that it has to stay up after that
@@ -886,12 +887,23 @@ ready_to_activate() {
   [[ -z $fresh ]] || return 0
   if [[ -n $up ]]; then address=$(program "$dir" --trial address); else address=$live_at; fi
   if [[ -n $address ]]; then program "$dir-staging" --trial loaded "$address" || fail "later $version could not show that it works. Nothing was changed"; fi
-  if ! program "$dir-staging" --trial peers; then
+  if ! peers_well; then
     [[ -n $was_down ]] || fail "while this one restarts, the linked gateway has to be there. Nothing was changed"
     say "NOTE: the linked gateway is no help, but this one is down already"
   fi
 }
 
+# peers_well: the linked gateways can stand in for this one. One that misses a single check of its
+# hosts says for some seconds that it has none, so it is asked again. That changes nothing if this
+# x() {
+  local said end
+  end=$(($(now) + peer_patience))
+  until said=$(program "$dir-staging" --trial peers 2>&1); do
+    if [[ $said == *"being changed"* || -n ${was_down:-} ]] || (($(now) >= end)); then echo "$said" >&2; return 1; fi
+    sleep 1
+  done
+  [[ -n ${1:-} ]] || echo "$said"
+}
 # answers_before notes whether a host answers through the one that is to go.
 answers_before() {
   local code=0
@@ -910,7 +922,7 @@ activate() {
   answers_before
   begin_changing
   # Both sides mark themselves before they look at the other, so that they cannot both go on.
-  if [[ -z $fresh && -z $was_down ]] && ! program "$dir-staging" --trial peers >/dev/null; then done_changing; fail "the linked gateway is not there any more, see above. Nothing was changed"; fi
+  if [[ -z $fresh && -z $was_down ]] && ! peers_well quiet; then done_changing; fail "the linked gateway is not there any more, see above. Nothing was changed"; fi
   rights "$dir-staging" # from here on nobody edits it
   if [[ $(fingerprint "$dir-staging") != "$print" ]]; then done_changing; fail "$dir-staging was changed just now. Test again"; fi
   if ((${#take_over[@]})); then mkdir -p "$dir"; keep_before "${take_over[@]}"; fi
