@@ -211,7 +211,9 @@ func (s *HTTPService) Start(ctx context.Context) error {
 		return err
 	}
 
+	silent := newSilentConns()
 	s.server = &http.Server{
+		ConnState:         silent.note,
 		Addr:              addr,
 		Handler:           root,
 		ReadTimeout:       readTimeout,
@@ -220,6 +222,8 @@ func (s *HTTPService) Start(ctx context.Context) error {
 		IdleTimeout:       idleTimeout,
 		MaxHeaderBytes:    maxHeaderBytesFromConfig(s.fullConfig.Server.RequestLimits.MaxHeaderSize),
 	}
+
+	s.server.RegisterOnShutdown(silent.closeAll)
 
 	s.logger.Info("HTTP server listening",
 		"address", addr,
