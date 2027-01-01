@@ -9,6 +9,6 @@ discovery:
       - {name: host-2, url: "http://127.0.0.1:19002", type: saguaro, priority: 90}
       - {name: other-site, url: "http://127.0.0.1:40115", peer: true, priority: 50, auth: {type: bearer, token_file: keys/peer.token}}
 clients:
-  - {name: agents, key_file: keys/agents.key}
+  - {name: agents, max_rank: 9, key_file: keys/agents.key}
 dashboard: {viewer_key_file: keys/viewer.key}
 model_ranking_file: "ranking.yaml"

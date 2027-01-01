@@ -463,7 +463,7 @@ part_compare() { # a difference that would break clients
   finds "a client is missing" "BAD   the client agents is gone"
   again; without 's/{name: agents,/{name: agents, keychain: {host-1: {shared: true}},/'
   finds "a client may use less" "BAD   the client agents may not use host-2 any more"
-  again; without 's/{name: agents,/{name: agents, max_rank: 5,/'
+  again; without 's/max_rank: 9/max_rank: 5/'
   finds "the settings lower a rank" "BAD   the rank of agents: a 9 counts as 5, live as 9"
   echo 'accept: ["rank of agents: a 9 counts as 5, live as 9"]' >$D-staging/settings/trial.yaml
   ok "unless that is wanted" tool test

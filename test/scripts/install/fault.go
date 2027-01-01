@@ -29,7 +29,7 @@ func init() {
 		switch fault {
 		case "rank": // it gives the client less than the settings say, beside the live one too
 			rewrite(func(text string) string {
-				return strings.Replace(text, "{name: agents,", "{name: agents, max_rank: 5,", 1)
+				return strings.Replace(text, "max_rank: 9", "max_rank: 5", 1)
 			})
 		case "later": // it has worked once, and then something on the machine changes
 			if _, err := os.Stat("/var/tmp/breaks"); err == nil {
