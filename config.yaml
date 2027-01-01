@@ -217,8 +217,8 @@ engineering:
 
 # Admin dashboard (read-only, no auth). Gated by network-layer allowlists: a
 # request must come from an allowed CIDR AND present an allowed Host header.
-# Proxy headers (X-Forwarded-For, X-Real-IP) are never consulted for this
-# decision, so a reverse proxy on the same host defeats the loopback check.
+# A reverse proxy on the same host that adds no X-Forwarded-For makes all its visitors look
+# like local ones, who may also use the hosts' own pages. See the dashboard guide for the login.
 # Without allowed_cidrs it is open to this machine, as below, and to the trusted_networks of
 # clients. Those that are written here count alone. IP-literal Hosts (127.0.0.1, [::1]) are
 # auto-accepted, so only the non-IP "localhost" needs to appear in allowed_hosts.

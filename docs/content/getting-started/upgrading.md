@@ -26,7 +26,7 @@ sudo /opt/cholla-staging/deploy.sh activate
 "Latest" on GitHub is always the newest full release, never a beta or a candidate. So name the version, in the address and after `stage`:
 
 ```bash
-curl -fsSL https://github.com/ksanislo/cholla/releases/download/cholla-v0.17.0-beta.1/deploy.sh | sudo bash -s -- stage 0.17.0-beta.1
+curl -fsSL https://github.com/ksanislo/cholla/releases/download/cholla-v0.17.0-beta.2/deploy.sh | sudo bash -s -- stage 0.17.0-beta.2
 ```
 
 `stage --pre` takes the newest of all releases, betas and candidates instead. Releases before 0.17.0 have no `deploy.sh` and cannot be staged. [Versions](../about/versions.md) has what a beta and a candidate are.
@@ -77,10 +77,12 @@ requests:                      # more requests to try
   - {client: agents, model: large-chat, endpoint: big-box}
 ```
 
+Coming from 0.17.0-beta.1 or an earlier version, two differences are meant. A client without a `max_rank` may now claim rank 5 at most: give `max_rank: 9` to those whose requests are urgent, and accept `the rank of NAME: a 9 counts as 5` for the others. With a default model, accept `an unknown name: 404 as live: but here 200`.
+
 It finds the live one by itself, or you give `--live URL`. If there is none to compare with, say `--nothing-live`.
 
 !!! warning "A model has to be loaded"
-    The test never makes a host load or switch a model. So at least one host has to report a model that is loaded. A Saguaro and a linked gateway do so by themselves, llama-swap and llama.cpp with [`loaded_models_url` or `slots_url`](../configuration/reference.md). Otherwise no real answer can be checked, `test` and `activate` refuse, and you have to load a model first. Where no host ever reports what it has loaded, this tool can install Cholla, but not upgrade it.
+    The test never makes a host load or switch a model, not even the [default model](../configuration/reference.md#default-model) that a host would go back to. So at least one host has to report a model that is loaded. A Saguaro and a linked gateway do so by themselves, llama-swap and llama.cpp with [`loaded_models_url` or `slots_url`](../configuration/reference.md). Otherwise no real answer can be checked, `test` and `activate` refuse, and you have to load a model first. Where no host ever reports what it has loaded, this tool can install Cholla, but not upgrade it.
 
 ## The port
 

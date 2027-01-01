@@ -4,19 +4,7 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 
 ## 0.17.0 - unreleased
 
-- **Cholla installs itself as a service, and an upgrade is tested before it goes live.** On Linux with systemd, `deploy.sh` from the release installs Cholla in `/opt/cholla`. Every later change, of the version or only of the settings, goes the same way: `stage` puts it into `/opt/cholla-staging`, `test` runs it beside the live one and compares the two, `activate` swaps the folders, and `revert` swaps them back. If the new one does not work, the one before comes back by itself, also after a power cut. `activate --take-over` replaces a service that was set up by hand, and nothing from before is deleted unless you have allowed it. To upgrade, the tool needs a host that reports a model as loaded. See [Installing and upgrading as a service](docs/content/getting-started/upgrading.md).
-
-  A beta or a candidate has to be named, because "latest" on GitHub is always the newest full release, and those up to 0.16.2 have no `deploy.sh`:
-
-  ```bash
-  curl -fsSL https://github.com/ksanislo/cholla/releases/download/cholla-v0.17.0-beta.1/deploy.sh | sudo bash -s -- stage 0.17.0-beta.1
-  ```
-
-  This only sets it up in `/opt/cholla-staging`. If a Cholla runs on the machine already, read [how to take it over](docs/content/getting-started/upgrading.md#take-over) before you go on: its settings and keys have to be copied first.
-
-- **The program in the release archives is called `cholla` now, no longer `olla`.** A service or a script of your own that starts `./olla` from such an archive has to be changed to `./cholla`. The options and the settings are the same.
-
-- **No connection is refused during a restart**, if the service comes from `deploy.sh`: the open port stays with systemd meanwhile, and requests wait in it until the new process takes over. Linked gateways are told that this one is being changed.
+### New since beta.1
 
 - **If your ranking has a task called `default`, it now answers every chat with an unknown model name**, where there was a `404` before, and also those without a name. To get the errors back, give the task another name. Without such a task, `default_model: NAME` in the config does the same, naming a task, an alias or a model, and no ranking is needed. It takes effect while Cholla runs, and the dashboard shows it. Names that a host has, even one that is off, keep their meaning. Embeddings, reranking and requests from linked gateways still get an error. See [Default Model](docs/content/configuration/reference.md#default-model).
 
@@ -24,7 +12,7 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 
 - **A client without a `max_rank` may now claim rank 5 at most**, where it had no limit before, or `default_rank` if that is higher. Ranks above it go ahead of everybody else, so they have to be given: **set `max_rank: 9` for each client whose requests are to be urgent**, such as a voice assistant, also if the rank comes from its task, and for a linked Cholla that forwards such requests. Cholla warns at the start, and `--validate-config` says it, if a task has a rank that no client may claim, or a client's `any_model` a higher one than that client may. Without `clients` nothing changes. See [Capping priority](docs/content/configuration/clients.md#capping-priority).
 
-- **Networks that need no key may open the dashboard too.** Until now `trusted_networks` of a client and `dashboard.access_policy.allowed_cidrs` had to hold the same networks. Now the first is enough. **The hosts' own pages come along with it**; `dashboard.machine_pages.addresses: none` leaves them out. **Check what forwards to Cholla from such a network.** A plain `proxy_pass`, `ssh -L`, `socat` or a Docker port adds no header that gives it away, so whoever reaches it can then change the hosts' settings, where it was only inference before. Docker's `172.16.0.0/12` is the usual example. Nothing changes for a config with `allowed_cidrs`, which count alone, or with a `viewer_key_file`. An `access_policy` with only `allowed_hosts` now lets these networks in. The default config no longer has an `access_policy`. See [Networks that need no key](docs/content/configuration/dashboard.md#networks).
+- **Networks that need no key may open the dashboard too.** Until now `trusted_networks` of a client and `dashboard.access_policy.allowed_cidrs` had to hold the same networks. Now the first is enough. **The hosts' own pages come along with it**; `dashboard.machine_pages.addresses: none` leaves them out. **Check what forwards to Cholla from such a network.** A plain `proxy_pass`, `ssh -L`, `socat` or a Docker port adds no header that gives it away, so whoever reaches it can then change the hosts' settings, where it was only inference before. Docker's `172.16.0.0/12` is the usual example. Nothing changes for a config with `allowed_cidrs`, which count alone, or with a `viewer_key_file`. An `access_policy` with only `allowed_hosts` now lets these networks in. The default config no longer has an `access_policy`; that of the container image still has one, with the private networks. See [Networks that need no key](docs/content/configuration/dashboard.md#networks).
 
 - **Every task can be asked for with a context size: `-256`, `-512` or `-1024` after its name**, such as `coding-512`, also after an alias. It then only goes where that many thousand tokens fit, and gets a `404` if that is nowhere. Tasks with a `context` that were only written for this can go. Such a name used to be unknown, so a default model may have answered it; names that are written in your config keep their meaning. See [Context size](docs/content/concepts/model-ranking.md#context-size).
 
@@ -68,6 +56,38 @@ proxy:
 
 The log says at the start what is in force: `Requests are shared out by these settings`.
 
+- **A staged beta.2 never makes a host load the default model**, neither by itself nor by asking the live one for a name that nothing knows. It uses what is loaded, as with every other request of the [test](docs/content/getting-started/upgrading.md#what-the-test-compares).
+
+**Coming from beta.1 or an earlier version**, `deploy.sh test` reports as `BAD` what is meant to change here:
+
+- `the rank of NAME: a 9 counts as 5, live as 9`, for each client that has no `max_rank` of its own. Give `max_rank: 9` to those whose requests are urgent, and accept the rest
+- `an unknown name: 404 as live: but here 200`, if there is a default model
+
+```yaml
+# settings/trial.yaml, without what you do not want
+accept:
+  - "the rank of agents: a 9 counts as 5"
+  - "an unknown name: 404 as live: but here 200"
+```
+
+**Who can open what.** With the default config, which has no `clients`, the dashboard and the hosts' own pages open only on the machine that Cholla runs on. Networks in the `trusted_networks` of a client are added to that, for both, unless there are `allowed_cidrs` or a viewer key. A reverse proxy on the same machine that adds no header such as `X-Forwarded-For` makes all its visitors look like local ones, so they can open both too. With that header `/` and the hosts' pages are closed to them, unless the proxy has the viewer key.
+
+### In beta.1 already
+
+- **Cholla installs itself as a service, and an upgrade is tested before it goes live.** On Linux with systemd, `deploy.sh` from the release installs Cholla in `/opt/cholla`. Every later change, of the version or only of the settings, goes the same way: `stage` puts it into `/opt/cholla-staging`, `test` runs it beside the live one and compares the two, `activate` swaps the folders, and `revert` swaps them back. If the new one does not work, the one before comes back by itself, also after a power cut. `activate --take-over` replaces a service that was set up by hand, and nothing from before is deleted unless you have allowed it. To upgrade, the tool needs a host that reports a model as loaded. See [Installing and upgrading as a service](docs/content/getting-started/upgrading.md).
+
+  A beta or a candidate has to be named, because "latest" on GitHub is always the newest full release, and those up to 0.16.2 have no `deploy.sh`:
+
+  ```bash
+  curl -fsSL https://github.com/ksanislo/cholla/releases/download/cholla-v0.17.0-beta.2/deploy.sh | sudo bash -s -- stage 0.17.0-beta.2
+  ```
+
+  This only sets it up in `/opt/cholla-staging`. If a Cholla runs on the machine already, read [how to take it over](docs/content/getting-started/upgrading.md#take-over) before you go on: its settings and keys have to be copied first.
+
+- **The program in the release archives is called `cholla` now, no longer `olla`.** A service or a script of your own that starts `./olla` from such an archive has to be changed to `./cholla`. The options and the settings are the same.
+
+- **No connection is refused during a restart**, if the service comes from `deploy.sh`: the open port stays with systemd meanwhile, and requests wait in it until the new process takes over. Linked gateways are told that this one is being changed.
+
 - **Each Saguaro's own page through Cholla.** The card of every own Saguaro links to `/NAME/` on the address that the dashboard was opened with, and the whole page works there: chats, models, settings. Nothing has to be set, and the host may be one that only Cholla can reach. The key for the host stays in Cholla. See [The hosts' own pages](docs/content/configuration/dashboard.md#machine-pages).
 
 - **Only models that a host really has are shown.** A name that is only in the ranking file no longer has a row on the Models page or a line in the ranking, and no warning in the log for each. It appears by itself once a host reports it, and goes again when none does. A host that is only off keeps its models, [also over a restart of Cholla](docs/content/concepts/health-checking.md#at-the-start): what each host last listed is remembered in the folder of the history, and its card says when it was last seen. So a request for such a model gets a `503` with `Retry-After`, not a `404`, after which programs give up. `ranked_on_no_host` is gone from `/internal/status/models`.
@@ -95,6 +115,7 @@ The log says at the start what is in force: `Requests are shared out by these se
 **Read this before you upgrade.** The pages are on by default for everybody who may see the dashboard, and whoever opens one can chat, load and delete models, change the host's settings, and see what its page shows of other chats. That is
 
 - everybody at an address in `dashboard.access_policy.allowed_cidrs`, without any key. In the container image those are all private networks
+- new since beta.1: everybody in a network in the `trusted_networks` of a client, if there are neither `allowed_cidrs` nor a viewer key
 - everybody who has a login at a reverse proxy that adds the viewer key, if it passes on all paths
 - **everybody at all, if a reverse proxy on the same machine passes on all paths and adds no header such as `X-Forwarded-For`**: Cholla then takes its visitors for local ones
 
