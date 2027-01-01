@@ -88,15 +88,15 @@ def get_json(port, path, timeout=5, headers=None):
         conn.close()
 
 
-def wait_for(cond, timeout, what):
-    """Polls until cond() is true and returns how long that took."""
+def wait_for(cond, timeout, what, seen=None):
+    """Polls until cond() is true and returns how long that took. seen() tells what there is instead."""
     start = time.monotonic()
     while time.monotonic() - start < timeout:
         with contextlib.suppress(OSError, ValueError, KeyError, http.client.HTTPException):
             if cond():
                 return time.monotonic() - start
         time.sleep(0.05)
-    raise TimeoutError(f"timed out after {timeout}s waiting for {what}")
+    raise TimeoutError(f"timed out after {timeout}s waiting for {what}" + (f", there is {seen()}" if seen else ""))
 
 
 class Reply:
@@ -1780,11 +1780,11 @@ def scenario_peers_wait(f):
     agents = [Later(y, [user(f"behind {i}")], headers=RANK[2]) for i in range(2)]
     wait_for(lambda: waiting() == (0, 2), 5, "agents to wait")
     four = [Later(f, [user(f"four {i}")], headers=RANK[5]) for i in range(4)]
-    wait_for(lambda: waiting() == (4, 4), 5, "four to wait")
+    wait_for(lambda: waiting() == (4, 4), 5, "four to wait", waiting)
     f.check("one waits there for each of its places, the others here", queue_stats(y)["waiting"] == 4)
     for r in held:
         r.close()
-    wait_for(lambda: waiting() == (2, 4), 5, "two to begin")
+    wait_for(lambda: waiting() == (2, 4), 5, "two to begin", waiting)
     f.check("four at once: two begin, before the agents", sum(r.reply is not None for r in four) == 2 and all(r.reply is None for r in agents))
     for r in [r for r in four if r.reply]:
         r.reply.close()
@@ -2793,16 +2793,16 @@ LOAD_EMPTY = {"model_affinity": {"hot_overflow": 2, "swap_protect": "10m", "load
 
 def scenario_load_ahead(f):
     """An empty host loads the model once the others are half full, while nobody waits for it."""
-    a, b, c = Mock(f, "a", ["m"], "m"), Mock(f, "b", ["m"], "", load_ms=3000), Mock(f, "c", ["m"], "m")
-    f.start_olla([endpoint(a, 100, 4, ["m"]), endpoint(b, 100, 2, ["m"]), endpoint(c, 50, 2, ["m"])], proxy=LOAD_EMPTY)
+    a, b, c = Mock(f, "a", ["m"], "m"), Mock(f, "b", ["m"], "", load_ms=6000), Mock(f, "c", ["m"], "m")
+    f.start_olla([endpoint(a, 100, 6, ["m"]), endpoint(b, 100, 2, ["m"]), endpoint(c, 50, 2, ["m"])], proxy=LOAD_EMPTY)
     for i in range(3):
         f.send([user(f"single {i}")])
     time.sleep(1)
     f.check("single requests leave it empty", b.stats()["loads"] == 0, b.stats())
-    for i in range(2):
+    for i in range(3):
         f.send([user(f"fill {i}")], stream=True)
     began = time.monotonic()
-    r = f.send([user("the third")], stream=True)
+    r = f.send([user("the fourth")], stream=True)
     f.check("at half the next request still goes where the model is loaded", (r.endpoint, time.monotonic() - began < 1.5) == ("a", True),
             (r.endpoint, time.monotonic() - began))
     wait_for(lambda: b.stats()["loads"] == 1, 2, "the load to begin")
@@ -2810,7 +2810,11 @@ def scenario_load_ahead(f):
     f.check("nobody is sent to the host while it loads", (r.endpoint, time.monotonic() - began < 2.5) == ("a", True),
             (r.endpoint, time.monotonic() - began))
     sent = b.last_request()["body"]
-    f.check("it is a small request of our own", (sent["model"], sent["max_tokens"]) == ("m", 1) and "third" not in json.dumps(sent), sent)
+    f.check("it is a small request of our own", (sent["model"], sent["max_tokens"]) == ("m", 1) and "fourth" not in json.dumps(sent), sent)
+    time.sleep(2.5)  # the host has said meanwhile that the model is starting
+    r = f.send([user("later during the load")], stream=True)
+    f.check("nor once the host itself says that it loads", (r.endpoint, time.monotonic() - began < 5) == ("a", True),
+            (r.endpoint, time.monotonic() - began))
     time.sleep(6)
     r = f.send([user("after the load")], stream=True)
     f.check("then it gets its share", (r.endpoint, b.stats()["loads"]) == ("b", 1), (r.endpoint, b.stats()))
@@ -4034,12 +4038,14 @@ def main():
         opts.mock = os.path.join(opts.workdir, "ollamock")
         subprocess.run(["go", "build", "-o", opts.mock, "./test/cmd/ollamock"], cwd=REPO, check=True)
 
-    results, lock = [], threading.Lock()
+    results, failures, lock = [], set(), threading.Lock()
 
     def report(scenario, label, ok, detail=""):
         status = "SKIP" if ok is None else "PASS" if ok else "FAIL"
         with lock:
             results.append(status)
+            if ok is not None and not ok:
+                failures.add(scenario)
             note = f"  [{detail}]" if detail != "" and status != "PASS" else ""
             print(f"{status}  {scenario}: {label}{note}", flush=True)
 
@@ -4048,9 +4054,13 @@ def main():
         try:
             SCENARIOS[name](fleet)
         except Exception as e:  # a broken scenario must not hide the others
-            report(name, "scenario completed", False, f"{type(e).__name__}: {e}")
+            fleet.check("scenario completed", False, f"{type(e).__name__}: {e}")
         finally:
             fleet.shutdown()
+        if name in failures:
+            print(f"      {name}: logs in {fleet.dir}", flush=True)
+        elif not opts.keep_logs:
+            shutil.rmtree(fleet.dir, ignore_errors=True)
 
     start = time.monotonic()
     names = opts.only or list(SCENARIOS)

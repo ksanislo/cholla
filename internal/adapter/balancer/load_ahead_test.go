@@ -132,6 +132,42 @@ func TestLoadAhead_Peer(t *testing.T) {
 	})
 }
 
+// starts has an endpoint say that it is loading m.
+func (g *gate) starts(i int) {
+	g.models.SetLoaded(g.endpoints[i].URLString, []string{"m"}, time.Now(), "m")
+}
+
+// The fault: llama-swap lists a model from the moment it begins to load. That counted as loaded,
+// so from the next poll on requests went there and sat through the load.
+func TestLoadAhead_TheHostSaysThatItLoads(t *testing.T) {
+	for name, tt := range map[string]struct{ ended, failed bool }{
+		"the request that made it load waits": {}, "it was answered early": {ended: true}, "it was lost": {ended: true, failed: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				g := aheadGate(t, []int{16, 2}, nil, "m")
+				g.running("a", 8)
+				ctx := modelCtx(t, "m")
+				ahead := g.wantAhead(ctx, "a", "b")
+				if tt.ended {
+					ahead.Done(tt.failed)
+				}
+				for range 5 * 30 { // a large model
+					time.Sleep(2 * time.Second)
+					g.report("m")
+					g.starts(1)
+					g.wantAhead(ctx, "a", "")
+				}
+				if !tt.ended {
+					ahead.Done(false)
+				}
+				g.report("m", "m")
+				g.wantAhead(ctx, "b", "")
+			})
+		})
+	}
+}
+
 func TestLoadAhead_WithoutTheQueue(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		g := aheadGate(t, []int{16, 2}, nil, "m")

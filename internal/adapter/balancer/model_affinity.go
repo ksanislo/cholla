@@ -59,6 +59,8 @@ type hostModels struct {
 	loaded  map[string]struct{}
 	// alongside holds loaded models that take no room from the others.
 	alongside map[string]struct{}
+	// starting holds those of the above that are still loading, by the endpoint's own report.
+	starting map[string]struct{}
 	// pending holds models a selected request will load.
 	pending map[string]*pendingLoad
 	// ended is when a request here last ended.
@@ -109,15 +111,22 @@ func NewLoadedModels(hotOverflow int, swapProtect time.Duration, alongside ...st
 }
 
 // SetLoaded records the models an endpoint reported. asOf is when the report was
-// requested: one asked for before a selection cannot confirm that selection's load.
-func (l *LoadedModels) SetLoaded(endpointURL string, models []string, asOf time.Time) {
+// requested: one asked for before a selection cannot confirm that selection's load. starting
+// are those of models that are still loading. They take their room already.
+func (l *LoadedModels) SetLoaded(endpointURL string, models []string, asOf time.Time, starting ...string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
 	host := l.host(endpointURL)
 	host.reportedAt = time.Now()
 	host.loaded = make(map[string]struct{}, len(models))
-	host.alongside = nil
+	host.alongside, host.starting = nil, nil
+	for _, model := range starting {
+		if host.starting == nil {
+			host.starting = make(map[string]struct{}, 1)
+		}
+		host.starting[normaliseModelName(model)] = struct{}{}
+	}
 	for _, model := range models {
 		name := normaliseModelName(model)
 		if l.loadsAlongside(name) {
@@ -178,7 +187,7 @@ func (l *LoadedModels) Forget(endpointURL string) {
 	if host, ok := l.hosts[endpointURL]; ok {
 		host.reportedAt = time.Time{}
 		host.loaded = nil
-		host.alongside = nil
+		host.alongside, host.starting = nil, nil
 		host.peer.models = nil
 		// It lost the model because it was away, not because there was little to do.
 		host.ahead.worked = false
@@ -265,9 +274,13 @@ func (h *hostModels) models() map[string]struct{} {
 	return models
 }
 
-// reports is whether the endpoint itself has said that it has model loaded.
+// reports is whether the endpoint itself has said that it has model loaded, and not only that it
+// is loading it.
 func (h *hostModels) reports(model string) bool {
 	name := normaliseModelName(model)
+	if _, starting := h.starting[name]; starting {
+		return false
+	}
 	_, loaded := h.loaded[name]
 	_, alongside := h.alongside[name]
 	return loaded || alongside

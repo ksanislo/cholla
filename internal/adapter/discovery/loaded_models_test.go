@@ -17,15 +17,16 @@ import (
 type recordingSink struct {
 	reports []*domain.FleetReport
 	loaded  map[string][]string
+	starts  []string
 	used    []string
 	forgets int
 	mu      sync.Mutex
 }
 
-func (s *recordingSink) SetLoaded(endpointURL string, models []string, _ time.Time) {
+func (s *recordingSink) SetLoaded(endpointURL string, models []string, _ time.Time, starting ...string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.loaded[endpointURL] = models
+	s.loaded[endpointURL], s.starts = models, starting
 }
 
 func (s *recordingSink) SetFleet(_ string, report *domain.FleetReport, _ time.Time) bool {
@@ -95,6 +96,9 @@ func TestLoadedModelsPoller(t *testing.T) {
 			got, ok := sink.loaded[endpoints[0].URLString]
 			assert.Equal(t, tt.ok, ok)
 			assert.Equal(t, tt.want, got)
+			if len(tt.want) > 1 {
+				assert.Equal(t, []string{"b"}, sink.starts, "the other can answer")
+			}
 			assert.Equal(t, "Bearer tok", auth)
 			assert.Equal(t, "/base/running", path)
 		})

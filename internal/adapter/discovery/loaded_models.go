@@ -35,7 +35,8 @@ const (
 
 // LoadedModelsSink receives what each endpoint reports.
 type LoadedModelsSink interface {
-	SetLoaded(endpointURL string, models []string, asOf time.Time)
+	// SetLoaded takes what occupies the endpoint. Those of them that are starting cannot answer yet.
+	SetLoaded(endpointURL string, models []string, asOf time.Time, starting ...string)
 	// SetFleet returns whether requests are on their way that the report may not count.
 	SetFleet(endpointURL string, report *domain.FleetReport, asOf time.Time) (unsettled bool)
 	// FleetStale says that a peer no longer tells of changes by itself.
@@ -144,7 +145,7 @@ func NewLoadedModelsPoller(repo domain.EndpointRepository, sink LoadedModelsSink
 
 type noSink struct{}
 
-func (noSink) SetLoaded(string, []string, time.Time)                {}
+func (noSink) SetLoaded(string, []string, time.Time, ...string)     {}
 func (noSink) SetFleet(string, *domain.FleetReport, time.Time) bool { return false }
 func (noSink) FleetStale(string)                                    {}
 func (noSink) Forget(string)                                        {}
@@ -271,8 +272,8 @@ func (p *LoadedModelsPoller) poll(ctx context.Context, endpoint *domain.Endpoint
 	if err != nil {
 		return err
 	}
-	models, ready := loadedOf(running)
-	p.sink.SetLoaded(endpoint.URLString, models, asOf)
+	models, ready, starting := loadedOf(running)
+	p.sink.SetLoaded(endpoint.URLString, models, asOf, starting...)
 	state := domain.BackendState{At: time.Now(), Loaded: ready}
 	if endpoint.ModelSlots {
 		p.pollModelSlots(ctx, endpoint, running, asOf, &state)
@@ -468,9 +469,9 @@ func (p *LoadedModelsPoller) fetch(ctx context.Context, endpoint *domain.Endpoin
 	return *parsed.Running, nil
 }
 
-// loadedOf returns the models that occupy the endpoint, and those among them that can
-// answer now, in lower case.
-func loadedOf(running []runningModel) (models, ready []string) {
+// loadedOf returns the models that occupy the endpoint, those among them that can answer now,
+// in lower case, and the others, which are still loading.
+func loadedOf(running []runningModel) (models, ready, starting []string) {
 	models = make([]string, 0, len(running))
 	for _, m := range running {
 		switch m.State {
@@ -481,7 +482,8 @@ func loadedOf(running []runningModel) (models, ready []string) {
 			models = append(models, m.Model)
 		default:
 			models = append(models, m.Model)
+			starting = append(starting, m.Model)
 		}
 	}
-	return models, ready
+	return models, ready, starting
 }

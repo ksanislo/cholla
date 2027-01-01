@@ -34,9 +34,13 @@ func (l *LoadedModels) LoadEmptyAt(percent int) {
 
 // loadingAhead returns the model that the endpoint is loading without a client waiting, or "".
 func (h *hostModels) loadingAhead(now time.Time) string {
-	switch a := &h.ahead; {
+	a := &h.ahead
+	_, starting := h.starting[a.model]
+	switch {
 	case a.model == "" || h.reports(a.model):
 		return ""
+	case starting && now.Sub(a.began) <= pendingLoadMax:
+		return a.model // whatever has become of the request that made it load
 	case a.ended.IsZero() && now.Sub(a.began) <= pendingLoadMax:
 		return a.model
 	case !a.ended.IsZero() && !h.reportedAt.After(a.ended) && now.Sub(a.ended) <= loadedStateTTL:
