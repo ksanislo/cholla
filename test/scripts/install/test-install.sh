@@ -48,9 +48,16 @@ CGO_ENABLED=0 go build -o "$work/www/peer" .
 
 image=cholla-install-test:${base//[:\/]/-}
 docker build -q --build-arg "BASE=$base" -t "$image" $here >/dev/null
+# Each systemd takes some of the inotify instances that all containers and the machine share
+# (fs.inotify.max_user_instances, often 128). Without any left it is "degraded", or ends at once.
 wait_up() {
-  for _ in $(seq 600); do docker exec "$1" systemctl is-system-running 2>/dev/null | grep -qE 'running|degraded' && return; sleep 0.2; done
-  echo "the container does not start"; exit 1
+  local state=
+  for _ in $(seq 600); do
+    state=$(docker exec "$1" systemctl is-system-running 2>/dev/null) || true # "degraded" is an error
+    [[ $state != running && $state != degraded ]] || return 0
+    sleep 0.2
+  done
+  echo "the container does not start: ${state:-it has ended}. Too many containers at once?"; exit 1
 }
 result=0
 for part in "${parts[@]}"; do
