@@ -107,17 +107,17 @@ func TestChatTurns_AreNotInTheirOwnWay(t *testing.T) {
 				}
 				last, _ = g.atLeast(domain.WithRequestProgress(last, progress), nil, wantBig...)
 				began := time.Now()
-				var said *domain.WaitFor
+				seen := make(chan *domain.WaitFor, 1)
 				go func() {
 					time.Sleep(time.Minute)
-					said = progress.Snapshot().WaitFor
+					seen <- progress.Snapshot().WaitFor
 				}()
 				place, err := g.admit(last)
 				require.NoError(t, err)
 				assert.Equal(t, tt.want, place.Endpoint.Name)
 				assert.InDelta(t, tt.waits.Seconds(), time.Since(began).Seconds(), 2)
 				place.Release()
-				time.Sleep(time.Minute)
+				said := <-seen
 				if !tt.saysIt {
 					assert.Nil(t, said)
 					return
