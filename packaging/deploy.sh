@@ -1092,7 +1092,7 @@ detached() {
     -p StandardOutput="append:$out" -p StandardError="append:$out" ${CHOLLA_TEST_RELEASES:+-E CHOLLA_TEST_RELEASES="$CHOLLA_TEST_RELEASES"} \
     "${job[@]}" ||
     fail "systemd cannot start the job. Nothing was changed"
-  while systemctl status cholla-deploy >/dev/null 2>&1 || [[ $(systemctl is-active cholla-deploy) == activating ]]; do show; sleep 0.2; done
+  while systemctl status cholla-deploy >/dev/null 2>&1 || [[ $(systemctl is-active cholla-deploy) == *activating ]]; do show; sleep 0.2; done
   show
   [[ $(cat /run/cholla-deploy.result 2>/dev/null) == 0 ]] || exit 1
 }
