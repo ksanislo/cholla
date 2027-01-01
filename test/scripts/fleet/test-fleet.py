@@ -1500,6 +1500,36 @@ def scenario_sized_chats(f):
     f.close_streams()
 
 
+def scenario_outgrown_chats(f):
+    """A task without a size promises no length: its chats begin anywhere and move once they no longer fit."""
+    near, large = Saguaro(f, "near", ["m"], slots=4), Saguaro(f, "large", ["m"], slots=4)
+    for host, size in ((near, 16384), (large, 262144)):
+        host.set(settle=False, capacity=True, context=size, strict_context=True)
+    f.start_olla([saguaro_endpoint(near, 100, 0, ["m"]), saguaro_endpoint(large, 50, 0, ["m"])],
+                 model_ranking_file=ranking_file(f, "ranking: [m]\ntasks: {coding: m}\n"))
+    wait_for(lambda: "coding-256" in listed(f), 20, "the hosts to say what they have")
+
+    def say(chat, text):
+        chat.opening = text
+        r = chat.say(max_tokens=100)
+        return r.endpoint, r.status
+
+    chat = Chat(f, "", "coding")
+    got = [say(chat, "short") for _ in range(3)] + [say(chat, "many words here " * 1500) for _ in range(2)]
+    f.check("a chat stays where it is while it fits", got == [("near", 200)] * 5, got)
+    got = [say(chat, "many words here " * 1500)] + [say(chat, "short") for _ in range(3)]
+    f.check("and goes on at a larger host once it does not", got == [("large", 200)] * 4, got)
+
+    # Encoded data is taken for an image, which needs little, so only the host finds that this is too long.
+    chat = Chat(f, "", "coding")
+    got = say(chat, "short"), say(chat, "QUJD" * 20000)
+    f.check("the same if only the host says that it is too long", got == (("near", 200), ("large", 200)), got)
+    got = [say(chat, "short") for _ in range(3)]
+    f.check("and it stays there", got == [("large", 200)] * 3, got)
+    got = say(Chat(f, "", "coding"), "QUJD" * 300000)
+    f.check("what fits nowhere gets the host's own answer", got[1] == 400, got)
+
+
 def scenario_peers_context_silent(f):
     """One host behind the peer says how long a request may be, another does not. The context_size set for the peer stands for the second."""
     for name, size in (("without", None), ("with", 524288)):

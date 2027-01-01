@@ -75,6 +75,8 @@ A chat that outgrows its host has to move or be cut short. Add a size to the nam
 
 **Use the context limit that is set in the client**, and the same name for the whole session. A chat with a limit of 512K then begins as `coding-512`, and its first short message already goes to a host where it can grow that far, even if a smaller one is free. It never has to move for its length, so what the host has in its cache stays useful.
 
+**Without a size**, `coding` promises no length. Such a chat may begin on any suitable host, and [moves to a larger one](load-balancing.md#context-fit) once it no longer fits, also if only the host itself finds that out and is a Saguaro. The new host then has to read the whole chat again, which takes a while for a long one. With a size it is on the right host from the start.
+
 Nothing has to be written for them: the line for `coding` counts for every size, also after you change it. The size only decides which hosts have the room. The models are the same, a chat that goes from one size to another stays on its host if that has enough, and the statistics count all of them as `coding`.
 
 - Any whole number from 1 to 99999 works, without zeros in front. Model lists only show `-256`, `-512` and `-1024`, and only where a host has the room.
