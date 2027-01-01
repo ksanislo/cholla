@@ -426,7 +426,8 @@ part_full() { # a disk without any room
   echo "- it fills up in the middle"
   ok "1.0.1-rc.1 is ready" ready 1.0.1-rc.1; ok "restarted" until_paused 4 tool activate; job=$!; fill; rm -f /run/cholla-deploy.pause-*
   ok "the activation says that it went well" wait "$job"; grep ^cholla: /tmp/paused.out | sed 's/^/      /'; ok "1.0.1-rc.1 runs" runs 1.0.1-rc.1; nothing_open
-  ok "a revert goes on" tool revert; grep -v "^[^c]" /tmp/out | sed 's/^/      /'; ok "1.0.1 runs" runs 1.0.1; ok "the folders" folders 1.0.1-rc.1 1.0.1 -; nothing_open
+  rm /opt/filler; fill # what was deleted has made room
+  ok "a revert goes on" tool revert; ok "says so" grep "The revert goes on" /tmp/prev; cp /tmp/prev /tmp/out; grep -v "^[^c]" /tmp/out | sed 's/^/      /'; ok "1.0.1 runs" runs 1.0.1; ok "the folders" folders 1.0.1-rc.1 1.0.1 -; nothing_open
   rm /opt/filler; ok "1.0.2 is ready" ready 1.0.2; ok "renamed" until_paused 3 tool activate; job=$!; fill; rm -f /run/cholla-deploy.pause-*
   ok "one that crashes is an error" fails wait "$job"; ok "says so" grep "1.0.2 did not work, 1.0.1 is live again" /tmp/paused.out; ok "1.0.1 runs" runs 1.0.1; nothing_open
   rm /opt/filler
