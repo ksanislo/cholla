@@ -2,6 +2,25 @@
 
 What is new in each version of Cholla. The numbers are explained in [Versions and releases](docs/content/about/versions.md). For Olla, which Cholla is based on, see its [release notes](docs/content/about/release-notes.md).
 
+## 0.17.0 - unreleased
+
+- **Each Saguaro's own page through Cholla.** The card of every own Saguaro links to `/NAME/` on the address that the dashboard was opened with, and the whole page works there: chats, models, settings. Nothing has to be set, and the host may be one that only Cholla can reach. The key for the host stays in Cholla. See [The hosts' own pages](docs/content/configuration/dashboard.md#machine-pages).
+
+**Read this before you upgrade.** The pages are on by default for everybody who may see the dashboard, and whoever opens one can chat, load and delete models, change the host's settings, and see what its page shows of other chats. That is
+
+- everybody at an address in `dashboard.access_policy.allowed_cidrs`, without any key. In the container image those are all private networks
+- everybody who has a login at a reverse proxy that adds the viewer key, if it passes on all paths
+- **everybody at all, if a reverse proxy on the same machine passes on all paths and adds no header such as `X-Forwarded-For`**: Cholla then takes its visitors for local ones
+
+To leave them off:
+
+```yaml
+dashboard:
+  machine_pages: {addresses: none, viewer_key: none}
+```
+
+The log says at the start who may open them, and has a line for each request there that changes something. A reverse proxy has to pass on `/NAME/`, with `POST` and `DELETE`. The [example for nginx](docs/content/configuration/dashboard.md#nginx-with-the-dashboard-as-the-front-page) has changed for that.
+
 ## 0.16.2 - 2026-12-31
 
 - **A host or linked gateway that is away no longer holds up the start.** Cholla listened only after every endpoint had answered or failed, which took 8 seconds when a linked gateway was just being restarted, and nobody was served meanwhile. Now it starts after [half a second at most](docs/content/concepts/health-checking.md#at-the-start) and goes on asking the others in the background. A model that one of them may have gets a short wait and then a `503` with `Retry-After`, no `404`. A host added while Cholla runs is waited for in the same way.

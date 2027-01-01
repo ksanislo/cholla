@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { allowedText, hostCards, isWebUrl, levelText, looseLinks, parseQueue, parseSettings, partyOf, partyText, places, rankingLevels, shortWait, typeText } from './fleet';
-import type { EndpointSummary, ModelRanking } from './types';
+import type { EndpointSummary, ModelRanking, SiteLink } from './types';
 
 const host = (name: string, extra: Partial<EndpointSummary> = {}): EndpointSummary => ({
   name, id: name, type: 'openai', status: 'healthy', health_check: '', success_rate: 'N/A', url: '', priority: 1,
@@ -38,6 +38,14 @@ describe('hostCards', () => {
   it('does not guess which of two namesakes a load belongs to', () => {
     const queue = parseQueue({ enabled: true, endpoints: [load('a')] });
     expect(hostCards([host('a', { loaded_models: [] }), host('a', { id: 'b' })], queue, []).map((c) => c.load)).toEqual([null, null]);
+  });
+
+  it('links to the page that the gateway passes on, unless the config has a link', () => {
+    const links = (page: string, set: SiteLink[] = []) => hostCards([host('a b', { page })], null, set).flatMap((c) => c.links);
+    expect(links('/a%20b/')).toEqual([{ name: 'a b', url: '/a%20b/', endpoint: 'a b' }]);
+    const own = [{ name: 'A', url: 'https://a.example', endpoint: 'a b' }];
+    expect(links('/a%20b/', own)).toEqual(own);
+    for (const page of ['//evil.example/', 'https://evil.example/', 'javascript:alert(1)', '/a/b/', '/\\evil/', '/', '']) expect(links(page)).toEqual([]);
   });
 
   it('puts links on their host, and the rest on top', () => {

@@ -424,6 +424,7 @@ func (s *HTTPService) Stop(ctx context.Context) error {
 		}
 		if s.application != nil {
 			s.application.CloseFleetWaits()
+			s.application.EndMachinePages()
 		}
 
 		if err := s.server.Shutdown(shutdownCtx); err != nil {

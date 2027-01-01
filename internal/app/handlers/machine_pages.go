@@ -11,6 +11,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/http/httputil"
 	"net/url"
 	"regexp"
@@ -21,6 +22,7 @@ import (
 	"github.com/thushan/olla/internal/app/handlers/dashboard"
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
+	"github.com/thushan/olla/internal/util"
 )
 
 const (
@@ -73,6 +75,27 @@ type machinePages struct {
 	proxy *httputil.ReverseProxy
 	// taken are the first parts of the paths of all routes.
 	taken map[string]struct{}
+	// stopping ends with the program.
+	stopping context.Context //nolint:containedctx // it outlives every request, and ends them
+	stop     context.CancelFunc
+}
+
+// withoutTrace hides the trace by which ReverseProxy passes on what a host sends ahead of its
+// answer. That would reach the visitor with all of its headers.
+type withoutTrace struct{ context.Context }
+
+func (c withoutTrace) Value(key any) any {
+	value := c.Context.Value(key)
+	if _, ok := value.(*httptrace.ClientTrace); ok {
+		return nil
+	}
+	return value
+}
+
+type machineTransport struct{ http.RoundTripper }
+
+func (t machineTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	return t.RoundTripper.RoundTrip(r.WithContext(withoutTrace{r.Context()}))
 }
 
 func newMachinePages(a *Application) *machinePages {
@@ -83,20 +106,31 @@ func newMachinePages(a *Application) *machinePages {
 		taken[first] = struct{}{}
 	}
 	m := &machinePages{app: a, taken: taken}
+	m.stopping, m.stop = context.WithCancel(context.Background())
+	if a.Config.Dashboard.Enabled {
+		addresses, login := "none", "none"
+		if a.Config.Dashboard.MachinePages.ForAddresses() {
+			addresses = strings.Join(a.Config.Dashboard.AccessPolicy.AllowedCIDRs, ", ")
+		}
+		if a.Config.Dashboard.ViewerKeyFile != "" && a.Config.Dashboard.MachinePages.ForViewerKey() {
+			login = "everybody"
+		}
+		a.logger.Info("Who may use the hosts' own pages, with chats, models and settings", "from_addresses", addresses, "with_viewer_key", login)
+	}
 	m.proxy = &httputil.ReverseProxy{
 		Rewrite:        m.rewrite,
 		ModifyResponse: m.modify,
 		ErrorHandler:   m.unreachable,
 		FlushInterval:  -1,                         // answers are streams
 		ErrorLog:       log.New(io.Discard, "", 0), // of visitors who close the page in the middle of one
-		Transport: &http.Transport{
+		Transport: machineTransport{&http.Transport{
 			DialContext:         (&net.Dialer{Timeout: machineConnectTimeout}).DialContext,
 			TLSHandshakeTimeout: machineConnectTimeout,
 			IdleConnTimeout:     time.Minute,
 			MaxIdleConnsPerHost: 8,
 			// The page is changed on its way, and a stream must not wait to be compressed.
 			DisableCompression: true,
-		},
+		}},
 	}
 	return m
 }
@@ -207,8 +241,38 @@ func (m *machinePages) serve(w http.ResponseWriter, r *http.Request) bool {
 	_ = control.SetWriteDeadline(time.Time{})
 	_ = control.SetReadDeadline(time.Time{})
 
-	m.proxy.ServeHTTP(w, r.WithContext(withMachine(r.Context(), endpoint, rest)))
+	if !isRead(r) {
+		m.app.logger.Info("Request through a host's page", "visitor", machineVisitor(r), "endpoint", endpoint.Name, "method", r.Method, "path", "/"+rest)
+	}
+
+	// These do not get the time that other requests have when the program stops: a stream lasts
+	// as long as the page is open, and an upload as long as the visitor likes.
+	ctx, cancel := context.WithCancel(withMachine(r.Context(), endpoint, rest))
+	defer cancel()
+	defer context.AfterFunc(m.stopping, func() {
+		cancel()
+		_ = control.SetReadDeadline(time.Now())
+	})()
+	m.proxy.ServeHTTP(w, r.WithContext(ctx))
 	return true
+}
+
+// machineVisitor is where r came from, for the log. A proxy with the viewer key is believed.
+func machineVisitor(r *http.Request) string {
+	if dashboard.IsViewer(r.Context()) {
+		said := r.Header.Get("X-Forwarded-For")
+		if ip := net.ParseIP(strings.TrimSpace(said[strings.LastIndex(said, ",")+1:])); ip != nil {
+			return ip.String()
+		}
+	}
+	return util.GetClientIP(r, false, nil)
+}
+
+// EndMachinePages ends all that is open to the hosts' pages, for a shutdown.
+func (a *Application) EndMachinePages() {
+	if a.machines != nil {
+		a.machines.stop()
+	}
 }
 
 // fromOwnPage reports whether a browser sent r for a page of this address. Browsers say so
@@ -251,15 +315,21 @@ func (m *machinePages) rewrite(pr *httputil.ProxyRequest) {
 
 var (
 	errMachineRefuses = errors.New("the host refuses the key that this gateway has for it")
+	errMachineNoKey   = errors.New("the host wants a key, and its endpoint has no auth in this gateway's config. A key in a client's keychain is for that client, not for this page")
 	errMachineMoved   = errors.New("the host answered with a redirect, which is not followed")
-	errMachinePage    = errors.New("the host's page cannot be used")
+	errMachinePage    = errors.New("the host's answer cannot be used")
 )
 
 func (m *machinePages) modify(resp *http.Response) error {
 	endpoint, rest := machineFrom(resp.Request.Context())
 	switch {
+	// As it is it would ask the visitor for a key, which is not passed on.
+	case resp.StatusCode == http.StatusUnauthorized && endpoint.AuthHeaderName == "":
+		return errMachineNoKey
 	case resp.StatusCode == http.StatusUnauthorized:
-		return errMachineRefuses // as it is it would ask the visitor for a key, which is not passed on
+		return errMachineRefuses
+	case resp.StatusCode == http.StatusSwitchingProtocols:
+		return errMachinePage // nobody asked for that
 	case resp.StatusCode >= 300 && resp.StatusCode < 400 && resp.StatusCode != http.StatusNotModified:
 		return errMachineMoved
 	}
@@ -309,6 +379,11 @@ func withMachineStorage(page []byte, name string) []byte {
 
 // unreachable answers in place of a host that did not.
 func (m *machinePages) unreachable(w http.ResponseWriter, r *http.Request, err error) {
+	if m.stopping.Err() != nil {
+		w.Header().Set("Retry-After", "5")
+		writeMachineError(w, http.StatusServiceUnavailable, "the gateway is being restarted")
+		return
+	}
 	if r.Context().Err() != nil {
 		return // the visitor has left
 	}
@@ -318,8 +393,10 @@ func (m *machinePages) unreachable(w http.ResponseWriter, r *http.Request, err e
 		return
 	}
 	why := "the host cannot be reached"
-	if errors.Is(err, errMachineRefuses) || errors.Is(err, errMachineMoved) || errors.Is(err, errMachinePage) {
-		why = err.Error()
+	for _, known := range []error{errMachineRefuses, errMachineNoKey, errMachineMoved, errMachinePage} {
+		if errors.Is(err, known) {
+			why = known.Error()
+		}
 	}
 	m.app.logger.Debug("No page from a host", "endpoint", endpoint.Name, "error", err)
 	if rest != "" {

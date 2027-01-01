@@ -16,7 +16,7 @@ binary and served on the same listener as the proxy. It answers "is my fleet hea
 
 | | |
 |---|---|
-| **Read-only** | No config editing, no endpoint control. Nothing in it changes state. |
+| **Read-only** | No config editing, no endpoint control. Nothing in it changes state. The [hosts' own pages](#machine-pages), which it links to, do. |
 | **Polled** | Fetches the same `/internal/status*` JSON as the CLI on a 5-15s cycle, with `ETag`/`304` caching and gzip. No WebSocket, no push. |
 | **Same listener** | Shares `server.host` and `server.port` with the proxy. No second port, no separate TLS posture. |
 | **No login of its own** | Access control is network-layer only, or left to a reverse proxy that [logs visitors in](#behind-a-reverse-proxy-that-does-the-login). See [Security model](#security-model). |
@@ -106,6 +106,33 @@ dashboard:
 ```
 
 Links must be `http://` or `https://` without a user name or password, and `endpoint` must be the name of a configured endpoint, or `PEER/HOST` for a [host behind a linked gateway](../concepts/peers.md#hosts), of which only the first part is checked. A link whose `endpoint` is not configured is left out, with a warning in the log. Anything else that is wrong stops Olla at startup. Titles and names have at most 40 characters. Links open in a new tab. They are part of the dashboard only: clients with a key cannot read them.
+
+## The hosts' own pages {#machine-pages}
+
+Each [Saguaro](../integrations/backend/saguaro.md) among your endpoints has its own page, with chats, models and settings. The endpoint's card links to it at `/NAME/`, on the address that the dashboard was opened with, and Olla passes everything there on to the host. So it works for hosts that only Olla can reach, and **nothing has to be set**. A [link](#title-and-links) with that `endpoint` takes the place of this one.
+
+!!! warning "Whoever may see the dashboard may use these pages"
+
+    That includes chatting, loading and deleting models, changing settings, and reading what the host's page shows of other chats. The host asks nobody for a key, since Olla adds the endpoint's `auth`. A key that only a client's keychain has is not used. If more people can open the dashboard than should do that, switch it off for them:
+
+```yaml
+dashboard:
+  machine_pages:
+    viewer_key: full       # visitors that a proxy has logged in
+    addresses: none        # everybody else who is let in by allowed_cidrs
+```
+
+Both are `full` unless set to `none`. What the key that Olla has for the host may not do there, nobody may do here.
+
+- **The host's key stays in Olla.** The host gets neither the visitor's login nor cookies, nor a key that was typed into its page.
+- **Other sites cannot use it** with a visitor's login: besides opening the page itself, everything has to come from a page of the same address.
+- **Chats and settings stay in the browser**, separately for each host, and apart from those of the page at the host's own address. An endpoint that gets another name begins anew.
+- **The pages share the dashboard's address.** A host that has been taken over could use the dashboard and the other hosts' pages with the login of whoever opens its page. Add only hosts that you trust that far, or set `none`.
+- **Work that is started there goes straight to the host,** past Olla's queue, ranks, limits and holds, as if its page had been opened directly. It is counted as work of others.
+- **There is no page** for an endpoint behind a [linked gateway](../concepts/peers.md), for one whose name holds a slash or is the beginning of one of Olla's own paths (`olla`, `internal`, `v1`, `health`, `version`), and for two with the same name.
+- **The log** has a line for each request there that changes something: who, which host, and what. At the start it says who may open the pages.
+- **A restart of Olla ends open answers there** at once, unlike requests to its API. The page asks the host for the rest.
+- The page's setting for its port is of no use here, and the address for programs that it shows is not one for Olla's clients.
 
 The frontend targets current evergreen browsers; older browsers are untested. Building
 the SPA is covered in [Development Setup](../development/setup.md#optional-bun-135-for-the-admin-dashboard).
@@ -227,6 +254,7 @@ The proxy sends the key as `X-Olla-Viewer-Key`, only for visitors who have logge
 | Request | Answer |
 |---------|--------|
 | The right key, `GET` or `HEAD` of the dashboard or the data it shows | Served, whatever the address and `Host` |
+| The right key on a [host's page](#machine-pages) | Served, with any method, unless `machine_pages.viewer_key` is `none` |
 | The right key on any other path or method, such as inference, model lists, `/internal/metrics` | `403`, even with a client's key beside it |
 | A wrong key, two keys, or one while none is configured | `401`, even from an address in `allowed_cidrs` |
 | No key, but forwarding headers, even empty ones (`X-Forwarded-*`, `X-Real-IP`, `Forwarded`, `Via`, `CF-Connecting-IP`, `True-Client-IP` and similar) | `403` for the page, `401` for the data |
@@ -308,14 +336,27 @@ server {
         client_max_body_size 100m;
     }
 
-    # Everything else needs a login too, before it learns that there is nothing.
+    # The hosts' own pages. Everything else here gets a 403 or 404 from Olla.
     location / {
         auth_request /login-check;
         error_page 401 = @login;
-        try_files /nonexistent =404;
+        proxy_set_header X-Olla-Viewer-Key "PUT-THE-KEY-HERE";
+        proxy_set_header Host $http_host;              # with the port: it is compared with the page's
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Authorization "";
+        proxy_set_header X-Api-Key "";
+        proxy_set_header Cookie "";
+        proxy_buffering off;
+        proxy_read_timeout 30m;
+        client_max_body_size 100m;
+        proxy_pass http://olla;                        # no path here, not even a slash
     }
 }
 ```
+
+Set `X-Forwarded-For` in every location that passes anything to Olla. A request without it and without the key looks as if it came from the proxy's own machine, where the dashboard and the hosts' pages are open.
+
+The hosts' pages need `POST` and `DELETE`, so the include with its `limit_except` is not for them. Without a path in `proxy_pass` nginx passes the address on as the browser sent it, and Olla refuses one that is written in a misleading way. To leave these pages out, answer `404` in `location /` instead.
 
 Never pass any other `/internal/` path to Olla, nor add the viewer key in a location without `auth_request`. If one is added there by mistake, Olla still answers only the dashboard to it, but to anybody. Without the include, the page is refused rather than open.
 
@@ -361,7 +402,8 @@ A failed check returns a body naming what failed and what Olla saw, with a match
 - **`/` is stricter than `/internal/ui/`.** Without the viewer key it shows the page to nobody
   who comes through a proxy that says so, has a client's key, or is another site's script. A
   proxy that passes on everything would otherwise put the page on the internet.
-- **Anyone inside `allowed_cidrs` with an accepted Host can read the dashboard.**
+- **Anyone inside `allowed_cidrs` with an accepted Host can read the dashboard,** and
+  use the [hosts' own pages](#machine-pages) unless that is switched off.
   Widening the CIDR is a deliberate trade of exposure for convenience.
 - **The container image ships that trade already made.** Its `allowed_cidrs` covers
   the private ranges so the dashboard works through a published port, which also
@@ -371,7 +413,7 @@ A failed check returns a body naming what failed and what Olla saw, with a match
 !!! warning "A reverse proxy on the same host defeats the loopback check"
 
     If nginx, Caddy or Traefik forwards to Olla over `127.0.0.1`, every request arrives
-    from loopback, including public internet traffic. Log visitors in at the proxy and
+    from loopback, including public internet traffic, and could use the hosts' pages. Log visitors in at the proxy and
     set a [viewer key](#behind-a-reverse-proxy-that-does-the-login): Olla then refuses
     the page to requests with forwarding headers but no key. Make sure that the proxy
     sends such a header on every location; plain `proxy_pass` does not.

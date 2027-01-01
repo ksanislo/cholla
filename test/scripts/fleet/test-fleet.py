@@ -3503,6 +3503,46 @@ def scenario_dashboard(f):
     f.check("the key is not logged", viewer not in (f.dir / "olla.log").read_text())
 
 
+def scenario_machine_pages(f):
+    """Each own Saguaro can be used through the dashboard's address, without any setting for it."""
+    s, other = Saguaro(f, "s", ["m"], 2), Mock(f, "other", ["n"], "n")
+    f.start_olla([saguaro_endpoint(s, 100, 0, ["m"]), endpoint(other, 50, 1, ["n"])], proxy={"queue": QUEUE},
+                 dashboard={"enabled": True, "access_policy": {"allowed_cidrs": ["127.0.0.0/8"], "allowed_hosts": ["localhost"]}})
+    here = f"http://127.0.0.1:{f.port}"
+
+    def ask(path, method="GET", **headers):
+        conn = http.client.HTTPConnection("127.0.0.1", f.port, timeout=10)
+        conn.request(method, path, "{}" if method == "POST" else None, {"Content-Type": "application/json", **{k.replace("_", "-"): v for k, v in headers.items()}})
+        resp = conn.getresponse()
+        data = resp.read()
+        conn.close()
+        return resp.status, data
+
+    pages = lambda: {e["name"]: e.get("page") for e in get_json(f.port, "/internal/status/endpoints")[1]["endpoints"]}
+    f.check("only the Saguaro has a page", pages() == {"s": "/s/", "other": None}, pages())
+    got = ask("/s/health", Referer=here + "/s/")
+    f.check("its data come through", got[0] == 200 and got[1] == ask("/s/health", Sec_Fetch_Site="same-origin")[1], got)
+    got = ask("/s/models/load", "POST", Origin="http://evil.example")[0], ask("/s/health")[0], ask("/s/health", X_Forwarded_For="203.0.113.9", Referer=here + "/s/")[0]
+    f.check("not for other sites, nor past a proxy's login", got == (403, 403, 404), got)
+
+    start = time.monotonic()
+    r = f.send([user("on the host's own page")], "m", stream=True, path="/s/v1/chat/completions", headers={"Origin": here})
+    first = r.resp.read1(200)
+    f.check("a chat there streams", r.status == 200 and len(first) > 0 and time.monotonic() - start < 5, (r.status, first[:80]))
+    f.check("and is seen as somebody else's", wait_for(lambda: next(e for e in queue_stats(f)["endpoints"] if e["name"] == "s").get("others") == 1, 10, "it to be counted") is not None)
+
+    f.change(lambda c: c["discovery"]["static"]["endpoints"][0].update(name="renamed"))
+    wait_for(lambda: pages().get("renamed") == "/renamed/", 15, "the new name")
+    got = ask("/renamed/health", Referer=here)[0], ask("/s/health", Referer=here)[0]
+    f.check("a changed name counts at once", got == (200, 404), got)
+
+    start = time.monotonic()
+    f.proc.terminate()
+    f.proc.wait(40)
+    took, errors = time.monotonic() - start, [line for line in (f.dir / "olla.log").read_text().splitlines() if '"ERROR"' in line]
+    f.check("an open page does not hold up a restart", took < 3 and not errors, (took, errors))
+
+
 def scenario_dashboard_at_root(f):
     """The address without a path shows the page to those who may see it, and nothing to others."""
     a = Mock(f, "a", ["m"], "m")
