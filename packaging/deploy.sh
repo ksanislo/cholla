@@ -1273,7 +1273,7 @@ uninstall() {
 # detached ACTION: runs it as a job of systemd, so that it ends properly without anybody
 # connected. If it is killed it starts again, and repairs what it finds.
 detached() {
-  local out=/run/cholla-deploy.out shown=0 size
+  local out=/run/cholla-deploy.out shown=0 size gone=0
   exec 9>&- # the job takes the lock
   local job=(bash "$copy" run "$1" --dir "$dir" --who "$who" ${fresh:+--fresh} ${live_at:+--live "$live_at"} ${take_over[@]:+--take-over "${take_over[@]}"})
   cat "${self:-$dir-staging/deploy.sh}" >"$copy.new" # from a pipe there is only the one that was staged
@@ -1284,7 +1284,16 @@ detached() {
     -p StandardOutput="append:$out" -p StandardError="append:$out" ${CHOLLA_TEST_RELEASES:+-E CHOLLA_TEST_RELEASES="$CHOLLA_TEST_RELEASES"} \
     "${job[@]}" ||
     fail "systemd cannot start the job. Nothing was changed"
-  while systemctl status cholla-deploy >/dev/null 2>&1 || [[ $(systemctl is-active cholla-deploy) == *activating ]]; do show; sleep 0.2; done
+  # If it was killed it starts again, and for a moment systemd may say anything about it. So it has
+  # ended if it says so itself, or if there is nothing of it for 3 seconds.
+  while ((gone < 15)); do
+    case $(systemctl is-active cholla-deploy) in
+      active | activating | deactivating | reloading) gone=0 ;;
+      *) [[ ! -e /run/cholla-deploy.result ]] || break; gone=$((gone + 1)) ;;
+    esac
+    show
+    sleep 0.2
+  done
   show
   [[ $(cat /run/cholla-deploy.result 2>/dev/null) == 0 ]] || exit 1
 }

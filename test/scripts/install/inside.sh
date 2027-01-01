@@ -329,9 +329,12 @@ part_kills() { # 5: the tool is killed
   for step in 5 6 7 8; do
     ok "1.0.1-rc.1 is ready" ready 1.0.1-rc.1; ok "activate" tool activate
     ok "a draft" tool stage 1.0.0
+    # Who waits for the job asks systemd about it, and this lets time pass after an answer like "activating".
+    ((step != 8)) || { printf '#!/bin/sh\n/usr/bin/systemctl "$@"; c=$?\ncase "$*" in "status cholla-deploy" | "is-active cholla-deploy") [ $c = 0 ] || sleep 1.5 ;; esac\nexit $c\n' >/usr/local/bin/systemctl; chmod +x /usr/local/bin/systemctl; }
     ok "revert stands at $step" until_paused $step tool revert; job=$!
     kill_tool
     if ((step == 5)); then ok "the caller hears that it did not happen" fails wait "$job"; else ok "the caller hears that it went well" wait "$job"; fi
+    rm -f /usr/local/bin/systemctl; hash -r
     ok "it ends by itself" settled
     if ((step == 5)); then ok "1.0.1-rc.1 is live" runs 1.0.1-rc.1; else ok "1.0.1 is live" runs 1.0.1; fi
     ok "only the three folders" only_three
@@ -742,7 +745,8 @@ part_fallback() { # the old service has a stand-in, which would push something e
   echo "- a take-over that has to kill the old one, which has an answer under way"
   hosts '{"mode":"slow","latency_ms":60000}'
   curl -s -o /dev/null -m 60 -H "Authorization: Bearer $(cat /var/tmp/keys/agents.key)" -H 'Content-Type: application/json' -d '{"model":"small-chat","messages":[{"role":"user","content":"hi"}]}' http://127.0.0.1:40116/olla/proxy/v1/chat/completions &
-  sleep 1; ok "renamed" until_paused 2 staged activate --live $P --take-over cholla cholla-house; job=$!; hosts '{"mode":"ok"}'; rm -f /run/cholla-deploy.pause-*
+  sleep 1; hosts '{"mode":"ok"}'; sleep 3 # the answer under way stays slow, and the linked gateway needs hosts that are well
+  ok "renamed" until_paused 2 staged activate --live $P --take-over cholla cholla-house; job=$!; rm -f /run/cholla-deploy.pause-*
   ok "the take-over" wait "$job"; grep ^cholla: /tmp/paused.out | sed 's/^/      /'
   ok "it had to be killed" bash -c "journalctl -u cholla-house --no-pager -o cat | grep -i 'status=9\|SIGKILL'"
   ok "1.0.1 runs" runs 1.0.1; ok "the stand-in was not started" stands; ok "nothing of it stays" bash -c "! ls /run/systemd/system/*/zz-cholla-deploy.conf"
