@@ -186,6 +186,82 @@ func TestChatTurns_ByHistory(t *testing.T) {
 	assert.NotZero(t, turns.byOthers(at(`{"messages":[{"role":"user","content":"other"},{"role":"assistant","content":"ok"},{"role":"user","content":"x"}]}`)))
 }
 
+// The keys of one chat are put together once, so that weighing each recent chat against them is a
+// single look-up. These check that look-up still says which recent chats are the chat's.
+func TestChatKeys_Has(t *testing.T) {
+	t.Parallel()
+	const client = "alice\x00"
+	t.Run("no lookup means only the chat's own key", func(t *testing.T) {
+		keys := newChatKeys(domain.StickyAffinity{Key: "cur", Tags: []string{"cur"}}, client)
+		assert.True(t, keys.has("alice\x00cur", chatTurn{}))
+		assert.False(t, keys.has("alice\x00other", chatTurn{}))
+		assert.False(t, keys.has("bob\x00cur", chatTurn{}))
+	})
+	t.Run("an empty lookup means no key", func(t *testing.T) {
+		keys := newChatKeys(domain.StickyAffinity{Key: "cur", Lookup: []string{}, Tags: []string{"cur"}}, client)
+		assert.False(t, keys.has("alice\x00cur", chatTurn{}))
+		assert.False(t, keys.has("alice\x00h1", chatTurn{}))
+	})
+	t.Run("a lookup counts its keys and not the own", func(t *testing.T) {
+		keys := newChatKeys(domain.StickyAffinity{Key: "cur", Lookup: []string{"h1", "h2"}, Tags: []string{"cur"}}, client)
+		assert.True(t, keys.has("alice\x00h1", chatTurn{}))
+		assert.True(t, keys.has("alice\x00h2", chatTurn{}))
+		assert.False(t, keys.has("alice\x00cur", chatTurn{}), "the own key does not count once there is a lookup")
+		assert.False(t, keys.has("bob\x00h1", chatTurn{}))
+	})
+	t.Run("the also key is the chat whatever the filed key", func(t *testing.T) {
+		keys := newChatKeys(domain.StickyAffinity{Key: "cur", Also: "sess", Lookup: []string{}, Tags: []string{"cur"}}, client)
+		turn := chatTurn{also: "alice\x00sess"}
+		assert.True(t, keys.has("whatever", turn))
+		assert.True(t, keys.has("alice\x00cur", turn))
+	})
+	t.Run("an empty also never counts", func(t *testing.T) {
+		keys := newChatKeys(domain.StickyAffinity{Key: "cur", Lookup: []string{"h1"}, Tags: []string{"cur"}}, client)
+		assert.False(t, keys.has("alice\x00zzz", chatTurn{also: "alice\x00sess"}), "the request has no also, so the turn's does not count")
+	})
+	t.Run("the same words in another client are another chat", func(t *testing.T) {
+		affinity := domain.StickyAffinity{Key: "cur", Lookup: []string{"h1"}, Tags: []string{"cur"}}
+		alice := newChatKeys(affinity, "alice\x00")
+		bob := newChatKeys(affinity, "bob\x00")
+		assert.True(t, alice.has("alice\x00h1", chatTurn{}))
+		assert.False(t, bob.has("alice\x00h1", chatTurn{}))
+		assert.True(t, bob.has("bob\x00h1", chatTurn{}))
+		assert.False(t, alice.has("bob\x00h1", chatTurn{}))
+	})
+}
+
+// note drops what is over, also what belongs to another chat, and files the request's own.
+func TestChatTurns_NoteDropsWhatIsOver(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	over := now.Add(-time.Minute)
+	turns := chatTurns{named: map[string]chatTurn{
+		"bob\x00theirs":   {until: over},
+		"alice\x00other":  {until: over},
+		"alice\x00latest": {until: now.Add(time.Minute)},
+	}}
+	turns.note(turn(ofClient(t.Context(), "alice"), "cur"), now.Add(10*time.Minute), now)
+	assert.NotContains(t, turns.named, "bob\x00theirs", "note drops what is over, also another's")
+	assert.NotContains(t, turns.named, "alice\x00other")
+	assert.Contains(t, turns.named, "alice\x00latest", "what is still running stays")
+	assert.Contains(t, turns.named, "alice\x00cur", "the request's own turn is filed")
+}
+
+// With no recent chats there are no turns to weigh a request against, so the guards in byOthers,
+// drop and note find an empty set of turns and put no set of the chat's keys together. This walks
+// that path through all three.
+func TestChatTurns_WithoutRecentChats(t *testing.T) {
+	t.Parallel()
+	ctx := turn(ofClient(t.Context(), "alice"), "cur")
+	now := time.Now()
+	var turns chatTurns
+	assert.Zero(t, turns.byOthers(ctx), "with no recent chats byOthers has nothing to add")
+	turns.drop(ctx)
+	assert.Zero(t, turns.until, "drop with no recent chats changes nothing")
+	turns.note(ctx, now.Add(time.Minute), now)
+	assert.Len(t, turns.named, 1, "note files the request's own turn")
+}
+
 // chatTurnBench is the balancer's view at the moment it weighs a host: a request from a client
 // whose chat carries a history of historyLen keys, set against a model that already holds recent
 // turns of that many other clients' chats, none of them this request's. Weighing the model means
@@ -193,7 +269,7 @@ func TestChatTurns_ByHistory(t *testing.T) {
 func chatTurnBench(b testing.TB, recent, historyLen int) (ctx context.Context, turns *chatTurns, noted string, until, now time.Time) {
 	b.Helper()
 	now = time.Now()
-	request := domain.WithClient(context.Background(), &domain.Client{Name: "alice"})
+	request := domain.WithClient(b.Context(), &domain.Client{Name: "alice"})
 	lookup := make([]string, historyLen)
 	for i := range lookup {
 		lookup[i] = "h" + strconv.Itoa(i)

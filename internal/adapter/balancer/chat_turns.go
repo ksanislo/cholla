@@ -2,7 +2,7 @@ package balancer
 
 import (
 	"context"
-	"slices"
+	"strings"
 	"time"
 
 	"github.com/thushan/olla/internal/core/constants"
@@ -33,15 +33,53 @@ func chatOf(ctx context.Context) (affinity domain.StickyAffinity, client string,
 	return affinity, client, len(affinity.Tags) > 0
 }
 
-// isOf reports whether turn, filed under key, was one of the chat.
-func (turn chatTurn) isOf(key string, affinity *domain.StickyAffinity, client string) bool {
-	if affinity.Also != "" && turn.also == client+affinity.Also {
+// chatKeys is the keys of one chat, put together once per call so that looking each recent
+// chat over is then a single look-up instead of a walk over the whole history. The history
+// keys are kept as they were given, without the client glued on: a recent chat is this
+// chat's when its key carries the client's prefix and what follows is one of them.
+type chatKeys struct {
+	// lookup holds the history keys as they were given. nil means the affinity carried no
+	// Lookup, so only own stands for the chat; an empty set means no key does.
+	lookup map[string]struct{}
+	// prefix is the client, which every key of the chat begins with.
+	prefix string
+	// own is prefix+Key, for an affinity that carries no Lookup.
+	own string
+	// also is prefix+Also, empty when the request has no second key.
+	also string
+}
+
+// newChatKeys puts together the keys that affinity and client stand for.
+func newChatKeys(affinity domain.StickyAffinity, client string) chatKeys {
+	keys := chatKeys{prefix: client}
+	if affinity.Lookup == nil {
+		keys.own = client + affinity.Key
+	} else {
+		keys.lookup = make(map[string]struct{}, len(affinity.Lookup))
+		for _, key := range affinity.Lookup {
+			keys.lookup[key] = struct{}{}
+		}
+	}
+	if affinity.Also != "" {
+		keys.also = client + affinity.Also
+	}
+	return keys
+}
+
+// has reports whether turn, filed under key, was one of the chat.
+func (keys chatKeys) has(key string, turn chatTurn) bool {
+	if keys.also != "" && turn.also == keys.also {
 		return true
 	}
-	if affinity.Lookup == nil {
-		return key == client+affinity.Key
+	if keys.lookup == nil {
+		return key == keys.own
 	}
-	return slices.ContainsFunc(affinity.Lookup, func(k string) bool { return key == client+k })
+	rest, ok := strings.CutPrefix(key, keys.prefix)
+	if !ok {
+		return false
+	}
+	_, found := keys.lookup[rest]
+	return found
 }
 
 // note counts the model as in use until then, for the chat of ctx.
@@ -55,13 +93,16 @@ func (t *chatTurns) note(ctx context.Context, until, now time.Time) {
 	if t.named == nil {
 		t.named = make(map[string]chatTurn, 1)
 	}
-	for key, turn := range t.named {
-		own := turn.isOf(key, &affinity, client)
-		if own {
-			until = later(until, turn.until)
-		}
-		if own || !now.Before(turn.until) {
-			delete(t.named, key)
+	if len(t.named) > 0 {
+		keys := newChatKeys(affinity, client)
+		for key, turn := range t.named {
+			own := keys.has(key, turn)
+			if own {
+				until = later(until, turn.until)
+			}
+			if own || !now.Before(turn.until) {
+				delete(t.named, key)
+			}
 		}
 	}
 	// Another chat that began with the same words has the same key.
@@ -80,8 +121,12 @@ func (t *chatTurns) drop(ctx context.Context) {
 		return
 	}
 	t.until = t.unnamed
+	if len(t.named) == 0 {
+		return
+	}
+	keys := newChatKeys(affinity, client)
 	for key, turn := range t.named {
-		if turn.isOf(key, &affinity, client) {
+		if keys.has(key, turn) {
 			delete(t.named, key)
 			continue
 		}
@@ -96,8 +141,12 @@ func (t *chatTurns) byOthers(ctx context.Context) time.Time {
 		return t.until
 	}
 	until := t.unnamed
+	if len(t.named) == 0 {
+		return until
+	}
+	keys := newChatKeys(affinity, client)
 	for key, turn := range t.named {
-		if !turn.isOf(key, &affinity, client) {
+		if !keys.has(key, turn) {
 			until = later(until, turn.until)
 		}
 	}
