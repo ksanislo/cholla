@@ -45,11 +45,13 @@ def ask():
 while p.poll() is None:
     x = threading.Thread(target=ask); x.start(); asked.append(x); time.sleep(0.02)
 for x in asked: x.join()
-open("/tmp/lost", "w").write(str(len(lost)))
+open("/tmp/lost", "w").write(str(len(lost))); open("/tmp/kinds", "w").write("\n".join(map(str, lost)))
 print(f"      {' '.join(sys.argv[1:])[-40:]}: exit {p.returncode}, {len(asked)} requests, {len(lost)} lost, longest wait {max(waits, default=0):.1f} s {lost[:1] or ''}")
 PY
 }
 none_lost() { [[ $(cat /tmp/lost) == 0 ]]; }
+# One that is killed takes the requests with it that it has accepted and not answered. Nobody is refused.
+few_cut_off() { (($(cat /tmp/lost) <= 5)) && ! grep -v 'reset by peer\|closed connection without response' /tmp/kinds; }
 # until_paused STEP COMMAND...: starts it and returns when it stands at that step
 until_paused() {
   rm -f /run/cholla-deploy.paused /run/cholla-deploy.pause-*
@@ -101,7 +103,7 @@ part_release() { # 8: only what was released
   no "staging is not thrown away silently" "holds 1.0.1-beta.10 already" piped stage
   ok "in the right order" bash -c "printf '1.0.1\n1.0.1-rc.1\n1.0.1-beta.10\n1.0.1-beta.2\n' | tr - '~' | sort -V | tr '~' - | xargs | grep -x '1.0.1-beta.2 1.0.1-beta.10 1.0.1-rc.1 1.0.1'"
   ok "1.0.0 goes live" bash -c "$(declare -f); D=$D; rm -r $D-staging; bring_up"; ok "it runs" runs 1.0.0
-  ok "another program in staging" bash -c "$D/deploy.sh stage 1.0.1 && cp /www/peer $D-staging/cholla"
+  ok "another program in staging" bash -c "$D/deploy.sh stage 1.0.1 && cp --remove-destination /www/peer $D-staging/cholla"
   no "is not tested" "not the one that was released" tool test
   ok "a tested one" ready 1.0.1
   sed -i 's/^from=.*/from=http:\/\/192.0.2.1/' $D-staging/release
@@ -232,7 +234,7 @@ part_wayback() { # 2, 3, 4, 6
   sleep 2; ok "it ends" settled; ok "it goes on without the caller" runs 1.0.1
   ok "1.0.7 is ready" ready 1.0.7; ok "it goes live" tool activate
   ok "1.0.1 is ready" ready 1.0.1
-  gap $D/deploy.sh activate; ok "one that does not stop is killed" runs 1.0.1; ok "no request lost" none_lost
+  gap $D/deploy.sh activate; ok "one that does not stop is killed" runs 1.0.1; ok "only what it had accepted is cut off" few_cut_off
 }
 
 part_peers() { # 3
@@ -417,7 +419,7 @@ fill() { head -c 4G /dev/zero >/opt/filler 2>/dev/null; df -k --output=avail /op
 part_full() { # a disk without any room
   mount -t tmpfs -o size=700m,mode=755 none /opt
   ok "1.0.0 goes live" bring_up; ok "stage" tool stage 1.0.1
-  echo "# an hour of work" >>$D-staging/settings/cholla.yaml; : >$D-staging/cholla; fill
+  echo "# an hour of work" >>$D-staging/settings/cholla.yaml; rm $D-staging/cholla; : >$D-staging/cholla; fill
   no "what is staged is not thrown away if the next has no room" "the disk of /opt is full" tool stage 1.0.1-rc.1 --replace
   ok "the edit is still there" grep -q "an hour of work" $D-staging/settings/cholla.yaml; rm /opt/filler
   echo "- with everything that deploy.sh writes on it"
@@ -439,12 +441,14 @@ part_full() { # a disk without any room
 part_down() { # a way to a release that works, whatever is broken
   ok "1.0.0 goes live" bring_up; ok "1.0.1 is ready" ready 1.0.1; ok "activate" tool activate
   echo "- the one before is damaged"
-  cp -a $D-old/cholla /var/tmp/good.cholla; truncate -s 1000000 $D-old/cholla; before=$(pid)
+  # A program that has just ended can still be "busy" for some milliseconds, so none is written into.
+  cp -a $D-old/cholla /var/tmp/good.cholla; cp -a --remove-destination /var/tmp/good.cholla /var/tmp/bad.cholla; truncate -s 1000000 /var/tmp/bad.cholla
+  cp -a --remove-destination /var/tmp/bad.cholla $D-old/cholla; before=$(pid)
   no "a revert looks first" "no way back: its program is damaged" tool revert
   ok "1.0.1 has not even been restarted" test "$before" = "$(pid)"; ok "it runs" runs 1.0.1; ok "the folders" folders - 1.0.1 1.0.0
   ok "another one" ready 1.0.1-rc.1
   no "the damaged one is not deleted unseen" "files of the release were changed" tool activate
-  cp -a /var/tmp/good.cholla $D-old/cholla
+  cp -a --remove-destination /var/tmp/good.cholla $D-old/cholla
 
   echo "- one byte too many in the live one"
   ok "activate" tool activate; rm -rf $D-old; printf x >>$D/LICENSE
@@ -731,7 +735,8 @@ part_fallback() { # the old service has a stand-in, which would push something e
   printf '[Unit]\nConflicts=fake-llm.service\n[Service]\nExecStart=/bin/sleep 1000000\n' >/etc/systemd/system/old-swap.service
   mkdir /etc/systemd/system/cholla-house.service.d
   printf '[Unit]\nOnFailure=old-swap.service\n[Service]\nExecStartPre=/bin/echo WARN the lamp of this machine is broken\nTimeoutStopSec=45\n' >/etc/systemd/system/cholla-house.service.d/mine.conf
-  sed -i 's/shutdown_timeout: 2s/shutdown_timeout: 25s/' /srv/old/cholla.yaml
+  # It must not give up on the slow host and ask the other one, which it does after 30 s otherwise.
+  sed -i 's/shutdown_timeout: 2s/shutdown_timeout: 25s/; s/load_balancer: priority}/load_balancer: priority, response_header_timeout: 300s}/' /srv/old/cholla.yaml
   systemctl daemon-reload; systemctl restart cholla cholla-house; systemctl start fake-llm; sleep 3
   ok "the old services run" old_runs
   stands() { systemctl is-active -q fake-llm && ! systemctl is-active -q old-swap || { systemctl status cholla-house old-swap fake-llm -n 4 --no-pager; false; }; }
@@ -744,10 +749,10 @@ part_fallback() { # the old service has a stand-in, which would push something e
   rm $D-staging/settings/service.conf; ok "test" staged test --live $P
   echo "- a take-over that has to kill the old one, which has an answer under way"
   hosts '{"mode":"slow","latency_ms":120000}'
-  curl -s -o /dev/null -m 130 -H "Authorization: Bearer $(cat /var/tmp/keys/agents.key)" -H 'Content-Type: application/json' -d '{"model":"small-chat","messages":[{"role":"user","content":"hi"}]}' http://127.0.0.1:40116/olla/proxy/v1/chat/completions &
+  curl -s -o /dev/null -m 130 -H "Authorization: Bearer $(cat /var/tmp/keys/agents.key)" -H 'Content-Type: application/json' -d '{"model":"small-chat","messages":[{"role":"user","content":"hi"}]}' http://127.0.0.1:40116/olla/proxy/v1/chat/completions & long=$!
   sleep 1; hosts '{"mode":"ok"}' # the answer under way stays slow, and the linked gateway has to find its hosts well again
   for _ in $(seq 60); do curl -fs -o /dev/null -H "Authorization: Bearer $(cat /var/tmp/keys/peer.token)" 127.0.0.1:40115/olla/fleet && break; sleep 1; done
-  ok "renamed" until_paused 2 staged activate --live $P --take-over cholla cholla-house; job=$!; rm -f /run/cholla-deploy.pause-*
+  ok "renamed" until_paused 2 staged activate --live $P --take-over cholla cholla-house; job=$!; ok "the answer is still under way" kill -0 $long; rm -f /run/cholla-deploy.pause-*
   ok "the take-over" wait "$job"; grep ^cholla: /tmp/paused.out | sed 's/^/      /'
   ok "it had to be killed" bash -c "journalctl -u cholla-house --no-pager -o cat | grep -i 'status=9\|SIGKILL'"
   ok "1.0.1 runs" runs 1.0.1; ok "the stand-in was not started" stands; ok "nothing of it stays" bash -c "! ls /run/systemd/system/*/zz-cholla-deploy.conf"
