@@ -76,6 +76,9 @@ part_setup() {
   make_unit peer "/www/peer -c /www/peer.yaml" /srv/peer
   systemctl daemon-reload
   systemctl enable --now --quiet releases host-1 host-2 peer
+  for port in 8000 19001 19002 40115; do
+    for _ in $(seq 300); do (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null && break; sleep 0.2; done
+  done
   sleep 2
 }
 
