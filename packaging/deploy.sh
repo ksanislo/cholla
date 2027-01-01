@@ -86,7 +86,7 @@ port_note() {
 port_taken() {
   local run
   run=$(property InvocationID)
-  [[ -n $run ]] && journalctl "_SYSTEMD_INVOCATION_ID=$run" -n 50 --no-pager -o cat 2>/dev/null | grep -q 'address already in use'
+  [[ -n $run ]] && grep -q 'address already in use' < <(journalctl "_SYSTEMD_INVOCATION_ID=$run" -n 50 --no-pager -o cat 2>/dev/null)
 }
 in_container() { systemd-detect-virt --container --quiet; }
 
