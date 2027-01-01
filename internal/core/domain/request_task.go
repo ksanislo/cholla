@@ -35,10 +35,10 @@ type RequestTask struct {
 	// Rank replaces the rank that the request claims, unless it is nil.
 	Rank *int
 	Name string
-	// Context is how long a request for the task may be, in tokens, or 0 if it does not say.
-	Context int64
 	// PreferHosts names the endpoints to use first, in this order.
 	PreferHosts []string
+	// Context is how long a request for the task may be, in tokens, or 0 if it does not say.
+	Context int64
 }
 
 type requestTaskKey struct{}
