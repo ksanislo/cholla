@@ -162,7 +162,7 @@ A request for a real model gets that model. A request for a task gets, in order:
 3. With a [queue](queueing.md), a free place on a host where a suitable model is loaded, however long that takes within `max_wait`.
 4. In place of another model that nobody is using.
 
-A model with running requests, or with a chat that was active within `swap_protect`, is not replaced while there is another way, which includes waiting. When `max_wait` is over a recent chat no longer protects a model, but running requests always do, and the client gets a `503` with `Retry-After`. Without a queue there is no waiting, so a request shares a suitable model beyond its limit, and replaces one in use only if there is none.
+A model with running requests, or with a chat that was active within `swap_protect`, is not replaced while there is another way, which includes waiting. The turns of a chat itself do not count once that model [cannot answer it any more](load-balancing.md#avoid-swapping-models-that-are-in-use). When `max_wait` is over a recent chat no longer protects a model, but running requests always do, and the client gets a `503` with `Retry-After`. Without a queue there is no waiting, so a request shares a suitable model beyond its limit, and replaces one in use only if there is none.
 
 If only better models would do and none of them is loaded, the request waits in the queue for one in case another request loads it, and otherwise gets a `503`. Set `load_better` for a task whose own level no host has.
 
@@ -219,7 +219,7 @@ If the better model is loaded again soon after it was replaced, within the time 
 2. What is running there goes on to its end.
 3. Olla sends a request for one token, which loads the default model. That one is in no statistics.
 
-Anything that needs the better model before the load has begun puts it off for the whole time again. Olla also gives up if the host has loaded something for somebody else meanwhile. One host goes back at a time. After a failed load a host is left alone for 5 minutes, as after any other, and if it has the better model again by then, for the whole time. The request is not repeated when somebody else has taken the host back. `swap_protect` does not count here: a chat goes on with the default model, which reads it anew once.
+Anything that needs the better model before the load has begun puts it off for the whole time again. Olla also gives up if the host has loaded something for somebody else meanwhile. One host loads at a time. One that waits for a long answer does not keep another from its turn, and a held one gives up its turn at once. After a failed load a host is left alone for 5 minutes, as after any other, and if it has the better model again by then, for the whole time. The request is not repeated when somebody else has taken the host back. Requests that waited for the load use what the host has then, as soon as it has said that the load came to nothing. Of a host that does not say so, Olla waits up to 30 seconds for it. `swap_protect` does not count here: a chat goes on with the default model, which reads it anew once. If its next turn is more than that model can do, it gets the better one again.
 
 These never go back: hosts with nothing loaded, held ones, those with `only_when_loaded`, models in `alongside_models`, models that are not in the ranking, and hosts behind a linked gateway, which has its own rule. The dashboard says when a host goes back and to what, and the log why.
 

@@ -611,6 +611,7 @@ A number that is not known is left out.
 | `kept`, `limit` | How many requests the numbers are about, and how many are remembered at most, of all clients together |
 | `wait_s` | Only of requests that reached a host. Those that the queue refused, or whose client left while waiting, are not recorded |
 | `live[].state` | `waiting`, `reading`, `writing`, `paused`, or `running` where the host does not say more |
+| `live[].waits_for` | Only while a request waits for recent chats of others to be over: `host`, the `model` there that cannot answer it, and `until` when that is protected, unless one of them goes on. See [models in use](../concepts/load-balancing.md#avoid-swapping-models-that-are-in-use) |
 | `live[].write_tps` | Output tokens per second over the last seconds, from hosts that report it |
 | `models[]`, `tasks[]` | One entry per model and host, and per task. `turn_s` and the rest leave out requests that ended with `error`, `client_gone` or `unknown` |
 | `models[].estimate` | A turn with the model's usual prompt. `seconds` is missing with fewer than five samples |
