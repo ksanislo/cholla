@@ -443,9 +443,9 @@ part_full() { # a disk without any room
   for f in var/lib var/log etc/systemd/system; do mkdir -p /opt/.all/$f; cp -a /$f/. /opt/.all/$f/; mount --bind /opt/.all/$f /$f; done
   ok "1.0.1 is ready" ready 1.0.1; was=$(pid); fill
   no "an activation says so first" "is full, or almost" tool activate; ok "nothing was restarted" as_before "$was"; ok "the folders" folders 1.0.1 1.0.0 -; nothing_open
-   no "a test says so" "is full, or almost" tool test
-   ok "status still works" tool status; ok "and says so" grep "is full, or almost" /tmp/prev
-   rm /opt/filler; ok "test" tool test; ok "with room" tool activate; ok "1.0.1 runs" runs 1.0.1
+  no "a test says so" "is full, or almost" tool test
+  ok "status still works" tool status; ok "and says so" grep "is full, or almost" /tmp/prev
+  rm /opt/filler; ok "test" tool test; ok "with room" tool activate; ok "1.0.1 runs" runs 1.0.1
   echo "- it fills up in the middle"
   ok "1.0.1-rc.1 is ready" ready 1.0.1-rc.1; ok "restarted" until_paused 4 tool activate; job=$!; fill; rm -f /run/cholla-deploy.pause-*
   ok "the activation says that it went well" wait "$job"; grep ^cholla: /tmp/paused.out | sed 's/^/      /'; ok "1.0.1-rc.1 runs" runs 1.0.1-rc.1; nothing_open
