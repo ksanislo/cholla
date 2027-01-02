@@ -36,6 +36,21 @@ type Client struct {
 	// ShowHosts lets the client read about its hosts in the fleet report, and name those that
 	// a request is for.
 	ShowHosts bool
+	// Group are the limits that this client shares with the others of its name; nil when it
+	// stands alone. Its own limits stay and count beside them.
+	Group *LimitGroup
+}
+
+// LimitGroup is what several clients share: the limits over all of them together, so that a
+// side with several keys does not get one limit for each.
+type LimitGroup struct {
+	// Name is what the config writes it under.
+	Name string
+	// MaxConcurrent limits the requests the group has running at once, over all endpoints;
+	// 0 is no limit.
+	MaxConcurrent int
+	// Hosts limits the group on one endpoint, by endpoint name; 0 is no limit.
+	Hosts map[string]int
 }
 
 // ClientCredential is what a client's requests carry to one endpoint.

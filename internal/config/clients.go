@@ -58,6 +58,18 @@ type ClientConfig struct {
 	// ShowHosts lets the client see the hosts in its keychain behind this Olla, for the
 	// dashboard of a linked one: names, models, hardware and errors.
 	ShowHosts bool `yaml:"show_hosts,omitempty"`
+	// LimitGroup names an entry of Config.LimitGroups whose limits this client shares with
+	// the others of that name. Empty means it stands alone.
+	LimitGroup string `yaml:"limit_group,omitempty"`
+}
+
+// LimitGroupConfig is what a group of clients shares: the limits over all of them together.
+type LimitGroupConfig struct {
+	// MaxConcurrent limits the requests of the whole group running at once, over all
+	// endpoints. 0 means no limit.
+	MaxConcurrent int `yaml:"max_concurrent,omitempty"`
+	// Hosts limits the group on one endpoint, by endpoint name. 0 means no limit.
+	Hosts map[string]int `yaml:"hosts,omitempty"`
 }
 
 // TakesBetter reports whether a better ranked model may answer for the one that the client names.

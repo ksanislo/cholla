@@ -118,6 +118,10 @@ func NewClientRegistry(cfg *config.Config) (*ClientRegistry, error) {
 	}
 
 	r := &ClientRegistry{clients: make(map[[sha256.Size]byte]*AuthenticatedClient, len(cfg.Clients))}
+	groups, err := limitGroups(cfg, endpoints)
+	if err != nil {
+		return nil, err
+	}
 	names := make(map[string]struct{}, len(cfg.Clients))
 	for i := range cfg.Clients {
 		c := &cfg.Clients[i]
@@ -129,7 +133,7 @@ func NewClientRegistry(cfg *config.Config) (*ClientRegistry, error) {
 		}
 		names[strings.ToLower(c.Name)] = struct{}{}
 
-		if err := r.add(c, endpoints, cfg); err != nil {
+		if err := r.add(c, endpoints, cfg, groups); err != nil {
 			return nil, fmt.Errorf("client %q: %w", c.Name, err)
 		}
 	}
@@ -163,8 +167,8 @@ func (r *ClientRegistry) IsViewer(keys []string) bool {
 	return r.viewer != nil && len(keys) == 1 && hashKey(keys[0]) == *r.viewer
 }
 
-func (r *ClientRegistry) add(c *config.ClientConfig, endpoints map[string]*config.EndpointConfig, cfg *config.Config) error {
-	client, err := newAuthenticatedClient(c, endpoints, cfg)
+func (r *ClientRegistry) add(c *config.ClientConfig, endpoints map[string]*config.EndpointConfig, cfg *config.Config, groups map[string]*domain.LimitGroup) error {
+	client, err := newAuthenticatedClient(c, endpoints, cfg, groups)
 	if err != nil {
 		return err
 	}
@@ -204,8 +208,45 @@ func resolveClientKey(c *config.ClientConfig) (hash [sha256.Size]byte, err error
 	return hashKey(key), nil
 }
 
+// limitGroups checks every configured group and gives each one the limits to count. A name that
+// no client or no endpoint has would otherwise limit nobody, and look as if it did.
+func limitGroups(cfg *config.Config, endpoints map[string]*config.EndpointConfig) (map[string]*domain.LimitGroup, error) {
+	if len(cfg.LimitGroups) == 0 {
+		return nil, nil
+	}
+	groups := make(map[string]*domain.LimitGroup, len(cfg.LimitGroups))
+	for _, name := range slices.Sorted(maps.Keys(cfg.LimitGroups)) {
+		limit := cfg.LimitGroups[name]
+		if limit.MaxConcurrent < 0 {
+			return nil, fmt.Errorf("limit_groups %q: max_concurrent must be >= 0, got %d", name, limit.MaxConcurrent)
+		}
+		for _, host := range slices.Sorted(maps.Keys(limit.Hosts)) {
+			if limit.Hosts[host] < 0 {
+				return nil, fmt.Errorf("limit_groups %q: hosts %q: max_concurrent must be >= 0, got %d", name, host, limit.Hosts[host])
+			}
+			if endpoints[host] == nil {
+				return nil, fmt.Errorf("limit_groups %q: hosts %q: no endpoint has this name", name, host)
+			}
+		}
+		groups[name] = &domain.LimitGroup{Name: name, MaxConcurrent: limit.MaxConcurrent, Hosts: limit.Hosts}
+	}
+	return groups, nil
+}
+
+// groupOf returns the limits that c shares with the others of its name.
+func groupOf(c *config.ClientConfig, groups map[string]*domain.LimitGroup) (*domain.LimitGroup, error) {
+	if c.LimitGroup == "" {
+		return nil, nil
+	}
+	group, ok := groups[c.LimitGroup]
+	if !ok {
+		return nil, fmt.Errorf("limit_group %q: no limit_groups has this name", c.LimitGroup)
+	}
+	return group, nil
+}
+
 // newAuthenticatedClient checks everything about a client but how it is recognised.
-func newAuthenticatedClient(c *config.ClientConfig, endpoints map[string]*config.EndpointConfig, cfg *config.Config) (*AuthenticatedClient, error) {
+func newAuthenticatedClient(c *config.ClientConfig, endpoints map[string]*config.EndpointConfig, cfg *config.Config, groups map[string]*domain.LimitGroup) (*AuthenticatedClient, error) {
 	if c.MaxRank != nil && (*c.MaxRank < 0 || *c.MaxRank > domain.MaxRank) {
 		return nil, fmt.Errorf("max_rank must be between 0 and %d, got %d", domain.MaxRank, *c.MaxRank)
 	}
@@ -229,6 +270,10 @@ func newAuthenticatedClient(c *config.ClientConfig, endpoints map[string]*config
 	}
 
 	highest := cfg.HighestRank(c)
+	group, err := groupOf(c, groups)
+	if err != nil {
+		return nil, err
+	}
 	client := &domain.Client{
 		Name:     c.Name,
 		MaxRank:  &highest,
@@ -242,6 +287,7 @@ func newAuthenticatedClient(c *config.ClientConfig, endpoints map[string]*config
 		AnyModel:      c.AnyModel,
 		AllowAllPaths: c.AllowAllPaths,
 		ShowHosts:     c.ShowHosts,
+		Group:         group,
 	}
 	if err := fillKeychain(client.Keychain, c, endpoints); err != nil {
 		return nil, err
@@ -496,6 +542,10 @@ func (c *AuthenticatedClient) describe() string {
 	}
 	if client.SwapProtect != nil {
 		fmt.Fprintf(&text, " protect %d", *client.SwapProtect)
+	}
+	if group := client.Group; group != nil {
+		// The limits of the group are counted with the others of it, so a change here matters.
+		fmt.Fprintf(&text, " group %q %d %v", group.Name, group.MaxConcurrent, group.Hosts)
 	}
 	text.WriteString(c.configured)
 	for _, name := range c.listed {
