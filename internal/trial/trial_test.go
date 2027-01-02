@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -435,9 +436,6 @@ func TestTrial_Finds(t *testing.T) {
 		"no Anthropic": {gateway{models: 1, places: 2, refuses: refuse(http.StatusBadGateway, func(r *http.Request) bool {
 			return r.URL.Path == messagesPath
 		})}, "the Anthropic API: answered with 502"},
-		"the dashboard is open": {gateway{models: 1, places: 2, refuses: refuse(http.StatusOK, func(r *http.Request) bool {
-			return r.URL.Path == "/internal/stats/history"
-		})}, "/internal/stats/history without a right: 200, live 401"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -446,6 +444,69 @@ func TestTrial_Finds(t *testing.T) {
 			assert.Contains(t, out.String(), tt.want)
 		})
 	}
+}
+
+// pages are the ones that need no key, and that the access policy answers by the address the
+// request comes from.
+var pages = []string{"/", "/internal/ui/", endpointsPath, "/internal/stats/requests", "/internal/stats/history", placesPath}
+
+// pagesAs serves the pages as a Cholla does: one of the machine may read them, one that says it
+// came through a proxy may not. reads is false for a gateway that does not read that header, and
+// open names a page that it leaves to everybody.
+func pagesAs(t *testing.T, g gateway, local, reads bool, open string) string {
+	t.Helper()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		known := r.Header.Get("Authorization") != "" || r.Header.Get(constants.HeaderXOllaViewerKey) != ""
+		if !known && slices.Contains(pages, r.URL.Path) {
+			if r.URL.Path == open {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			switch {
+			case reads && r.Header.Get("Forwarded") != "":
+				w.WriteHeader(http.StatusForbidden)
+			case !local:
+				w.WriteHeader(http.StatusUnauthorized)
+			default:
+				w.WriteHeader(http.StatusOK)
+			}
+			return
+		}
+		g.ServeHTTP(w, r)
+	}))
+	t.Cleanup(s.Close)
+	return s.URL
+}
+
+// The staged one is asked on the machine, where every caller counts as one of it, and the live one
+// over the network, where none does. So both are asked as from outside, or the comparison says
+// nothing. Where the new one lets a stranger in, there is nothing to compare with.
+func TestTrial_PagesAreAskedAlike(t *testing.T) {
+	t.Parallel()
+	same := gateway{models: 1, places: 2}
+	trial, out := prepared(t, same, same)
+	trial.Stage, trial.Live = pagesAs(t, same, true, true, ""), pagesAs(t, same, false, true, "")
+	trial.pages(t.Context())
+	assert.Zero(t, trial.faults, out.String())
+	assert.Contains(t, out.String(), "ok    /internal/stats/history without a right: 403 as live", out.String())
+	assert.NotContains(t, out.String(), "without a right: 200", out.String())
+
+	trial, out = prepared(t, same, same)
+	trial.Stage, trial.Live = pagesAs(t, same, true, false, ""), pagesAs(t, same, false, true, "")
+	trial.pages(t.Context())
+	trial.sum()
+	assert.Zero(t, trial.faults, out.String())
+	assert.Contains(t, out.String(), "/internal/stats/history without a right: NOT compared", out.String())
+	assert.NotContains(t, out.String(), "ok    /internal/stats/history without a right", out.String())
+
+	// One that is open to a stranger, whatever the request says: there is no answer of it to
+	// compare with, so that is said and nothing is passed.
+	trial, out = prepared(t, same, same)
+	trial.Stage, trial.Live = pagesAs(t, same, true, true, "/internal/stats/history"), pagesAs(t, same, false, true, "")
+	trial.pages(t.Context())
+	trial.sum()
+	assert.Contains(t, out.String(), "/internal/stats/history without a right: NOT compared", out.String())
+	assert.NotContains(t, out.String(), "ok    /internal/stats/history without a right", out.String())
 }
 
 func TestTrial_ExtraRequests(t *testing.T) {

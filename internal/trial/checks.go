@@ -262,9 +262,27 @@ func (t *Trial) pages(ctx context.Context) {
 				t.okf("%s with the viewer key", path)
 			}
 		}
-		t.asLive(ctx, path+" without a right", path, nil)
-		t.asLive(ctx, path+" with a wrong viewer key", path, stranger)
+		t.asLive(ctx, path+" without a right", path, outsider(nil))
+		t.asLive(ctx, path+" with a wrong viewer key", path, outsider(stranger))
 	}
+}
+
+// outsider says that a request came through a proxy. Both gateways read that as a caller from
+// outside, whatever address the connection came from, and refuse it: see util.ViaProxy, which the
+// access policy and the trusted networks both ask. It opens nothing, it only refuses.
+//
+// It is needed because the staged one listens on 127.0.0.1, where every caller counts as one of the
+// machine, while the live one may be asked over the network, where none does. Without this a page
+// that is closed from outside looks like a fault of the new one.
+func outsider(h http.Header) http.Header {
+	out := h.Clone()
+	if out == nil {
+		out = http.Header{}
+	}
+	// "Forwarded" and not "X-Forwarded-For", which a rate limit may take for the address of the
+	// caller and so answer differently for the two.
+	out.Set("Forwarded", "for=203.0.113.7")
+	return out
 }
 
 // asLive asks both and wants the same status. Without a live one it only must not fail.
@@ -280,6 +298,12 @@ func (t *Trial) asLive(ctx context.Context, what, path string, header http.Heade
 			return
 		}
 		t.notef("%s: %d, look whether that is meant", what, a.status)
+		return
+	}
+	if a.status == http.StatusOK {
+		// It is let in though it says that it came from outside, so there is nothing here to
+		// compare with what the live one would say to a stranger.
+		t.leftOut(what + ": NOT compared, a request from outside is let in here")
 		return
 	}
 	l, err := t.ask(ctx, t.Live+path, header, nil)
