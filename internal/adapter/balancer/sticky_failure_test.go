@@ -1,6 +1,7 @@
 package balancer
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -228,4 +229,28 @@ func TestSticky_FailureLeavesTheSharedBeginningWhereItWas(t *testing.T) {
 	require.NotNil(t, w.store.Get("chat").Value().failed)
 	assert.Equal(t, shared.url, w.store.Get("beginning").Value().url)
 	assert.Nil(t, w.store.Get("never seen"), "a note makes no pin where there was none")
+}
+
+// A new chat that begins with the words of another is no turn of it, so it goes where the
+// selector sends it. Only a failure of the host that it would go to is known from the other.
+func TestSticky_ANewChatWithTheSameFirstWords(t *testing.T) {
+	t.Parallel()
+
+	w := firstFit(t)
+	one, two := makeEndpoint("one", "http://one:8080"), makeEndpoint("two", "http://two:8080")
+	first := func() context.Context {
+		return constants.WithStickyAffinity(t.Context(), domain.StickyAffinity{
+			Key: "hello", Source: StickySourceConversation, Lookup: []string{},
+		})
+	}
+	goesTo := func(hosts ...*domain.Endpoint) string {
+		chosen, err := w.Select(first(), hosts)
+		require.NoError(t, err)
+		return chosen.Name
+	}
+	require.Equal(t, "two", goesTo(two, one))
+	assert.Equal(t, "one", goesTo(one, two), "the selector decides, not where the last one went")
+
+	w.NoteFailure(first(), one)
+	assert.Equal(t, "two", goesTo(one, two), "the same question is not sent to the host that failed it")
 }
