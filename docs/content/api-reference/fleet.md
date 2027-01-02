@@ -97,7 +97,7 @@ With `?hosts=<hosts_revision>` a client with [`show_hosts`](../concepts/peers.md
 | `hosts` | Absent when the caller has this `hosts_revision` and all details |
 | `hosts[].name`, `type`, `status`, `paused`, `coming_model`, `loaded_models` | As for an endpoint in the [status](system.md), without `last_needed`, `goes_back_at`, `goes_back_to`, `tier` and holds |
 | `hosts[].places` | `running`, `others`, `max_active` and `reserved_slots`. Absent when places are not counted |
-| `hosts[].recent` | What the host did over the last 5 minutes, as `recent` for an endpoint in the [status](system.md). Absent for a host with no request history |
+| `hosts[].recent` | What the host did over the last 5 minutes, as `recent` for an endpoint in the [status](system.md). Absent for a host with no request history. The numbers are the host's own and cover the requests of every client, not only of the caller: a `show_hosts` key sees them, and the caller that gets the hosts in full sees the numbers of a host behind a link as that gateway reports them |
 | `hosts[].lists` | What the host's list of models covers: `installed`, or `loaded` for one that lists only what it runs |
 | `hosts[].revision` | Names what `details` says |
 | `hosts[].details` | `host`, what it says about itself, and `models`, up to 200. Absent when the caller has them |
