@@ -1,7 +1,6 @@
 package core
 
 import (
-	"context"
 	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
@@ -1065,7 +1064,7 @@ func TestSetHostChoiceHeaders(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			ctx := constants.WithRequestRank(context.Background(), domain.RequestRank{Rank: tt.rank})
+			ctx := constants.WithRequestRank(t.Context(), domain.RequestRank{Rank: tt.rank})
 			ctx = constants.WithHostChoice(ctx)
 			if note := constants.GetHostChoice(ctx); note != nil && tt.want != "" {
 				note.Host, note.Reason = "b", tt.want
