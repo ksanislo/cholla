@@ -10,8 +10,11 @@ type RequestRecord struct {
 	Ended   time.Time `json:"ended"`
 	ID      string    `json:"id"`
 	// Model is the model that answered, and Task the task or alias that was asked for.
-	Model  string     `json:"model,omitempty"`
-	Host   string     `json:"host,omitempty"`
+	Model string `json:"model,omitempty"`
+	Host  string `json:"host,omitempty"`
+	// Behind names the machine that answered, when the request went to a linked gateway
+	// that says which of its hosts it was. Host then keeps the name of the gateway.
+	Behind string     `json:"behind,omitempty"`
 	Client string     `json:"client,omitempty"`
 	Task   string     `json:"task,omitempty"`
 	Chat   string     `json:"chat,omitempty"`

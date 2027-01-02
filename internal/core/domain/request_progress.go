@@ -92,6 +92,7 @@ type RequestProgress struct {
 	sent       time.Time // the last attempt
 	firstToken time.Time
 	host       string
+	behind     string // the machine that answered behind a peer, empty until its answer says so
 	model      string
 	hostID     string
 	rank       *SentRank
@@ -112,6 +113,9 @@ type RequestSnapshot struct {
 	FirstToken time.Time // zero until then, and for an answer in one piece
 	RequestAbout
 	Host string
+	// Behind names the machine that answered, when the request went to a peer that says which
+	// of its hosts it was. Empty while that is not known, and then Host stands for it.
+	Behind string
 	// HostID names the last attempt to the host; empty for hosts that do not use it.
 	HostID string
 	// Rank is what the host was told, or nil if nothing.
@@ -168,6 +172,8 @@ func (p *RequestProgress) Attempt(endpoint *Endpoint, model string) {
 	p.mayPause, p.inLine = mayPause, false
 	p.sent, p.firstToken = time.Now(), time.Time{}
 	p.host, p.model, p.hostID = endpoint.Name, model, hostID
+	// Which machine answered is what the last attempt's answer said, not the next one's.
+	p.behind = ""
 	p.answer, p.stream, p.hostStatus = AnswerFacts{}, false, 0
 	p.rank = nil
 }
@@ -297,7 +303,7 @@ func (p *RequestProgress) TakeBack() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.attempts--
-	p.sent, p.host, p.inLine = time.Time{}, "", false
+	p.sent, p.host, p.behind, p.inLine = time.Time{}, "", "", false
 }
 
 // NoteFirstToken records when the first token of a stream came. Only the first call counts.
@@ -322,6 +328,23 @@ func (p *RequestProgress) NoteAnswer(answer AnswerFacts) {
 	p.answer = answer
 }
 
+// NotePeerAnswer notes what a peer's answer says about the machine that answered there and
+// the model that answered. Both are names from another gateway, so the caller has checked
+// them first; an empty one leaves what is known as it is.
+func (p *RequestProgress) NotePeerAnswer(host, model string) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if host != "" {
+		p.behind = host
+	}
+	if model != "" {
+		p.model = model
+	}
+}
+
 // Snapshot returns the current state.
 func (p *RequestProgress) Snapshot() RequestSnapshot {
 	if p == nil {
@@ -332,7 +355,7 @@ func (p *RequestProgress) Snapshot() RequestSnapshot {
 	about := p.about
 	about.Model = p.model
 	return RequestSnapshot{
-		RequestAbout: about, Sent: p.sent, FirstToken: p.firstToken, Host: p.host, HostID: p.hostID, Rank: p.rank,
+		RequestAbout: about, Sent: p.sent, FirstToken: p.firstToken, Host: p.host, Behind: p.behind, HostID: p.hostID, Rank: p.rank,
 		Answer: p.answer, Attempts: p.attempts, Stream: p.stream, HostStatus: p.hostStatus, MayPause: p.mayPause, InLine: p.inLine,
 		WentAhead: p.wentAhead, WaitFor: p.waitFor,
 	}

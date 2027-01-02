@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -149,4 +150,17 @@ func (a *Availability) PeerHosts() *PeerHosts {
 		return nil
 	}
 	return a.peerHosts.Load()
+}
+
+// KnowsPeerHost reports whether name is one of the hosts that the peer's last report
+// listed. Only then may the peer be believed about a machine that answered.
+func (a *Availability) KnowsPeerHost(name string) bool {
+	if name == "" {
+		return false
+	}
+	said := a.PeerHosts()
+	if said == nil {
+		return false
+	}
+	return slices.ContainsFunc(said.Hosts, func(host FleetHost) bool { return host.Name == name })
 }

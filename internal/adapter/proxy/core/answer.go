@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/tidwall/gjson"
 
@@ -20,6 +21,10 @@ const (
 	// Those of a larger one stay unknown.
 	maxAnswerLine = 1 << 20
 	maxAnswerBody = 8 << 20
+
+	// maxPeerAnswerName bounds the names that another gateway's answer gives about the
+	// machine that answered and the model that answered there.
+	maxPeerAnswerName = 128
 )
 
 // answerReader reads the numbers that an answer carries about itself while it passes
@@ -38,9 +43,10 @@ type answerReader struct {
 	lost     bool // the answer is larger than maxAnswerBody
 }
 
-// WatchAnswer notes in the request's progress what the answer in resp says about itself. It
-// does nothing for a request that is not followed.
-func WatchAnswer(ctx context.Context, resp *http.Response) {
+// WatchAnswer notes in the request's progress what the answer in resp says about itself, and
+// what a peer says about the machine that answered. It does nothing for a request that is not
+// followed.
+func WatchAnswer(ctx context.Context, resp *http.Response, endpoint *domain.Endpoint) {
 	progress := domain.RequestProgressFrom(ctx)
 	if progress == nil {
 		return
@@ -48,11 +54,43 @@ func WatchAnswer(ctx context.Context, resp *http.Response) {
 	kind := strings.ToLower(resp.Header.Get(constants.HeaderContentType))
 	stream := strings.HasPrefix(kind, constants.ContentTypeEventStream) || strings.HasPrefix(kind, constants.ContentTypeNDJSON)
 	progress.Answering(resp.StatusCode, stream)
+	notePeerAnswer(progress, endpoint, resp)
 	encoding := resp.Header.Get(constants.HeaderContentEncoding)
 	if !stream && !strings.Contains(kind, "json") || (encoding != "" && !strings.EqualFold(encoding, "identity")) {
 		return
 	}
 	resp.Body = &answerReader{ReadCloser: resp.Body, progress: progress, stream: stream}
+}
+
+// notePeerAnswer keeps what the answer of a linked gateway says about the machine that
+// answered and the model that answered there. Our own client gets the gateway's name in those
+// headers, so only the record of the request keeps the machine.
+func notePeerAnswer(progress *domain.RequestProgress, endpoint *domain.Endpoint, resp *http.Response) {
+	if endpoint == nil || !endpoint.Peer {
+		return
+	}
+	host := resp.Header.Get(constants.HeaderXOllaEndpoint)
+	if !peerNameText(host) || !endpoint.Availability.KnowsPeerHost(host) {
+		// The gateway does not say which machine answered, or does not let us see it.
+		host = ""
+	}
+	model := resp.Header.Get(constants.HeaderXOllaModel)
+	if !peerNameText(model) {
+		model = ""
+	}
+	if host != "" || model != "" {
+		progress.NotePeerAnswer(host, model)
+	}
+}
+
+// peerNameText reports whether text from another gateway may stand as a name in a record: it
+// is bounded, and control characters are refused rather than cleaned, since a name that needs
+// cleaning was not meant to be shown.
+func peerNameText(text string) bool {
+	if text == "" || len(text) > maxPeerAnswerName {
+		return false
+	}
+	return !strings.ContainsFunc(text, func(r rune) bool { return !unicode.IsPrint(r) })
 }
 
 func (a *answerReader) Read(p []byte) (int, error) {
