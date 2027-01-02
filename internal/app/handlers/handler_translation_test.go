@@ -574,6 +574,56 @@ func TestTranslationHandler_HeaderPreservation(t *testing.T) {
 	assert.Equal(t, "health check passed", rec.Header().Get(constants.HeaderXOllaRoutingReason))
 }
 
+// An urgent request that comes in on the Anthropic surface must get the slot where routing
+// names the host it chose, as on the routes without translation.
+func TestTranslationHandler_UrgentRequestGetsAHostChoiceSlot(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		rank int
+		want bool
+	}{
+		{"urgent", domain.UrgentRank, true},
+		{"high", domain.HighRank, true},
+		{"normal", normalRank, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var seen *domain.HostChoice
+			proxyService := &mockProxyService{
+				proxyFunc: func(ctx context.Context, w http.ResponseWriter, r *http.Request, _ []*domain.Endpoint, _ *ports.RequestStats, _ logger.StyledLogger) error {
+					seen = constants.GetHostChoice(ctx)
+					return json.NewEncoder(w).Encode(map[string]any{"id": "test-id", "choices": []any{}})
+				},
+			}
+
+			cfg := &config.Config{}
+			cfg.Proxy.RankRouting.Enabled = true
+			cfg.Proxy.RankRouting.RankField = "rank"
+
+			app := &Application{
+				logger:           &mockStyledLogger{},
+				proxyService:     proxyService,
+				statsCollector:   &mockStatsCollector{},
+				repository:       &mockEndpointRepository{},
+				inspectorChain:   inspector.NewChain(&mockStyledLogger{}),
+				profileFactory:   &mockProfileFactory{},
+				discoveryService: &mockDiscoveryServiceForTranslation{},
+				Config:           cfg,
+			}
+
+			body, err := json.Marshal(map[string]any{"model": "test-model", "rank": tt.rank})
+			require.NoError(t, err)
+			req := httptest.NewRequest("POST", "/v1/messages", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+
+			rec := httptest.NewRecorder()
+			app.translationHandler(&mockTranslator{name: "test-translator"}).ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code)
+
+			assert.Equal(t, tt.want, seen != nil, "host choice slot")
+		})
+	}
+}
+
 func TestWriteTranslatorError_WithErrorWriter(t *testing.T) {
 	mockLogger := &mockStyledLogger{}
 

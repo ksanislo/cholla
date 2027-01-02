@@ -172,6 +172,17 @@ export interface RecentLast {
 export interface PeerHost
   extends Pick<EndpointSummary, 'id' | 'name' | 'type' | 'status' | 'paused' | 'coming_model' | 'loaded_models' | 'installed_models' | 'host' | 'recent'> {
   places?: Partial<EndpointLoad>;
+  // What this Cholla may use of the host, as the gateway there says. Absent when it has none to
+  // tell, such as an older one, so the places of everybody are all there is.
+  share?: PeerHostShare;
+}
+
+// What may be used of a host behind a linked gateway from here.
+export interface PeerHostShare {
+  // How many requests may run there at most from here.
+  places: number;
+  // How many of those are taken, by this Cholla and by others.
+  in_use: number;
 }
 
 export interface LoadError {
@@ -598,6 +609,8 @@ export interface HistoryPoint {
 
 export interface HistoryGroup {
   names: GroupNames;
+  // The endpoint behind the peer named in `names.host`, when the answer says which it was.
+  behind?: string;
   count: number;
   ends: Record<string, number>;
   refused: Record<string, number>;
@@ -616,6 +629,7 @@ export interface HistoryGroup {
 
 export interface HistoryChange {
   names: GroupNames;
+  behind?: string;
   kind: string;
   since: string;
   text: string;

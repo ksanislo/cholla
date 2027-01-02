@@ -58,22 +58,22 @@ export function markText(mark: ModelMark | undefined, on: CatalogueHost, host?: 
   }
   switch (mark?.state) {
     case 'loaded': {
-      if (on.paused) return cell('loaded', pausedText(on.paused, on.paused_by), on.paused === 'held' && !on.paused_by ? 'Loaded, but this Cholla sends the host no new requests' : 'Loaded, but the host takes no new requests', 5);
+      if (on.paused) return cell('loaded', pausedText(on.paused, on.paused_by), on.paused === 'held' && !on.paused_by ? 'Loaded, but this Cholla sends the endpoint no new requests' : 'Loaded, but the endpoint takes no new requests', 5);
       const free = mark.free === undefined ? '' : mark.free > 0 ? `${mark.free} free` : 'full';
       return cell('loaded', free, mark.free === undefined ? 'Loaded' : `Loaded, with ${mark.free} free place${mark.free === 1 ? '' : 's'}`, 6 + (mark.free ?? 0));
     }
     case 'loading':
       return cell('loading', '', 'It is being loaded', 4);
     case 'available':
-      return cell('there', '', 'The host lists it, and does not say whether it is loaded', 3.5);
+      return cell('there', '', 'The endpoint lists it, and does not say whether it is loaded', 3.5);
     case 'installed':
-      return cell('installed', '', on.peer ? 'On a host of the linked gateway, not loaded' : 'Installed, not loaded', 3);
+      return cell('installed', '', on.peer ? 'On an endpoint of the linked gateway, not loaded' : 'Installed, not loaded', 3);
     case 'offline':
-      return cell('offline', '', 'It was there when the host was last seen', 0.5);
+      return cell('offline', '', 'It was there when the endpoint was last seen', 0.5);
     case 'absent':
-      return cell('no', '', on.peer ? 'The linked gateway does not offer it' : 'Not on this host', 0);
+      return cell('no', '', on.peer ? 'The linked gateway does not offer it' : 'Not on this endpoint', 0);
   }
-  return cell('?', '', on.lists === 'loaded' ? 'Not known: this host lists only the model that it runs' : 'Not known: the host has not listed its models', undefined);
+  return cell('?', '', on.lists === 'loaded' ? 'Not known: this endpoint lists only the model that it runs' : 'Not known: the endpoint has not listed its models', undefined);
 }
 
 /** Why a host takes no requests at the moment, or "". */
@@ -143,7 +143,7 @@ export const columnNote = (h: CatalogueHost): string => [placeNote(h), hostNote(
 const COVERS = {
   installed: 'all that it has',
   loaded: 'only the model it runs, not what else is installed',
-  offered: 'what the linked gateway offers over all its hosts',
+  offered: 'what the linked gateway offers over all its endpoints',
 };
 export const coversText = (h: CatalogueHost): string => ((h.lists && COVERS[h.lists]) || 'nothing so far') + (h.models_from ? `, as of ${dayText(h.models_from)}: not seen since this Cholla was started` : '');
 

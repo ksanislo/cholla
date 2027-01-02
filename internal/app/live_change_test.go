@@ -627,8 +627,8 @@ func TestLive_AllHosts(t *testing.T) {
 	one, two, three := newHost(t, "token-one"), newHost(t, "token-two"), newHost(t, "token-three")
 	clients := fmt.Sprintf("\n  - {name: alice, key: %q}", aliceKey) + clientEntry("bob", bobKey, "", "one")
 	g := startGateway(t, clients, one.endpoint("one"))
-	const said = `msg="Client may use all hosts, also those added later" client=`
-	const saidNoKey = `level=WARN msg="Client may use all hosts WITHOUT A KEY, also those added later" client=house`
+	const said = `msg="Client may use all endpoints, also those added later" client=`
+	const saidNoKey = `level=WARN msg="Client may use all endpoints WITHOUT A KEY, also those added later" client=house`
 	require.Contains(t, g.logs.String(), said+"alice")
 	require.NotContains(t, g.logs.String(), said+"bob")
 	g.answers(aliceKey, "one")

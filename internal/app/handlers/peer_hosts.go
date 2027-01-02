@@ -12,14 +12,36 @@ import (
 	"github.com/thushan/olla/pkg/format"
 )
 
+// PeerHostShare is what may be used of a host behind a linked gateway from here, as that
+// gateway says it: not all it has, but what this Olla's key is allowed there.
+type PeerHostShare struct {
+	// Places is how many requests may run there at most from here.
+	Places int `json:"places"`
+	// InUse is how many of those are taken, by this Olla and by others.
+	InUse int `json:"in_use"`
+}
+
+// shareOf is the share of a host, and nil when the gateway has none to tell or counts no
+// places, so that the card keeps what it always showed.
+func shareOf(host *domain.FleetHost) *PeerHostShare {
+	share := host.ForYou
+	if share == nil || share.Places <= 0 {
+		return nil
+	}
+	return &PeerHostShare{Places: share.Places, InUse: max(0, share.Places-min(max(share.Free, 0), share.Places))}
+}
+
 // PeerHostStatus is a host behind a linked gateway, in the words that EndpointSummary has for
 // an own one. A name is only unique within its gateway.
 type PeerHostStatus struct {
 	// Places is what the gateway there counts, for everybody who uses the host.
 	Places *domain.EndpointLoad `json:"places,omitempty"`
-	ID     string               `json:"id"`
-	Name   string               `json:"name"`
-	Type   string               `json:"type"`
+	// Share is what may be used of this host from here. It is absent when the gateway has no
+	// share to tell, such as an older one, or counts no places.
+	Share *PeerHostShare `json:"share,omitempty"`
+	ID    string         `json:"id"`
+	Name  string         `json:"name"`
+	Type  string         `json:"type"`
 	// Status is "unknown" when the gateway has not said anything lately.
 	Status       string                     `json:"status"`
 	LoadedModels []domain.LoadedModelStatus `json:"loaded_models,omitzero"`
@@ -43,7 +65,7 @@ func (a *Application) peerHostStatuses(ctx context.Context, endpoint *domain.End
 		host := &hosts[i]
 		status := PeerHostStatus{
 			ID: peerHostID(endpointID, host.Name), Name: host.Name, Type: host.Type, Status: host.Status, Places: host.Places,
-			Paused: host.Paused, ComingModel: host.ComingModel,
+			Paused: host.Paused, ComingModel: host.ComingModel, Share: shareOf(host),
 			LoadedModels: slices.Clone(host.LoadedModels),
 		}
 		// What the gateway there says of the host's speed. An older one says none, and then
@@ -110,6 +132,7 @@ func hashPeerHosts(h hash.Hash, hosts []PeerHostStatus) {
 		hashLoadedModels(h, host.LoadedModels)
 		hashReport(h, host.Places)
 		hashRecentPerf(h, host.Recent)
+		hashReport(h, host.Share)
 	}
 }
 

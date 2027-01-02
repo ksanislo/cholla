@@ -172,10 +172,10 @@ class Mock:
 class Saguaro(Mock):
     """A mock Saguaro. The first model is the real one, the others are aliases of it."""
 
-    def __init__(self, fleet, name, models, slots=2, tps=1):
+    def __init__(self, fleet, name, models, slots=2, tps=1, chunks=60):
         self.fleet, self.name, self.port = fleet, name, free_port()
         self.args = [fleet.mock_bin, "--addr", f"127.0.0.1:{self.port}", "--name", name, "--saguaro", str(slots),
-                     "--models", ",".join(models), "--tps", str(tps), "--stream-chunks", "60"]
+                     "--models", ",".join(models), "--tps", str(tps), "--stream-chunks", str(chunks)]
         self.start()
 
     control = "/_mock/saguaro"
@@ -873,7 +873,7 @@ def shown_behind(f, peer="peer"):
     return {h["name"]: h for e in entries if e["name"] == peer for h in e.get("hosts", [])}
 
 
-def saguaro_pair(f, allow=True, y_bin=None):
+def saguaro_pair(f, show=True, y_bin=None):
     """Two gateways that list each other, each with two Saguaros of the same names. The far one
     lets the near one use only its first."""
     GIB = 1 << 30
@@ -888,14 +888,18 @@ def saguaro_pair(f, allow=True, y_bin=None):
     key = {side: f"gateway-{side}-0123456789" for side in "xy"}
 
     def side(me, other):
-        may = {"show_hosts": True} if allow else {}
+        # show is True, False or None: what the operator wrote for the client that may see them.
+        may = {} if show is None else {"show_hosts": show}
         return {
             "peer_key": key[me],
             "peer": {"max_active": 3},
             "proxy": {"queue": {"enabled": True, "max_wait": "20s"}},
             "clients": [
-                {"name": f"secret-{other}", "key": key[other], "keychain": {"gpu": {"key": f"{other}-on-gpu"}}, **may},
+                # A limit of its own, so that the gateway it belongs to has a share to be told.
+                {"name": f"secret-{other}", "key": key[other], "max_concurrent": 8, "keychain": {"gpu": {"key": f"{other}-on-gpu"}}, **may},
                 {"name": "user", "key": f"user-of-{me}-0123456789", "keychain": {"gpu": {"key": "u-on-gpu"}, "spare": {"key": "u-on-spare"}, "peer": {"key": key[me]}}},
+                {"name": "closed", "key": f"closed-of-{me}-0123456789", "keychain": {"gpu": {"key": f"{me}-on-gpu"}}, "show_hosts": False},
+                {"name": "limited", "key": f"limited-of-{me}-0123456789", "keychain": {"gpu": {"key": f"{me}-on-gpu"}}, "show_hosts": "limited"},
             ],
         }
 
@@ -924,6 +928,7 @@ def scenario_peers_hosts(f):
     got = {k: gpu[k] for k in same}
     f.check("with all that the peer itself shows of it", got == want and got["host"]["hardware"]["cards"][0]["name"] == "card-y", (got, want))
     f.check("and its places", gpu["places"]["max_active"] == 4, gpu["places"])
+    f.check("and what may be used of it from here", gpu.get("share", {}).get("places") == 4 and gpu["share"]["in_use"] == 0, gpu.get("share"))
 
     def raw(who, query=""):
         return json.dumps(get_json(y.port, f"/olla/fleet{query}", headers=bearer(who))[1])
@@ -931,11 +936,23 @@ def scenario_peers_hosts(f):
     asked = raw(key["x"], "?hosts=")
     f.check("the report has no addresses, clients or keys", not any(s in asked for s in ("127.0.0.1", "secret", "0123456789")), asked)
     f.check("the hosts are only sent when asked for", '"hosts"' not in raw(key["x"]))
-    f.check("nor to another client", '"hosts"' not in raw("user-of-y-0123456789", "?hosts="))
+    f.check("nor to another client", '"hosts"' not in raw("closed-of-y-0123456789", "?hosts="))
+    f.check("and to a client that wrote nothing, all of them", '"hosts"' in raw("user-of-y-0123456789", "?hosts="))
+
+    shown = json.loads(raw("limited-of-y-0123456789", "?hosts="))
+    far = {h["name"]: h for h in shown["hosts"]}
+    f.check("a client with show_hosts: limited sees its own share of each host",
+            bool(far) and all(h.get("for_you", {}).get("places") for h in far.values()), far)
+    f.check("and nothing of the places of the host, of what runs there, or of the machine",
+            not any(s in raw("limited-of-y-0123456789", "?hosts=") for s in ("places\":{", "hardware", "loaded_models", "overtake", "running")), shown)
+    f.check("nor of the room this gateway has", shown["free"] == 0 and
+            all(m["slots"]["loaded"] == 0 and m["slots"]["empty"] == 0 and not m["free"] for m in shown["data"]), shown["data"])
 
     y.send([user("busy")], model="deep", stream=True, headers=bearer(key["x"]))
     took = wait_for(lambda: shown_behind(f)["gpu"]["places"]["running"] == 1, 6, "a taken place shown")
     f.check(f"a taken place is shown ({took:.1f}s)", took < 4)
+    took = wait_for(lambda: shown_behind(f)["gpu"]["share"]["in_use"] == 1, 6, "our request counted against the share")
+    f.check(f"and it counts against what may be used of it ({took:.1f}s)", took < 4)
 
     page = get_json(f.port, "/internal/status/models?catalogue=true")[1]["catalogue"]
     columns = [(h["name"], h.get("via")) for h in page["hosts"]]
@@ -1038,9 +1055,9 @@ def scenario_peers_named_hosts(f):
 
 
 def scenario_peers_hosts_off(f):
-    y, _, _, key = saguaro_pair(f, allow=False)
+    y, _, _, key = saguaro_pair(f, show=False)
     time.sleep(4)
-    f.check("without show_hosts nothing is shown", shown_behind(f) == {} == shown_behind(y), shown_behind(f))
+    f.check("with show_hosts: false nothing is shown", shown_behind(f) == {} == shown_behind(y), shown_behind(f))
 
 
 def scenario_peers_hosts_older(f):
@@ -3811,6 +3828,67 @@ def scenario_ranking(f):
     f.check("and logged once", (f.dir / "olla.log").read_text().count("keeping the last good one") == 1)
 
 
+def scenario_soonest(f):
+    """An urgent request goes to the host that would give the first word soonest, and says so."""
+    # a takes a second to give the first word, b a twentieth of it. a is of the higher standing
+    # and holds two at a time, so four at a time put two on each.
+    slow, quick = Saguaro(f, "a", ["m"], 2, tps=3, chunks=6), Saguaro(f, "b", ["m"], 2, tps=60, chunks=6)
+    for host in (slow, quick):
+        host.set(settle=False, capacity=True, request_state="real")
+    f.start_olla([saguaro_endpoint(slow, 100, 2, ["m"]), saguaro_endpoint(quick, 90, 2, ["m"])],
+                 proxy={"queue": QUEUE, "rank_routing": {"enabled": True, "rank_header": "X-Test-Rank", "default_rank": 5}})
+
+    def counts():
+        seen = {}
+        for row in get_json(f.port, "/internal/stats/requests")[1].get("recent", []):
+            # A request of before the host said what it had read of the prompt measures nothing.
+            if row.get("cached_tokens") is None:
+                continue
+            seen[row["host"]] = seen.get(row["host"], 0) + 1
+        return seen
+
+    def ask(rank, path=OPENAI):
+        # The prompt has to be longer than the 400 tokens a Saguaro says it read from its own
+        # cache, or there is nothing of it left to measure the reading by.
+        return f.send([{"role": "system", "content": LONG_SYSTEM}, user(f"soon {time.monotonic()}")],
+                      "m", stream=True, path=path, headers={"X-Test-Rank": str(rank)})
+
+    # Each host needs five requests of its own before anything can be said about how soon it
+    # answers, and the order of the day is a, so the warm-up asks at the standing of the day.
+    for _ in range(8):
+        if counts().get("a", 0) >= 5 and counts().get("b", 0) >= 5:
+            break
+        begun = [threading.Thread(target=lambda i=i: ask(5).drain(), daemon=True) for i in range(4)]
+        for t in begun:
+            t.start()
+        for t in begun:
+            t.join(30)
+
+    def rank_nine(path=OPENAI):
+        r = ask(9, path)
+        return r.endpoint, r.headers.get("X-Olla-Routing-Reason"), r.drain()
+
+    host, reason, _ = rank_nine()
+    f.check("the urgent request goes to the host that would answer soonest", host == "b", (host, counts()))
+    f.check("and the answer says why", (reason or "").startswith("soonest_first_token:"), reason)
+    host, reason, _ = rank_nine(ANTHROPIC)
+    f.check("on the Anthropic route too", host == "b" and (reason or "").startswith("soonest_first_token:"), (host, reason))
+    r = ask(5)
+    host, reason = r.endpoint, r.headers.get("X-Olla-Routing-Reason")
+    f.check("a request of the standing of the day goes by the order", host == "a" and not (reason or "").startswith("soonest"), (host, reason))
+    r.drain()
+
+    # A host that has yet to load the model is not chosen for how quick its reading was.
+    quick.set(settle=False, unloaded=True)
+    time.sleep(3)
+    host, reason, _ = rank_nine()
+    f.check("one that must load the model is left alone", host == "a" and not (reason or "").startswith("soonest"), (host, reason))
+    quick.set(settle=False, unloaded=False)
+    time.sleep(3)
+    host, reason, _ = rank_nine()
+    f.check("and it takes the request once it holds the model", host == "b", (host, reason))
+
+
 def scenario_dashboard(f):
     """A proxy that has logged a visitor in opens the dashboard for them, and nothing else."""
     a = Mock(f, "a", ["m"], "m")
@@ -5039,7 +5117,7 @@ def scenario_history(f):
         return lines
 
     def files():
-        return sorted(folder.glob("history-v1-*.jsonl"))
+        return sorted(folder.glob("history-v2-*.jsonl"))
 
     for i in range(3):
         f.send([user(f"my secret plan {i}")], headers={"X-Session-Id": "secret-session"})
@@ -5091,7 +5169,7 @@ def scenario_history(f):
     f.send([user("for systemd")])
     wait_for(lambda: count() == 1, 15, "the numbers")
     stop()
-    f.check("the folder that systemd gives is used", bool(list(state.glob("olla-history/history-v1-*.jsonl"))), list(state.rglob("*")))
+    f.check("the folder that systemd gives is used", bool(list(state.glob("olla-history/history-v2-*.jsonl"))), list(state.rglob("*")))
 
 
 def scenario_history_questions(f):
@@ -5156,7 +5234,7 @@ def scenario_history_questions(f):
     for conn in busy:
         conn.close()
     f.check("a stop does not wait for them", stopped < 1, f"{stopped:.1f}s")
-    written = folder / f"history-v1-{datetime.datetime.now(datetime.timezone.utc):%Y-%m-%d}.jsonl"
+    written = folder / f"history-v2-{datetime.datetime.now(datetime.timezone.utc):%Y-%m-%d}.jsonl"
     log = (f.dir / "olla.log").read_text()
     f.check("and writes all", written.exists() and '"m"' in written.read_text() and "not written completely" not in log)
     print(f"      history_questions: {size >> 20} MB of files read in {whole:.1f}s, {took:.2f}s after 20 that left, stopped in {stopped:.2f}s, at most {memory} MB of memory", flush=True)

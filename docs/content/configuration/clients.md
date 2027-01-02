@@ -57,7 +57,8 @@ Clients send their key as `Authorization: Bearer <key>` or `X-Api-Key: <key>`, s
 | `or_better` | `false` gives the client exactly the [ranked](../concepts/model-ranking.md#names) model that it names, or lets it wait. Default: a better one may answer while that cannot be had |
 | `any_model` | The task that answers [unknown and missing model names](#any-model). Default: they get a `404` |
 | `swap_protect` | Replaces [`proxy.model_affinity.swap_protect`](../concepts/load-balancing.md#avoid-swapping-models-that-are-in-use) for this client's chats, for example longer for agents that pause between turns |
-| `show_hosts` | `true` lets a linked gateway that uses this key [show the hosts that this client may use](../concepts/peers.md#hosts), with their models, hardware and errors, and ask for one of them by name. Needs a key. Default: `false` |
+| `limit_group` | The name under [`limit_groups`](#limit-groups) whose limits this client shares with the others of that name. Default: it stands alone |
+| `show_hosts` | What a linked gateway that uses this key [sees of the hosts that this client may use](../concepts/peers.md#hosts): `true` for all of them, with their models, hardware and errors, and to ask for one of them by name; `"limited"` for its own share of each and the models it may use; `false` for none. Needs a key. Default: all of them |
 | `allow_all_paths` | `true` lifts the [restriction on paths](#what-a-client-can-call). Default: `false` |
 
 `${VAR}` and `_file` work as in [endpoint auth](endpoint-auth.md#environment-variable-interpolation). Changes count [without a restart](#changes).
@@ -91,7 +92,26 @@ clients:
 - It works with `trusted_networks`. Everybody on them then reaches each new host without a key, so think of that when you add one.
 - A client with a keychain and no `hosts` gets exactly what is listed, and with `keychain: {}` nothing. A `keychain:` line without a value is an error, because it could mean either.
 - `keychain`, `hosts` and `excluded` anywhere but under a client are an error, since a client that has lost its keychain to a wrong indentation could use everything. Shared parts can be in a top-level key that begins with `x-`.
-- The log names each client that may use all hosts, at the start and when a change makes it so, with a warning if it needs no key. `--validate-config` lists them too.
+- The log names each client that may use all endpoints, at the start and when a change makes it so, with a warning if it needs no key. `--validate-config` lists them too.
+
+## Limits a Side Shares {#limit-groups}
+
+Several keys of one side, such as one per agent, each get their own `max_concurrent` unless you say otherwise, and the side then has as many as it has keys times that. `limit_group` puts them under one limit instead:
+
+```yaml
+limit_groups:
+  agents:
+    max_concurrent: 8          # over all of them, on every endpoint
+    hosts:
+      big-server: 4            # and on this one
+
+clients:
+  - {name: alice, key_hash: "sha256:...", limit_group: agents}
+  - {name: bob, key_hash: "sha256:...", limit_group: agents}
+  - {name: voice, key_hash: "sha256:..."}       # stands alone, as before
+```
+
+The limit counts the requests of the whole group, those waiting at a [linked gateway](../concepts/peers.md) included, and is released once per request like every other. **A client's own `max_concurrent` still counts** beside it, and so does [`leave_free`](#settings). A client that names a group that is not there, or a host that is not an endpoint, is refused at the start and by `--validate-config`. A group that no client is in is not: it limits nobody until a client joins it. A change of a group counts [without a restart](#changes), like a change of the clients in it.
 
 ## Keys as Hashes {#key-hash}
 

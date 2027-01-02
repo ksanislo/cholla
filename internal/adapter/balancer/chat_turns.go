@@ -211,7 +211,7 @@ func (a *Admission) noteWaitFor(w *waiter, found *domain.WaitFor, now time.Time)
 	}
 	if a.logger != nil && w.waitsFor != found.Host {
 		id, _ := w.ctx.Value(constants.ContextRequestIdKey).(string)
-		a.logger.Info("Request waits for recent chats with another model to be over, as no other host can take it",
+		a.logger.Info("Request waits for recent chats with another model to be over, as no other endpoint can take it",
 			"endpoint", found.Host, "loaded", found.Model, "for", found.Until.Sub(now).Round(time.Second).String(), "request_id", id)
 	}
 	w.waitsFor = found.Host

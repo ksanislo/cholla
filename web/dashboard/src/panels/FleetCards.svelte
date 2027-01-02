@@ -27,7 +27,7 @@
   // A linked gateway is no host, and may have the name of one behind it.
   const sections = $derived(
     [
-      { id: 'hosts', title: 'Hosts', cards: cards.filter((c) => !c.endpoint.peer) },
+      { id: 'hosts', title: 'Endpoints', cards: cards.filter((c) => !c.endpoint.peer) },
       { id: 'peers', title: 'Peers', cards: cards.filter((c) => c.endpoint.peer) },
     ].filter((s) => s.cards.length > 0)
   );
@@ -67,7 +67,7 @@
     {#if config.error}
       <div class="banner stale" role="alert">
         <span class="glyph" aria-hidden="true">◐</span>
-        <span class="banner-message">The config file cannot be used, the clients and hosts read {fmtAgo(config.loaded_at, now)} stay in force: {config.error}</span>
+        <span class="banner-message">The config file cannot be used, the clients and endpoints read {fmtAgo(config.loaded_at, now)} stay in force: {config.error}</span>
       </div>
     {/if}
     {#if config.needs_restart?.length}
@@ -100,13 +100,13 @@
           </header>
 
           {#if via}
-            <div class="card-dim"><span class="card-via" title="This host is behind the linked gateway {via.name}, which decides what runs on it">{viaText(via)}</span></div>
+            <div class="card-dim"><span class="card-via" title="This endpoint is behind the linked gateway {via.name}, which decides what runs on it">{viaText(via)}</span></div>
           {/if}
 
           {#if linkOnly}
             {#if e.paused}<div class="card-pause"><strong>{pausedText(e.paused)}</strong></div>{/if}
           {:else if (via ?? e).paused === 'held'}
-            <div class="card-pause" title="Only this Cholla keeps to this hold. It is no state of the host, and others may still use it">
+            <div class="card-pause" title="Only this Cholla keeps to this hold. It is no state of the endpoint, and others may still use it">
               <strong>{pausedText('held')}</strong>, gets no new requests from this Cholla
               {@render holdReasons((via ?? e).holds)}
             </div>
@@ -172,6 +172,12 @@
             </div>
           {/if}
 
+          {#if via && e.share}
+            <div class="card-places" title="What the gateway there allows this Cholla of the endpoint, of all it has">
+              <span><strong>{e.share.in_use} / {e.share.places}</strong> in use of the places allowed here</span>
+            </div>
+          {/if}
+
           {#if via && allowedText(via, viaLoad)}
             <div class="card-dim">{allowedText(via, viaLoad)}</div>
           {/if}
@@ -181,7 +187,7 @@
           {/if}
 
           {#if (via ?? e).join_at_percent && !linkOnly}
-            <div class="card-dim">gets new chats once the hosts before it are {(via ?? e).join_at_percent}% full</div>
+            <div class="card-dim">gets new chats once the endpoints before it are {(via ?? e).join_at_percent}% full</div>
           {/if}
 
           {#if classText(via ?? e) && !linkOnly}
@@ -241,7 +247,7 @@
 
 {#if unknown?.answered_by}
   <div class="section card-dim" data-testid="fleet-default" title="default_model in the config, or the task called default in the ranking">
-    Unknown or missing model names are answered by <strong>{unknown.answered_by}</strong>{#if unknown.unavailable}, which no host has at the moment{/if}
+    Unknown or missing model names are answered by <strong>{unknown.answered_by}</strong>{#if unknown.unavailable}, which no endpoint has at the moment{/if}
   </div>
 {/if}
 
@@ -281,7 +287,7 @@
       {/each}
     </ol>
     {#if unanswered.length > 0}
-      <div class="card-dim" title="No host has the model where they start, or a better one">no host can answer: {unanswered.join(', ')}</div>
+      <div class="card-dim" title="No endpoint has the model where they start, or a better one">no endpoint can answer: {unanswered.join(', ')}</div>
     {/if}
   </div>
 {/if}

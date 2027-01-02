@@ -32,7 +32,7 @@ const (
 )
 
 // ErrLinkDead means the host's kernel stopped acknowledging data on an open connection.
-var ErrLinkDead = errors.New("host stopped acknowledging data, the link to it is presumed dead")
+var ErrLinkDead = errors.New("endpoint stopped acknowledging data, the link to it is presumed dead")
 
 // DialBackend opens a connection to a backend that ends by itself once the link is dead.
 // keepAlive is how long the connection may be quiet before the first probe.

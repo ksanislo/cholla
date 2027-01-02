@@ -203,10 +203,17 @@ func WithTicket(ctx context.Context, ticket *Ticket) context.Context {
 
 // TicketFrom returns the request's ticket, or a new one.
 func TicketFrom(ctx context.Context) *Ticket {
-	if ticket, ok := ctx.Value(ticketContextKey{}).(*Ticket); ok {
+	if ticket := TicketOf(ctx); ticket != nil {
 		return ticket
 	}
 	return &Ticket{}
+}
+
+// TicketOf returns the request's ticket, or nil when it has none. Unlike TicketFrom it takes no
+// care of one that is not there, so that a caller that only looks costs nothing.
+func TicketOf(ctx context.Context) *Ticket {
+	ticket, _ := ctx.Value(ticketContextKey{}).(*Ticket)
+	return ticket
 }
 
 // AdmissionError means that a request was not started because there is no place for it. It

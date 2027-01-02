@@ -87,7 +87,11 @@ func (f *fleetOfHosts) setBackend(used int64, share *float64) {
 }
 
 func gateway(show bool) *domain.Client {
-	return &domain.Client{Name: "gateway", ShowHosts: show, Keychain: map[string]domain.ClientCredential{"ready": {}, "held": {}, "peer": {}}}
+	view := domain.HostView{Access: domain.HostsNone}
+	if show {
+		view = domain.HostView{Access: domain.HostsFull, Named: true}
+	}
+	return &domain.Client{Name: "gateway", Hosts: view, Keychain: map[string]domain.ClientCredential{"ready": {}, "held": {}, "peer": {}}}
 }
 
 func (f *fleetOfHosts) ask(ctx context.Context, client *domain.Client, query string) (report domain.FleetReport, body string, took time.Duration) {
@@ -163,7 +167,7 @@ func TestFleetHosts(t *testing.T) {
 	assert.Nil(t, grown.Hosts[0].Details)
 	assert.NotNil(t, grown.Hosts[1].Details)
 
-	nothing, body, _ := f.ask(t.Context(), &domain.Client{Name: "gateway", ShowHosts: true}, "?hosts=")
+	nothing, body, _ := f.ask(t.Context(), &domain.Client{Name: "gateway", Hosts: domain.HostView{Access: domain.HostsFull, Named: true}}, "?hosts=")
 	assert.NotEmpty(t, nothing.HostsRevision)
 	assert.Contains(t, body, `"hosts":[]`)
 }
@@ -259,7 +263,7 @@ func TestFleetHosts_LargeReport(t *testing.T) {
 	t.Parallel()
 	f := newFleetOfHosts()
 	var endpoints []*domain.Endpoint
-	client := &domain.Client{Name: "gateway", ShowHosts: true, Keychain: map[string]domain.ClientCredential{}}
+	client := &domain.Client{Name: "gateway", Hosts: domain.HostView{Access: domain.HostsFull, Named: true}, Keychain: map[string]domain.ClientCredential{}}
 	for i := range domain.MaxFleetHosts + 6 {
 		host := &domain.Endpoint{Name: "h" + strconv.Itoa(100+i), URLString: "http://h" + strconv.Itoa(i), Availability: domain.NewAvailability(nil, false, 0)}
 		var models []domain.InstalledModel
@@ -429,7 +433,7 @@ func TestFleetHosts_RoutedNewsEndsTheWait(t *testing.T) {
 // change, and the size of an answer after one host has changed.
 func BenchmarkFleetHosts_Routed(b *testing.B) {
 	f := newFleetOfHosts()
-	client := &domain.Client{Name: "gateway", ShowHosts: true, Keychain: map[string]domain.ClientCredential{}}
+	client := &domain.Client{Name: "gateway", Hosts: domain.HostView{Access: domain.HostsFull, Named: true}, Keychain: map[string]domain.ClientCredential{}}
 	var endpoints []*domain.Endpoint
 	for i := range domain.MaxFleetHosts {
 		host := &domain.Endpoint{Name: "gpu-" + strconv.Itoa(100+i), URLString: "http://h" + strconv.Itoa(i), Status: domain.StatusHealthy, Availability: domain.NewAvailability(nil, false, 0)}
@@ -487,4 +491,127 @@ func TestNamedHosts_Report(t *testing.T) {
 	report, _, _ := f.ask(ctx, gateway(true), "?hosts=")
 	require.Len(t, report.Hosts, 1)
 	assert.Equal(t, "held", report.Hosts[0].Name)
+}
+
+// What a client with show_hosts: limited gets: its own share of each host and the models it may
+// use, and nothing of the places of the host, of what runs there, or of the machine.
+func TestFleetHosts_Limited(t *testing.T) {
+	t.Parallel()
+	f := newFleetOfHosts()
+	f.SetSharesFn(func(_ context.Context, endpoints []*domain.Endpoint) map[string]*domain.FleetShare {
+		shares := map[string]*domain.FleetShare{}
+		for _, e := range endpoints {
+			shares[e.Name] = &domain.FleetShare{Free: 2, Places: 3, Overtake: []int{0, 1}, Queued: 5, ContextTotal: 160_000, ContextActive: 16_000}
+		}
+		return shares
+	})
+	limited := &domain.Client{Name: "gateway", Hosts: domain.HostView{Access: domain.HostsLimited},
+		Keychain: map[string]domain.ClientCredential{"ready": {}, "held": {}}}
+
+	report, body, _ := f.ask(t.Context(), limited, "?hosts=")
+	require.Len(t, report.Hosts, 2, "the peer is not one of its hosts")
+	for _, host := range report.Hosts {
+		assert.Nil(t, host.Places, host.Name)
+		assert.Empty(t, host.ComingModel, host.Name)
+		assert.Empty(t, host.LoadedModels, host.Name)
+		assert.Equal(t, "healthy", host.Status, host.Name)
+		require.NotNil(t, host.ForYou, host.Name)
+		assert.Equal(t, 3, host.ForYou.Places, host.Name)
+		if host.Details != nil {
+			assert.Nil(t, host.Details.Host, host.Name)
+		}
+	}
+	for _, word := range []string{"secret", "card", "hardware", "overtake", "queued", "context_total", "context_active", "program", "1.4.5", "running", "max_active"} {
+		assert.NotContains(t, body, word)
+	}
+
+	assert.Equal(t, "held", report.Hosts[0].Paused)
+	assert.Zero(t, report.Hosts[0].ForYou.Free, "a held host has no place for it")
+	ready := report.Hosts[1]
+	assert.Equal(t, 2, ready.ForYou.Free)
+	require.NotNil(t, ready.Details)
+	require.Len(t, ready.Details.Models, 2)
+	assert.Equal(t, "Big", ready.Details.Models[0].Model)
+	assert.Equal(t, []string{"nick"}, ready.Details.Models[0].Aliases)
+	assert.Zero(t, ready.Details.Models[0].Slots, "the room the host has is not for it")
+	assert.Equal(t, "Small", ready.Details.Models[1].Model)
+	assert.Equal(t, int64(4096), ready.Details.Models[1].Context)
+
+	// The room that comes and goes is no news to it, so it does not ask again for nothing.
+	have := "?hosts=" + string(report.HostsRevision) + "&details=" + report.Hosts[0].Revision + "." + ready.Revision
+	f.running = 3
+	f.setBackend(9<<30, nil)
+	again, _, _ := f.ask(t.Context(), limited, have)
+	assert.Empty(t, again.Hosts, "it has what it may see")
+	assert.Equal(t, report.HostsRevision, again.HostsRevision)
+
+	// Naming a host for a request is show_hosts: true, not this.
+	assert.NotContains(t, body, "abilities")
+}
+
+// A caller that asks for the share gets what it may use of each host, and nothing else changes.
+func TestFleetHosts_ShareAsked(t *testing.T) {
+	t.Parallel()
+	f := newFleetOfHosts()
+	f.SetSharesFn(func(_ context.Context, endpoints []*domain.Endpoint) map[string]*domain.FleetShare {
+		shares := map[string]*domain.FleetShare{}
+		for _, e := range endpoints {
+			shares[e.Name] = &domain.FleetShare{Free: 2, Places: 3, Overtake: []int{0, 1}, Queued: 5, ContextTotal: 160_000, ContextActive: 16_000}
+		}
+		return shares
+	})
+	plain, body, _ := f.ask(t.Context(), gateway(true), "?hosts=")
+	assert.NotContains(t, body, "for_you", "nobody gets it who does not ask")
+
+	report, body, _ := f.ask(t.Context(), gateway(true), "?hosts=&share=")
+	require.Len(t, report.Hosts, 2)
+	for _, host := range report.Hosts {
+		require.NotNil(t, host.ForYou, host.Name)
+		assert.Equal(t, 3, host.ForYou.Places, host.Name)
+		assert.Equal(t, map[string]int{"held": 0, "ready": 2}[host.Name], host.ForYou.Free, host.Name)
+	}
+	assert.Empty(t, report.Abilities, "it is no caller that routes by host")
+	assert.Empty(t, report.HostNames)
+	assert.Equal(t, plain.Revision, report.Revision, "routing sees no change")
+	assert.NotContains(t, body, "host_names")
+
+	closed, closedBody, _ := f.ask(t.Context(), gateway(false), "?hosts=&share=")
+	assert.Empty(t, closed.Hosts)
+	assert.NotContains(t, closedBody, "for_you")
+
+	limited, _, _ := f.ask(t.Context(), &domain.Client{Name: "gateway", Hosts: domain.HostView{Access: domain.HostsLimited},
+		Keychain: map[string]domain.ClientCredential{"ready": {}}}, "?hosts=")
+	require.Len(t, limited.Hosts, 1)
+	assert.NotNil(t, limited.Hosts[0].ForYou, "one that sees only its share does not have to ask")
+}
+
+// The report itself says nothing of the room for one that sees only its own share, and says all
+// of it to everybody else.
+func TestLimitReport(t *testing.T) {
+	t.Parallel()
+	report := domain.FleetReport{Free: 6, Models: []domain.FleetModel{{
+		ID: "Big", Step: domain.FleetStepLoaded, Free: 3, Places: 4, Overtake: []int{0, 1},
+		Slots: domain.FleetSlots{Loaded: 2, Empty: 1}, Context: 4096,
+	}}}
+	for name, client := range map[string]*domain.Client{
+		"no client keys": nil,
+		"full":           {Hosts: domain.HostView{Access: domain.HostsFull, Named: true}},
+	} {
+		limitReport(&report, client)
+		assert.Equal(t, 6, report.Free, name)
+		assert.Equal(t, domain.FleetSlots{Loaded: 2, Empty: 1}, report.Models[0].Slots, name)
+		assert.Equal(t, 3, report.Models[0].Free, name)
+		assert.Equal(t, 4, report.Models[0].Places, name)
+		assert.Equal(t, []int{0, 1}, report.Models[0].Overtake, name)
+	}
+	limit := &domain.Client{Hosts: domain.HostView{Access: domain.HostsLimited}}
+	limitReport(&report, limit)
+	assert.Zero(t, report.Free)
+	assert.Zero(t, report.Models[0].Free)
+	assert.Zero(t, report.Models[0].Places)
+	assert.Nil(t, report.Models[0].Overtake)
+	assert.Equal(t, domain.FleetSlots{}, report.Models[0].Slots)
+	assert.Equal(t, "Big", report.Models[0].ID, "the names it may use stay")
+	assert.Equal(t, domain.FleetStepLoaded, report.Models[0].Step)
+	assert.Equal(t, int64(4096), report.Models[0].Context)
 }

@@ -138,4 +138,15 @@ func TestPlaces(t *testing.T) {
 	app.admissionStatsFn = nil
 	response, _, _ = ask(client)
 	assert.Nil(t, response.Running, "not counted is not 0")
+
+	// A group is one limit over all of its clients, so it caps what this one is told too.
+	grouped := *client
+	grouped.LeaveFree = 0
+	grouped.Group = &domain.LimitGroup{Name: "shared", MaxConcurrent: 3, Hosts: map[string]int{"own-limit": 1}}
+	response, hosts, _ = ask(&grouped)
+	assert.EqualValues(t, 3, response.PlacesForYou, "the group's own limit")
+	assert.EqualValues(t, 1, *hosts["own-limit"].Places)
+	client.LeaveFree = 1
+	response, _, _ = ask(client)
+	assert.EqualValues(t, 10-1, response.PlacesForYou, "one outside the group is not held back")
 }

@@ -138,3 +138,81 @@ func TestHistoryHandler_Busy(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 	assert.Equal(t, "5", w.Header().Get("Retry-After"))
 }
+
+// Two endpoints of one machine behind one link are two rows, each naming the one that answered.
+func TestHistoryHandler_TheEndpointBehindALink(t *testing.T) {
+	t.Parallel()
+	f, _ := newClientFleet(t, true, nil)
+	log := stats.NewRequestLog()
+	f.app.SetHistory(history.New(log, history.Place{}, func(string) bool { return true }, f.app.logger))
+	log.KeepSettled()
+	for _, behind := range []string{"box-a", "box-a", "box-b", ""} {
+		done := log.Begin(domain.RequestAbout{Started: time.Now(), ID: behind, Client: "alice", Model: "m", Task: "voice"}, domain.StickyAffinity{})
+		done.Attempt(&domain.Endpoint{Name: "north", Peer: true}, "m")
+		done.NotePeerAnswer(behind, "m")
+		log.Finish(done, domain.RequestOutcome{Status: http.StatusOK})
+	}
+
+	type row struct {
+		Host   *string `json:"host"`
+		Behind *string `json:"behind"`
+		Count  int64   `json:"count"`
+	}
+	ask := func(by string) []row {
+		w := httptest.NewRecorder()
+		f.app.historyHandler(w, httptest.NewRequest("GET", historyPath+"?by="+by, nil))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var got struct {
+			Groups []row `json:"groups"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+		return got.Groups
+	}
+
+	groups := ask("host")
+	require.Len(t, groups, 3, "the two endpoints behind the link, and the link where nothing behind it was said")
+	var counted int64
+	var named []string
+	for _, g := range groups {
+		counted += g.Count
+		require.NotNil(t, g.Host)
+		if g.Behind != nil {
+			named = append(named, *g.Behind)
+		}
+	}
+	assert.ElementsMatch(t, []string{"box-a", "box-b"}, named)
+	assert.EqualValues(t, 4, counted, "an endpoint is counted where it answered, and never the link")
+
+	withoutHost := ask("task")
+	require.Len(t, withoutHost, 1)
+	assert.EqualValues(t, 4, withoutHost[0].Count)
+	assert.Nil(t, withoutHost[0].Behind, "a question that does not name the host says nothing of it")
+	assert.Nil(t, withoutHost[0].Host)
+}
+
+// The history of requests keeps the name as the record keeps it: one model, one name, in the
+// spelling of the host that answered, for the groups written from then on.
+func TestHistoryHandler_ModelSpelling(t *testing.T) {
+	t.Parallel()
+	app := &Application{logger: &mockStyledLogger{}}
+	log := stats.NewRequestLog()
+	app.SetHistory(history.New(log, history.Place{}, func(string) bool { return true }, app.logger))
+	log.KeepSettled()
+	ep := &domain.Endpoint{Name: "s"}
+	ep.Availability = domain.NewAvailability(nil, false, 0)
+	ep.Availability.SetInstalled([]domain.InstalledModel{{Name: "Qwen4-35B-A3B-UD-Q4_K_XL", Aliases: []string{"qwen4"}}})
+	for _, asked := range []string{"qwen4-35b-a3b-ud-q4_k_xl", "qwen4"} {
+		progress := log.Begin(domain.RequestAbout{Started: time.Now(), ID: asked, Model: asked}, domain.StickyAffinity{})
+		progress.Attempt(ep, asked)
+		log.Finish(progress, domain.RequestOutcome{Status: http.StatusOK})
+	}
+	from := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	w := httptest.NewRecorder()
+	app.historyHandler(w, httptest.NewRequest(http.MethodGet, historyPath+"?by=model&from="+from, nil))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var got history.Answer
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	require.Len(t, got.Groups, 1)
+	require.NotNil(t, got.Groups[0].Model)
+	assert.Equal(t, "Qwen4-35B-A3B-UD-Q4_K_XL", *got.Groups[0].Model)
+}

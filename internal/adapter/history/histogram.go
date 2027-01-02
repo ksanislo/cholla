@@ -69,11 +69,24 @@ func (h *histogram) merge(other *histogram) {
 
 // quantile returns the value that share of the others are below, or 0 if there are none.
 func (h *histogram) quantile(share float64) float64 {
-	place, before := share*float64(h.n-1), int64(0)
+	if h.n == 0 {
+		return 0
+	}
+	place := min(share*float64(h.n-1), float64(h.n-1))
+	below := math.Floor(place)
+	low, high := h.at(below), h.at(math.Ceil(place))
+	return low + (high-low)*(place-below)
+}
+
+// at returns the value of the kth request counted from none, taken as the middle of the part of
+// its bucket that is its own. Two of them may lie in buckets far apart, and then the truth is
+// anywhere between the two: quantile blends them rather than answering with the nearer one.
+func (h *histogram) at(k float64) float64 {
+	before := int64(0)
 	for _, b := range h.buckets {
-		if float64(before+b.n) > place {
+		if float64(before+b.n) > k {
 			low, high := bounds(b.index)
-			return low + (high-low)*(place-float64(before)+0.5)/float64(b.n)
+			return low + (high-low)*(k-float64(before)+0.5)/float64(b.n)
 		}
 		before += b.n
 	}

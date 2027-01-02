@@ -25,6 +25,8 @@ type PrioritySelector struct {
 	busyThreshold int64
 	// reservedAbove is the rank above which a request may use reserved slots.
 	reservedAbove int
+	// soonest says how soon each host would give the first token; nil knows nothing of it.
+	soonest Soonest
 	// queued is set when requests wait instead of going over an endpoint's limit.
 	queued bool
 }

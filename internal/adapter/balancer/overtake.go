@@ -188,7 +188,7 @@ func (p *PrioritySelector) goAhead(ctx context.Context, candidates []swapCandida
 		choice.Pick(chosen.URLString, chosenModel(candidates)(chosen))
 	}
 	if p.logger != nil {
-		p.logger.Info("Request goes ahead of a running one on a full host", "endpoint", chosen.Name, "rank", rankAt(ctx, chosen), "lowest_running", lowest)
+		p.logger.Info("Request goes ahead of a running one on a full endpoint", "endpoint", chosen.Name, "rank", rankAt(ctx, chosen), "lowest_running", lowest)
 	}
 }
 

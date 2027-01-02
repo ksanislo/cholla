@@ -517,7 +517,16 @@ func (p *PrioritySelector) selectAvoidingSwaps(ctx context.Context, routable []*
 	if constants.GetModelChoice(ctx).Levels() != nil {
 		picked = sparingRunning(candidates, picked)
 	}
-	chosen := p.selectByPriority(preferred(ctx, candidates, picked), chosenModel(candidates), candidateFill(candidates))
+	// Without a ticket of its own the request has no counted prompt, and the hosts are then
+	// told apart by what a usual prompt of theirs cost.
+	prompt := int64(0)
+	if ticket := domain.TicketOf(ctx); ticket != nil {
+		prompt = ticket.PromptTokens
+	}
+	// Nothing here knows where the conversation of this request is kept, so no host is told
+	// that it has read any of the prompt.
+	picked = p.pickSoonest(ctx, candidates, preferred(ctx, candidates, picked), prompt, "", false)
+	chosen := p.selectByPriority(picked, chosenModel(candidates), candidateFill(candidates))
 	p.loadAhead(ctx, candidates, chosen, now)
 	p.commit(ctx, candidates, chosen, now)
 	return chosen, nil
@@ -528,7 +537,7 @@ func (p *PrioritySelector) selectAvoidingSwaps(ctx context.Context, routable []*
 func errNothingSuitable() error {
 	return &domain.AdmissionError{
 		Status: http.StatusServiceUnavailable, RetryAfter: nothingSuitableRetryAfter,
-		Code: domain.RefusedNotLoaded, Reason: "no host has a suitable model loaded, and none may load one for this request",
+		Code: domain.RefusedNotLoaded, Reason: "no endpoint has a suitable model loaded, and none may load one for this request",
 	}
 }
 

@@ -48,9 +48,9 @@ const (
 	KindLost   = "failing"
 
 	partLine    = "waiting here"
-	partQueue   = "waiting at the host"
+	partQueue   = "waiting at the endpoint"
 	partRead    = "reading"
-	partMayWait = "reading or waiting at the host"
+	partMayWait = "reading or waiting at the endpoint"
 	partWrite   = "writing"
 	partPause   = "paused"
 )

@@ -136,7 +136,7 @@ describe('FleetCards', () => {
     const config = { loaded_at: new Date(Date.now() - 150e3).toISOString(), file: 'c' };
     await show({ endpoints: [base], config: { ...config, error: `client "a": ${EVIL}`, needs_restart: ['server.port', EVIL] } }, other, {});
     const text = part('config')!.textContent!.replace(/\s+/g, ' ');
-    expect(text).toContain(`the clients and hosts read 2m ago stay in force: client "a": ${EVIL}`);
+    expect(text).toContain(`the clients and endpoints read 2m ago stay in force: client "a": ${EVIL}`);
     expect(text).toContain(`only used after a restart: server.port, ${EVIL}`);
     expect(document.querySelector('img[onerror]')).toBeNull();
 
@@ -147,7 +147,7 @@ describe('FleetCards', () => {
   it('says what answers unknown model names, if anything does', async () => {
     const other = { enabled: false, clients: [], endpoints: [] };
     await show({ endpoints: [base], unknown_names: { answered_by: EVIL, unavailable: true } }, other, {});
-    expect(part('default')!.textContent!.replace(/\s+/g, ' ')).toContain(`are answered by ${EVIL}, which no host has at the moment`);
+    expect(part('default')!.textContent!.replace(/\s+/g, ' ')).toContain(`are answered by ${EVIL}, which no endpoint has at the moment`);
     expect(document.querySelector('img[onerror]')).toBeNull();
 
     await show({ endpoints: [base], unknown_names: { answered_by: 'chat' } }, other, {});
@@ -193,7 +193,7 @@ describe('FleetCards', () => {
 
   it('shows hosts behind a linked gateway like own ones, with a marker', async () => {
     const gpu = {
-      id: 'x', name: 'gpu', type: 'saguaro', status: 'healthy', places: { running: 1, others: 1, max_active: 4 },
+      id: 'x', name: 'gpu', type: 'saguaro', status: 'healthy', places: { running: 1, others: 1, max_active: 4 }, share: { places: 3, in_use: 1 },
       loaded_models: [{ model: `Big-${EVIL}`, in_use: true }], installed_models: [{ model: 'Small' }],
       host: { program: 'Saguaro', version: '1.4.5', error: { message: EVIL }, hardware: { ram_total: 68719476736, ram_available: 34359738368 } },
     };
@@ -216,11 +216,12 @@ describe('FleetCards', () => {
     expect(cards.map((c) => c.getAttribute('aria-label'))).toEqual(['gpu', `gpu (via peer ${site.name})`, `other (via peer ${site.name})`]);
     expect(gateways[0].textContent!.replace(/\s+/g, ' ').trim()).toBe(`${site.name} ●healthy paused from here its hosts: gpu, other Cholla 0.11.0`);
     for (const text of texts.slice(1)) {
-      for (const want of ['paused from here, gets no new requests from this Cholla', `tests ${EVIL}`, 'you may use 3, 1 in use, shared by 2 hosts', 'gets new chats once the hosts before it are 50% full']) expect(text).toContain(want);
+      for (const want of ['paused from here, gets no new requests from this Cholla', `tests ${EVIL}`, 'you may use 3, 1 in use, shared by 2 endpoints', 'gets new chats once the endpoints before it are 50% full']) expect(text).toContain(want);
     }
-    for (const want of [`via peer ${site.name}`, '2 / 4 places busy', `Big-${EVIL}`, 'level 1 of 1 · in use', `last load failed: ${EVIL}`, 'memory 32.00 GB of 64.00 GB', 'Saguaro 1.4.5']) expect(texts[1]).toContain(want);
+    for (const want of [`via peer ${site.name}`, '2 / 4 places busy', '1 / 3 in use of the places allowed here', `Big-${EVIL}`, 'level 1 of 1 · in use', `last load failed: ${EVIL}`, 'memory 32.00 GB of 64.00 GB', 'Saguaro 1.4.5']) expect(texts[1]).toContain(want);
     expect(texts[1]).not.toContain('can load');
     expect(texts[0]).not.toContain('via');
+    for (const text of [texts[0], texts[2]]) expect(text).not.toContain('places allowed here');
     expect(texts[2]).toContain('loading Mid');
     expect(cards[1].querySelector('a')!.getAttribute('href')).toBe('https://x.example');
     expect(part('ranking')!.textContent).toContain(`loaded on gpu (via peer ${site.name})`);

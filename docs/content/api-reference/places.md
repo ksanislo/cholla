@@ -33,6 +33,8 @@ How many requests the caller can have running at once, for programs that adapt h
 | `hosts[].state` | `ready`, `held`, `switching`, `loading`, `unloaded` (a request makes it load a model) or `offline` |
 | `hosts[].drained` | The host is held and runs nothing, for this Olla or [anybody else](../concepts/load-balancing.md#requests-from-elsewhere). `false` when Olla cannot tell |
 
+The `max_concurrent` of a [`limit_group`](../configuration/clients.md#limit-groups) that the client is in counts as its own here, over all the clients of the group together.
+
 **This is advice.** It neither reserves a place nor affects routing, limits or the queue, and that goes for `leave_free` too. Places are shared: other clients may be using them, and some may be [reserved for higher ranks](../concepts/queueing.md). `places` is the size of a host, not what is free on it.
 
 For a [peer](../concepts/peers.md), `places` is what it last reported free, plus the caller's own requests there. It is up to a few seconds old. A peer without limits has no `places`.

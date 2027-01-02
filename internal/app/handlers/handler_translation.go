@@ -672,6 +672,9 @@ func (a *Application) translationHandler(trans translator.RequestTranslator) htt
 
 		// Read from the original body, because translation drops the field.
 		ctx, r = a.injectRank(ctx, w, r, pr, bodyBytes)
+		// After the rank, as on the routes without translation, so that an urgent request
+		// coming in on the Anthropic surface gets a slot to name the host it chose in.
+		ctx = constants.WithHostChoice(ctx)
 		// Both ways to serve the request share one turn in the queue.
 		ctx = domain.WithTicket(ctx, &domain.Ticket{})
 		r = r.WithContext(ctx)

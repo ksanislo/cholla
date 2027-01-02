@@ -421,7 +421,7 @@ func (h *RetryHandler) afterConnectionFailure(ctx context.Context, r *http.Reque
 				"endpoint", endpoint.Name, "error", cause, "retry", "skipped: proxy.retry.non_idempotent is off")
 			return available, 0, lost, lost
 		}
-		h.logger.Debug("Connection lost at a peer, trying another host", "endpoint", endpoint.Name, "error", cause)
+		h.logger.Debug("Connection lost at a peer, trying another endpoint", "endpoint", endpoint.Name, "error", cause)
 		return h.removeFailedEndpoint(available, endpoint), 0, nil, lost
 	}
 

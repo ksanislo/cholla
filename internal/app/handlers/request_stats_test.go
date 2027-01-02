@@ -466,3 +466,38 @@ func TestRequestStatsHandler_Recent(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, get("?recent="+bad).Code)
 	}
 }
+
+// One model, one name on the page: the record takes the spelling of the host that answers, so
+// both spellings of a model stand in one row, through either engine.
+func TestRequestStats_HostSpelling(t *testing.T) {
+	t.Parallel()
+	for _, engine := range []string{"sherpa", "olla"} {
+		t.Run(engine, func(t *testing.T) {
+			t.Parallel()
+			h, log := recordingHarness(t, engine, statusRoutes()[0], answeringBackend(t, "stop", true).URL)
+			ep := h.fleet.endpoints[0]
+			ep.Availability = domain.NewAvailability(nil, false, 0)
+			ep.Availability.SetInstalled([]domain.InstalledModel{{Name: "Qwen2.5:0.5B"}})
+			for _, model := range []string{"qwen2.5:0.5b", "Qwen2.5:0.5b"} {
+				require.Equal(t, http.StatusOK, h.post(model, false).Code, model)
+			}
+			records := log.Recent(nil, 10)
+			require.Len(t, records, 2)
+			for _, record := range records {
+				assert.Equal(t, "Qwen2.5:0.5B", record.Model)
+				assert.Equal(t, "ollama-1", record.Host)
+			}
+			w := httptest.NewRecorder()
+			h.fleet.app.requestStatsHandler(w, httptest.NewRequest(http.MethodGet, "/internal/stats/requests?recent=10", nil))
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			var got requestStatsResponse
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+			require.Len(t, got.Models, 1)
+			assert.Equal(t, "Qwen2.5:0.5B", got.Models[0].Model)
+			require.Len(t, got.Recent, 2)
+			for _, record := range got.Recent {
+				assert.Equal(t, "Qwen2.5:0.5B", record.Model)
+			}
+		})
+	}
+}

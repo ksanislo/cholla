@@ -3,6 +3,7 @@ package history
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -22,9 +23,13 @@ const (
 
 	// filePrefix has the version of the format, so that an Olla with another one neither reads
 	// nor changes these files.
-	filePrefix = "history-v1-"
-	fileSuffix = ".jsonl"
-	tempName   = "writing.tmp"
+	filePrefix = "history-v2-"
+	// olderPrefix is the format before behind was a group of its own. Such a file is read, and
+	// never written again: the day it belongs to gets a file of the new format instead, and this
+	// one is left to the retention that removes the oldest.
+	olderPrefix = "history-v1-"
+	fileSuffix  = ".jsonl"
+	tempName    = "writing.tmp"
 
 	keptDays = 90
 	// maxFileSize and maxFolderSize are far more than the entries of a usual day and of all
@@ -60,16 +65,34 @@ func (f *folder) close() {
 }
 
 func (f *folder) fileOf(day time.Time) string {
-	return filepath.Join(f.path, filePrefix+day.Format(time.DateOnly)+fileSuffix)
+	return f.nameOf(day, filePrefix)
+}
+
+func (f *folder) olderFileOf(day time.Time) string {
+	return f.nameOf(day, olderPrefix)
+}
+
+func (f *folder) nameOf(day time.Time, prefix string) string {
+	return filepath.Join(f.path, prefix+day.Format(time.DateOnly)+fileSuffix)
 }
 
 // dayFile is a file that is there.
 type dayFile struct {
-	day  time.Time
-	size int64
+	day   time.Time
+	size  int64
+	older bool // of the format before behind was a group of its own
 }
 
-// days lists the files, oldest first.
+// name is the file's own name, which the retention must remove rather than the newer one of the
+// same day.
+func (f *folder) name(file dayFile) string {
+	if file.older {
+		return f.olderFileOf(file.day)
+	}
+	return f.fileOf(file.day)
+}
+
+// days lists the files, oldest first, and of one day the older format first.
 func (f *folder) days() ([]dayFile, error) {
 	found, err := os.ReadDir(f.path)
 	if err != nil {
@@ -77,24 +100,42 @@ func (f *folder) days() ([]dayFile, error) {
 	}
 	var days []dayFile
 	for _, file := range found {
-		date, isOurs := strings.CutPrefix(file.Name(), filePrefix)
+		name := file.Name()
+		date, older := strings.CutPrefix(name, olderPrefix)
+		date, newer := strings.CutPrefix(date, filePrefix)
 		date, hasSuffix := strings.CutSuffix(date, fileSuffix)
-		day, err := time.Parse(time.DateOnly, date)
-		if !isOurs || !hasSuffix || err != nil || !file.Type().IsRegular() {
+		parsed, err := time.Parse(time.DateOnly, date)
+		if (!older && !newer) || !hasSuffix || err != nil || !file.Type().IsRegular() {
 			continue
 		}
 		if info, err := file.Info(); err == nil {
-			days = append(days, dayFile{day: day, size: info.Size()})
+			days = append(days, dayFile{day: parsed, size: info.Size(), older: older})
 		}
 	}
-	slices.SortFunc(days, func(x, y dayFile) int { return x.day.Compare(y.day) })
+	slices.SortFunc(days, func(x, y dayFile) int { return cmp.Or(x.day.Compare(y.day), cmp.Compare(x.order(), y.order())) })
 	return days, nil
+}
+
+// order puts the older format of one day first, so that the retention takes that one and leaves
+// the file that has all of it.
+func (d dayFile) order() int {
+	if d.older {
+		return 0
+	}
+	return 1
 }
 
 // read calls each with every entry of day that can be read, and with its line. A day without a
 // file has none. Lines that are damaged are left out. An error of each ends it.
+//
+// Where a day has files of both formats, only the newer is read: it was written from what was
+// read of the older one, so that day is added up once. The one exception is an older program run
+// after the upgrade that appended to the older file for that day: what it added is then missed.
 func (f *folder) read(day time.Time, each func(e *entry, line []byte, pure bool) error) (damaged int, err error) {
 	file, err := os.Open(f.fileOf(day))
+	if errors.Is(err, fs.ErrNotExist) {
+		file, err = os.Open(f.olderFileOf(day))
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
 	}
@@ -190,7 +231,7 @@ func (f *folder) prune(now time.Time) error {
 		}
 		f.aged = time.Now()
 	}
-	return os.Remove(f.fileOf(days[0].day))
+	return os.Remove(f.name(days[0]))
 }
 
 // notWritable reports whether err means that Olla may not write there at all, rather than that

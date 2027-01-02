@@ -2,6 +2,7 @@ package history
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
 	"math/rand/v2"
 	"os"
@@ -122,6 +123,21 @@ func TestHistogram_Ends(t *testing.T) {
 	}
 }
 
+func TestHistogram_APercentileOfTwo(t *testing.T) {
+	t.Parallel()
+	// A group of two showed a median turn of 0.6 s beside 2.2 s of writing. The writing is a
+	// share of the mean turn, so no turn of that group can have been the whole of it: the
+	// percentile of two turns lies between them, however far apart the buckets are.
+	var h histogram
+	h.add(0.6)
+	h.add(3.8)
+	assert.InDelta(t, 2.2, h.quantile(0.5), 0.3)
+	assert.InDelta(t, 3.48, h.quantile(0.9), 0.3)
+	spread := h.spread()
+	require.NotNil(t, spread)
+	assert.Greater(t, spread.Median, spread.Mean*0.5)
+}
+
 func TestHistory_SurvivesRestart(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -177,7 +193,7 @@ func TestHistory_DamagedAndForeignLines(t *testing.T) {
 		negative := strings.Replace(line, `"answer":1`, `"answer":-1`, 1)
 		damaged := strings.Join([]string{"{", "\x00\x01", otherDay, negative, strings.Repeat("y", 3*maxLineSize), newer, line[:len(line)/2]}, "\n")
 		require.NoError(t, os.WriteFile(file, []byte(string(good)+damaged), 0o600))
-		future := filepath.Join(folder, "history-v2-2020-01-01.jsonl")
+		future := filepath.Join(folder, "history-v3-2020-01-01.jsonl")
 		require.NoError(t, os.WriteFile(future, []byte("not for us"), 0o600))
 
 		again := newBook(Place{Folder: folder})
@@ -197,6 +213,189 @@ func TestHistory_DamagedAndForeignLines(t *testing.T) {
 		kept, err := os.ReadFile(future)
 		require.NoError(t, err)
 		assert.Equal(t, "not for us", string(kept))
+	})
+}
+
+// writeOld puts a day's file as the format before behind was a field of its own did: the same
+// lines, and no such field in them.
+func writeOld(t *testing.T, b *book, day time.Time, records ...domain.RequestRecord) {
+	t.Helper()
+	var out bytes.Buffer
+	for i := range records {
+		record := records[i]
+		record.Behind = ""
+		var tall tally
+		tall.add(&record)
+		rank := noRank
+		if record.Rank.Known {
+			rank = int(record.Rank.Value)
+		}
+		var line entry
+		line.Hour = record.Ended.UTC().Truncate(time.Hour)
+		line.Task, line.Client, line.Host, line.Model, line.Rank = record.Task, record.Client, record.Host, record.Model, rank
+		line.tally = tall
+		text, err := json.Marshal(line)
+		require.NoError(t, err)
+		out.Write(text)
+		out.WriteByte('\n')
+	}
+	require.NoError(t, os.WriteFile(b.folder.olderFileOf(day), out.Bytes(), 0o600))
+}
+
+// The format before this one is read, and its files are left as they are: the day that has both
+// is added up once, from the newer.
+func TestHistory_ReadsTheOldFormat(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		folder, now := t.TempDir(), time.Now()
+		earlier := newBook(Place{Folder: folder})
+		linked := turn(now, "voice", "north", 2)
+		linked.Behind = "box-a"
+		writeOld(t, earlier, dayOf(now), linked, turn(now, "voice", "north", 3))
+		earlier.folder.close()
+		old, err := os.ReadFile(earlier.folder.olderFileOf(dayOf(now)))
+		require.NoError(t, err)
+		require.NotContains(t, string(old), "behind")
+
+		again := newBook(Place{Folder: folder})
+		after := turn(now, "voice", "north", 4)
+		after.Behind = "box-b"
+		again.note(after)
+		again.save(now)
+		again.save(now)
+		assert.Empty(t, again.log.String(), again.log.String())
+
+		answer := ask(t, again.History, Query{By: []string{"host"}})
+		require.Len(t, answer.Groups, 2, "the endpoint behind the link is told apart from what was kept before it was known")
+		assert.EqualValues(t, 2, answer.Groups[0].Count, "the two of the older file, and nothing twice")
+		assert.Nil(t, answer.Groups[0].Behind, "what was kept before behind was known says nothing about it")
+		require.NotNil(t, answer.Groups[1].Behind)
+		assert.Equal(t, "box-b", *answer.Groups[1].Behind)
+		assert.EqualValues(t, 1, answer.Groups[1].Count)
+
+		kept, err := os.ReadFile(earlier.folder.olderFileOf(dayOf(now)))
+		require.NoError(t, err)
+		assert.Equal(t, string(old), string(kept), "the older file is not changed")
+		written, err := os.ReadFile(again.folder.fileOf(dayOf(now)))
+		require.NoError(t, err)
+		assert.Contains(t, string(written), `"behind":"box-b"`, "the day is written again in the new format, with the endpoint behind the link")
+		assert.Equal(t, 2, strings.Count(string(written), "\n"), "one hour, and the two of the older format are one group where behind is unknown")
+	})
+}
+
+// A day that has only the older file keeps it until the retention takes it, and a line of it that
+// cannot be read is left out as one of the newer is.
+func TestHistory_OlderFileAlone(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		folder, now := t.TempDir(), time.Now()
+		earlier := newBook(Place{Folder: folder})
+		writeOld(t, earlier, dayOf(now), turn(now, "voice", "north", 2))
+		earlier.folder.close()
+
+		again := newBook(Place{Folder: folder})
+		again.save(now) // nothing of today has changed, so nothing is written
+		assert.EqualValues(t, 1, ask(t, again.History, Query{}).Groups[0].Count)
+		assert.NoFileExists(t, again.folder.fileOf(dayOf(now)))
+		again.folder.close()
+
+		old, err := os.ReadFile(earlier.folder.olderFileOf(dayOf(now)))
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(earlier.folder.olderFileOf(dayOf(now)), append(append([]byte{}, old...), []byte("{not an entry\n")...), 0o600))
+		third := newBook(Place{Folder: folder})
+		third.note(turn(now, "other", "south", 2))
+		third.save(now)
+		assert.Contains(t, third.log.String(), "lines=1")
+		answer := ask(t, third.History, Query{By: []string{"host"}})
+		require.Len(t, answer.Groups, 2)
+		assert.EqualValues(t, 1, answer.Groups[0].Count, "the one that can be read of the older file, and the new one")
+		assert.EqualValues(t, 1, answer.Groups[1].Count)
+	})
+}
+
+// The endpoint behind a link is kept in the file and read back, beside the host of the link.
+func TestHistory_KeepsTheEndpointBehindALink(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		folder, now := t.TempDir(), time.Now()
+		first := newBook(Place{Folder: folder})
+		for _, behind := range []string{"box-a", "box-b", ""} {
+			record := turn(now, "voice", "north", 2)
+			record.Behind = behind
+			first.note(record)
+		}
+		first.save(now)
+		first.folder.close()
+		text, err := os.ReadFile(first.folder.fileOf(dayOf(now)))
+		require.NoError(t, err)
+		assert.Equal(t, 2, strings.Count(string(text), `"behind":`), "the one that answered is named, and the link on its own is not")
+
+		again := newBook(Place{Folder: folder})
+		again.save(now)
+		groups := again.days[dayOf(now)].entries[now.UTC().Truncate(time.Hour)]
+		require.Len(t, groups, 3)
+		var counted int64
+		for _, tall := range groups {
+			counted += tall.count()
+		}
+		assert.EqualValues(t, 3, counted, "each endpoint of its own, and nothing twice")
+	})
+}
+
+// Two endpoints of one machine behind one link are two groups, each saying which one it was.
+func TestHistory_EndpointsBehindOneLink(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := newBook(Place{})
+		now := time.Now()
+		for range 2 {
+			record := turn(now, "voice", "north", 2)
+			record.Behind = "box-a"
+			b.note(record)
+		}
+		other := turn(now, "voice", "north", 3)
+		other.Behind = "box-b"
+		b.note(other)
+		own := turn(now, "voice", "south", 2)
+		b.note(own)
+
+		answer := ask(t, b.History, Query{By: []string{"host"}})
+		require.Len(t, answer.Groups, 3)
+		var named []string
+		var counted int64
+		for _, g := range answer.Groups {
+			counted += g.Count
+			if g.Behind != nil {
+				named = append(named, *g.Behind)
+			}
+		}
+		assert.ElementsMatch(t, []string{"box-a", "box-b"}, named, "the endpoints behind the link, and the link on its own says nothing")
+		assert.EqualValues(t, 4, counted, "an endpoint is counted where it answered, and never the link")
+
+		byModel := ask(t, b.History, Query{By: []string{"model"}})
+		require.Len(t, byModel.Groups, 1)
+		assert.EqualValues(t, 4, byModel.Groups[0].Count, "a question that does not name the host says nothing of it")
+	})
+}
+
+// An hour still has its bound on the groups, each endpoint behind a link being one of them.
+func TestHistory_TooManyEndpointsBehindOneLink(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := newBook(Place{})
+		now := time.Now()
+		for i := range 2 * maxGroups {
+			record := turn(now, "voice", "north", 2)
+			record.Behind = "box-" + strconv.Itoa(i)
+			b.note(record)
+		}
+		groups := b.days[dayOf(now)].entries[now.UTC().Truncate(time.Hour)]
+		assert.Len(t, groups, maxGroups+1, "the bound is on the groups, and the rest are together")
+		var counted int64
+		for _, tall := range groups {
+			counted += tall.count()
+		}
+		assert.EqualValues(t, 2*maxGroups, counted, "none is lost")
 	})
 }
 

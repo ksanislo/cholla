@@ -39,15 +39,15 @@ func TestPeerHosts_KeepsWhatItHas(t *testing.T) {
 		return strings.TrimSuffix(strings.TrimPrefix(<-queries, "after=r&"), "&wait=1s"), endpoint.Availability.PeerHosts()
 	}
 	query, got := next()
-	assert.Equal(t, "hosts=", query)
+	assert.Equal(t, "hosts=&share=", query, "it asks for what it may use of each host")
 	require.Len(t, got.Hosts, 2)
 	query, got = next()
-	assert.Equal(t, "details=d1&hosts=h1", query, "the details of b are still to come")
+	assert.Equal(t, "details=d1&hosts=h1&share=", query, "the details of b are still to come")
 	assert.Equal(t, "offline", got.Hosts[0].Status)
 	assert.Equal(t, "1.4.5", got.Hosts[0].Details.Host.Version, "from the report before")
 	assert.Equal(t, "m", got.Hosts[1].Details.Models[0].Model)
 	query, same := next()
-	assert.Equal(t, "details=d1.d2&hosts=h2", query)
+	assert.Equal(t, "details=d1.d2&hosts=h2&share=", query)
 	assert.Equal(t, got.Hosts, same.Hosts)
 	assert.False(t, same.At.Before(got.At))
 	require.NoError(t, poller.poll(t.Context(), endpoint))
@@ -80,6 +80,31 @@ func TestPeerHosts_DroppedOnesAreNotAskedForAgain(t *testing.T) {
 	// The name is free now, and the details that were dropped are needed after all.
 	assert.Contains(t, hear(`"hosts":[{"name":"a\u0000","revision":"d2"}]`), "details=&")
 	assert.Contains(t, hear(`"hosts":[{"name":"a\u0000","revision":"d2","details":{}}]`), "details=d2&")
+}
+
+// The report of a peer is what folds the name of its answers: the names of the models that
+// its hosts list, with their aliases, and those they say they have loaded.
+func TestPeerNames_FromTheReport(t *testing.T) {
+	t.Parallel()
+	endpoint := &domain.Endpoint{Peer: true, Availability: domain.NewAvailability(nil, false, 0)}
+	hear := func(text string) {
+		report, err := parseFleet([]byte(`{"version":1,"hosts_revision":"h",`+text+`}`), http.StatusOK)
+		require.NoError(t, err)
+		notePeerHosts(endpoint, report)
+	}
+	hear(`"hosts":[
+		{"name":"a","status":"healthy","revision":"d1","details":{"models":[{"model":"Qwen4-35B-A3B-UD-Q4_K_XL","aliases":["qwen4"]}]}},
+		{"name":"b","status":"healthy","revision":"d2","loaded_models":[{"model":"Big"}]}]`)
+	names := endpoint.Availability.PeerNames
+	assert.Equal(t, "Qwen4-35B-A3B-UD-Q4_K_XL", names("a").Of("qwen4"), "an alias the host lists")
+	assert.Equal(t, "Qwen4-35B-A3B-UD-Q4_K_XL", names("a").Of("qwen4-35b-a3b-ud-q4_k_xl"), "another case of a listed name")
+	assert.Equal(t, "Big", names("b").Of("big"), "what the other host says it has loaded")
+	assert.Equal(t, "qwen4", names("b").Of("qwen4"), "the host that answered lists its own models, and folds by those")
+	assert.Equal(t, "Qwen4-35B-A3B-UD-Q4_K_XL", names("").Of("qwen4"), "the peer does not say which machine answered")
+	assert.Equal(t, "other-model", names("a").Of("other-model"), "a name that no host knows stays as it is")
+
+	hear(`"hosts":[{"name":"a","status":"healthy","revision":"d9"}]`)
+	assert.Equal(t, "qwen4", endpoint.Availability.PeerNames("a").Of("qwen4"), "a host that names no model folds nothing")
 }
 
 func TestPeerHosts_AreBounded(t *testing.T) {
@@ -172,6 +197,24 @@ func TestPeerHosts_AreBounded(t *testing.T) {
 		assert.Equal(t, 3, report.Free)
 		assert.Empty(t, report.HostsRevision, odd)
 	}
+}
+
+// What may be used of a host from here is kept for display, and bounded as the rest is.
+func TestPeerHosts_ShareIsKept(t *testing.T) {
+	t.Parallel()
+	endpoint := &domain.Endpoint{Peer: true, Availability: domain.NewAvailability(nil, false, 0)}
+	report, err := parseFleet([]byte(`{"version":1,"hosts_revision":"r","hosts":[
+		{"name":"a","revision":"d1","for_you":{"places":3,"free":2,"queued":4,"overtake":[1,2],"context_total":100,"context_active":10}},
+		{"name":"b","revision":"d2","for_you":{"places":`+strconv.Itoa(1<<40)+`,"free":-7,"queued":`+strconv.Itoa(1<<40)+`,"context_total":-1}}]}`), http.StatusOK)
+	require.NoError(t, err)
+	notePeerHosts(endpoint, report)
+
+	got := endpoint.Availability.PeerHosts().Hosts
+	require.Len(t, got, 2)
+	assert.Equal(t, &domain.FleetShare{Places: 3, Free: 2, Queued: 4, ContextTotal: 100, ContextActive: 10}, got[0].ForYou,
+		"what a host would take over its fullness is not for display")
+	assert.Equal(t, &domain.FleetShare{Places: maxPeerCount, Queued: maxPeerCount}, got[1].ForYou)
+	assert.Empty(t, got[0].State)
 }
 
 // A peer whose only host is held answers 503 and gets no requests, but still tells of it.

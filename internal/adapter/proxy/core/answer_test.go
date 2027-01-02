@@ -266,6 +266,75 @@ func TestWatchAnswer_StreamRefusal(t *testing.T) {
 	}
 }
 
+// The name in a peer's answer is brought to the spelling its report lists, when it differs only
+// by case or by a name the peer takes for the model. One that no host knows stays as it was said.
+func TestWatchAnswer_PeerAnswerSpelling(t *testing.T) {
+	t.Parallel()
+	// What a peer's report says about its hosts, as discovery keeps it: the models of a host
+	// with their aliases, and what another host says it has loaded.
+	reported := func(hosts ...domain.FleetHost) *domain.Endpoint {
+		peer := &domain.Endpoint{Name: "north", Peer: true, Availability: domain.NewAvailability(nil, false, 0)}
+		peer.Availability.SetPeerHosts(&domain.PeerHosts{At: time.Now(), Revision: "r1", Hosts: hosts})
+		return peer
+	}
+	listed := domain.FleetHost{
+		Name: "box-a", Revision: "d1",
+		Details: &domain.FleetHostDetails{Models: []domain.FleetHostModel{
+			{Model: "Qwen4-35B-A3B-UD-Q4_K_XL", Aliases: []string{"qwen4"}},
+		}},
+	}
+	loaded := domain.FleetHost{Name: "box-b", Revision: "d2", LoadedModels: []domain.LoadedModelStatus{{Model: "Big"}}}
+	asked := func(peer *domain.Endpoint, host, said string) string {
+		progress := domain.NewRequestProgress(domain.RequestAbout{Model: "asked"})
+		progress.Attempt(peer, "asked")
+		resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(""))}
+		resp.Header.Set(constants.HeaderXOllaEndpoint, host)
+		resp.Header.Set(constants.HeaderXOllaModel, said)
+		WatchAnswer(domain.WithRequestProgress(t.Context(), progress), resp, peer)
+		return progress.Snapshot().Model
+	}
+	t.Run("the names the report lists", func(t *testing.T) {
+		t.Parallel()
+		peer := reported(listed, loaded)
+		for _, tt := range []struct{ name, host, said, want string }{
+			{"another case of a listed name", "box-a", "qwen4-35b-a3b-ud-q4_k_xl", "Qwen4-35B-A3B-UD-Q4_K_XL"},
+			{"a name the peer takes for it", "box-a", "qwen4", "Qwen4-35B-A3B-UD-Q4_K_XL"},
+			{"the listed name itself", "box-a", "Qwen4-35B-A3B-UD-Q4_K_XL", "Qwen4-35B-A3B-UD-Q4_K_XL"},
+			{"what another host has loaded", "box-b", "big", "Big"},
+			{"a name no host knows", "box-a", "another-model", "another-model"},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+				assert.Equal(t, tt.want, asked(peer, tt.host, tt.said))
+			})
+		}
+	})
+	t.Run("a host the report does not name falls back to all of them", func(t *testing.T) {
+		t.Parallel()
+		peer := reported(listed, loaded)
+		assert.Equal(t, "Qwen4-35B-A3B-UD-Q4_K_XL", asked(peer, "", "qwen4"), "the peer does not say which machine answered")
+		assert.Equal(t, "Qwen4-35B-A3B-UD-Q4_K_XL", asked(peer, "box-z", "qwen4"), "a machine the report does not list")
+	})
+	t.Run("a host that names no model falls back to all of them", func(t *testing.T) {
+		t.Parallel()
+		peer := reported(listed, domain.FleetHost{Name: "box-b", Revision: "d2"})
+		assert.Equal(t, "Qwen4-35B-A3B-UD-Q4_K_XL", asked(peer, "box-b", "qwen4"))
+	})
+	t.Run("a peer that says nothing about its hosts folds nothing", func(t *testing.T) {
+		t.Parallel()
+		for name, peer := range map[string]*domain.Endpoint{
+			"no report at all":     reported(),
+			"hosts without names":  reported(domain.FleetHost{Name: "box-a", Revision: "d1"}),
+			"a host of an old one": {Name: "north", Peer: true, Availability: domain.NewAvailability(nil, false, 0)},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				assert.Equal(t, "qwen4", asked(peer, "box-a", "qwen4"), "the name stays as the gateway said it")
+			})
+		}
+	})
+}
+
 func TestWatchAnswer_KeepsOut(t *testing.T) {
 	t.Parallel()
 	body := io.NopCloser(strings.NewReader("x"))

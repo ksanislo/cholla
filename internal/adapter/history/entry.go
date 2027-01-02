@@ -20,6 +20,10 @@ type group struct {
 	Task   string `json:"task,omitempty"`
 	Client string `json:"client,omitempty"`
 	Host   string `json:"host,omitempty"`
+	// Behind names the endpoint that answered, when the host is a linked gateway that says
+	// which of its own endpoints it was. Files of the format before it have no such field, and
+	// then it is unknown rather than none.
+	Behind string `json:"behind,omitempty"`
 	Model  string `json:"model,omitempty"`
 	Rank   int    `json:"rank"` // noRank without one
 }
@@ -251,7 +255,7 @@ func parseEntry(line []byte, day time.Time) (e *entry, pure bool, err error) {
 	if !e.Hour.Truncate(time.Hour).Equal(e.Hour) || !dayOf(e.Hour).Equal(day) || e.Rank < noRank || e.Rank > domain.MaxRank || !e.valid() {
 		return nil, false, errNoEntry
 	}
-	for _, name := range []string{e.Task, e.Client, e.Host, e.Model} {
+	for _, name := range []string{e.Task, e.Client, e.Host, e.Behind, e.Model} {
 		if len(name) > maxNameLength {
 			return nil, false, errNoEntry
 		}

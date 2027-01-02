@@ -228,7 +228,7 @@ func (d *day) of(hour time.Time, g group) *tally {
 
 // groupOf names what a request belongs to. Only the model can be a name that a client made up.
 func (h *History) groupOf(record *domain.RequestRecord) group {
-	g := group{Task: record.Task, Client: record.Client, Host: record.Host, Model: h.modelName(record.Model), Rank: noRank}
+	g := group{Task: record.Task, Client: record.Client, Host: record.Host, Behind: record.Behind, Model: h.modelName(record.Model), Rank: noRank}
 	if record.Host == "" && record.Task != "" {
 		g.Model = "" // it was not decided yet
 	}

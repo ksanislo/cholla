@@ -125,8 +125,8 @@ export function timesText(r: Pick<EndedRequest, 'wait_s' | 'read_s' | 'write_s' 
 /** What the marks in timesText mean, or undefined if there are none. */
 export function timesTitle(r: Pick<EndedRequest, 'read_may_wait' | 'write_may_pause'>): string | undefined {
   const notes = [
-    r.read_may_wait ? 'At most this long for reading: the host does not say how long the request waited there' : '',
-    r.write_may_pause ? 'At most this long for writing: the host does not say how long the answer was paused' : '',
+    r.read_may_wait ? 'At most this long for reading: the endpoint does not say how long the request waited there' : '',
+    r.write_may_pause ? 'At most this long for writing: the endpoint does not say how long the answer was paused' : '',
   ].filter(Boolean);
   return notes.length ? notes.join('. ') : undefined;
 }

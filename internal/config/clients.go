@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thushan/olla/internal/core/domain"
 	"gopkg.in/yaml.v3"
 )
 
@@ -38,9 +39,16 @@ type ClientConfig struct {
 	// KeyHash takes the place of Key: "sha256:" and the hash, so that who reads the config
 	// does not learn the key.
 	KeyHash string `yaml:"key_hash,omitempty"`
+	// LimitGroup names an entry of Config.LimitGroups whose limits this client shares with
+	// the others of that name. Empty means it stands alone.
+	LimitGroup string `yaml:"limit_group,omitempty"`
 	// TrustedNetworks lets in requests without a key that connect from these networks. It
 	// takes the place of a key.
 	TrustedNetworks []string `yaml:"trusted_networks,omitempty"`
+	// ShowHosts says what a linked gateway that uses this key sees of the hosts in its
+	// keychain behind this Olla: all of them as it always was, only its own share with the
+	// models it may use, or none. Needs a key.
+	ShowHosts ShowHosts `yaml:"show_hosts,omitempty"`
 	// RequestsPerMinute limits the client's inference requests. 0 means no limit.
 	RequestsPerMinute int `yaml:"requests_per_minute,omitempty"`
 	// MaxConcurrent limits how many completions the client may have running at once, over all
@@ -55,9 +63,68 @@ type ClientConfig struct {
 	// AllowAllPaths lets the client use every path of the endpoints in its keychain, such
 	// as unloading models. Otherwise only inference and model information.
 	AllowAllPaths bool `yaml:"allow_all_paths,omitempty"`
-	// ShowHosts lets the client see the hosts in its keychain behind this Olla, for the
-	// dashboard of a linked one: names, models, hardware and errors.
-	ShowHosts bool `yaml:"show_hosts,omitempty"`
+}
+
+// LimitGroupConfig is what a group of clients shares: the limits over all of them together.
+type LimitGroupConfig struct {
+	// Hosts limits the group on one endpoint, by endpoint name. 0 means no limit.
+	Hosts map[string]int `yaml:"hosts,omitempty"`
+	// MaxConcurrent limits the requests of the whole group running at once, over all
+	// endpoints. 0 means no limit.
+	MaxConcurrent int `yaml:"max_concurrent,omitempty"`
+}
+
+// ShowHosts is show_hosts, which was a bool and may now also be "limited". It holds what the
+// operator wrote; the zero value means that nothing was written.
+type ShowHosts struct {
+	view domain.HostView
+	said bool
+}
+
+// Said is whether the operator wrote show_hosts for this client.
+func (s ShowHosts) Said() bool { return s.said }
+
+// View is what the client sees of the hosts behind this Olla. Unset means all of them in the
+// fleet report and nothing else: naming one of them for a request needs show_hosts: true.
+func (s ShowHosts) View() domain.HostView {
+	if !s.said {
+		return domain.HostView{Access: domain.HostsFull}
+	}
+	return s.view
+}
+
+// ShowHostsFor is show_hosts as the operator wrote it, at this view. What was written then counts
+// as written, so that a change of the view is a change of the config.
+func ShowHostsFor(view domain.HostView) ShowHosts { return ShowHosts{view: view, said: true} }
+
+// showHostsWords names what show_hosts takes, so that a refusal says what would have worked.
+const showHostsWords = `true, false or "limited", or one of yes, no, on, off, full, none`
+
+// UnmarshalYAML takes the bool that show_hosts always was, and "limited".
+func (s *ShowHosts) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind != yaml.ScalarNode {
+		return fmt.Errorf("show_hosts must be %s", showHostsWords)
+	}
+	var said bool
+	if err := node.Decode(&said); err == nil {
+		view := domain.HostView{Access: domain.HostsNone}
+		if said {
+			view = domain.HostView{Access: domain.HostsFull, Named: true}
+		}
+		*s = ShowHosts{said: true, view: view}
+		return nil
+	}
+	switch strings.ToLower(node.Value) {
+	case "limited":
+		*s = ShowHosts{said: true, view: domain.HostView{Access: domain.HostsLimited}}
+	case "full", "true", "yes", "on":
+		*s = ShowHosts{said: true, view: domain.HostView{Access: domain.HostsFull, Named: true}}
+	case "none", "false", "no", "off", "":
+		*s = ShowHosts{said: true, view: domain.HostView{Access: domain.HostsNone}}
+	default:
+		return fmt.Errorf("show_hosts must be %s, got %q", showHostsWords, node.Value)
+	}
+	return nil
 }
 
 // TakesBetter reports whether a better ranked model may answer for the one that the client names.
@@ -144,7 +211,7 @@ func (c *Config) validateClients() error {
 		name := key.Path[strings.LastIndexByte(key.Path, '.')+1:]
 		if belongsToClient(name) && !strings.HasPrefix(key.Path, clientsKey+"[") {
 			// Only the name: what it stands under may be a key in the wrong place.
-			return fmt.Errorf("%s in line %d is not under a client, so it would limit nobody; check the indentation: keychain and hosts belong under an entry of %q, excluded under a host in a keychain", strings.ToLower(name), key.Line, clientsKey)
+			return fmt.Errorf("%s in line %d is not under a client, so it would limit nobody; check the indentation: keychain and hosts belong under an entry of %q, excluded under an endpoint in a keychain", strings.ToLower(name), key.Line, clientsKey)
 		}
 		if strings.HasPrefix(key.Path, clientsKey+"[") || strings.HasPrefix(key.Path, clientsKey+".") {
 			return fmt.Errorf("unknown key %s; nothing under clients may be misspelt", key)
@@ -231,7 +298,7 @@ func checkClientsAreClear(data []byte) error {
 			name string
 		}{{&c.Keychain, "keychain"}, {&c.Hosts, "hosts"}} {
 			if isBlank(setting.node) {
-				return fmt.Errorf("client %q: %s has no value, which is unclear; leave the line out to let the client use all hosts, or write keychain: {} for none", c.Name, setting.name)
+				return fmt.Errorf("client %q: %s has no value, which is unclear; leave the line out to let the client use all endpoints, or write keychain: {} for none", c.Name, setting.name)
 			}
 		}
 	}
