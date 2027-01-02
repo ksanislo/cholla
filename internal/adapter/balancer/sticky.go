@@ -255,8 +255,8 @@ func (s *StickySessionWrapper) tryHit(ctx context.Context, affinity domain.Stick
 }
 
 // candidatesFor returns the endpoints the inner selector should consider. When the pinned
-// host failed the chat, it is moved to second place (after other candidates) so another can
-// be picked first, but the failed host is still available if no other host can serve the model.
+// host failed the chat, it is left out so another can be picked; if none is left, the failed
+// host is used anyway.
 func (s *StickySessionWrapper) candidatesFor(_ context.Context, pinned chatHome, endpoints []*domain.Endpoint) []*domain.Endpoint {
 	if pinned.url == "" {
 		return endpoints
@@ -264,22 +264,8 @@ func (s *StickySessionWrapper) candidatesFor(_ context.Context, pinned chatHome,
 	if !recentlyFailed(pinned.pin, findEndpoint(endpoints, pinned.url), time.Now()) {
 		return endpoints
 	}
-	// Move the failed host to second place: other hosts first, then the failed one.
-	// This ensures the request is served if no other host has the model.
-	failed := findEndpoint(endpoints, pinned.url)
-	if failed == nil {
-		return endpoints
-	}
-	others := make([]*domain.Endpoint, 0, len(endpoints))
-	for _, ep := range endpoints {
-		if ep != failed {
-			others = append(others, ep)
-		}
-	}
-	// Put the failed host in second place, not last, so that the inner selector
-	// has a chance to pick it if others are not suitable.
-	if len(others) > 0 {
-		return append([]*domain.Endpoint{others[0], failed}, others[1:]...)
+	if filtered := withoutURL(endpoints, pinned.url); len(filtered) > 0 {
+		return filtered
 	}
 	return endpoints
 }
