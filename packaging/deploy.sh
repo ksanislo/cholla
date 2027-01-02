@@ -116,18 +116,27 @@ service_of() {
   name=$(sed -nE 's|^[0-9]+:[^:]*:/([^/]+\.slice/)*([^/]+)\.service(/.*)?$|\2|p' "/proc/$1/cgroup" 2>/dev/null | sed -n 1p) || true
   [[ $name == user@* ]] || printf '%s' "$name"
 }
-# need_room KILOBYTES FOLDER...: a full disk has to be found before anything is changed. What goes
-# away for it may be counted in $freed.
-need_room() {
+# no_room KILOBYTES FOLDER...: why the disks are full or almost, or nothing. It changes nothing and
+# says nothing itself, so that status may ask it too. What goes away for it may be counted in $freed.
+no_room() {
   local need=$1 at free files all
   shift
   for at; do
     while [[ ! -d $at ]]; do at=$(dirname "$at"); done
     read -r free files all < <(df -k --output=avail,iavail,itotal "$at" | tail -1) || continue
-    ((free + ${freed:-0} >= need)) ||
-      fail "the disk of $at is full, or almost: $((free / 1024)) MB are free, and $(((need + 1023) / 1024)) MB are needed. Nothing was changed"
-    [[ ! $all =~ ^[1-9][0-9]*$ ]] || ((files >= 100)) || fail "the disk of $at has no room for more files. Nothing was changed"
+    if ((free + ${freed:-0} < need)); then
+      echo "the disk of $at is full, or almost: $((free / 1024)) MB are free, and $(((need + 1023) / 1024)) MB are needed"
+      return
+    fi
+    [[ ! $all =~ ^[1-9][0-9]*$ ]] || ((files >= 100)) || { echo "the disk of $at has no room for more files"; return; }
   done
+}
+
+# need_room KILOBYTES FOLDER...: a full disk has to be found before anything is changed.
+need_room() {
+  local why
+  why=$(no_room "$@") || true
+  [[ -z $why ]] || fail "$why. Nothing was changed"
 }
 in_container() { systemd-detect-virt --container --quiet; }
 
@@ -305,6 +314,9 @@ unpack() {
 stage() {
   local part settled= base names checksum sources need freed=0
   one_disk
+  # Before anything is written, so that a full disk leaves nothing half done. What is to be copied
+  # is looked at again below, once its size is known.
+  need_room 10240 "$(dirname "$dir")" "$keep"
   if [[ -e $dir-staging ]]; then
     [[ -n $replace ]] || fail "$dir-staging holds $(name_of "$dir-staging") already. Go on with it, or throw it away with --replace"
     names=$(foreign "$dir-staging" | sed -n 1,4p | xargs)
@@ -1258,6 +1270,9 @@ status() {
     elif [[ $(cat "$folder/activated" 2>/dev/null) != "$(fingerprint "$folder")" ]]; then state+=", CHANGED BY HAND after it was activated"; fi
     echo "$(field "$folder" version)  $(kind_of "$(field "$folder" version)")  commit $(field "$folder" commit)$state$within"
   done
+  # A full disk is said here too, since status is what one looks at first and it has to work then.
+  why=$(no_room 10240 "$(dirname "$dir")" "$dir-staging" /var/lib /var/log "$units" "$log") || true
+  [[ -z $why ]] || echo "the disk is full or almost: $why. stage, test and activate refuse until there is room"
   echo "service: $(systemctl is-active cholla 2>/dev/null || true)$(if runs_its_file; then echo ", runs the live release"; elif runs_live; then echo ", runs the live release, BUT ITS PROGRAM FILE WAS REPLACED OR DELETED SINCE"; else echo ", DOES NOT RUN THE LIVE RELEASE"; fi), $(property NRestarts) restarts after a crash"
   if complete "$dir"; then port_note "$(program "$dir" --trial address 2>/dev/null || true)"; fi
   [[ ! -e $log ]] || tail -n 5 "$log"
