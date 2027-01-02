@@ -122,7 +122,7 @@ func (a *Application) clientByNetwork(clients *security.ClientRegistry, r *http.
 // forNamedHosts confines a request to the hosts that it names, if client may do that. It returns
 // nil once it has refused the request.
 func (a *Application) forNamedHosts(w http.ResponseWriter, r *http.Request, pattern string, client *domain.Client, named []string) *http.Request {
-	if len(named) == 0 || !client.ShowHosts {
+	if len(named) == 0 || !client.Hosts.Named {
 		return r
 	}
 	names, status, err := a.namedHosts(r.Context(), named)

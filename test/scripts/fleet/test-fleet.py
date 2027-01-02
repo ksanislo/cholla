@@ -868,7 +868,7 @@ def shown_behind(f, peer="peer"):
     return {h["name"]: h for e in entries if e["name"] == peer for h in e.get("hosts", [])}
 
 
-def saguaro_pair(f, allow=True, y_bin=None):
+def saguaro_pair(f, show=True, y_bin=None):
     """Two gateways that list each other, each with two Saguaros of the same names. The far one
     lets the near one use only its first."""
     GIB = 1 << 30
@@ -883,7 +883,8 @@ def saguaro_pair(f, allow=True, y_bin=None):
     key = {side: f"gateway-{side}-0123456789" for side in "xy"}
 
     def side(me, other):
-        may = {"show_hosts": True} if allow else {}
+        # show is True, False or None: what the operator wrote for the client that may see them.
+        may = {} if show is None else {"show_hosts": show}
         return {
             "peer_key": key[me],
             "peer": {"max_active": 3},
@@ -891,6 +892,8 @@ def saguaro_pair(f, allow=True, y_bin=None):
             "clients": [
                 {"name": f"secret-{other}", "key": key[other], "keychain": {"gpu": {"key": f"{other}-on-gpu"}}, **may},
                 {"name": "user", "key": f"user-of-{me}-0123456789", "keychain": {"gpu": {"key": "u-on-gpu"}, "spare": {"key": "u-on-spare"}, "peer": {"key": key[me]}}},
+                {"name": "closed", "key": f"closed-of-{me}-0123456789", "keychain": {"gpu": {"key": f"{me}-on-gpu"}}, "show_hosts": False},
+                {"name": "limited", "key": f"limited-of-{me}-0123456789", "keychain": {"gpu": {"key": f"{me}-on-gpu"}}, "show_hosts": "limited"},
             ],
         }
 
@@ -926,7 +929,17 @@ def scenario_peers_hosts(f):
     asked = raw(key["x"], "?hosts=")
     f.check("the report has no addresses, clients or keys", not any(s in asked for s in ("127.0.0.1", "secret", "0123456789")), asked)
     f.check("the hosts are only sent when asked for", '"hosts"' not in raw(key["x"]))
-    f.check("nor to another client", '"hosts"' not in raw("user-of-y-0123456789", "?hosts="))
+    f.check("nor to another client", '"hosts"' not in raw("closed-of-y-0123456789", "?hosts="))
+    f.check("and to a client that wrote nothing, all of them", '"hosts"' in raw("user-of-y-0123456789", "?hosts="))
+
+    shown = json.loads(raw("limited-of-y-0123456789", "?hosts="))
+    far = {h["name"]: h for h in shown["hosts"]}
+    f.check("a client with show_hosts: limited sees its own share of each host",
+            bool(far) and all(h.get("for_you", {}).get("places") for h in far.values()), far)
+    f.check("and nothing of the places of the host, of what runs there, or of the machine",
+            not any(s in raw("limited-of-y-0123456789", "?hosts=") for s in ("places\":{", "hardware", "loaded_models", "overtake", "running")), shown)
+    f.check("nor of the room this gateway has", shown["free"] == 0 and
+            all(m["slots"]["loaded"] == 0 and m["slots"]["empty"] == 0 and not m["free"] for m in shown["data"]), shown["data"])
 
     y.send([user("busy")], model="deep", stream=True, headers=bearer(key["x"]))
     took = wait_for(lambda: shown_behind(f)["gpu"]["places"]["running"] == 1, 6, "a taken place shown")
@@ -1033,9 +1046,9 @@ def scenario_peers_named_hosts(f):
 
 
 def scenario_peers_hosts_off(f):
-    y, _, _, key = saguaro_pair(f, allow=False)
+    y, _, _, key = saguaro_pair(f, show=False)
     time.sleep(4)
-    f.check("without show_hosts nothing is shown", shown_behind(f) == {} == shown_behind(y), shown_behind(f))
+    f.check("with show_hosts: false nothing is shown", shown_behind(f) == {} == shown_behind(y), shown_behind(f))
 
 
 def scenario_peers_hosts_older(f):

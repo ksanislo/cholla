@@ -135,9 +135,9 @@ type clientLoad struct {
 	// group are the counts that this client shares with the others of its limit_group, nil
 	// when it stands alone.
 	group *groupLoad
+	end   context.CancelCauseFunc
 	// running, inLine, handed, total and waiting are its own.
 	usage
-	end        context.CancelCauseFunc
 	notStarted domain.NotStarted
 	waiting    int
 }

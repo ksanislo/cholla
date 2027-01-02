@@ -173,6 +173,9 @@ func (r *ClientRegistry) add(c *config.ClientConfig, endpoints map[string]*confi
 		return err
 	}
 	if len(c.TrustedNetworks) > 0 {
+		// Without a key there is nobody that the operator could have allowed the hosts for,
+		// so not even the whole report is shown.
+		client.Client.Hosts = domain.HostView{}
 		return r.addNetworks(c, client)
 	}
 	if c.AcceptWrongKey {
@@ -286,7 +289,7 @@ func newAuthenticatedClient(c *config.ClientConfig, endpoints map[string]*config
 		UsualMaxRank:  c.MaxRank == nil,
 		AnyModel:      c.AnyModel,
 		AllowAllPaths: c.AllowAllPaths,
-		ShowHosts:     c.ShowHosts,
+		Hosts:         c.ShowHosts.View(),
 		Group:         group,
 	}
 	if err := fillKeychain(client.Keychain, c, endpoints); err != nil {
@@ -535,8 +538,8 @@ func (r *ClientRegistry) descriptions() map[string]string {
 func (c *AuthenticatedClient) describe() string {
 	var text strings.Builder
 	client := c.Client
-	fmt.Fprintf(&text, "%d %d %d %d %q %t %t %t", c.perMinute, c.burst, client.MaxConcurrent, client.LeaveFree, client.AnyModel,
-		client.OrBetter, client.AllowAllPaths, client.ShowHosts)
+	fmt.Fprintf(&text, "%d %d %d %d %q %t %t %s %t", c.perMinute, c.burst, client.MaxConcurrent, client.LeaveFree, client.AnyModel,
+		client.OrBetter, client.AllowAllPaths, client.Hosts.Access, client.Hosts.Named)
 	if client.MaxRank != nil {
 		fmt.Fprintf(&text, " rank %d %t", *client.MaxRank, client.UsualMaxRank)
 	}

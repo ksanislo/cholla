@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/thushan/olla/internal/config"
+	"github.com/thushan/olla/internal/core/domain"
 )
 
 func TestTrustedNetworks_Errors(t *testing.T) {
@@ -23,7 +24,8 @@ func TestTrustedNetworks_Errors(t *testing.T) {
 	}
 	home := config.ClientConfig{Name: "home", TrustedNetworks: []string{"192.0.2.0/24"}}
 	withKey, allPaths, showHosts := home, home, home
-	withKey.Key, allPaths.AllowAllPaths, showHosts.ShowHosts = testClientKey, true, true
+	withKey.Key, allPaths.AllowAllPaths = testClientKey, true
+	showHosts.ShowHosts = config.ShowHostsFor(domain.HostView{Named: true})
 	for want, clients := range map[string][]config.ClientConfig{
 		"either a key":       {withKey},
 		"allow_all_paths":    {allPaths},
