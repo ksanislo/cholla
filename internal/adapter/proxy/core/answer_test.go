@@ -236,7 +236,7 @@ func TestWatchAnswer_PeerAnswerSpelling(t *testing.T) {
 	listed := domain.FleetHost{
 		Name: "box-a", Revision: "d1",
 		Details: &domain.FleetHostDetails{Models: []domain.FleetHostModel{
-			{InstalledModelStatus: domain.InstalledModelStatus{Model: "Qwen4-35B-A3B-UD-Q4_K_XL"}, Aliases: []string{"qwen4"}},
+			{Model: "Qwen4-35B-A3B-UD-Q4_K_XL", Aliases: []string{"qwen4"}},
 		}},
 	}
 	loaded := domain.FleetHost{Name: "box-b", Revision: "d2", LoadedModels: []domain.LoadedModelStatus{{Model: "Big"}}}
