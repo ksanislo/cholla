@@ -101,6 +101,8 @@ func TestDefaultsThatDependOnOthers(t *testing.T) {
 		"quality tiers":               {text: "quality_tiers: [{name: a, models: [big]}]\n", want: but(func(f *inForce) { f.downgrade, f.recent = 30*time.Minute, 15*time.Minute })},
 		"a ranking, chosen back":      {text: ranked + "quality: {recent_need: 5m}\n", want: but(func(f *inForce) { f.downgrade, f.recent = 30*time.Minute, 5*time.Minute })},
 		"a ranking, never back":       {text: ranked + "quality: {downgrade_after: 0s}\n", want: usual},
+		"a ranking, back after 1h":    {text: ranked + "quality: {downgrade_after: 1h}\n", want: but(func(f *inForce) { f.downgrade, f.recent = time.Hour, 15*time.Minute })},
+		"a ranking, back after 5m":    {text: ranked + "quality: {downgrade_after: 5m}\n", want: but(func(f *inForce) { f.downgrade, f.recent = 5*time.Minute, 5*time.Minute })},
 		"a ranking, always default":   {text: ranked + "quality: {recent_need: 0s}\n", want: but(func(f *inForce) { f.downgrade, f.recent = 30*time.Minute, 0 })},
 		"another balancer":            {text: other, want: but(off)},
 		"another balancer from env":   {env: map[string]string{"OLLA_PROXY_LOAD_BALANCER": "round-robin"}, want: but(off)},

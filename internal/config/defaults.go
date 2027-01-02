@@ -76,10 +76,14 @@ func (c *Config) settleDefaults(w written) {
 		if !w.has("proxy.model_affinity.load_empty_at_percent", "") {
 			c.Proxy.ModelAffinity.LoadEmptyAtPercent = 0
 		}
-	case (c.ModelRankingFile != "" || len(c.QualityTiers) > 0) && !w.has("quality.downgrade_after", ""):
-		c.Quality.DowngradeAfter = defaultDowngradeAfter
+	case c.ModelRankingFile != "" || len(c.QualityTiers) > 0:
+		if !w.has("quality.downgrade_after", "") {
+			c.Quality.DowngradeAfter = defaultDowngradeAfter
+		}
+		// Whoever has set only the other time wants this one as well. It cannot be longer than
+		// that, and is 0 where nothing goes back.
 		if !w.has("quality.recent_need", "") {
-			c.Quality.RecentNeed = defaultRecentNeed
+			c.Quality.RecentNeed = min(defaultRecentNeed, max(0, c.Quality.DowngradeAfter))
 		}
 	}
 	// Without clients everybody who reaches the port gets in, so there the limits stay.
