@@ -131,7 +131,7 @@ The failure record is kept with the chat's pin, using the same LRU bounds and TT
 
 ## Going back to a better host {#return}
 
-A chat that began while the main host was away or full would otherwise stay on a smaller one for as long as it lasts. With the [queue](queueing.md) enabled, its next turn goes to a host with a higher `priority` (`repin`) when that host is allowed for the request, has the model or a better suitable one loaded, and has a free place and enough context. This never loads a model.
+A chat that began while the main host was away or full would otherwise stay on a smaller one for as long as it lasts. With the [queue](queueing.md) enabled, its next turn goes to a host with a higher `priority`, or of a [class](load-balancing.md) that comes before (`repin`) when that host is allowed for the request, has the model or a better suitable one loaded, and has a free place and enough context. This never loads a model.
 
 - **Only if it pays.** When both hosts report their speed, as newer [Saguaros](../integrations/backend/saguaro.md) do, the chat moves if reading it again takes less time than its next ten turns would save, with 2,000 tokens read and 500 written per turn. When one does not, the priority alone decides. A host that already [has most of the chat in memory](#kept-chats) always gets it.
 - **Not back and forth.** A chat that has changed its host stays there for at least five minutes, unless the host is lost or too full.

@@ -102,7 +102,7 @@ func (p *PrioritySelector) pickSoonest(ctx context.Context, candidates []swapCan
 	return picked
 }
 
-// todayIs is the host the order of the day would take: the highest priority among picked, then
+// todayIs is the host the order of the day would take: the first by class and priority among picked, then
 // the emptiest, and the first of those that are equal. It leaves out the random choice that
 // selectByPriority makes among equals, so that the same request asks the same question twice.
 func todayIs(candidates []swapCandidate, picked []*domain.Endpoint) *domain.Endpoint {
@@ -110,9 +110,9 @@ func todayIs(candidates []swapCandidate, picked []*domain.Endpoint) *domain.Endp
 	best := picked[0]
 	for _, endpoint := range picked[1:] {
 		switch {
-		case endpoint.Priority > best.Priority:
+		case after(best, endpoint):
 			best = endpoint
-		case endpoint.Priority < best.Priority:
+		case after(endpoint, best):
 		case fill(endpoint).emptierThan(fill(best)):
 			best = endpoint
 		}

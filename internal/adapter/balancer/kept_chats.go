@@ -11,6 +11,8 @@ import (
 
 // chatHome is where a request's conversation was last answered.
 type chatHome struct {
+	// moved is when it last changed its endpoint.
+	moved time.Time
 	// left is where the conversation goes once that is back in use.
 	left *leftPin
 	url  string
@@ -20,14 +22,12 @@ type chatHome struct {
 	// filed is an endpoint that could read the conversation back from a file, which is only
 	// worth something between endpoints that are otherwise equal.
 	filed string
-	// moved is when it last changed its endpoint.
-	moved time.Time
+	// prompt is what its last answer said of its own prompt, zero if nothing was remembered.
+	prompt domain.ChatPrompt
 	// pin is what is recorded of it there.
 	pin pin
 	// length is that of its last request, 0 if unknown.
 	length promptLength
-	// prompt is what its last answer said of its own prompt, zero if nothing was remembered.
-	prompt domain.ChatPrompt
 	// alone is set when no other conversation is likely to have been found in its place.
 	alone bool
 	// restored is set when the endpoint said so, and not a pin.

@@ -17,7 +17,9 @@ import (
 type PrioritySelector struct {
 	statsCollector ports.StatsCollector
 	logger         logger.StyledLogger // nil logs nothing
-	loadedModels   *LoadedModels
+	// soonest says how soon each host would give the first token; nil knows nothing of it.
+	soonest      Soonest
+	loadedModels *LoadedModels
 	// occupancy changes with every request that begins or ends.
 	occupancy signal
 	// ranks is what the running requests may be displaced by.
@@ -25,8 +27,6 @@ type PrioritySelector struct {
 	busyThreshold int64
 	// reservedAbove is the rank above which a request may use reserved slots.
 	reservedAbove int
-	// soonest says how soon each host would give the first token; nil knows nothing of it.
-	soonest Soonest
 	// queued is set when requests wait instead of going over an endpoint's limit.
 	queued bool
 }

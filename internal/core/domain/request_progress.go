@@ -88,27 +88,27 @@ type RequestAbout struct {
 // RequestProgress follows one request through all its attempts. A nil one ignores every
 // call, so that requests which are not followed need no special case.
 type RequestProgress struct {
-	about      RequestAbout
 	sent       time.Time // the last attempt
 	firstToken time.Time
+	rank       *SentRank
+	waitFor    *WaitFor
 	host       string
 	behind     string // the machine that answered behind a peer, empty until its answer says so
 	model      string
 	hostID     string
-	rank       *SentRank
-	waitFor    *WaitFor
-	answer     AnswerFacts
-	faultless  bool // the answer says the host is not at fault for this request
 	// answerError is what the answer said went wrong. It is kept out of the snapshot, since a
 	// record of requests is never any text of one.
 	answerError string
+	about       RequestAbout
+	answer      AnswerFacts
 	attempts    int
 	hostStatus  int
+	mu          sync.Mutex
+	faultless   bool // the answer says the host is not at fault for this request
 	stream      bool
 	mayPause    bool
 	wentAhead   bool
 	inLine      bool // in a peer's queue, as far as is known here
-	mu          sync.Mutex
 }
 
 // RequestSnapshot is a RequestProgress at one moment.

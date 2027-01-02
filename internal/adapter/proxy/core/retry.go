@@ -27,11 +27,11 @@ import (
 type RetryHandler struct {
 	logger           logger.StyledLogger
 	discoveryService ports.DiscoveryService
-	recalls          *http.Client // asks peers for waiting requests back
-	noLoadRight      sync.Map     // when each key without the right to load was last warned about
-	policy           proxyconfig.RetryPolicy
-	failureTracker   *FailureTracker
 	selector         domain.EndpointSelector
+	recalls          *http.Client // asks peers for waiting requests back
+	failureTracker   *FailureTracker
+	noLoadRight      sync.Map // when each key without the right to load was last warned about
+	policy           proxyconfig.RetryPolicy
 }
 
 // RetryOption customises a RetryHandler at construction.

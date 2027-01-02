@@ -25,7 +25,7 @@ const (
 	compactedShare = 0.6
 )
 
-// returns finds a host with a higher priority than the one that w's conversation is on,
+// returns finds a host that comes before the one that w's conversation is on, by class and priority,
 // with a suitable model loaded and a free place, or nil if the conversation had better
 // stay. The caller holds the lock.
 func (a *Admission) returns(w *waiter, pinned *domain.Endpoint, candidates []*domain.Endpoint, opts placeOptions, now time.Time) *domain.Endpoint {
@@ -39,7 +39,7 @@ func (a *Admission) returns(w *waiter, pinned *domain.Endpoint, candidates []*do
 	}
 	var higher []*domain.Endpoint
 	for _, endpoint := range candidates {
-		if endpoint.Priority > pinned.Priority && (endpoint.Peer || endpoint.ReportsLoaded()) && (fresh || w.gainsFrom(pinned, endpoint)) {
+		if after(pinned, endpoint) && (endpoint.Peer || endpoint.ReportsLoaded()) && (fresh || w.gainsFrom(pinned, endpoint)) {
 			higher = append(higher, endpoint)
 		}
 	}

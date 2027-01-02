@@ -102,10 +102,10 @@ func anyWaits(endpoints []*domain.Endpoint) bool {
 	return slices.ContainsFunc(endpoints, waits)
 }
 
-// othersReach reports whether the usable endpoints with a higher priority than joiner are in
+// othersReach reports whether the usable endpoints that come before joiner are in
 // use to percent, all their places taken together. Without any it is true.
 func othersReach(joiner *domain.Endpoint, views []joinView, percent int) bool {
-	used, places, limited := filled(views, func(v *joinView) bool { return v.usable && v.endpoint.Priority > joiner.Priority })
+	used, places, limited := filled(views, func(v *joinView) bool { return v.usable && after(joiner, v.endpoint) })
 	return limited && used*100 >= int64(percent)*places
 }
 

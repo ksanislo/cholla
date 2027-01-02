@@ -27,7 +27,6 @@ type failureRecord struct {
 
 // FailureTracker logs when several chats fail on one host in a short window.
 type FailureTracker struct {
-	mu       sync.Mutex
 	failures map[string][]failureRecord // by endpoint URL, oldest first
 	// answered is when each host last answered a request well, zero if it never has. A failure
 	// before that answer is not one of the failures that count together.
@@ -36,6 +35,7 @@ type FailureTracker struct {
 	logged map[string]bool
 	// now is time.Now unless a test sets it.
 	now func() time.Time
+	mu  sync.Mutex
 }
 
 // NewFailureTracker creates a new FailureTracker.

@@ -25,6 +25,14 @@ func TestReturnToPriority(t *testing.T) {
 		{"speeds unknown", func(*gate) {}, "a"},
 		{"switched off", func(g *gate) { g.sticky.cfg.ReturnToPriority = false }, "b"},
 		{"same priority", func(g *gate) { g.endpoints[0].Priority = g.endpoints[1].Priority }, "b"},
+		{"same priority, from a rear-loaded one", func(g *gate) {
+			g.endpoints[0].Priority = g.endpoints[1].Priority
+			g.endpoints[1].LoadClass = domain.ClassRearLoaded
+		}, "a"},
+		{"same priority, to a rear-loaded one", func(g *gate) {
+			g.endpoints[0].Priority = g.endpoints[1].Priority
+			g.endpoints[0].LoadClass = domain.ClassRearLoaded
+		}, "b"},
 		{"other model loaded", func(g *gate) { g.report("x", "m") }, "b"},
 		{"nothing loaded", func(g *gate) { g.report("", "m") }, "b"},
 		{"full", func(g *gate) { g.running("a", 2) }, "b"},

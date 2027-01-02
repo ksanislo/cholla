@@ -51,6 +51,8 @@ type StickySessionWrapper struct {
 
 // pin is where a conversation was last answered.
 type pin struct {
+	// moved is when the conversation last changed its backend, zero if it never did.
+	moved time.Time
 	// ended is when that answer was complete, 0 before that. It is nil when nobody notes it.
 	ended *turnEnd
 	// availability is that of the backend, nil if it is not known.
@@ -58,22 +60,20 @@ type pin struct {
 	// left is where the conversation goes back to, if it was answered here only because that
 	// backend was briefly out.
 	left *leftPin
-	url  string
+	// failed is the host that last failed this chat, and when. The chat avoids it for a while.
+	failed *chatFailure
+	url    string
 	// model is only known when the request left a choice.
 	model string
-	// moved is when the conversation last changed its backend, zero if it never did.
-	moved time.Time
 	// tags are the names under which the backend was told to keep the conversation.
 	tags []string
-	// length is that of the request, 0 if nobody noted it.
-	length promptLength
 	// prompt is what the conversation's last answer said of its own prompt, zero if nothing
 	// was remembered. It goes on with the pin from turn to turn.
 	prompt domain.ChatPrompt
+	// length is that of the request, 0 if nobody noted it.
+	length promptLength
 	// degraded is set when model was not good enough for the request.
 	degraded bool
-	// failed is the host that last failed this chat, and when. The chat avoids it for a while.
-	failed *chatFailure
 }
 
 // stillAt says whether a pin is still where an older copy of it had it. A repin or a settling
@@ -86,8 +86,8 @@ func (p pin) stillAt(was pin) bool {
 
 // chatFailure records that a host failed a chat, so the next turn goes elsewhere.
 type chatFailure struct {
-	url string
 	at  time.Time
+	url string
 }
 
 // failureCooldown is how long a chat avoids a host that failed it.

@@ -182,13 +182,13 @@ func (a *answerReader) readObject(object []byte) {
 // answerFacts collects the numbers of an answer in any of the APIs, which come in several
 // events of a stream.
 type answerFacts struct {
+	// errText is what the answer said went wrong, cut short. It stays out of the facts, which
+	// go into the record of the request, and is only for the log of a failing host.
+	errText string
 	domain.AnswerFacts
 	// Anthropic counts the cached part of a prompt apart, in two fields.
 	input, cacheRead, cacheWrite domain.Maybe[int64]
 	calledTool                   bool
-	// errText is what the answer said went wrong, cut short. It stays out of the facts, which
-	// go into the record of the request, and is only for the log of a failing host.
-	errText string
 }
 
 // ErrText is the text of the error the answer carries, or "" while it carries none.

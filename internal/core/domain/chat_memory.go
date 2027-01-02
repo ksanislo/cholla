@@ -6,15 +6,15 @@ import "context"
 // that request there was, and how many tokens the whole prompt took there. A later request of
 // the same conversation is measured from it rather than guessed anew.
 type ChatPrompt struct {
-	// Bytes is what the request's body counted for, encoded data apart.
-	Bytes int64
-	// Tokens is the whole prompt, the cached part included.
-	Tokens int64
 	// Model is the model that answered it, as the request asked for it.
 	Model string
 	// Client is who asked, so that two clients that happen to share a key never take one
 	// another's number.
 	Client string
+	// Bytes is what the request's body counted for, encoded data apart.
+	Bytes int64
+	// Tokens is the whole prompt, the cached part included.
+	Tokens int64
 }
 
 // ChatMemory remembers a ChatPrompt for each conversation. It is kept with the pins of the
