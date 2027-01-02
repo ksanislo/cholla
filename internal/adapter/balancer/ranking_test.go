@@ -23,10 +23,15 @@ func newRankedFleet(downgradeAfter time.Duration) *swapFleet {
 
 // atLeast is a request for a task whose named model comes first in models.
 func (f *swapFleet) atLeast(ctx context.Context, change func(*domain.ModelLevels), models ...string) (context.Context, *domain.ModelChoice) {
-	levels := &domain.ModelLevels{Level: map[string]int{}, Floor: testTiers[models[0]]}
+	return f.atLeastIn(ctx, testTiers, change, models...)
+}
+
+// atLeastIn is atLeast for a ranking of its own.
+func (f *swapFleet) atLeastIn(ctx context.Context, tiers map[string]int, change func(*domain.ModelLevels), models ...string) (context.Context, *domain.ModelChoice) {
+	levels := &domain.ModelLevels{Level: map[string]int{}, Floor: tiers[models[0]]}
 	candidates := make(map[string][]string)
 	for _, model := range models {
-		levels.Level[model] = levels.Floor - testTiers[model]
+		levels.Level[model] = levels.Floor - tiers[model]
 	}
 	for _, endpoint := range f.endpoints {
 		candidates[endpoint.URLString] = models
