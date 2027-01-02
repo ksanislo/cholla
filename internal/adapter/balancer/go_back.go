@@ -7,19 +7,23 @@ import (
 	"slices"
 	"time"
 
+	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
 )
 
-// goingBack is about an endpoint that has a better model than the default one. Once nothing has
-// needed that for downgradeAfter, the default model takes its place, also if nobody asks.
+// goingBack is about an endpoint that has a better model than the one it is to go back to. Once
+// nothing has needed that for downgradeAfter, the model it is to go back to takes its place, also
+// if nobody asks.
 type goingBack struct {
 	// rest is until when the endpoint is left alone, since the last try has failed.
 	rest time.Time
 	left time.Time
 	had  map[string]struct{}
-	// model is the default one there, name as the endpoint spells it, or "" if it cannot have it.
+	// model is the one it is to go back to, name as the endpoint spells it, or "" if it cannot have
+	// it. home is set when that is the default model there.
 	model, name string
+	home        bool
 	guard       returnGuard
 	tier        int
 	// leaving is set from when the turn of the endpoint has come, which was at left. It had the
@@ -109,12 +113,15 @@ const (
 	GoingBackLoading
 )
 
-// GoingBack is the endpoint that is to load the default model in place of a better one.
+// GoingBack is the endpoint that is to load the model it had chosen in place of a better one.
 type GoingBack struct {
 	LastNeeded time.Time
 	Endpoint   *domain.Endpoint
 	Model      string
-	State      GoingBackState
+	// Default is set when Model is the default model of the endpoint, which is what a request for
+	// it is sent as. Otherwise the model is named itself.
+	Default bool
+	State   GoingBackState
 }
 
 // before compares two whose turn could come: one that can go now is first, then the one that has
@@ -125,7 +132,7 @@ func (g *GoingBack) before(other *GoingBack) bool {
 
 // GoBack looks for an endpoint whose better model nothing has needed for long enough. ctx is that
 // of a request for the default model, which may go to endpoints. From then on requests that need
-// no more than the default model do not go to the better one there. Only one endpoint at a time
+// no more than the model it is to go back to do not go to the better one there. Only one endpoint at a time
 // has its turn, so that not all of them load at once. Those in asked have such a request already,
 // and do not get another before it is known what came of that.
 func (p *PrioritySelector) GoBack(ctx context.Context, endpoints []*domain.Endpoint, asked ...*domain.Endpoint) GoingBack {
@@ -136,7 +143,7 @@ func (p *PrioritySelector) GoBack(ctx context.Context, endpoints []*domain.Endpo
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
-	l.setTargets(ctx, endpoints)
+	l.setTargets(ctx, endpoints, p.elsewhere(l, endpoints))
 	p.settleReturns(now)
 
 	var next, ready, waiting GoingBack
@@ -152,7 +159,7 @@ func (p *PrioritySelector) GoBack(ctx context.Context, endpoints []*domain.Endpo
 			continue
 		}
 		if _, coming := host.pending[host.back.model]; host.back.leaving && coming {
-			return GoingBack{Endpoint: endpoint, Model: host.back.name, State: GoingBackLoading}
+			return GoingBack{Endpoint: endpoint, Model: host.back.name, Default: host.back.home, State: GoingBackLoading}
 		}
 		last, ok := l.goesBack(host, endpoint, now)
 		if !ok || now.Sub(last) < l.waitOf(host) || endpoint.Availability.Paused() != "" {
@@ -167,7 +174,7 @@ func (p *PrioritySelector) GoBack(ctx context.Context, endpoints []*domain.Endpo
 		if has || active > 0 || endpoint.Availability.Queued() > 0 {
 			state = GoingBackWaiting
 		}
-		found := GoingBack{Endpoint: endpoint, Model: host.back.name, State: state, LastNeeded: last}
+		found := GoingBack{Endpoint: endpoint, Model: host.back.name, Default: host.back.home, State: state, LastNeeded: last}
 		if host.back.leaving {
 			if state == GoingBackReady {
 				ready = found
@@ -199,9 +206,28 @@ func (p *PrioritySelector) beginTurn(next GoingBack, now time.Time) {
 	host := l.host(next.Endpoint.URLString)
 	host.back.leaving, host.back.left, host.back.had = true, now, host.loaded
 	if p.logger != nil {
-		p.logger.Info("Endpoint will go back to the default model: for long enough no request has needed the better one",
+		p.logger.Info("Endpoint will go back: for long enough no request has needed the better one",
 			"endpoint", next.Endpoint.Name, "model", next.Model, "replaces", slices.Sorted(maps.Keys(host.loaded)),
 			"last_needed", next.LastNeeded.Format(time.RFC3339), "after", l.waitOf(host).String())
+	}
+}
+
+// elsewhere reports whether one of the endpoints other than self already has model loaded with a
+// place free for another request, so that self need not load it too.
+func (p *PrioritySelector) elsewhere(l *LoadedModels, endpoints []*domain.Endpoint) func(*domain.Endpoint, string) bool {
+	return func(self *domain.Endpoint, model string) bool {
+		loaded := normaliseModelName(model)
+		for _, other := range endpoints {
+			if other.URLString == self.URLString || other.Peer || p.surelyFull(other) {
+				continue
+			}
+			if host, ok := l.hosts[other.URLString]; ok {
+				if _, held := host.loaded[loaded]; held {
+					return true
+				}
+			}
+		}
+		return false
 	}
 }
 
@@ -274,32 +300,74 @@ func (p *PrioritySelector) GoBackFailed(endpoint *domain.Endpoint) {
 	}
 }
 
-// setTargets works out the default model of each endpoint. The caller holds the lock.
-func (l *LoadedModels) setTargets(ctx context.Context, endpoints []*domain.Endpoint) {
+// backTo is the model an endpoint is to go back to, and whether that is its default one.
+type backTo struct {
+	model string
+	home  bool
+}
+
+// setTargets works out the model each endpoint is to go back to: the best of those that requests
+// needed lately that it could load, or its default model. elsewhere is asked about a model that
+// another of our own hosts already has with a place free. The caller holds the lock.
+func (l *LoadedModels) setTargets(ctx context.Context, endpoints []*domain.Endpoint, elsewhere func(*domain.Endpoint, string) bool) {
 	choice := constants.GetModelChoice(ctx)
-	targets := make(map[string]string, len(endpoints))
+	now := time.Now()
+	targets := make(map[string]backTo, len(endpoints))
 	for _, endpoint := range endpoints {
 		if choice.Levels() == nil || l.downgradeAfter <= 0 || endpoint.Peer || endpoint.Availability.NeedsLoaded() {
 			continue
 		}
 		model, _, _ := choice.PickAmong(endpoint.URLString, func(string) bool { return false }, endpoint.Availability.MayLoad)
-		if model != "" && !l.loadsAlongside(model) {
-			targets[endpoint.URLString] = model
-		}
-	}
-	for url, host := range l.hosts {
-		tier, ranked := l.tierOf(targets[url])
-		if !ranked {
-			host.back.model, host.back.name, host.back.leaving = "", "", false
+		if model == "" || l.loadsAlongside(model) {
 			continue
 		}
-		host.back.model, host.back.name, host.back.tier = normaliseModelName(targets[url]), targets[url], tier
+		target := backTo{model: model, home: true}
+		if needed := l.bestRecent(endpoint, now, elsewhere); needed != "" && config.QualityModelKey(needed) != config.QualityModelKey(model) {
+			target = backTo{model: needed}
+		}
+		targets[endpoint.URLString] = target
+	}
+	for url, host := range l.hosts {
+		target := targets[url]
+		tier, ranked := l.tierOf(target.model)
+		if !ranked {
+			host.back.model, host.back.name, host.back.leaving, host.back.home = "", "", false, false
+			continue
+		}
+		if host.back.leaving && host.back.model != "" {
+			continue // what it is on its way to is settled, and a request for it may be running
+		}
+		host.back.model, host.back.name, host.back.tier, host.back.home = normaliseModelName(target.model), target.model, tier, target.home
 	}
 }
 
-// goesBack returns when a request last needed more than the default model of an endpoint that has
-// only better ones loaded, or when those were loaded. ok is false for all others. The caller holds
-// the lock.
+// bestRecent is the highest-ranked model that requests needed within recentNeed and that endpoint
+// could load, or "" when the default model is the one to go to. The caller holds the lock.
+func (l *LoadedModels) bestRecent(endpoint *domain.Endpoint, now time.Time, elsewhere func(*domain.Endpoint, string) bool) string {
+	if l.recentNeed <= 0 {
+		return ""
+	}
+	best, tier := "", -1
+	for _, r := range l.recent {
+		if now.Sub(r.at) > l.recentNeed {
+			continue
+		}
+		rank, ranked := l.tierOf(r.name)
+		if !ranked || best != "" && rank >= tier || l.loadsAlongside(r.name) || !endpoint.Availability.MayLoad(r.name) ||
+			endpoint.Availability.DeclinedLoadSince(r.name, now.Add(-domain.FailedLoadPause)) {
+			continue
+		}
+		// Another of our own hosts has it with a place free, so this one need not load it too.
+		if elsewhere != nil && elsewhere(endpoint, r.name) {
+			continue
+		}
+		best, tier = r.name, rank
+	}
+	return best
+}
+
+// goesBack returns when a request last needed more than the model an endpoint is to go back to, or
+// when what it has loaded was. ok is false for all others. The caller holds the lock.
 func (l *LoadedModels) goesBack(host *hostModels, endpoint *domain.Endpoint, now time.Time) (last time.Time, ok bool) {
 	back := &host.back
 	if back.model == "" || l.downgradeAfter <= 0 || len(host.loaded) == 0 || len(host.starting) > 0 || len(host.pending) > 0 ||
@@ -323,8 +391,8 @@ func plainName(endpoint *domain.Endpoint, name string) string {
 	return endpoint.Availability.ModelNames().Of(name)
 }
 
-// leaves reports whether the endpoint is to get no more requests that the default model would do
-// for. A call for the better one in the meantime ends that at once. The caller holds the lock.
+// leaves reports whether the endpoint is to get no more requests that the model it is to go back to
+// would do for. A call for the better one in the meantime ends that at once. The caller holds the lock.
 func (l *LoadedModels) leaves(host *hostModels, endpoint *domain.Endpoint, now time.Time) bool {
 	if !host.back.leaving {
 		return false
@@ -334,7 +402,7 @@ func (l *LoadedModels) leaves(host *hostModels, endpoint *domain.Endpoint, now t
 }
 
 // makeRoom has c load what it asks for, once the better model there has stopped, if it needs no
-// better one than the default model. The caller holds the lock.
+// better one than the model that host is to go back to. The caller holds the lock.
 func (p *PrioritySelector) makeRoom(ctx context.Context, c *swapCandidate, host *hostModels, now time.Time) {
 	l := p.loadedModels
 	if !l.leaves(host, c.endpoint, now) {
