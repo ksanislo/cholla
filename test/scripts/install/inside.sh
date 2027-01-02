@@ -169,6 +169,12 @@ part_untested() { # 1, 2, 7
   sed -i "s|keys/agents.key|$D/keys/agents.key|" $D-staging/settings/cholla.yaml
   no "the same path as a value is" "have to be relative" tool test
   ok "again" tool stage --settings --replace
+  echo "- a [Unit] line in service.conf"
+  printf '[Unit]\nOnFailure=host-1.service\n' >$D-staging/settings/service.conf
+  no "one that names another service" "cholla.service.d" tool test
+  printf '[Unit]\nDescription=Cholla\n' >$D-staging/settings/service.conf
+  ok "a word about what the service is is no reason to refuse" tool test
+  ok "again" tool stage --settings --replace
   sed -i "s|19001|19009|" $D-staging/settings/cholla.yaml
   no "a host that is not there" "has not passed" tool test
   ok "again" tool stage --settings --replace

@@ -395,10 +395,17 @@ test_staged() {
   rm -f "$dir-staging/tested"
   print=$(fingerprint "$dir-staging") || fail "$dir-staging cannot be tested"
   rights "$dir-staging" "$who"
-  if odd=$(absolute_paths "$dir-staging/settings" "(^|[^A-Za-z0-9._/-])$dir(-staging|-old)?/"); then
+  odd=$(absolute_paths "$dir-staging/settings" "(^|[^A-Za-z0-9._/-])$dir(-staging|-old)?/")
+  [[ -z $odd ]] || {
     echo "$odd" >&2
     fail "paths in the settings have to be relative to the release, such as keys/name.key, or it would read the files of another one"
-  fi
+  }
+  # They would work for the staged service too, and there they mean something nobody meant.
+  odd=$(unit_lines "$dir-staging")
+  [[ -z $odd ]] || {
+    echo "$odd" >&2
+    fail "settings/service.conf has [Unit] lines, which would work for the staged service as well. Put them in a drop-in of the live one, /etc/systemd/system/cholla.service.d/, and nothing was changed"
+  }
   valid "$dir-staging" || fail "$version does not accept its settings, see above"
   port_note "$(program "$dir-staging" --trial address)"
   if [[ -z $live_at ]]; then
@@ -482,6 +489,28 @@ test_staged() {
 #                            says that the other one worked
 # The one that was DIR-old goes along in "older" and is deleted only after the proof. Every state can be
 # finished or undone from there: by repair at the next call, and by boot before anything starts.
+
+# unit_lines FOLDER: the lines of [Unit] in settings/service.conf that systemd would act on for the
+# staged service as well, since unit_of puts them in its file too. They name services of the machine
+# and say when this one starts, which is not what they mean when the staged one fails or is stopped.
+# Only a word about what the service is may pass.
+unit_lines() {
+  local file=$1/settings/service.conf section= line
+  [[ -f $file ]] || return 0
+  while IFS= read -r line; do
+    line=${line%$'\r'}
+    case $line in ''|'#'*) continue ;; esac
+    case $line in
+      \[*\]) section=${line#\[}; section=${section%%\]} ;;
+      *)
+        [[ $section == Unit ]] || continue
+        [[ $line =~ ^[[:space:]]*([^[:space:]=]+)[[:space:]]*= ]] || continue
+        case ${BASH_REMATCH[1]} in Description|Documentation|Maintainers) continue ;; esac
+        printf '%s\n' "$line"
+        ;;
+    esac
+  done <"$file"
+}
 
 # unit_of FOLDER PLACE: the service file of the release in FOLDER when it is at PLACE.
 unit_of() {
