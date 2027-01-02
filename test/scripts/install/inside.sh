@@ -172,6 +172,8 @@ part_untested() { # 1, 2, 7
   echo "- a [Unit] line in service.conf"
   printf '[Unit]\nOnFailure=host-1.service\n' >$D-staging/settings/service.conf
   no "one that names another service" "cholla.service.d" tool test
+  printf '  [Unit]\nOnFailure=host-1.service\n' >$D-staging/settings/service.conf
+  no "one under an indented header" "cholla.service.d" tool test
   printf '[Unit]\nDescription=Cholla\n' >$D-staging/settings/service.conf
   ok "a word about what the service is is no reason to refuse" tool test
   ok "again" tool stage --settings --replace

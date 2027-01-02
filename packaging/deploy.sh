@@ -507,13 +507,16 @@ test_staged() {
 # and say when this one starts, which is not what they mean when the staged one fails or is stopped.
 # Only a word about what the service is may pass.
 unit_lines() {
-  local file=$1/settings/service.conf section= line
+  local file=$1/settings/service.conf section= line bare
   [[ -f $file ]] || return 0
   while IFS= read -r line; do
     line=${line%$'\r'}
-    case $line in ''|'#'*) continue ;; esac
-    case $line in
-      \[*\]) section=${line#\[}; section=${section%%\]} ;;
+    # systemd reads an indented section header and an indented comment as well, so the look at the
+    # line has to strip the leading space first or one under an indented header would pass.
+    bare=${line#"${line%%[![:space:]]*}"}
+    case $bare in ''|'#'*) continue ;; esac
+    case $bare in
+      \[*\]) section=${bare#\[}; section=${section%%\]} ;;
       *)
         [[ $section == Unit ]] || continue
         [[ $line =~ ^[[:space:]]*([^[:space:]=]+)[[:space:]]*= ]] || continue
