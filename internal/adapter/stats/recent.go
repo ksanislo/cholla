@@ -67,8 +67,11 @@ func recordWriteSeconds(record *domain.RequestRecord) float64 {
 	if speed := record.WriteTPS; speed.Known && speed.Value > 0 {
 		return written / speed.Value
 	}
-	if record.WriteS.Known && record.WriteS.Value > 0 && !record.WriteMayPause {
-		return record.WriteS.Value
+	if seconds := record.WriteS; seconds.Known && !record.WriteMayPause && seconds.Value >= minWriteTime.Seconds() {
+		// The same floor as everywhere else a write speed is worked out: a write shorter than
+		// minWriteTime says nothing about speed, so it lands as not measured rather than as a
+		// very fast rate.
+		return seconds.Value
 	}
 	return 0
 }

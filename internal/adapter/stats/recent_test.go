@@ -106,6 +106,24 @@ func TestRecentPerf(t *testing.T) {
 	})
 }
 
+// A write shorter than minWriteTime says nothing about speed, so it measures nothing here either.
+func TestRecentPerf_FastWriteMeasuresNothing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		log := NewRequestLog()
+		recentTurn(log, "one", "box-1", domain.AnswerFacts{
+			End: domain.EndAnswer, Output: domain.Known[int64](3),
+		}, 0, 20*time.Millisecond)
+
+		perf := log.RecentPerf("box-1", "")
+		require.NotNil(t, perf)
+		assert.Equal(t, 1, perf.Turns)
+		assert.Nil(t, perf.WriteTPS, "3 tokens in 20ms would read as 150 tok/s")
+		assert.Nil(t, perf.TotalWriteTPS)
+		assert.Nil(t, perf.Last)
+	})
+}
+
 // The buckets are bounded by the number of hosts and the window, even where nobody ever reads
 // the numbers, so a node that serves traffic with the dashboard shut lets them slide out.
 func TestRecentPerf_BucketsArePruned(t *testing.T) {
