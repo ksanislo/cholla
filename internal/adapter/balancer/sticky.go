@@ -217,7 +217,12 @@ func (s *StickySessionWrapper) Select(ctx context.Context, endpoints []*domain.E
 	s.pin(ctx, affinity, pinned.next(chosen))
 
 	if outcome != nil {
-		outcome.Result = s.outcomeAfterRepin(pinned, chosen)
+		// tryHit refused the pinned host, so any choice is a repin, even the same one: that
+		// is what the header said before a chat could be left by a failure of its host.
+		outcome.Result = "miss"
+		if pinned.url != "" {
+			outcome.Result = "repin"
+		}
 		outcome.Source = source
 	}
 
@@ -268,16 +273,6 @@ func (s *StickySessionWrapper) candidatesFor(_ context.Context, pinned chatHome,
 		return filtered
 	}
 	return endpoints
-}
-
-// outcomeAfterRepin reports what the sticky outcome is after the inner selector chose.
-// When tryHit refused the pinned host, any choice is a repin, even if the inner selector
-// chose the same host again (which can happen when mayStay refuses but the selector picks it anyway).
-func (s *StickySessionWrapper) outcomeAfterRepin(pinned chatHome, chosen *domain.Endpoint) string {
-	if pinned.url == "" {
-		return "miss"
-	}
-	return "repin"
 }
 
 // pin records to under every key the conversation may be looked for next time, and adds
