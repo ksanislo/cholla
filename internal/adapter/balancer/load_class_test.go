@@ -320,6 +320,37 @@ func TestLoadsBefore_GoesByTheClass(t *testing.T) {
 	}
 }
 
+// A conversation that has its home somewhere keeps it against the endpoints behind it, and the
+// order of the classes says which those are, not the priority on its own.
+func TestFiledAmongEquals_GoesByTheClass(t *testing.T) {
+	host := func(name string, class domain.LoadClass, priority int) *domain.Endpoint {
+		return &domain.Endpoint{Name: name, URLString: "http://" + name, Priority: priority, LoadClass: class}
+	}
+	for _, tt := range []struct {
+		name   string
+		picked []*domain.Endpoint
+		filed  *domain.Endpoint
+		want   []string
+	}{
+		{"an all-first host keeps its chat against a higher numbered one", []*domain.Endpoint{host("slow", domain.ClassNormal, 150), host("fast", domain.ClassAllFirst, 100)}, host("fast", domain.ClassAllFirst, 100), []string{"fast"}},
+		{"a normal one does not, against a higher priority of its class", []*domain.Endpoint{host("slow", domain.ClassNormal, 150), host("plain", domain.ClassNormal, 100)}, host("plain", domain.ClassNormal, 100), []string{"slow", "plain"}},
+		{"nor a rear-loaded one against an all-first", []*domain.Endpoint{host("first", domain.ClassAllFirst, 1), host("rear", domain.ClassRearLoaded, 100)}, host("rear", domain.ClassRearLoaded, 100), []string{"first", "rear"}},
+		{"its own class and priority leave it the choice", []*domain.Endpoint{host("twin", domain.ClassAllFirst, 100), host("fast", domain.ClassAllFirst, 100)}, host("fast", domain.ClassAllFirst, 100), []string{"fast"}},
+		{"an endpoint of its own is left alone", []*domain.Endpoint{host("fast", domain.ClassAllFirst, 100)}, host("fast", domain.ClassAllFirst, 100), []string{"fast"}},
+		{"and a chat nobody filed changes nothing", []*domain.Endpoint{host("slow", domain.ClassNormal, 150)}, host("fast", domain.ClassAllFirst, 100), []string{"slow"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var got []string
+			for _, e := range filedAmongEquals(tt.picked, tt.filed.URLString) {
+				got = append(got, e.Name)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("%v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 // All five classes at once, two places each: the whole row from an empty fleet to a full one.
 //
 // a takes both of its chats at once. b opens its first at once, and its second only once c has
