@@ -79,7 +79,7 @@ type hostModels struct {
 	ahead aheadLoad
 	// peer is set instead of the models above when the endpoint is another Olla.
 	peer peerState
-	// back is about its return to the default model.
+	// back is about its return to the model it goes back to.
 	back goingBack
 }
 

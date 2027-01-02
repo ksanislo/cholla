@@ -23,8 +23,8 @@ const (
 	goBackPoll = time.Second
 )
 
-// ModelsToLoad has the balancer say which endpoint is to load the default model again, or one that
-// was asked for by its name.
+// ModelsToLoad has the balancer say which endpoint is to load the model it goes back to, or one
+// that was asked for by its name.
 type ModelsToLoad interface {
 	GoBack(ctx context.Context, endpoints []*domain.Endpoint, asked ...*domain.Endpoint) balancer.GoingBack
 	IsNeeded(endpoint *domain.Endpoint) bool
@@ -44,9 +44,9 @@ func isOwnRequest(ctx context.Context) bool {
 	return own
 }
 
-// WatchModels brings each endpoint back to the default model once nothing has needed the better one
-// there for after, unless that is 0, and has free ones load what was asked for by its name. It
-// returns when ctx ends, and what it has sent then ends with it.
+// WatchModels brings each endpoint back to the model it goes back to once nothing has needed the
+// better one there for after, unless that is 0, and has free ones load what was asked for by its
+// name. It returns when ctx ends, and what it has sent then ends with it.
 func (a *Application) WatchModels(ctx context.Context, models ModelsToLoad, after time.Duration) {
 	interval := goBackInterval
 	if after > 0 {
@@ -87,8 +87,8 @@ type ownLoad struct {
 	once     *domain.LoadOnce
 	done     chan *core.DiscardedAnswer
 	model    string
-	// back is set if it is the default model in place of a better one.
-	back bool
+	// back is set if it is a model in place of a better one, and home if that is the default one.
+	back, home bool
 	// ended is set when it was given up, and later if its turn is to come again.
 	ended, later bool
 }
@@ -122,7 +122,11 @@ func (w *modelWatch) look(ctx context.Context) (soon bool) {
 		return true
 	}
 	if next.State == balancer.GoingBackReady && w.running[next.Endpoint.URLString] == nil {
-		w.begin(ctx, &ownLoad{endpoint: next.Endpoint, model: next.Model, back: true}, config.DefaultModelName)
+		name := config.DefaultModelName
+		if !next.Default {
+			name = next.Model // the model is not what a request for the default model would get
+		}
+		w.begin(ctx, &ownLoad{endpoint: next.Endpoint, model: next.Model, back: true, home: next.Default}, name)
 		return true
 	}
 	w.loadNamed(ctx)
@@ -205,7 +209,7 @@ func (w *modelWatch) settle(ctx context.Context, load *ownLoad, answer *core.Dis
 		log.Info("Endpoint keeps its better model, somebody has had it loaded again at once", "endpoint", endpoint.Name)
 		w.models.GoBackFailed(endpoint)
 	case failed && load.back:
-		log.Warn("An endpoint could not go back to the default model, the next try is in a few minutes",
+		log.Warn("An endpoint could not go back to "+wentBackTo(load)+", the next try is in a few minutes",
 			"endpoint", endpoint.Name, "model", load.model, "status", answer.Status())
 		w.models.GoBackFailed(endpoint)
 	case gaveUp || failed:
@@ -213,8 +217,16 @@ func (w *modelWatch) settle(ctx context.Context, load *ownLoad, answer *core.Dis
 		log.Warn("An endpoint could not load a model that was asked for by its name, or has lost it to another at once",
 			"endpoint", endpoint.Name, "model", load.model, "status", answer.Status())
 	case load.back:
-		log.Info("Endpoint has gone back to the default model", "endpoint", endpoint.Name, "model", load.model)
+		log.Info("Endpoint has gone back to "+wentBackTo(load), "endpoint", endpoint.Name, "model", load.model)
 	}
+}
+
+// wentBackTo says in words what an endpoint went back to, for the log.
+func wentBackTo(load *ownLoad) string {
+	if load.home {
+		return "the default model"
+	}
+	return "the best model that requests needed lately"
 }
 
 // end waits for what is running, whose context has ended.
@@ -257,8 +269,8 @@ func (a *Application) requestForOne(ctx context.Context, model string) (*http.Re
 	return r, nil
 }
 
-// nextToGoBack tells the balancer which endpoints could answer for the default model, and with
-// what, as they would for any request.
+// nextToGoBack tells the balancer which endpoints could go back, and with what, as a request for
+// the default model would find out.
 func (a *Application) nextToGoBack(ctx context.Context, models ModelsToLoad, asked ...*domain.Endpoint) balancer.GoingBack {
 	none := func() balancer.GoingBack { return models.GoBack(ctx, nil) }
 	if a.naming(context.Background()).fallback == "" {

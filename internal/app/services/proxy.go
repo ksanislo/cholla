@@ -57,6 +57,7 @@ type ProxyServiceWrapper struct {
 	loadedModels       *balancer.LoadedModels // nil when loaded models play no part
 	taskModels         [][]string
 	downgradeAfter     time.Duration
+	recentNeed         time.Duration
 	// limitsClients is whether a client has a max_concurrent.
 	limitsClients atomic.Bool
 }
@@ -213,21 +214,22 @@ func (s *ProxyServiceWrapper) newLoadedModels(ctx context.Context) (*balancer.Lo
 		s.config.ModelAffinity.AlongsideModels...)
 	models.LoadEmptyAt(s.config.ModelAffinity.LoadEmptyAtPercent)
 	models.SetTasks(s.taskModels)
-	models.SetRanking(s.modelRanks, s.downgradeAfter)
+	models.SetRanking(s.modelRanks, s.downgradeAfter, s.recentNeed)
 	s.loadedModels = models
 	return models, nil
 }
 
-// SetModelRanking says which tier each model is in, and when a better one may make room
-// for a worse one. The first call has to come before Start.
-func (s *ProxyServiceWrapper) SetModelRanking(ranking *config.ModelRanking, downgradeAfter time.Duration) {
+// SetModelRanking says which tier each model is in, when a better one may make room for a worse
+// one, and how far back a host looks for what requests needed. The first call has to come before
+// Start.
+func (s *ProxyServiceWrapper) SetModelRanking(ranking *config.ModelRanking, downgradeAfter, recentNeed time.Duration) {
 	ranks, tasks := ranking.Ranks(), ranking.TaskModels()
 	if s.loadedModels != nil {
 		s.loadedModels.SetTasks(tasks)
-		s.loadedModels.SetRanking(ranks, downgradeAfter)
+		s.loadedModels.SetRanking(ranks, downgradeAfter, recentNeed)
 		return
 	}
-	s.modelRanks, s.taskModels, s.downgradeAfter = ranks, tasks, downgradeAfter
+	s.modelRanks, s.taskModels, s.downgradeAfter, s.recentNeed = ranks, tasks, downgradeAfter, recentNeed
 }
 
 // SeeksChat reports whether another list of chats may tell where the request's conversation is.
@@ -251,7 +253,7 @@ func (s *ProxyServiceWrapper) ModelsOn(endpoint *domain.Endpoint) []balancer.Mod
 	return nil
 }
 
-// GoBack returns an endpoint that is to load the default model in place of a better one.
+// GoBack returns an endpoint that is to load the model it goes back to in place of a better one.
 func (s *ProxyServiceWrapper) GoBack(ctx context.Context, endpoints []*domain.Endpoint, asked ...*domain.Endpoint) balancer.GoingBack {
 	if priority, ok := s.innerBalancer.(*balancer.PrioritySelector); ok {
 		return priority.GoBack(ctx, endpoints, asked...)

@@ -80,7 +80,7 @@ func TestChatTurns_AreNotInTheirOwnWay(t *testing.T) {
 				}
 				g := newGate(t, cfg, true, limits...)
 				g.models.swapProtect = protect
-				g.models.SetRanking(testTiers, time.Hour)
+				g.models.SetRanking(testTiers, time.Hour, 0)
 				ctx, stop := context.WithCancel(t.Context())
 				defer stop()
 				g.report(loaded...)

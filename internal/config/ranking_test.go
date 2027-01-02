@@ -144,6 +144,10 @@ func TestLoad_ModelRankingFile(t *testing.T) {
 		"any_model without": {priority + "clients: [{name: c, any_model: x}]", "needs a model_ranking_file"},
 		"any_model unknown": {priority + "model_ranking_file: ranking.yaml\nclients: [{name: c, any_model: nowhere}]", "which any_model of client"},
 		"negative duration": {priority + "model_ranking_file: ranking.yaml\nquality: {downgrade_after: -1m}", "must be >= 0"},
+		"recent without":    {priority + "quality: {recent_need: 5m}", "need a model_ranking_file"},
+		"negative recent":   {priority + "model_ranking_file: ranking.yaml\nquality: {downgrade_after: 20m, recent_need: -1m}", "must be >= 0"},
+		"recent too long": {priority + "model_ranking_file: ranking.yaml\nquality: {downgrade_after: 20m, recent_need: 30m}",
+			"quality.recent_need 30m0s is longer than quality.downgrade_after 20m0s"},
 	} {
 		if _, err := Load(write("bad.yaml", tt.yaml)); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: error = %v, want %q", name, err, tt.want)

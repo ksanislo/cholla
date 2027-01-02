@@ -5,8 +5,11 @@ import (
 	"errors"
 	"maps"
 	"math/rand/v2"
+	"strconv"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
 
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
@@ -17,22 +20,48 @@ var testTiers = map[string]int{"big": 0, "mid": 1, "mid2": 1, "small": 2}
 
 func newRankedFleet(downgradeAfter time.Duration) *swapFleet {
 	f := newSwapFleet()
-	f.models.SetRanking(testTiers, downgradeAfter)
+	f.models.SetRanking(testTiers, downgradeAfter, 0)
 	return f
 }
 
 // atLeast is a request for a task whose named model comes first in models.
 func (f *swapFleet) atLeast(ctx context.Context, change func(*domain.ModelLevels), models ...string) (context.Context, *domain.ModelChoice) {
-	levels := &domain.ModelLevels{Level: map[string]int{}, Floor: testTiers[models[0]]}
+	return f.atLeastIn(ctx, testTiers, change, models...)
+}
+
+// atLeastIn is atLeast for a ranking of its own.
+func (f *swapFleet) atLeastIn(ctx context.Context, tiers map[string]int, change func(*domain.ModelLevels), models ...string) (context.Context, *domain.ModelChoice) {
+	levels := &domain.ModelLevels{Level: map[string]int{}, Floor: tiers[models[0]]}
 	candidates := make(map[string][]string)
 	for _, model := range models {
-		levels.Level[model] = levels.Floor - testTiers[model]
+		levels.Level[model] = levels.Floor - tiers[model]
 	}
 	for _, endpoint := range f.endpoints {
 		candidates[endpoint.URLString] = models
 	}
 	if change != nil {
 		change(levels)
+	}
+	choice := domain.NewModelChoice(candidates, nil).WithLevels(levels)
+	return constants.WithModelChoice(ctx, choice), choice
+}
+
+// atLeastEach is atLeastIn where every host has models of its own, as the hosts do when they do
+// not carry the same ones. The last of each list is the one that host would load.
+func (f *swapFleet) atLeastEach(ctx context.Context, tiers map[string]int, byHost map[string][]string) (context.Context, *domain.ModelChoice) {
+	floor := 0
+	candidates := make(map[string][]string, len(byHost))
+	for url, models := range byHost {
+		candidates[url] = models
+		for _, model := range models {
+			floor = max(floor, tiers[model])
+		}
+	}
+	levels := &domain.ModelLevels{Level: map[string]int{}, Floor: floor}
+	for _, models := range candidates {
+		for _, model := range models {
+			levels.Level[model] = floor - tiers[model]
+		}
 	}
 	choice := domain.NewModelChoice(candidates, nil).WithLevels(levels)
 	return constants.WithModelChoice(ctx, choice), choice
@@ -142,6 +171,33 @@ func TestLevels_ChatKeepsItsModel(t *testing.T) {
 	})
 }
 
+// What was needed lately is remembered for as long as recent_need says and no longer, and there is
+// no more of it than the bound allows, whatever is asked for.
+func TestRecent_StaysWithinItsBound(t *testing.T) {
+	tiers := make(map[string]int, maxRecent+10)
+	for i := range maxRecent + 10 {
+		tiers["m"+strconv.Itoa(i)] = i
+	}
+	models := NewLoadedModels(2, 10*time.Minute)
+	models.SetRanking(tiers, time.Hour, 15*time.Minute)
+	now := time.Now()
+	for i := range maxRecent + 10 {
+		models.noteRecent([]string{"m" + strconv.Itoa(i)}, now.Add(time.Duration(i)*time.Second))
+	}
+	assert.LessOrEqual(t, len(models.recent), maxRecent)
+	assert.NotContains(t, models.recent, "m0", "the oldest is the one gone")
+}
+
+// A changed ranking file does not throw away what requests needed lately: a model is still the
+// model, whatever the new file says of the others.
+func TestRecent_SurvivesANewRanking(t *testing.T) {
+	models := NewLoadedModels(2, 10*time.Minute)
+	models.SetRanking(map[string]int{"big": 0, "small": 1}, time.Hour, 15*time.Minute)
+	models.noteRecent([]string{"small"}, time.Now())
+	models.SetRanking(map[string]int{"big": 0, "small": 1, "tiny": 2}, 20*time.Minute, 10*time.Minute)
+	assert.Contains(t, models.recent, "small")
+}
+
 func TestLevels_Downgrade(t *testing.T) {
 	const after = 20 * time.Minute
 	inBubble(t, func(t *testing.T) {
@@ -185,7 +241,7 @@ func TestLevels_Downgrade(t *testing.T) {
 		expect("no flapping", "a:big", wantMid...)
 
 		wait(after)
-		f.models.SetRanking(testTiers, after)
+		f.models.SetRanking(testTiers, after, 0)
 		expect("a new ranking starts the time again", "a:big", wantMid...)
 	})
 }
@@ -243,7 +299,7 @@ func TestLevels_WaitRatherThanSwap(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			inBubble(t, func(t *testing.T) {
 				g := newGate(t, queueConfig(), false, 2)
-				g.models.SetRanking(testTiers, 0)
+				g.models.SetRanking(testTiers, 0, 0)
 				g.report("small")
 				ctx, stop := context.WithCancel(t.Context())
 				defer stop()

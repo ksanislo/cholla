@@ -12,6 +12,10 @@ const (
 	// defaultDowngradeAfter is long enough that a pause in the work on a better model does not
 	// cost two loads, which take minutes each.
 	defaultDowngradeAfter = 30 * time.Minute
+	// defaultRecentNeed is how far back a host looks for what was needed when its better model
+	// makes room. Half the usual downgrade_after, so that a task asked for now is still the one
+	// that takes the model's place.
+	defaultRecentNeed = 15 * time.Minute
 	// defaultLoadEmptyAtPercent leaves as much room again as is in use while the model loads.
 	defaultLoadEmptyAtPercent = 50
 	// defaultMaxWait has to outlast a load of a model, or requests are refused shortly before
@@ -72,8 +76,15 @@ func (c *Config) settleDefaults(w written) {
 		if !w.has("proxy.model_affinity.load_empty_at_percent", "") {
 			c.Proxy.ModelAffinity.LoadEmptyAtPercent = 0
 		}
-	case (c.ModelRankingFile != "" || len(c.QualityTiers) > 0) && !w.has("quality.downgrade_after", ""):
-		c.Quality.DowngradeAfter = defaultDowngradeAfter
+	case c.ModelRankingFile != "" || len(c.QualityTiers) > 0:
+		if !w.has("quality.downgrade_after", "") {
+			c.Quality.DowngradeAfter = defaultDowngradeAfter
+		}
+		// Whoever has set only the other time wants this one as well. It cannot be longer than
+		// that, and is 0 where nothing goes back.
+		if !w.has("quality.recent_need", "") {
+			c.Quality.RecentNeed = min(defaultRecentNeed, max(0, c.Quality.DowngradeAfter))
+		}
 	}
 	// Without clients everybody who reaches the port gets in, so there the limits stay.
 	if len(c.Clients) == 0 {
@@ -112,5 +123,6 @@ func (c *Config) RoutingInForce() []any {
 		"context_fit", or(c.Proxy.ContextFit.Enabled, "on"),
 		"load_empty_at_percent", or(affinity.LoadEmptyAtPercent > 0, affinity.LoadEmptyAtPercent),
 		"downgrade_after", or(c.Quality.DowngradeAfter > 0, c.Quality.DowngradeAfter),
+		"recent_need", or(c.Quality.RecentNeed > 0, c.Quality.RecentNeed),
 	}
 }

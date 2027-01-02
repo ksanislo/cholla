@@ -280,12 +280,12 @@ func (s *HTTPService) watchRanking(ctx context.Context) {
 	}
 	go s.application.WatchRanking(ctx, func(ranking *config.ModelRanking) {
 		if s.proxySvc != nil {
-			s.proxySvc.SetModelRanking(ranking, s.fullConfig.Quality.DowngradeAfter)
+			s.proxySvc.SetModelRanking(ranking, s.fullConfig.Quality.DowngradeAfter, s.fullConfig.Quality.RecentNeed)
 		}
 	})
 }
 
-// watchModels has hosts go back to the default model, and load what was asked for by its name.
+// watchModels has hosts load the model they go back to, and what was asked for by its name.
 func (s *HTTPService) watchModels(ctx context.Context) {
 	if s.proxySvc != nil {
 		go s.application.WatchModels(ctx, s.proxySvc, s.fullConfig.Quality.DowngradeAfter)

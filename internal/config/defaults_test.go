@@ -73,11 +73,11 @@ func TestDefaultsThatDependOnOthers(t *testing.T) {
 	ranked := "model_ranking_file: " + ranking + "\n"
 
 	type inForce struct {
-		downgrade, maxWait     time.Duration
-		body                   int64
-		percent, global, perIP int
-		queue, context, sticky bool
-		better                 []bool // of each client
+		downgrade, recent, maxWait time.Duration
+		body                       int64
+		percent, global, perIP     int
+		queue, context, sticky     bool
+		better                     []bool // of each client
 	}
 	usual := inForce{maxWait: 20 * time.Minute, body: 100 << 20, percent: 50, global: 1000, perIP: 100, queue: true, context: true, sticky: true}
 	but := func(change func(*inForce)) inForce {
@@ -97,9 +97,13 @@ func TestDefaultsThatDependOnOthers(t *testing.T) {
 		"empty sections":              {text: "quality:\nproxy:\n  queue:\n  context_fit:\n    enabled:\n", want: usual},
 		"settings beside them":        {text: "proxy: {queue: {retry_after: 5s}, context_fit: {bytes_per_token: 3}}\n", want: usual},
 		"switched off":                {text: "proxy: {queue: {enabled: false}, context_fit: {enabled: false}, sticky_sessions: {enabled: false}, model_affinity: {load_empty_at_percent: 0}}\n", want: but(off)},
-		"a ranking":                   {text: ranked, want: but(func(f *inForce) { f.downgrade = 30 * time.Minute })},
-		"quality tiers":               {text: "quality_tiers: [{name: a, models: [big]}]\n", want: but(func(f *inForce) { f.downgrade = 30 * time.Minute })},
+		"a ranking":                   {text: ranked, want: but(func(f *inForce) { f.downgrade, f.recent = 30*time.Minute, 15*time.Minute })},
+		"quality tiers":               {text: "quality_tiers: [{name: a, models: [big]}]\n", want: but(func(f *inForce) { f.downgrade, f.recent = 30*time.Minute, 15*time.Minute })},
+		"a ranking, chosen back":      {text: ranked + "quality: {recent_need: 5m}\n", want: but(func(f *inForce) { f.downgrade, f.recent = 30*time.Minute, 5*time.Minute })},
 		"a ranking, never back":       {text: ranked + "quality: {downgrade_after: 0s}\n", want: usual},
+		"a ranking, back after 1h":    {text: ranked + "quality: {downgrade_after: 1h}\n", want: but(func(f *inForce) { f.downgrade, f.recent = time.Hour, 15*time.Minute })},
+		"a ranking, back after 5m":    {text: ranked + "quality: {downgrade_after: 5m}\n", want: but(func(f *inForce) { f.downgrade, f.recent = 5*time.Minute, 5*time.Minute })},
+		"a ranking, always default":   {text: ranked + "quality: {recent_need: 0s}\n", want: but(func(f *inForce) { f.downgrade, f.recent = 30*time.Minute, 0 })},
 		"another balancer":            {text: other, want: but(off)},
 		"another balancer from env":   {env: map[string]string{"OLLA_PROXY_LOAD_BALANCER": "round-robin"}, want: but(off)},
 		"another balancer and sticky": {text: "proxy: {load_balancer: round-robin, sticky_sessions: {enabled: true}}\n", want: but(func(f *inForce) { off(f); f.sticky = true })},
@@ -112,7 +116,10 @@ func TestDefaultsThatDependOnOthers(t *testing.T) {
 		"clients and limits from env": {text: client, env: map[string]string{"OLLA_SERVER_MAX_BODY_SIZE": "1KB", "OLLA_SERVER_GLOBAL_RATE_LIMIT": "7", "OLLA_SERVER_PER_IP_RATE_LIMIT": "3"},
 			want: but(func(f *inForce) { f.body, f.global, f.perIP, f.better = 1024, 7, 3, []bool{false} })},
 		"clients and a ranking": {text: ranked + "clients: [{name: alice, key: alice-key-0123456789}, {name: bob, key: bob-key-0123456789, or_better: false}]\n",
-			want: but(func(f *inForce) { keyed(f); f.downgrade, f.better = 30*time.Minute, []bool{true, false} })},
+			want: but(func(f *inForce) {
+				keyed(f)
+				f.downgrade, f.recent, f.better = 30*time.Minute, 15*time.Minute, []bool{true, false}
+			})},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for name, value := range tc.env {
@@ -127,7 +134,7 @@ func TestDefaultsThatDependOnOthers(t *testing.T) {
 					better = append(better, cfg.Clients[i].TakesBetter())
 				}
 				assert.Equal(t, tc.want, inForce{
-					downgrade: cfg.Quality.DowngradeAfter, maxWait: proxy.Queue.MaxWait, body: cfg.Server.RequestLimits.MaxBodySize,
+					downgrade: cfg.Quality.DowngradeAfter, recent: cfg.Quality.RecentNeed, maxWait: proxy.Queue.MaxWait, body: cfg.Server.RequestLimits.MaxBodySize,
 					percent: proxy.ModelAffinity.LoadEmptyAtPercent, global: limits.GlobalRequestsPerMinute, perIP: limits.PerIPRequestsPerMinute,
 					queue: proxy.Queue.Enabled, context: proxy.ContextFit.Enabled, sticky: proxy.StickySessions.Enabled, better: better,
 				}, way)
@@ -143,10 +150,10 @@ func TestDefaultsThatDependOnOthers(t *testing.T) {
 
 func TestRoutingInForceSaysWhatIsOff(t *testing.T) {
 	cfg := DefaultConfig()
-	assert.Equal(t, "[load_balancer priority queue_max_wait 20m0s sticky_sessions on context_fit on load_empty_at_percent 50 downgrade_after off]",
+	assert.Equal(t, "[load_balancer priority queue_max_wait 20m0s sticky_sessions on context_fit on load_empty_at_percent 50 downgrade_after off recent_need off]",
 		fmt.Sprint(cfg.RoutingInForce()))
 	cfg.Proxy.LoadBalancer = "round-robin"
 	cfg.settleDefaults(nil)
-	assert.Equal(t, "[load_balancer round-robin queue_max_wait off sticky_sessions off context_fit off load_empty_at_percent off downgrade_after off]",
+	assert.Equal(t, "[load_balancer round-robin queue_max_wait off sticky_sessions off context_fit off load_empty_at_percent off downgrade_after off recent_need off]",
 		fmt.Sprint(cfg.RoutingInForce()))
 }

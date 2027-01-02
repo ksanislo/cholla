@@ -37,16 +37,56 @@ func (f *goBackFleet) after(d time.Duration, loaded ...string) *goBackFleet {
 // look is what the timer does: a request for the default model, which may not be sent yet.
 func (f *goBackFleet) look(endpoints ...*domain.Endpoint) string {
 	f.t.Helper()
+	return f.lookFor(testTiers, wantSmall, endpoints)
+}
+
+// The ranking of the tests below has four models, the last of which is the default one, so that
+// going back to it is a step down from every other.
+var recentTiers = map[string]int{"big": 0, "mid": 1, "small": 2, "tiny": 3}
+
+var (
+	needMid   = []string{"mid", "big"}
+	needSmall = []string{"small", "mid", "big"}
+	needTiny  = []string{"tiny", "small", "mid", "big"}
+	needBig   = []string{"big"}
+)
+
+// inRecentFleet is inGoBackFleet where the hosts also look back for what was needed lately.
+func inRecentFleet(t *testing.T, recentNeed time.Duration, test func(t *testing.T, f *goBackFleet)) {
+	t.Helper()
+	inBubble(t, func(t *testing.T) {
+		f := newSwapFleet()
+		f.models.SetRanking(recentTiers, 30*time.Minute, recentNeed)
+		test(t, &goBackFleet{swapFleet: f, t: t})
+	})
+}
+
+// lookFor is look for a task of its own on a ranking of its own.
+func (f *goBackFleet) lookFor(tiers map[string]int, models []string, endpoints []*domain.Endpoint) string {
+	f.t.Helper()
+	ctx, _ := f.atLeastIn(f.t.Context(), tiers, nil, models...)
+	return f.lookIn(ctx, endpoints)
+}
+
+// lookIn is look for a request of its own.
+func (f *goBackFleet) lookIn(ctx context.Context, endpoints []*domain.Endpoint) string {
+	f.t.Helper()
 	if endpoints == nil {
 		endpoints = f.endpoints
 	}
-	ctx, _ := f.atLeast(f.t.Context(), nil, wantSmall...)
 	found := f.selector.GoBack(ctx, endpoints)
 	if found.Endpoint == nil {
 		return "none"
 	}
 	state := map[GoingBackState]string{GoingBackWaiting: "waiting", GoingBackReady: "ready", GoingBackLoading: "loading"}[found.State]
 	return found.Endpoint.Name + ":" + found.Model + " " + state
+}
+
+// askForIn is askFor for a task of its own on a ranking of its own.
+func (f *goBackFleet) askForIn(tiers map[string]int, name string, models ...string) string {
+	f.t.Helper()
+	ctx, choice := f.atLeastIn(f.t.Context(), tiers, nil, models...)
+	return f.send(ctx, name, choice)
 }
 
 func TestGoBack_AfterHalfAnHour(t *testing.T) {
@@ -69,8 +109,7 @@ func TestGoBack_AfterHalfAnHour(t *testing.T) {
 // askFor is a request that may only go to one host.
 func (f *goBackFleet) askFor(name string, models ...string) string {
 	f.t.Helper()
-	ctx, choice := f.atLeast(f.t.Context(), nil, models...)
-	return f.send(ctx, name, choice)
+	return f.askForIn(testTiers, name, models...)
 }
 
 // send is a request that has ended when it returns.
@@ -215,8 +254,8 @@ func TestGoBack_WhoIsLeftAlone(t *testing.T) {
 			f.report(due...)
 		}},
 		"its load has just failed": {loaded: due, want: "b:small ready", change: func(f *goBackFleet) { f.selector.GoBackFailed(f.endpoint("a")) }},
-		"not wanted":               {loaded: due, want: "none", change: func(f *goBackFleet) { f.models.SetRanking(testTiers, 0) }},
-		"another ranking":          {loaded: due, want: "none", change: func(f *goBackFleet) { f.models.SetRanking(testTiers, 30*time.Minute) }},
+		"not wanted":               {loaded: due, want: "none", change: func(f *goBackFleet) { f.models.SetRanking(testTiers, 0, 0) }},
+		"another ranking":          {loaded: due, want: "none", change: func(f *goBackFleet) { f.models.SetRanking(testTiers, 30*time.Minute, 0) }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			inGoBackFleet(t, func(t *testing.T, f *goBackFleet) {
@@ -293,7 +332,7 @@ func TestGoBack_ACallByNameEndsIt(t *testing.T) {
 		inBubble(t, func(t *testing.T) {
 			g := newGate(t, queueConfig(), false, 2, 2, 2)
 			f := &goBackFleet{swapFleet: g.swapFleet, t: t}
-			g.models.SetRanking(testTiers, 30*time.Minute)
+			g.models.SetRanking(testTiers, 30*time.Minute, 0)
 			g.report("big", "", "")
 			f.after(31*time.Minute, "big", "", "")
 			f.running("a", running)
@@ -513,6 +552,166 @@ func TestGoBack_GivenUpIsNotWaitedFor(t *testing.T) {
 		f.models.NoteOthers(f.endpoint("a").URLString, "big", time.Now())
 		f.selector.ForgetLoad(f.endpoint("a"), "Small")
 		assert.Equal(t, "a:big", f.askFor("a", wantSmall...))
+	})
+}
+
+// A host goes to the best of what requests needed lately, and not to the default model when a
+// better one was asked for. The asks come before the half hour is up, so that the host is left with
+// the better model because nothing has needed it, and not because a request took its place.
+func TestGoBack_WhatWasNeededLately(t *testing.T) {
+	inRecentFleet(t, 15*time.Minute, func(t *testing.T, f *goBackFleet) {
+		// (a) Both were asked for, and the better of them is the one to go to, in one load.
+		f.report("big", "", "")
+		f.after(20*time.Minute, "big", "", "")
+		f.askForIn(recentTiers, "a", needSmall...)
+		f.askForIn(recentTiers, "a", needMid...)
+		f.after(11*time.Minute, "big", "", "")
+		assert.Equal(t, "a:mid ready", f.lookFor(recentTiers, needTiny, nil))
+		assert.Equal(t, "a:mid", f.askForIn(recentTiers, "a", needMid...), "in one load")
+	})
+	inRecentFleet(t, 15*time.Minute, func(t *testing.T, f *goBackFleet) {
+		// (b) Only the one beside the default was asked for.
+		f.report("big", "", "")
+		f.after(20*time.Minute, "big", "", "")
+		f.askForIn(recentTiers, "a", needSmall...)
+		assert.Equal(t, "a:small ready", f.after(11*time.Minute, "big", "", "").lookFor(recentTiers, needTiny, nil))
+	})
+	inRecentFleet(t, 15*time.Minute, func(t *testing.T, f *goBackFleet) {
+		// (c) What was asked for has gone out of the window, so the default model is the one.
+		f.report("big", "", "")
+		f.after(11*time.Minute, "big", "", "")
+		f.askForIn(recentTiers, "b", needMid...)
+		f.report("big", "mid", "")
+		f.running("b", 2) // full, so that it is no reason to pass mid over here
+		assert.Equal(t, "a:tiny ready", f.after(20*time.Minute, "big", "mid", "").lookFor(recentTiers, needTiny, nil))
+	})
+	inRecentFleet(t, 15*time.Minute, func(t *testing.T, f *goBackFleet) {
+		// (d) The same through a link, where the task says what would do.
+		f.report("big", "", "")
+		f.after(20*time.Minute, "big", "", "")
+		_, enough := f.atLeastIn(t.Context(), recentTiers, nil, needSmall...)
+		f.send(domain.WithRequestTask(modelCtx(t, "big"), &domain.RequestTask{Enough: enough}), "a", domain.NewModelChoice(nil, nil))
+		assert.Equal(t, "a:small ready", f.after(11*time.Minute, "big", "", "").lookFor(recentTiers, needTiny, nil))
+	})
+}
+
+// (e) A model that another of our own hosts has with a place free is not loaded here as well.
+func TestGoBack_NotTwiceOver(t *testing.T) {
+	inRecentFleet(t, 15*time.Minute, func(t *testing.T, f *goBackFleet) {
+		f.report("big", "", "")
+		f.after(20*time.Minute, "big", "", "")
+		f.askForIn(recentTiers, "b", needMid...)
+		f.askForIn(recentTiers, "a", needSmall...)
+		f.report("big", "mid", "")
+		assert.Equal(t, "a:small ready", f.after(11*time.Minute, "big", "mid", "").lookFor(recentTiers, needTiny, nil), "b has mid with a place free")
+	})
+}
+
+// (f) A host with nothing loaded stays empty, and (g) a held one is left alone.
+func TestGoBack_WhoStaysAsItIs(t *testing.T) {
+	inRecentFleet(t, 15*time.Minute, func(t *testing.T, f *goBackFleet) {
+		f.report("", "big", "")
+		f.after(20*time.Minute, "", "big", "")
+		f.askForIn(recentTiers, "b", needMid...)
+		assert.Equal(t, "b:mid ready", f.after(11*time.Minute, "", "big", "").lookFor(recentTiers, needTiny, nil))
+		assert.Equal(t, []string{"", "big", ""}, heldBy(f.swapFleet), "c was left empty")
+	})
+	inRecentFleet(t, 15*time.Minute, func(t *testing.T, f *goBackFleet) {
+		f.endpoint("a").Availability = domain.NewAvailability(func() []domain.Hold { return []domain.Hold{{}} }, false, 0)
+		f.report("big", "", "")
+		f.after(20*time.Minute, "big", "", "")
+		f.askForIn(recentTiers, "a", needMid...)
+		assert.Equal(t, "none", f.after(11*time.Minute, "big", "", "").lookFor(recentTiers, needTiny, nil))
+	})
+}
+
+// (h) With recent_need 0 nothing is looked back for, and the default model is the one to go to.
+func TestGoBack_WithoutLookingBack(t *testing.T) {
+	inRecentFleet(t, 0, func(t *testing.T, f *goBackFleet) {
+		f.report("big", "", "")
+		f.after(20*time.Minute, "big", "", "")
+		f.askForIn(recentTiers, "b", needMid...)
+		f.report("big", "mid", "")
+		f.running("b", 2)
+		assert.Equal(t, "a:tiny ready", f.after(11*time.Minute, "big", "mid", "").lookFor(recentTiers, needTiny, nil))
+	})
+}
+
+// (i) A model the host could not load is passed over for the next one down.
+func TestGoBack_PassesOverWhatItCannotLoad(t *testing.T) {
+	inRecentFleet(t, 15*time.Minute, func(t *testing.T, f *goBackFleet) {
+		f.endpoint("a").Availability = domain.NewAvailability(nil, false, 0)
+		f.report("big", "", "")
+		f.after(20*time.Minute, "big", "", "")
+		f.askForIn(recentTiers, "b", needMid...)
+		f.askForIn(recentTiers, "a", needSmall...)
+		f.report("big", "mid", "")
+		f.running("b", 2) // full, so that only what a itself cannot do passes mid over
+		f.after(11*time.Minute, "big", "mid", "")
+		f.endpoint("a").Availability.DeclineLoad("mid") // it has not long since, which is what counts
+		assert.Equal(t, "a:small ready", f.lookFor(recentTiers, needTiny, nil))
+	})
+}
+
+// (i2) A model that this host could never be asked for is not aimed for, though another host was
+// asked for it and so noted the need. The record of what was needed is for the whole fleet, while
+// what a host may be asked for is its own.
+func TestGoBack_WhatItCouldNeverBeAskedFor(t *testing.T) {
+	inRecentFleet(t, 15*time.Minute, func(t *testing.T, f *goBackFleet) {
+		// The hosts do not carry the same models: a can have big or small, b big or mid.
+		a, b := f.endpoint("a"), f.endpoint("b")
+		f.report("big", "", "")
+		f.after(20*time.Minute, "big", "", "")
+		// b is asked for a task of its own, for mid, which a could never have.
+		ask, choice := f.atLeastEach(t.Context(), recentTiers, map[string][]string{b.URLString: {"big", "mid"}})
+		assert.Equal(t, "b:mid", f.send(ask, "b", choice), "b was asked for mid, which a could not have")
+		// The timer asks for the models a can have.
+		ask, _ = f.atLeastEach(t.Context(), recentTiers, map[string][]string{a.URLString: {"big", "small"}})
+		assert.Equal(t, "a:small ready", f.after(11*time.Minute, "big", "", "").lookIn(ask, nil))
+	})
+}
+
+// (j) A need for the better model before the load begins puts it off for the whole time again.
+func TestGoBack_ANeedBeforeTheLoadPutsItOff(t *testing.T) {
+	inRecentFleet(t, 15*time.Minute, func(t *testing.T, f *goBackFleet) {
+		f.report("big", "", "")
+		f.after(31*time.Minute, "big", "", "")
+		require.NotEqual(t, "none", f.lookFor(recentTiers, needTiny, nil))
+		assert.Equal(t, "a:big", f.askForIn(recentTiers, "a", needBig...))
+		assert.Equal(t, "none", f.lookFor(recentTiers, needTiny, nil))
+		assert.Equal(t, "a:tiny ready", f.after(30*time.Minute, "big", "", "").lookFor(recentTiers, needTiny, nil))
+	})
+}
+
+// Two models of one tier were both needed: which of them the host goes to is settled by their
+// names, so that it does not change from one turn to the next.
+func TestGoBack_TwoOfOneTier(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		f := newSwapFleet()
+		f.models.SetRanking(map[string]int{"big": 0, "mid": 1, "mid2": 1, "small": 2}, 30*time.Minute, 15*time.Minute)
+		g := &goBackFleet{swapFleet: f, t: t}
+		tiers := map[string]int{"big": 0, "mid": 1, "mid2": 1, "small": 2}
+		g.report("big", "", "")
+		g.after(20*time.Minute, "big", "", "")
+		g.askForIn(tiers, "b", "mid2", "big")
+		g.askForIn(tiers, "b", "mid", "big")
+		g.after(11*time.Minute, "big", "", "")
+		assert.Equal(t, "a:mid ready", g.lookFor(tiers, []string{"small", "mid", "mid2", "big"}, nil))
+	})
+}
+
+// Rule 6: what the target would do for goes past the better model while the host is leaving it, as
+// it does for the default model, and the host loads the target and nothing else beside it.
+func TestGoBack_WhatGoesPastGoesToTheTarget(t *testing.T) {
+	inRecentFleet(t, 15*time.Minute, func(t *testing.T, f *goBackFleet) {
+		f.report("big", "", "")
+		f.after(20*time.Minute, "big", "", "")
+		f.askForIn(recentTiers, "a", needMid...)
+		f.after(11*time.Minute, "big", "", "")
+		require.Equal(t, "a:mid ready", f.lookFor(recentTiers, needTiny, nil), "mid is what it is on its way to")
+		assert.Equal(t, "a:mid", f.askForIn(recentTiers, "a", needTiny...), "the task that mid would do for")
+		assert.Equal(t, "a:mid", f.askForIn(recentTiers, "a", needMid...), "the task that needs mid")
+		assert.Equal(t, "a:mid loading", f.lookFor(recentTiers, needTiny, nil), "one load, and of the target")
 	})
 }
 

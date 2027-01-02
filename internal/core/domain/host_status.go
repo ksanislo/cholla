@@ -73,7 +73,7 @@ type LoadedModelStatus struct {
 	// LastNeeded is when a request last needed this tier. One that a lower tier would have
 	// served as well does not count.
 	LastNeeded *time.Time `json:"last_needed,omitempty"`
-	// GoesBackAt is when the default model, GoesBackTo, takes its place if nothing needs it by then.
+	// GoesBackAt is when GoesBackTo takes its place if nothing needs it by then.
 	GoesBackAt   *time.Time `json:"goes_back_at,omitempty"`
 	GoesBackTo   string     `json:"goes_back_to,omitempty"`
 	Model        string     `json:"model"`

@@ -37,10 +37,10 @@ type qualityRanking struct {
 	tierRank  map[string]int               // by lowercased tier name
 	modelRank map[string]int               // by config.QualityModelKey
 	rules     map[string]*config.LevelRule // by task name and alias
-	patterns  []taskPattern                // aliases that end in *, the longest first
 	ranking   *config.ModelRanking
-	policy    config.QualityConfig
+	patterns  []taskPattern // aliases that end in *, the longest first
 	tiers     []config.QualityTier
+	policy    config.QualityConfig
 }
 
 // qualityFloor is what one request asked for.

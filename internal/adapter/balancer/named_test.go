@@ -72,7 +72,7 @@ func TestNamed_Order(t *testing.T) {
 		t.Run(name+", with the queue", func(t *testing.T) {
 			inBubble(t, func(t *testing.T) {
 				g := newGate(t, queueConfig(), false, 2, 2, 2)
-				g.models.SetRanking(testTiers, time.Hour)
+				g.models.SetRanking(testTiers, time.Hour, 0)
 				g.report(tt.loaded...)
 				for host, n := range tt.running {
 					g.running(host, n)
@@ -99,7 +99,7 @@ func TestNamed_Order(t *testing.T) {
 func TestNamed_IsLoadedInTheEnd(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		g := newGate(t, queueConfig(), false, 3)
-		g.models.SetRanking(testTiers, time.Hour)
+		g.models.SetRanking(testTiers, time.Hour, 0)
 		loaded := "big"
 		ask := func() string {
 			g.report(loaded)
@@ -129,7 +129,7 @@ func TestNamed_IsLoadedInTheEnd(t *testing.T) {
 func TestNamed_ConversationGoesBack(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		g := newGate(t, queueConfig(), true, 2)
-		g.models.SetRanking(testTiers, time.Hour)
+		g.models.SetRanking(testTiers, time.Hour, 0)
 		say := func(loaded string) string {
 			g.report(loaded)
 			ctx, choice := g.byName(chatCtx(t, "small"), nil, wantSmall...)
@@ -184,7 +184,7 @@ func TestNamed_IsLoadedOnceAHostIsFree(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			inBubble(t, func(t *testing.T) {
 				g := newGate(t, queueConfig(), false, 3, 3, 3)
-				g.models.SetRanking(testTiers, time.Hour)
+				g.models.SetRanking(testTiers, time.Hour, 0)
 				g.report("big", "big", "big")
 				for _, host := range []string{"a", "b", "c"} {
 					g.running(host, 1)
@@ -219,7 +219,7 @@ func TestNamed_IsLoadedOnceAHostIsFree(t *testing.T) {
 func TestNamed_TriesAreFarBetween(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		g := newGate(t, queueConfig(), false, 3, 3, 3)
-		g.models.SetRanking(testTiers, time.Hour)
+		g.models.SetRanking(testTiers, time.Hour, 0)
 		g.report("big", "big", "big")
 		g.models.noteInstead("small", []string{g.endpoint("a").URLString}, time.Now())
 		var tries []int
