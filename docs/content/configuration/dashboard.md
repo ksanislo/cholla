@@ -21,6 +21,9 @@ binary and served on the same listener as the proxy. It answers "is my fleet hea
 | **Same listener** | Shares `server.host` and `server.port` with the proxy. No second port, no separate TLS posture. |
 | **No login of its own** | Access control is network-layer only, or left to a reverse proxy that [logs visitors in](#behind-a-reverse-proxy-that-does-the-login). See [Security model](#security-model). |
 
+Everywhere on the page, **endpoint**, **host**, **peer**, **task**, **model**, **client** and
+**place** mean [what they say here](../concepts/overview.md#names).
+
 ## Getting there
 
 With the shipped default config, start Olla and open:

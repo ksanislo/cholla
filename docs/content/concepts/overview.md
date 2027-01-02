@@ -8,6 +8,24 @@ keywords: olla concepts, proxy architecture, load balancing, model unification
 
 Olla is built on several core concepts that work together to provide intelligent LLM request routing and management. This section introduces the key components and how they interact.
 
+## Names
+
+The same words mean the same things in the configuration, in the API, in the logs and on the
+[dashboard](../configuration/dashboard.md). A name is a free name: nothing is derived from one,
+and nothing is grouped or joined by its beginning.
+
+| Name | What it is | Example |
+|------|------------|---------|
+| **Endpoint** | One LLM server that answers a request, such as one Saguaro. | `box-gtx1080`, `vllm-day` |
+| **Host** | A machine. It may carry several endpoints, and each of those answers in its own right. | `box` carries `box-gtx1080` and `box-p40` |
+| **Peer** | The gateway at the other end of a [link](peers.md). It is called "peer NAME" wherever it is named itself, and it never stands in the place of an endpoint: below an endpoint stands "via peer NAME". | `north` |
+| **Task** | What a request asked for by name, which the [ranking file](model-ranking.md) points at a model or a better one. | `coding`, `default` |
+| **Model** | What a request named when it named no task: one entry of an endpoint's catalogue, with its aliases. | `qwen3:32b` |
+| **Client** | Whoever sent the request, told apart by its [client key](../configuration/clients.md). | `alice` |
+| **Place** | One request that an endpoint may run at once; also called a slot. | `3 / 4 places busy` |
+
+Counts and lists count endpoints, their own and those behind a link, and never the link itself.
+
 ## Core Components
 
 ### [Proxy Engines](proxy-engines.md)

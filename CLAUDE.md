@@ -117,6 +117,7 @@ Gates on `make ready` first, then boots seven `test/cmd/ollamock` instances (por
 ## Development Guidelines
 - **Go 1.27** - the `go` line sets the minimum and the GODEBUG defaults; `toolchain go1.27.4` sets the toolchain CI and releases build with (setup-go reads it). Raise the toolchain line, not the `go` line, to pick up stdlib security patches.
 - Australian English for comments and documentation. No em-dashes.
+- New texts a person reads follow the Names standard in `docs/content/concepts/overview.md#names`: endpoint, host, peer, task, model, client, place. A link never stands in the place of an endpoint.
 - Comment on **why**, not **what**. Concise and direct.
 - Production code must not panic - guard closes with CAS or `sync.Once`.
 - Always run `make ready` before committing, plus `make ci-web` if `web/` changed.
