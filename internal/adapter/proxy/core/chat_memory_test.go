@@ -2,14 +2,18 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/thushan/olla/internal/adapter/balancer"
 	proxyconfig "github.com/thushan/olla/internal/adapter/proxy/config"
+	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
 	"github.com/thushan/olla/internal/core/ports"
@@ -353,4 +357,106 @@ func TestExecuteWithRetry_NothingWhenTheAnswerSaysNothing(t *testing.T) {
 	if err != nil || memory.notes != 0 || memory.known {
 		t.Errorf("%d notes, known %t, %v", memory.notes, memory.known, err)
 	}
+}
+
+// aChatOfTheReport is the chat of the plan: 685,518 bytes with 65,536 tokens for the answer.
+const aChatOfTheReport = 685518
+
+// turnsOfAChat is how many turns it grows over, and its last turn is the chat of the report.
+const turnsOfAChat = 50
+
+// wordsAt is the chat at a turn: it grows towards the size of the report and ends there.
+func wordsAt(turn int) int {
+	if turn == turnsOfAChat-1 {
+		return longChatWords // 685,528 bytes
+	}
+	return 700 + turn*1258
+}
+
+// TestExecuteWithRetry_AChatThatGrowsOverFiftyTurns is the addition of the manager: a chat that
+// grows over fifty turns on one host, 4.0 bytes a token in truth and 2.97 by the ratio, stays on
+// that host, and its estimate never runs far ahead of the truth. Through the real retry handler
+// and the real sticky selector, so that the number really is kept with the pin.
+func TestExecuteWithRetry_AChatThatGrowsOverFiftyTurns(t *testing.T) {
+	h := retryHandlerWith(proxyconfig.RetryPolicy{ContextBytesPerToken: 3.5})
+	sessions := balancer.NewStickySessionWrapper(&firstSelector{}, config.StickySessionConfig{
+		Enabled: true, IdleTTLSeconds: 60, MaxSessions: 100, KeySources: []string{balancer.StickySourceConversation},
+	})
+	sessions.Start()
+	t.Cleanup(sessions.Stop)
+	endpoints := []*domain.Endpoint{
+		longChatHost(),
+		{Name: "other", URLString: "http://other", ContextSize: 1048576, Status: domain.StatusHealthy},
+	}
+	const truth, perToken = 4.0, 2.97 // what the host takes, and what the ratio says
+
+	before, previous := 0, ""
+	worst, atTheReport := 0.0, 0
+	for turn := range turnsOfAChat {
+		body := chatBody(wordsAt(turn), "}")
+		key := fmt.Sprintf("conv:%016d", turn)
+		lookup := []string{key}
+		if previous != "" {
+			lookup = append(lookup, previous)
+		}
+		ctx := constants.WithStickyAffinity(t.Context(), domain.StickyAffinity{
+			Key: key, Source: balancer.StickySourceConversation, Lookup: lookup, Tags: []string{domain.ChatTag(key)},
+		})
+		ctx = domain.WithChatMemory(ctx, sessions)
+		ctx = domain.WithRequestProgress(ctx, domain.NewRequestProgress(domain.RequestAbout{Model: "m"}))
+
+		// What the host will say of this turn, and what the estimate makes of it before.
+		said := int64(len(body) / int(truth))
+		guessed := h.promptTokens(ctx, "m", perToken, h.measureText([]byte(body)))
+		if turn > 0 {
+			// The first turn has nothing to build on, so the ratio is all it has. After that
+			// the growth of this turn counted by the ratio is allowed on top of the truth.
+			if allowance := float64(said)*1.02 + float64(len(body)-before)/perToken; float64(guessed) > allowance {
+				t.Errorf("turn %d of %d bytes: estimate %d is above the allowance %v of a truth of %d",
+					turn, len(body), guessed, allowance, said)
+			}
+			if atTheReport == 0 && len(body) >= aChatOfTheReport {
+				atTheReport = turn
+				t.Logf("turn %d is the chat of the report: %d bytes, %d tokens by the host, %d by the estimate",
+					turn, len(body), said, guessed)
+			}
+		}
+		if ratio := float64(guessed) / float64(said); turn > 0 && ratio > worst {
+			worst = ratio
+		}
+
+		asked := ""
+		err := h.ExecuteWithRetry(ctx, httptest.NewRecorder(),
+			httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(string(body))),
+			endpoints, sessions, &ports.RequestStats{Model: "m"},
+			func(_ context.Context, w http.ResponseWriter, _ *http.Request, e *domain.Endpoint, _ *ports.RequestStats) error {
+				asked = e.Name
+				answer := `{"choices":[{"message":{"content":"x"}}],"usage":{"prompt_tokens":` +
+					strconv.FormatInt(said, 10) + `,"completion_tokens":2}}`
+				resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+					Body: io.NopCloser(strings.NewReader(answer))}
+				WatchAnswer(ctx, resp, nil)
+				_, _ = io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+				w.WriteHeader(http.StatusOK)
+				return nil
+			})
+		if err != nil {
+			t.Fatalf("turn %d of %d bytes: %v", turn, len(body), err)
+		}
+		if asked != "host" {
+			t.Fatalf("turn %d of %d bytes went to %q, want the host that has been reading it", turn, len(body), asked)
+		}
+		before, previous = len(body), key
+	}
+
+	// The last turn is the chat of the report, and the ratio alone would have sent it away:
+	// 230,814 tokens for the prompt plus the 65,536 it allows is above the host's 294,912.
+	if atTheReport == 0 {
+		t.Fatal("the chat never reached the size of the report")
+	}
+	if away := float64(aChatOfTheReport)/perToken + longChatAnswer; away <= longChatHostContext {
+		t.Errorf("the ratio alone would have kept a chat of %d bytes at %v tokens, inside the host", aChatOfTheReport, away)
+	}
+	t.Logf("%d turns to %d bytes, the estimate never above %.4f of the truth", turnsOfAChat, before, worst)
 }
