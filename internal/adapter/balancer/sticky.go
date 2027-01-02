@@ -69,7 +69,18 @@ type pin struct {
 	length promptLength
 	// degraded is set when model was not good enough for the request.
 	degraded bool
+	// failed is the host that last failed this chat, and when. The chat avoids it for a while.
+	failed *chatFailure
 }
+
+// chatFailure records that a host failed a chat, so the next turn goes elsewhere.
+type chatFailure struct {
+	url string
+	at  time.Time
+}
+
+// failureCooldown is how long a chat avoids a host that failed it.
+const failureCooldown = 10 * time.Minute
 
 // leftPin is a pin whose backend went out of use at the given time.
 type leftPin struct {
@@ -370,6 +381,17 @@ func (s *StickySessionWrapper) unpin(affinity domain.StickyAffinity) {
 	for _, key := range append([]string{affinity.Key, affinity.Also}, affinity.Lookup...) {
 		s.store.Delete(key)
 	}
+}
+
+// NoteFailure records that endpoint failed the chat in ctx. The next turn of that chat
+// avoids the endpoint for failureCooldown, as long as another host can serve it.
+func (s *StickySessionWrapper) NoteFailure(ctx context.Context, endpoint *domain.Endpoint) {
+	// stub: implemented in the next step
+}
+
+// recentlyFailed reports whether the chat's pin records a recent failure on endpoint.
+func recentlyFailed(p pin, endpoint *domain.Endpoint, now time.Time) bool {
+	return p.failed != nil && p.failed.url == endpoint.URLString && now.Sub(p.failed.at) < failureCooldown
 }
 
 // PurgeDeadEndpoints removes session entries that point to backends missing from
