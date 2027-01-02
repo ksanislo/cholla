@@ -220,6 +220,14 @@ valid() {
   ! grep -q '^\[FAIL' <<<"$report" && grep -q '^\[WARN' <<<"$report" # the service starts with warnings
 }
 
+# absolute_paths FOLDER PATTERN: the lines of the files in FOLDER that match PATTERN outside a
+# comment, each as FILE:LINE: TEXT. A '#' begins a comment where a line or a space begins it, and
+# what follows it is not looked at. Taking too much for a comment can only let a value pass that
+# should have been refused, never refuse a note that only says where a file used to be.
+absolute_paths() {
+  find "$1" -type f -exec awk -v pat="$2" '{ sub(/(^|[[:space:]])#.*/, "") } $0 ~ pat { printf "%s:%d: %s\n", FILENAME, FNR, $0 }' {} +
+}
+
 # rights FOLDER [EDITOR]: everything belongs to root and is read-only for all others. Keys and
 # settings are for the service only. In staging, EDITOR owns the settings until the activation.
 rights() {
@@ -379,7 +387,7 @@ free_port() {
 }
 
 test_staged() {
-  local print port staged address against faults=0 logs=/run/cholla-deploy.logs began streams=() took run place apart= behind=cholla
+  local print port staged address against faults=0 logs=/run/cholla-deploy.logs began streams=() took run place apart= behind=cholla odd=
   complete "$dir-staging" || fail "$dir-staging holds nothing complete. Begin with: stage"
   genuine "$dir-staging" || fail "the program in $dir-staging is not the one that was released"
   one_disk
@@ -387,7 +395,8 @@ test_staged() {
   rm -f "$dir-staging/tested"
   print=$(fingerprint "$dir-staging") || fail "$dir-staging cannot be tested"
   rights "$dir-staging" "$who"
-  if grep -rnE "(^|[^A-Za-z0-9._/-])$dir(-staging|-old)?/" "$dir-staging/settings" >&2; then
+  if odd=$(absolute_paths "$dir-staging/settings" "(^|[^A-Za-z0-9._/-])$dir(-staging|-old)?/"); then
+    echo "$odd" >&2
     fail "paths in the settings have to be relative to the release, such as keys/name.key, or it would read the files of another one"
   fi
   valid "$dir-staging" || fail "$version does not accept its settings, see above"

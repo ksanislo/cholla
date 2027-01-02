@@ -164,6 +164,11 @@ part_untested() { # 1, 2, 7
   sed -i "s|keys/agents.key|$D/keys/agents.key|" $D-staging/settings/cholla.yaml
   no "a path into the live release" "have to be relative" tool test
   ok "again" tool stage --settings --replace
+  echo "# the keys were at $D/keys before, and now they are in keys/ # nothing else" >>$D-staging/settings/cholla.yaml
+  ok "a note that names the live folder is no reason to refuse" tool test
+  sed -i "s|keys/agents.key|$D/keys/agents.key|" $D-staging/settings/cholla.yaml
+  no "the same path as a value is" "have to be relative" tool test
+  ok "again" tool stage --settings --replace
   sed -i "s|19001|19009|" $D-staging/settings/cholla.yaml
   no "a host that is not there" "has not passed" tool test
   ok "again" tool stage --settings --replace
