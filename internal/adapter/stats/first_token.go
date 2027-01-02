@@ -41,8 +41,11 @@ type speedKey struct{ model, host string }
 // FirstToken says how soon the first token would come of a request of prompt tokens on host,
 // with busy requests already running there, and how many requests it is measured from. Seconds
 // is 0 when too little has been measured there for it to say anything, which is not the same as
-// quick. A prompt of 0 uses what the usual prompt of that model there cost.
-func (l *RequestLog) FirstToken(model, host string, prompt, busy int64) (seconds float64, samples int) {
+// quick. A prompt of 0 uses what the usual prompt of that model there cost. held says that this
+// chat is known to be on the host, so that only the part of the prompt it has not read there is
+// counted; a chat the host has never seen is read in full, however much of the prompts of other
+// chats it has read.
+func (l *RequestLog) FirstToken(model, host string, prompt, busy int64, held bool) (seconds float64, samples int) {
 	if l == nil {
 		return 0, 0
 	}
@@ -56,7 +59,7 @@ func (l *RequestLog) FirstToken(model, host string, prompt, busy int64) (seconds
 	if !tps.Known || tps.Value <= 0 {
 		return 0, 0
 	}
-	seconds = speed.readOf(prompt) / tps.Value
+	seconds = speed.readOf(prompt, held) / tps.Value
 	if wait, ok := speed.waitAt(busy); ok {
 		seconds += wait
 	}
@@ -64,11 +67,11 @@ func (l *RequestLog) FirstToken(model, host string, prompt, busy int64) (seconds
 }
 
 // readOf is the part of prompt that the host has not read before.
-func (s *hostSpeed) readOf(prompt int64) float64 {
+func (s *hostSpeed) readOf(prompt int64, held bool) float64 {
 	if prompt <= 0 {
 		return max(0, s.unread) / float64(max(1, s.readSamples)) // the usual prompt of that model there
 	}
-	if s.prompt <= 0 {
+	if !held || s.prompt <= 0 {
 		return float64(prompt)
 	}
 	// As much of it as the host has had of this model's prompts before is already there, so

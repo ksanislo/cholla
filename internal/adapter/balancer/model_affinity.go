@@ -523,7 +523,9 @@ func (p *PrioritySelector) selectAvoidingSwaps(ctx context.Context, routable []*
 	if ticket := domain.TicketOf(ctx); ticket != nil {
 		prompt = ticket.PromptTokens
 	}
-	picked = p.pickSoonest(ctx, candidates, preferred(ctx, candidates, picked), prompt, false)
+	// Nothing here knows where the conversation of this request is kept, so no host is told
+	// that it has read any of the prompt.
+	picked = p.pickSoonest(ctx, candidates, preferred(ctx, candidates, picked), prompt, "", false)
 	chosen := p.selectByPriority(picked, chosenModel(candidates), candidateFill(candidates))
 	p.loadAhead(ctx, candidates, chosen, now)
 	p.commit(ctx, candidates, chosen, now)

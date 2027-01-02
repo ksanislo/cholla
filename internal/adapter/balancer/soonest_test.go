@@ -13,7 +13,7 @@ import (
 // that is not among them has been measured too little to judge.
 type measured map[string]float64
 
-func (m measured) FirstToken(_, host string, _, _ int64) (float64, int) {
+func (m measured) FirstToken(_, host string, _, _ int64, _ bool) (float64, int) {
 	seconds, ok := m[host]
 	if !ok {
 		return 0, 0
@@ -22,14 +22,15 @@ func (m measured) FirstToken(_, host string, _, _ int64) (float64, int) {
 }
 
 // reading stands in for what stats measures on a host: it reads prompt tokens at speed, waits
-// waitS before the first token, and has read cached tokens of the chat already.
+// waitS before the first token, and has read cached tokens of the chat already. Only a chat it
+// is told is on the host counts as read there, as in stats.
 type reading struct {
 	speed  map[string]float64
 	cached map[string]int64
 	asked  map[string]int64 // the prompts each host was asked about
 }
 
-func (r *reading) FirstToken(_, host string, prompt, _ int64) (float64, int) {
+func (r *reading) FirstToken(_, host string, prompt, _ int64, held bool) (float64, int) {
 	if r.asked == nil {
 		r.asked = map[string]int64{}
 	}
@@ -38,7 +39,11 @@ func (r *reading) FirstToken(_, host string, prompt, _ int64) (float64, int) {
 	if speed <= 0 {
 		return 0, 0
 	}
-	return float64(max(0, prompt-r.cached[host]))/speed + 0.1, 10
+	read := prompt
+	if held {
+		read = max(0, prompt-r.cached[host])
+	}
+	return float64(read)/speed + 0.1, 10
 }
 
 // soonestGate is a gate whose hosts all hold m, with the selector told how soon they answer.
@@ -139,22 +144,41 @@ func TestSoonest_TheGainMustBeClear(t *testing.T) {
 	}
 }
 
-// A chat that its host has read already costs only the rest, and that decides.
+// A chat that its host has read already costs only the rest, and that decides. A chat that no
+// host has read costs the whole prompt everywhere, however much of the prompts of other chats a
+// host has read there.
 func TestSoonest_CachedChat(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		// a reads four times quicker, but b has read all but 100 tokens of this chat already.
 		r := &reading{speed: map[string]float64{"a": 4000, "b": 1000}, cached: map[string]int64{"b": 1900}}
-		g := soonestGate(t, r, 1, 1)
-		if got, _ := asks(g, t, 2000); got != "b" {
+		g := newGate(t, queueConfig(), true, 1, 1)
+		WithSoonest(r)(g.selector)
+		g.report("m", "m")
+		g.keeps("b", domain.ChatOnFile, 1900, "k")
+
+		ask := func(chat string) string {
+			ctx := constants.WithHostChoice(claims(modelCtx(t, "m"), 9))
+			ctx = constants.WithStickyAffinity(ctx, domain.StickyAffinity{
+				Key: chat, Source: "test", Lookup: []string{chat}, Tags: tagsOf(chat),
+			})
+			place, err := g.Admit(ctx, &domain.Ticket{NoWait: true, PromptTokens: 2000}, g.endpoints)
+			if err != nil {
+				t.Fatalf("no place: %v", err)
+			}
+			defer place.Release()
+			return place.Endpoint.Name
+		}
+
+		if got := ask("k"); got != "b" {
 			t.Errorf("went to %s, want b: it has the chat", got)
 		}
 		if r.asked["a"] != 2000 || r.asked["b"] != 2000 {
 			t.Errorf("the hosts were asked about %v, want the whole prompt of each", r.asked)
 		}
 
-		// A chat that neither has seen goes to the quicker reader.
-		r.cached = nil
-		if got, _ := asks(g, t, 2000); got != "a" {
+		// A chat that neither has seen goes to the quicker reader, although b has read most of
+		// the prompts of other chats.
+		if got := ask("else"); got != "a" {
 			t.Errorf("went to %s, want a: neither has read this one", got)
 		}
 	})

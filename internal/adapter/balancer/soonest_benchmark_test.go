@@ -74,7 +74,7 @@ func BenchmarkSoonest_Choice(b *testing.B) {
 				}
 				picked := rankPlaces(candidates, func(*swapCandidate) bool { return false })
 				if !tt.before {
-					selector.pickSoonest(ctx, candidates, picked, 2000, false)
+					selector.pickSoonest(ctx, candidates, picked, 2000, "", false)
 				}
 				selector.loadedModels.mu.Unlock()
 			}

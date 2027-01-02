@@ -22,9 +22,11 @@ const (
 
 // Soonest says how soon the first token would come from a host, from what the requests there
 // took. seconds is 0 when too little has been measured for it to say anything, which is no
-// reason to think the host quick; samples is how many requests it is measured from.
+// reason to think the host quick; samples is how many requests it is measured from. held says
+// that the chat of this request is known to be on the host, so that only the rest of the prompt
+// is counted there.
 type Soonest interface {
-	FirstToken(model, host string, prompt, busy int64) (seconds float64, samples int)
+	FirstToken(model, host string, prompt, busy int64, held bool) (seconds float64, samples int)
 }
 
 // WithSoonest lets an urgent request go to the host that would give the first word soonest.
@@ -36,11 +38,12 @@ func WithSoonest(s Soonest) PriorityOption {
 // urgent ones do it: somebody waits for their answer, and there speed counts more than order.
 // Where nothing has been measured, or the gain is not clear, the order of the day stays.
 // prefer_hosts, a client's keychain and the endpoints that are held back are all behind the
-// choice of hosts already, so they still win.
+// choice of hosts already, so they still win. filed is the endpoint that has the conversation
+// of this request, if any: only there is the part of the prompt it has read counted.
 //
 // look only finds out: nothing is named then, as the request may go elsewhere after all. The
 // caller holds the lock of the loaded models, which the measurements do not take.
-func (p *PrioritySelector) pickSoonest(ctx context.Context, candidates []swapCandidate, picked []*domain.Endpoint, prompt int64, look bool) []*domain.Endpoint {
+func (p *PrioritySelector) pickSoonest(ctx context.Context, candidates []swapCandidate, picked []*domain.Endpoint, prompt int64, filed string, look bool) []*domain.Endpoint {
 	rank, _ := constants.GetRequestRank(ctx)
 	if p.soonest == nil || rank.Rank < domain.UrgentRank || len(picked) < 2 {
 		return picked
@@ -57,7 +60,8 @@ func (p *PrioritySelector) pickSoonest(ctx context.Context, candidates []swapCan
 			if !candidates[i].hot {
 				return 0, false
 			}
-			seconds, samples := p.soonest.FirstToken(candidates[i].model, endpoint.Name, prompt, candidates[i].active)
+			held := filed != "" && endpoint.URLString == filed
+			seconds, samples := p.soonest.FirstToken(candidates[i].model, endpoint.Name, prompt, candidates[i].active, held)
 			return seconds, samples > 0 && seconds > 0
 		}
 		return 0, false

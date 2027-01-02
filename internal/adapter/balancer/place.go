@@ -96,8 +96,9 @@ func (p *PrioritySelector) selectPlace(ctx context.Context, endpoints []*domain.
 		return nil
 	}
 	// The preferences of the task and the order of the day come first: what is left is narrowed
-	// by who would speak soonest.
-	picked = p.pickSoonest(ctx, candidates, preferred(ctx, candidates, picked), opts.tokens, opts.look)
+	// by who would speak soonest. The endpoint that has the conversation is told so, as only it
+	// is counted as having read any of the prompt.
+	picked = p.pickSoonest(ctx, candidates, preferred(ctx, candidates, picked), opts.tokens, opts.filed, opts.look)
 	chosen := p.selectByPriority(filedAmongEquals(picked, opts.filed), chosenModel(candidates), candidateFill(candidates))
 	if opts.look {
 		return chosen
