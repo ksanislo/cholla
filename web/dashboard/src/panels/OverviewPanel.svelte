@@ -26,7 +26,7 @@
     type HerdColumnKey,
   } from '../lib/herd';
   import { getNow as liveNow } from '../lib/clock.svelte';
-  import { partyOf, partyText, typeText, type Party } from '../lib/fleet';
+  import { endpointsUp, partyOf, partyText, typeText, type Party } from '../lib/fleet';
   import type { EndpointSummary } from '../lib/types';
 
   const sys = $derived(overview.data?.system);
@@ -39,8 +39,6 @@
 
   // endpoints_up arrives as a pre-formatted "x/y" string; split for the tile.
   const upTotal = $derived(sys?.endpoints_up ?? '/');
-  const up = $derived(Number(upTotal.split('/')[0]) || 0);
-  const total = $derived(Number(upTotal.split('/')[1]) || 0);
 
   const successPctNum = $derived(parseFloat(sys?.success_rate ?? '') || 0);
   const trafficBytes = $derived(parseTrafficBytes(sys?.total_traffic));
@@ -54,6 +52,14 @@
   );
 
   const endpointList = $derived(endpoints.data?.endpoints ?? []);
+  // The server counts what it is linked to. Until the list is here, its count has to do.
+  const counted = $derived(
+    endpointList.length
+      ? endpointsUp(endpointList)
+      : { up: Number(upTotal.split('/')[0]) || 0, total: Number(upTotal.split('/')[1]) || 0 }
+  );
+  const up = $derived(counted.up);
+  const total = $derived(counted.total);
 
   // Overview shares the endpoints store with EndpointsPanel: the glance table
   // and the Discovered models / Latency range / Backend types tiles all derive

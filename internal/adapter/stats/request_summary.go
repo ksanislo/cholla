@@ -59,7 +59,10 @@ type ClassMeasures struct {
 type RequestSummary struct {
 	Model string `json:"model,omitempty"`
 	Host  string `json:"host,omitempty"`
-	Task  string `json:"task,omitempty"`
+	// Behind names the machine that answered, when a peer says which of its hosts it was.
+	// Every machine behind a link has a line of its own.
+	Behind string `json:"behind,omitempty"`
+	Task   string `json:"task,omitempty"`
 	// TurnsPerChat and ChatS count the turns of a chat that belong to this group.
 	TurnsPerChat *Spread `json:"turns_per_chat,omitempty"`
 	ChatS        *Spread `json:"chat_s,omitempty"`
@@ -209,7 +212,8 @@ func (g *requestGroup) result() RequestSummary {
 	return summary
 }
 
-type groupKey struct{ first, second string }
+// groupKey names a group. third is the machine behind a link, where there is one.
+type groupKey struct{ first, second, third string }
 
 // groupRecords sorts records into groups. nameOf returns false for one that belongs to none.
 func groupRecords(records []*domain.RequestRecord, nameOf func(*domain.RequestRecord) (groupKey, RequestSummary, bool)) []RequestSummary {
@@ -229,15 +233,15 @@ func groupRecords(records []*domain.RequestRecord, nameOf func(*domain.RequestRe
 		summaries = append(summaries, group.result())
 	}
 	slices.SortFunc(summaries, func(x, y RequestSummary) int {
-		return cmp.Or(cmp.Compare(strings.ToLower(x.Model), strings.ToLower(y.Model)), cmp.Compare(x.Host, y.Host), cmp.Compare(x.Task, y.Task))
+		return cmp.Or(cmp.Compare(strings.ToLower(x.Model), strings.ToLower(y.Model)), cmp.Compare(x.Host, y.Host), cmp.Compare(x.Behind, y.Behind), cmp.Compare(x.Task, y.Task))
 	})
 	return summaries
 }
 
-// byModel groups by model and host. A model's name counts in any case.
+// byModel groups by model, host and the machine behind it. A model's name counts in any case.
 func byModel(records []*domain.RequestRecord) []RequestSummary {
 	return groupRecords(records, func(r *domain.RequestRecord) (groupKey, RequestSummary, bool) {
-		return groupKey{strings.ToLower(r.Model), r.Host}, RequestSummary{Model: r.Model, Host: r.Host}, r.Host != ""
+		return groupKey{strings.ToLower(r.Model), r.Host, r.Behind}, RequestSummary{Model: r.Model, Host: r.Host, Behind: r.Behind}, r.Host != ""
 	})
 }
 

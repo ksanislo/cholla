@@ -286,7 +286,7 @@ func newRecord(at *domain.RequestSnapshot, now time.Time, outcome domain.Request
 	answer := at.Answer
 	outcome.HostStatus = at.HostStatus
 	record := &domain.RequestRecord{
-		Started: at.Started, Ended: now, ID: at.ID, Model: recordedName(at.Model), Host: at.Host, Client: at.Client, Task: at.Task,
+		Started: at.Started, Ended: now, ID: at.ID, Model: recordedName(at.Model), Host: at.Host, Behind: at.Behind, Client: at.Client, Task: at.Task,
 		End: outcome.End(answer.End), TotalS: now.Sub(at.Started).Seconds(), Attempts: at.Attempts, Stream: at.Stream,
 		PromptTokens: answer.Prompt, CachedTokens: answer.Cached, OutputTokens: answer.Output, ThinkingTokens: answer.Thinking,
 		Rank: at.RequestAbout.Rank, WentAhead: at.WentAhead, Refusal: outcome.Refused,

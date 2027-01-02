@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -121,7 +122,7 @@ func TestWatchAnswer(t *testing.T) {
 				}
 				progress := domain.NewRequestProgress(domain.RequestAbout{})
 				resp := &http.Response{Header: http.Header{"Content-Type": {tt.kind}}, Body: io.NopCloser(source)}
-				WatchAnswer(domain.WithRequestProgress(t.Context(), progress), resp)
+				WatchAnswer(domain.WithRequestProgress(t.Context(), progress), resp, nil)
 				got, err := io.ReadAll(resp.Body)
 				require.NoError(t, err)
 				assert.Equal(t, tt.body, string(got), "what passes through is not changed")
@@ -134,16 +135,103 @@ func TestWatchAnswer(t *testing.T) {
 	}
 }
 
+func TestWatchAnswer_PeerAnswer(t *testing.T) {
+	t.Parallel()
+	peer := func(hosts ...string) *domain.Endpoint {
+		endpoint := &domain.Endpoint{Name: "north", Peer: true, Availability: domain.NewAvailability(nil, false, 0)}
+		if len(hosts) > 0 {
+			said := &domain.PeerHosts{At: time.Now(), Revision: "r1"}
+			for _, name := range hosts {
+				said.Hosts = append(said.Hosts, domain.FleetHost{Name: name})
+			}
+			endpoint.Availability.SetPeerHosts(said)
+		}
+		return endpoint
+	}
+	answer := func(endpoint *domain.Endpoint, host, model string) *domain.RequestProgress {
+		progress := domain.NewRequestProgress(domain.RequestAbout{Model: "asked"})
+		progress.Attempt(endpoint, "asked")
+		resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(""))}
+		resp.Header.Set(constants.HeaderXOllaEndpoint, host)
+		resp.Header.Set(constants.HeaderXOllaModel, model)
+		WatchAnswer(domain.WithRequestProgress(t.Context(), progress), resp, endpoint)
+		return progress
+	}
+	good := peer("box-a", "box-b")
+	for _, tt := range []struct {
+		name, host, model, behind, want string
+		noReport                        bool // the peer has listed no hosts in its report
+	}{
+		{"a host the report lists", "box-a", "real-model", "box-a", "real-model", false},
+		{"a host the report does not list", "box-z", "real-model", "", "real-model", false},
+		{"no hosts in the report", "box-a", "real-model", "", "real-model", true},
+		{"a name with a control character", "box\x01a", "real-model", "", "real-model", false},
+		{"a name that is too long", strings.Repeat("x", maxPeerAnswerName+1), "real-model", "", "real-model", false},
+		{"a model with a control character", "box-a", "real\x00model", "box-a", "asked", false},
+		{"a model that is too long", "box-a", strings.Repeat("m", maxPeerAnswerName+1), "box-a", "asked", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			endpoint := good
+			if tt.noReport {
+				endpoint = peer()
+			}
+			at := answer(endpoint, tt.host, tt.model).Snapshot()
+			assert.Equal(t, tt.behind, at.Behind)
+			assert.Equal(t, tt.want, at.Model)
+		})
+	}
+
+	t.Run("the length that still fits", func(t *testing.T) {
+		t.Parallel()
+		name := strings.Repeat("x", maxPeerAnswerName)
+		endpoint := peer(name)
+		at := answer(endpoint, name, name).Snapshot()
+		assert.Equal(t, name, at.Behind)
+		assert.Equal(t, name, at.Model)
+	})
+
+	t.Run("a plain endpoint says nothing", func(t *testing.T) {
+		t.Parallel()
+		plain := &domain.Endpoint{Name: "north", Availability: domain.NewAvailability(nil, false, 0)}
+		plain.Availability.SetPeerHosts(&domain.PeerHosts{At: time.Now(), Revision: "r1", Hosts: []domain.FleetHost{{Name: "box-a"}}})
+		at := answer(plain, "box-a", "real-model").Snapshot()
+		assert.Empty(t, at.Behind)
+		assert.Equal(t, "asked", at.Model)
+	})
+
+	t.Run("another attempt clears it", func(t *testing.T) {
+		t.Parallel()
+		progress := answer(good, "box-a", "real-model")
+		assert.Equal(t, "box-a", progress.Snapshot().Behind)
+		progress.Attempt(peer("box-b"), "other")
+		assert.Empty(t, progress.Snapshot().Behind, "the machine of the attempt that failed over")
+	})
+
+	t.Run("a failed answer keeps the model that was asked for", func(t *testing.T) {
+		t.Parallel()
+		progress := domain.NewRequestProgress(domain.RequestAbout{Model: "asked"})
+		progress.Attempt(good, "asked")
+		resp := &http.Response{StatusCode: http.StatusInternalServerError, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(""))}
+		resp.Header.Set(constants.HeaderXOllaEndpoint, "box-a")
+		resp.Header.Set(constants.HeaderXOllaModel, "real-model")
+		WatchAnswer(domain.WithRequestProgress(t.Context(), progress), resp, good)
+		at := progress.Snapshot()
+		assert.Equal(t, "box-a", at.Behind, "the machine that gave the answer is still named")
+		assert.Equal(t, "asked", at.Model, "no model answered a request that failed")
+	})
+}
+
 func TestWatchAnswer_KeepsOut(t *testing.T) {
 	t.Parallel()
 	body := io.NopCloser(strings.NewReader("x"))
 	resp := &http.Response{Header: http.Header{"Content-Type": {jsonAnswer}}, Body: body}
-	WatchAnswer(t.Context(), resp)
+	WatchAnswer(t.Context(), resp, nil)
 	assert.Equal(t, body, resp.Body, "a request that is not followed")
 
 	ctx := domain.WithRequestProgress(t.Context(), domain.NewRequestProgress(domain.RequestAbout{}))
 	resp.Header.Set(constants.HeaderContentEncoding, "gzip")
-	WatchAnswer(ctx, resp)
+	WatchAnswer(ctx, resp, nil)
 	assert.Equal(t, body, resp.Body, "a compressed answer")
 }
 
@@ -152,7 +240,7 @@ func TestWatchAnswer_LargeBody(t *testing.T) {
 	progress := domain.NewRequestProgress(domain.RequestAbout{})
 	body := `{"choices":[{"finish_reason":"stop","message":{"content":"` + strings.Repeat("x", maxAnswerBody) + `"}}]}`
 	resp := &http.Response{Header: http.Header{"Content-Type": {jsonAnswer}}, Body: io.NopCloser(strings.NewReader(body))}
-	WatchAnswer(domain.WithRequestProgress(t.Context(), progress), resp)
+	WatchAnswer(domain.WithRequestProgress(t.Context(), progress), resp, nil)
 	n, err := io.Copy(io.Discard, resp.Body)
 	require.NoError(t, err)
 	assert.EqualValues(t, len(body), n)
@@ -165,7 +253,7 @@ func TestWatchAnswer_BrokenStream(t *testing.T) {
 	progress := domain.NewRequestProgress(domain.RequestAbout{})
 	source := io.MultiReader(strings.NewReader(`data: {"choices":[{"delta":{"content":"a"}}]}`+"\n\n"+`data: {"choices":[{"del`), iotest.ErrReader(broken))
 	resp := &http.Response{Header: http.Header{"Content-Type": {sseAnswer}}, Body: io.NopCloser(source)}
-	WatchAnswer(domain.WithRequestProgress(t.Context(), progress), resp)
+	WatchAnswer(domain.WithRequestProgress(t.Context(), progress), resp, nil)
 	_, err := io.Copy(io.Discard, resp.Body)
 	require.ErrorIs(t, err, broken)
 	assert.Empty(t, progress.Snapshot().Answer.End)
@@ -200,7 +288,7 @@ func TestWatchAnswer_NestedTooDeeply(t *testing.T) {
 	for kind, body := range map[string]string{jsonAnswer: `{"usage":` + deep, sseAnswer: `data: {"usage":` + deep[:maxAnswerLine-100] + "\n\n"} {
 		progress := domain.NewRequestProgress(domain.RequestAbout{})
 		resp := &http.Response{Header: http.Header{"Content-Type": {kind}}, Body: io.NopCloser(strings.NewReader(body))}
-		WatchAnswer(domain.WithRequestProgress(t.Context(), progress), resp)
+		WatchAnswer(domain.WithRequestProgress(t.Context(), progress), resp, nil)
 		n, err := io.Copy(io.Discard, resp.Body)
 		require.NoError(t, err)
 		assert.EqualValues(t, len(body), n)

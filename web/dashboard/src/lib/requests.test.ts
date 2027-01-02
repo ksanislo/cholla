@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { classesText, endsText, leftOutText, parseRequests, promptText, secondsText, speedText, timesText, timesTitle } from './requests';
+import { classesText, endsText, hostSortKey, hostText, leftOutText, parseRequests, promptText, secondsText, speedText, timesText, timesTitle } from './requests';
 
 describe('parseRequests', () => {
   it('keeps what is not known apart from 0', () => {
@@ -11,8 +11,35 @@ describe('parseRequests', () => {
     expect(got?.tasks).toEqual([]);
   });
 
+  it('keeps the machine that answered behind a link, and nothing where the answer says none', () => {
+    const got = parseRequests({
+      live: [{ id: 'a', state: 'reading', host: 'north', behind: 'gpu-1' }, { id: 'b', state: 'reading', host: 'north' }],
+      models: [{ model: 'm', host: 'north', behind: 'gpu-1', count: 2, ends: { answer: 2 } }, { model: 'm', host: 'north', count: 1, ends: { answer: 1 } }],
+      recent: [{ id: 'c', host: 'north', behind: 'gpu-1', end: 'answer' }],
+    });
+    expect(got?.live.map((r) => [r.host, r.behind])).toEqual([['north', 'gpu-1'], ['north', '']]);
+    expect(got?.models.map((r) => [r.host, r.behind])).toEqual([['north', 'gpu-1'], ['north', '']]);
+    expect(got?.recent[0].behind).toBe('gpu-1');
+  });
+
   it('refuses another form', () => {
     for (const bad of [null, [], {}, { live: [] }, 'x']) expect(parseRequests(bad)).toBeNull();
+  });
+});
+
+describe('the host cell', () => {
+  it('names the machine, with the link below it', () => {
+    expect(hostText('north', 'gpu-1')).toBe('gpu-1 via peer north');
+    expect(hostText('north', '', true)).toBe('via peer north'); // a link never stands in the place of a host, so until the machine is known only the note remains
+    expect(hostText('north', '')).toBe('north'); // an own host is the machine itself
+    expect(hostText('', '')).toBe('');
+  });
+
+  it('sorts by the machine shown, and the link only between two of the same name', () => {
+    expect(hostSortKey('north', 'gpu-1')).toBe('gpu-1\u0000north');
+    expect(hostSortKey('north', '')).toBe('north');
+    const rows = [['north', 'gpu-2'], ['south', 'gpu-1'], ['north', 'gpu-1'], ['own', '']].map(([host, behind]) => hostSortKey(host, behind));
+    expect([...rows].sort()).toEqual(['gpu-1\u0000north', 'gpu-1\u0000south', 'gpu-2\u0000north', 'own']);
   });
 });
 

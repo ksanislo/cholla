@@ -34,7 +34,8 @@ func newTurnBook(records []*domain.RequestRecord) turnBook {
 			continue
 		}
 		model := strings.ToLower(record.Model)
-		key := groupKey{model, record.Host}
+		// The machine behind a link is no part of it: an estimate is about the link.
+		key := groupKey{first: model, second: record.Host}
 		if book.models[model] == nil {
 			book.models[model] = &tally{}
 		}
@@ -51,7 +52,7 @@ func newTurnBook(records []*domain.RequestRecord) turnBook {
 // writing of as much as the model says on average.
 func (b *turnBook) estimate(model, host string, uncached, waitS float64) TurnEstimate {
 	model = strings.ToLower(model)
-	said, there := b.models[model], b.hosts[groupKey{model, host}]
+	said, there := b.models[model], b.hosts[groupKey{first: model, second: host}]
 	if said == nil || there == nil {
 		return TurnEstimate{}
 	}

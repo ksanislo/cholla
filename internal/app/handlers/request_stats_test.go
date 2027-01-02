@@ -373,6 +373,71 @@ func TestRequestStatsHandler_Access(t *testing.T) {
 	}
 }
 
+// A client is told the link, not what answers behind it, as the endpoints list is.
+func TestRequestStatsHandler_NoMachineBehindForClients(t *testing.T) {
+	t.Parallel()
+	f, h := newClientFleet(t, true, nil)
+	log := stats.NewRequestLog()
+	f.app.SetRequestLog(log)
+
+	running := log.Begin(domain.RequestAbout{Started: time.Now(), ID: "now", Client: "alice", Model: "m"}, domain.StickyAffinity{})
+	running.Attempt(&domain.Endpoint{Name: "north", Peer: true}, "m")
+	running.NotePeerAnswer("box-a", "real")
+
+	for _, client := range []string{"alice", "bob"} {
+		finished := log.Begin(domain.RequestAbout{Started: time.Now(), ID: client, Client: client, Model: "m"}, domain.StickyAffinity{})
+		finished.Attempt(&domain.Endpoint{Name: "north", Peer: true}, "m")
+		finished.NotePeerAnswer("box-a", "real")
+		log.Finish(finished, domain.RequestOutcome{Status: http.StatusOK})
+	}
+
+	outside := func(r *http.Request) { r.RemoteAddr = "203.0.113.9:5000" }
+	w := sendAs(h, "GET", "/internal/stats/requests", aliceKey, "", outside)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.NotContains(t, w.Body.String(), "box-a", "a client does not see the machine behind the link")
+	var got requestStatsResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	require.Len(t, got.Live, 1)
+	assert.Empty(t, got.Live[0].Behind)
+	require.Len(t, got.Recent, 1)
+	assert.Equal(t, "north", got.Recent[0].Host, "the link itself is still named")
+	assert.Empty(t, got.Recent[0].Behind)
+	require.Len(t, got.Models, 1)
+	assert.Empty(t, got.Models[0].Behind)
+
+	assert.Equal(t, "box-a", log.KeptSummaries(nil).Models[0].Behind, "the kept result is not taken from a client")
+}
+
+// An operator is no client, so the machine behind the link is still named, as the endpoints
+// list names the peer's hosts to whoever is no client.
+func TestRequestStatsHandler_OperatorSeesTheMachine(t *testing.T) {
+	t.Parallel()
+	app := &Application{logger: &mockStyledLogger{}}
+	log := stats.NewRequestLog()
+	app.SetRequestLog(log)
+
+	running := log.Begin(domain.RequestAbout{Started: time.Now(), ID: "now", Client: "alice", Model: "m"}, domain.StickyAffinity{})
+	running.Attempt(&domain.Endpoint{Name: "north", Peer: true}, "m")
+	running.NotePeerAnswer("box-a", "real")
+
+	finished := log.Begin(domain.RequestAbout{Started: time.Now(), ID: "done", Client: "alice", Model: "m"}, domain.StickyAffinity{})
+	finished.Attempt(&domain.Endpoint{Name: "north", Peer: true}, "m")
+	finished.NotePeerAnswer("box-a", "real")
+	log.Finish(finished, domain.RequestOutcome{Status: http.StatusOK})
+
+	w := httptest.NewRecorder()
+	app.requestStatsHandler(w, httptest.NewRequest(http.MethodGet, "/internal/stats/requests", nil))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var got requestStatsResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	require.Len(t, got.Live, 1)
+	assert.Equal(t, "box-a", got.Live[0].Behind)
+	require.Len(t, got.Recent, 1)
+	assert.Equal(t, "box-a", got.Recent[0].Behind)
+	require.Len(t, got.Models, 1)
+	assert.Equal(t, "box-a", got.Models[0].Behind)
+}
+
 func TestRequestStatsHandler_Recent(t *testing.T) {
 	t.Parallel()
 	app := &Application{logger: &mockStyledLogger{}}

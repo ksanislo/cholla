@@ -16,6 +16,7 @@ const common = (r: Raw) => ({
   started: str(r.started),
   model: str(r.model),
   host: str(r.host),
+  behind: str(r.behind),
   client: str(r.client),
   task: str(r.task),
   attempts: num(r.attempts),
@@ -60,6 +61,7 @@ const summary = (r: Raw): RequestSummary => ({
   ...measures(r),
   model: str(r.model),
   host: str(r.host),
+  behind: str(r.behind),
   task: str(r.task),
   classes: list(r.classes).map((c) => ({ ...measures(c), class: str(c.class) })),
   turns_per_chat: spread(r.turns_per_chat),
@@ -81,6 +83,17 @@ export const parseRequests = guarded((raw: unknown): RequestStats | null => {
 });
 
 export const DASH = '—';
+
+/**
+ * The host cell in one line, for its tooltip: the machine that answered, and the link it was
+ * behind. A link never stands in the place of a host, so a link whose machine is not known yet
+ * is only the note; an own host is the machine itself.
+ */
+export const hostText = (link: string, behind: string, linked = false): string =>
+  behind ? `${behind} via peer ${link}` : linked && link ? `via peer ${link}` : link;
+
+/** How the host column sorts: by the machine shown, and the link only between two of the same name. */
+export const hostSortKey = (link: string, behind: string): string => (behind ? `${behind}\u0000${link}` : link);
 
 /** Seconds, with a decimal while it matters. */
 export function secondsText(s: number | undefined): string {

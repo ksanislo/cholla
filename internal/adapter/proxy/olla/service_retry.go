@@ -191,7 +191,7 @@ func (s *Service) proxyToSingleEndpoint(ctx context.Context, w http.ResponseWrit
 
 	// Stream with Olla's optimized streaming
 	// Use r.Context() for client context and upstreamCtx for upstream context
-	core.WatchAnswer(ctx, resp)
+	core.WatchAnswer(ctx, resp, endpoint)
 	firstData := core.WatchFirstData(resp, stats.StartTime)
 	bytesWritten, lastChunk, streamErr := s.streamResponse(r.Context(), upstreamCtx, w, resp, *buffer, rlog)
 	stats.StreamingMs = time.Since(streamStart).Milliseconds()

@@ -207,9 +207,12 @@ type LiveRequest struct {
 	State    string          `json:"state"`
 	Model    string          `json:"model,omitempty"`
 	Host     string          `json:"host,omitempty"` // empty while it waits for a place on any
-	Client   string          `json:"client,omitempty"`
-	Task     string          `json:"task,omitempty"`
-	Chat     string          `json:"chat,omitempty"`
+	// Behind names the machine that answered, when a peer says which of its hosts it was.
+	// Empty until its answer says so, and then Host stands for it.
+	Behind string `json:"behind,omitempty"`
+	Client string `json:"client,omitempty"`
+	Task   string `json:"task,omitempty"`
+	Chat   string `json:"chat,omitempty"`
 	// WaitS is how long it waited until it was sent to its host.
 	WaitS        domain.Maybe[float64] `json:"wait_s,omitzero"`
 	WriteTPS     domain.Maybe[float64] `json:"write_tps,omitzero"` // over the last seconds
@@ -241,7 +244,7 @@ func (l *RequestLog) Live(client *string) []LiveRequest {
 
 func liveView(at *domain.RequestSnapshot, entry *liveRequest, now time.Time) LiveRequest {
 	view := LiveRequest{
-		Started: at.Started, ID: at.ID, Model: recordedName(at.Model), Host: at.Host, Client: at.Client, Task: at.Task, Chat: entry.chat,
+		Started: at.Started, ID: at.ID, Model: recordedName(at.Model), Host: at.Host, Behind: at.Behind, Client: at.Client, Task: at.Task, Chat: entry.chat,
 		TotalS: now.Sub(at.Started).Seconds(), Attempts: at.Attempts,
 		PromptTokens: at.Answer.Prompt, CachedTokens: at.Answer.Cached, OutputTokens: at.Answer.Output,
 	}

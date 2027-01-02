@@ -475,6 +475,9 @@ export interface LiveRequest {
   waits_for?: { host: string; model: string; until: string };
   model: string;
   host: string;
+  // The machine that answered, when a linked gateway says which of its machines it was. Empty
+  // until its answer says so, and then host stands for it.
+  behind: string;
   client: string;
   task: string;
   attempts: number;
@@ -514,6 +517,8 @@ export interface RequestMeasures {
 export interface RequestSummary extends RequestMeasures {
   model: string;
   host: string;
+  // The machine that answered, when a linked gateway says which of its machines it was.
+  behind: string;
   task: string;
   classes: (RequestMeasures & { class: string })[];
   turns_per_chat?: Spread;

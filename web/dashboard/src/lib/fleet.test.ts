@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { allowedText, hostCards, isWebUrl, levelText, looseLinks, modelStateText, parseQueue, parseSettings, partyOf, partyText, places, rankingLevels, shortWait, typeText, unansweredTasks } from './fleet';
+import { allowedText, endpointsUp, hostCards, isWebUrl, levelText, looseLinks, modelStateText, parseQueue, parseSettings, partyOf, partyText, places, rankingLevels, shortWait, typeText, unansweredTasks } from './fleet';
 import type { EndpointSummary, ModelRanking, SiteLink } from './types';
 
 const host = (name: string, extra: Partial<EndpointSummary> = {}): EndpointSummary => ({
@@ -20,6 +20,15 @@ describe('fleet payloads', () => {
     expect(urls.filter(isWebUrl)).toEqual(urls.slice(0, 2));
     expect(parseSettings({ links: urls.map((url) => ({ name: 'x', url })) })?.links).toHaveLength(2);
     expect(parseSettings({ links: null })).toEqual({ title: '', links: [] });
+  });
+});
+
+describe('endpointsUp', () => {
+  it('counts the endpoints behind a link, and never the link', () => {
+    const north = host('north', { peer: true, hosts: [host('gpu-1'), host('gpu-2', { status: 'offline' })] });
+    expect(endpointsUp([host('own'), north])).toEqual({ up: 2, total: 3 });
+    expect(endpointsUp([host('own'), { ...north, status: 'offline' }])).toEqual({ up: 1, total: 1 });
+    expect(endpointsUp([host('own'), host('silent', { peer: true })])).toEqual({ up: 1, total: 1 });
   });
 });
 
