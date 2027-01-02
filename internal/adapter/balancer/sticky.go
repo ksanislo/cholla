@@ -271,13 +271,11 @@ func (s *StickySessionWrapper) candidatesFor(_ context.Context, pinned chatHome,
 }
 
 // outcomeAfterRepin reports what the sticky outcome is after the inner selector chose.
-// When the chat ended up at the same host anyway (no other available), it is still a hit.
+// When tryHit refused the pinned host, any choice is a repin, even if the inner selector
+// chose the same host again (which can happen when mayStay refuses but the selector picks it anyway).
 func (s *StickySessionWrapper) outcomeAfterRepin(pinned chatHome, chosen *domain.Endpoint) string {
 	if pinned.url == "" {
 		return "miss"
-	}
-	if chosen.URLString == pinned.url {
-		return "hit"
 	}
 	return "repin"
 }

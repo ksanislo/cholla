@@ -119,7 +119,7 @@ func TestSticky_FailureNoOtherHost(t *testing.T) {
 	second, err := w.Select(ctx2, []*domain.Endpoint{ep1})
 	require.NoError(t, err)
 	assert.Equal(t, ep1.URLString, second.URLString, "with no other host, the chat stays")
-	assert.Equal(t, "hit", outcome.Result)
+	assert.Equal(t, "repin", outcome.Result)
 }
 
 // A 4xx is about the request, not the host: it changes nothing.
@@ -137,7 +137,7 @@ func TestSticky_4xxChangesNothing(t *testing.T) {
 	first, err := w.Select(ctx1, endpoints)
 	require.NoError(t, err)
 
-	// A 4xx is not a failure: NoteFailure is NOT called.
+	// A 4xx is not a failure: NoteFailure is NOT called, so the chat stays on the same host.
 	ctx2, outcome := injectKey(t.Context(), key, "session_header")
 	second, err := w.Select(ctx2, endpoints)
 	require.NoError(t, err)
