@@ -238,11 +238,11 @@ func TestExecuteWithRetry_PeerLineCloses(t *testing.T) {
 // attempt. Where there is none, the request ends there and says so.
 func TestExecuteWithRetry_PeerLineBreaks(t *testing.T) {
 	for _, tt := range []struct {
-		name   string
-		cause  error
-		alone  bool // no other host is left
-		calls  int
-		tries  int // attempts on the record
+		name  string
+		cause error
+		alone bool // no other host is left
+		calls int
+		tries int // attempts on the record
 	}{
 		{"lost", &net.OpError{Op: "read", Err: syscall.ECONNRESET}, false, 2, 2},
 		{"closed", io.EOF, false, 2, 2},

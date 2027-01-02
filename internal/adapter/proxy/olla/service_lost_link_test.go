@@ -147,10 +147,10 @@ func TestOllaLinkGoneOnceAnsweringBegan_NoRetry(t *testing.T) {
 				gone := linkGoneBackend(t, "gone", where.at)
 				other, answering := newAnsweringBackend(t)
 
-			svc, _ := newLinkTestService(t)
-			rec, err := chatVia(t, svc, stream, gone, answering)
+				svc, _ := newLinkTestService(t)
+				rec, err := chatVia(t, svc, stream, gone, answering)
 
-			require.Error(t, err, "the answer was cut short")
+				require.Error(t, err, "the answer was cut short")
 				assert.Equal(t, http.StatusOK, rec.Code, "the client keeps what it was sent")
 				assert.Zero(t, other.asked.Load(), "another answer would follow a part of this one")
 			})

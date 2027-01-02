@@ -233,6 +233,10 @@ func (h *RetryHandler) ExecuteWithRetry(
 	// exhaustion as "circuit breaker open" and hide the network failures.
 	var cbOpenCount, connErrCount int
 	var refusal error // from an endpoint that did not take the request
+	// lost is set once a host at a peer has taken the connection with it. Nothing of the
+	// answer has reached the client by then, and the request may have begun there all the
+	// same, which is what the client is told if nothing else serves it.
+	var lost error
 	declined := declinedEndpoints{deadline: time.Now().Add(h.policy.UnavailableWait)}
 	turn := newTurn(ctx, r, selector, bodyBytes)
 	defer turn.leave()
@@ -264,7 +268,7 @@ func (h *RetryHandler) ExecuteWithRetry(
 		place, placeErr := turn.take(aheadCtx, availableEndpoints, stats)
 		h.loadAhead(ctx, r, selector, ahead, proxyFunc)
 		if placeErr != nil {
-			return turn.ended(placeErr, refusal)
+			return lostAtPeer(lost, turn.ended(placeErr, refusal))
 		}
 		endpoint := place.Endpoint
 
@@ -317,12 +321,12 @@ func (h *RetryHandler) ExecuteWithRetry(
 
 		if !IsConnectionError(lastErr) {
 			// Non-connection error warrants immediate failure
-			return lastErr
+			return lostAtPeer(lost, lastErr)
 		}
 		connErrCount++
 
 		var refunded int
-		availableEndpoints, refunded, err = h.afterConnectionFailure(ctx, r, &turn, endpoint, started, lastErr, attemptCount, availableEndpoints, maxRetries)
+		availableEndpoints, refunded, err, lost = h.afterConnectionFailure(ctx, r, &turn, endpoint, started, lastErr, attemptCount, availableEndpoints, maxRetries)
 		if err != nil {
 			return err
 		}
@@ -330,7 +334,7 @@ func (h *RetryHandler) ExecuteWithRetry(
 	}
 
 	lastErr = finalCause(lastErr, refusal, stats)
-	return h.exhausted(h.buildFinalError(availableEndpoints, maxRetries, lastErr, cbOpenCount, connErrCount), attemptCount)
+	return lostAtPeer(lost, h.exhausted(h.buildFinalError(availableEndpoints, maxRetries, lastErr, cbOpenCount, connErrCount), attemptCount))
 }
 
 // afterNoContact deals with an attempt that ended before anything was sent, and returns the
@@ -354,6 +358,16 @@ func (h *RetryHandler) afterNoContact(w *ResponseStartedWriter, available []*dom
 	return available, cause, false
 }
 
+// lostAtPeer picks what to answer once the loop is done. A host at a peer may have begun the
+// request, which says more than anything that happened after it, and the caller must not send
+// the request elsewhere on that account.
+func lostAtPeer(lost, cause error) error {
+	if lost != nil {
+		return lost
+	}
+	return cause
+}
+
 // exhausted marks err as one after which other endpoints may still be tried, unless the
 // policy allows no more attempts.
 func (h *RetryHandler) exhausted(err error, attempts int) error {
@@ -365,10 +379,11 @@ func (h *RetryHandler) exhausted(err error, attempts int) error {
 
 // afterConnectionFailure demotes the endpoint that could not be reached and returns those
 // left for the request and the attempts that did not count, or what to answer when the
-// request must not be sent again.
+// request must not be sent again. lost is set when a host at a peer may have begun the
+// request although nothing of the answer came.
 func (h *RetryHandler) afterConnectionFailure(ctx context.Context, r *http.Request, turn *turn, endpoint *domain.Endpoint, began time.Time, cause error,
 	attempt int, available []*domain.Endpoint, maxRetries int,
-) (left []*domain.Endpoint, refunded int, final error) {
+) (left []*domain.Endpoint, refunded int, final error, lost error) {
 	// The connection genuinely failed, so the endpoint is still demoted, but
 	// the request may already have been read and acted on by that backend.
 	// With non_idempotent off, a POST/PATCH/DELETE is not replayed elsewhere.
@@ -385,7 +400,18 @@ func (h *RetryHandler) afterConnectionFailure(ctx context.Context, r *http.Reque
 			h.logger.Warn("Connection lost while the request waited at a peer, marking it as unhealthy", "endpoint", endpoint.Name, "error", cause)
 			h.markEndpointUnhealthy(ctx, endpoint)
 		}
-		return nil, 0, fmt.Errorf("%w: %w", ErrLostAtPeer, cause)
+		lost = fmt.Errorf("%w: %w", ErrLostAtPeer, cause)
+		// The client has nothing of the answer, and only a request that generates waits in a
+		// peer's line, which has no side effects: that a host there may have begun it is no
+		// reason to give up. So it goes to another host, once each, as it would to one of
+		// Olla's own. What policy says of a POST is kept.
+		if h.policy.NoNonIdempotent && !isIdempotent(r.Method) {
+			h.logger.Debug("Connection lost at a peer, and a POST is not replayed",
+				"endpoint", endpoint.Name, "error", cause, "retry", "skipped: proxy.retry.non_idempotent is off")
+			return available, 0, lost, lost
+		}
+		h.logger.Debug("Connection lost at a peer, trying another host", "endpoint", endpoint.Name, "error", cause)
+		return h.removeFailedEndpoint(available, endpoint), 0, nil, lost
 	}
 
 	if h.policy.NoNonIdempotent && !isIdempotent(r.Method) {
@@ -395,7 +421,7 @@ func (h *RetryHandler) afterConnectionFailure(ctx context.Context, r *http.Reque
 				"error", cause,
 				"retry", "skipped: non-idempotent method and proxy.retry.non_idempotent is off",
 				"method", r.Method)
-			return available, 0, cause
+			return available, 0, cause, nil
 		}
 		h.logger.Warn("Connection failed to endpoint, marking as unhealthy",
 			"endpoint", endpoint.Name,
@@ -404,22 +430,22 @@ func (h *RetryHandler) afterConnectionFailure(ctx context.Context, r *http.Reque
 			"retry", "skipped: non-idempotent method and proxy.retry.non_idempotent is off",
 			"method", r.Method)
 		h.markEndpointUnhealthy(ctx, endpoint)
-		return available, 0, cause
+		return available, 0, cause, nil
 	}
 
 	if turn.queues && endpoint.Availability.Swapping() {
 		// The queue keeps the request until the endpoint has loaded its model.
-		return available, 1, nil
+		return available, 1, nil, nil
 	}
 	if stale {
 		h.logger.Debug("Connection lost for a reason that is no longer true, failing over without demotion",
 			"endpoint", endpoint.Name,
 			"error", cause,
 			"attempt", attempt)
-		return h.removeFailedEndpoint(available, endpoint), 0, nil
+		return h.removeFailedEndpoint(available, endpoint), 0, nil, nil
 	}
 
-	return h.handleConnectionFailure(ctx, endpoint, cause, attempt, available, maxRetries), 0, nil
+	return h.handleConnectionFailure(ctx, endpoint, cause, attempt, available, maxRetries), 0, nil, nil
 }
 
 func requestedModel(stats *ports.RequestStats) string {
