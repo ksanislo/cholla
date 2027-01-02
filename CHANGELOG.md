@@ -4,6 +4,14 @@ What is new in each version of Cholla. The numbers are explained in [Versions an
 
 ## 0.17.0 - unreleased
 
+### New since beta.3
+
+- **A Saguaro that says "no room on the card" is no longer taken for a load when its own installed list says the model is loaded.** Until now the pause for a load lasted only while a fresh report said the model was loaded, so a host whose report was a moment old was paused for up to 5 minutes over a refusal that meant nothing. The installed list's own word about the model is enough now, as it is elsewhere. A load that really began is still recognised and still pauses the host.
+
+- **A request for a named model waits for a host that has just come back, instead of a `503` at once.** Where the only host of a named model was down and another host, which has a better model loaded, came back moments before, the answer was `503` after a millisecond with "Model only available on unhealthy endpoints", because what that host holds had not been asked yet. The request now waits for that report, no longer than the start of Cholla already waits for hosts that have not been asked, and then goes to the better model. Where no host has a place it is the `503` as before.
+
+- **The install test asks whether a service runs by itself after a power cut again for up to 20 s**, where it asked once, so a container that was still starting could fail the part for no reason.
+
 ### New since beta.2
 
 - **The dashboard counts and names endpoints, not links.** "Endpoints up" counts your own endpoints and those behind a linked gateway, and no longer the link itself. The Requests page has the column "Endpoint" with the one that answered, and "via peer NAME" below it. While that one is not known yet, it shows a dash.
