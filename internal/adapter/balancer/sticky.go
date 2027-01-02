@@ -323,6 +323,11 @@ func (s *StickySessionWrapper) findPin(affinity domain.StickyAffinity) *ttlcache
 			return item
 		}
 	}
+	if affinity.Key != "" && !slices.Contains(affinity.Lookup, affinity.Key) && s.store.Has(affinity.Key) {
+		// A conversation that has had no answer yet is only under its own key, and a note of
+		// a failure has to be read from there.
+		return s.store.Get(affinity.Key)
+	}
 	s.lookupMisses.Add(1)
 	return nil
 }
@@ -425,9 +430,12 @@ func (s *StickySessionWrapper) NoteFailure(ctx context.Context, endpoint *domain
 	}
 	p := item.Value()
 	p.failed = &chatFailure{url: endpoint.URLString, at: time.Now()}
-	s.store.Set(affinity.Key, p, ttlcache.DefaultTTL)
-	if affinity.Also != "" {
-		s.store.Set(affinity.Also, p, ttlcache.DefaultTTL)
+	// Under every key the conversation may be looked up by next turn, or the note would be
+	// read from an entry that has none of it.
+	for _, key := range append([]string{affinity.Key, affinity.Also}, affinity.Lookup...) {
+		if key != "" {
+			s.store.Set(key, p, ttlcache.DefaultTTL)
+		}
 	}
 }
 

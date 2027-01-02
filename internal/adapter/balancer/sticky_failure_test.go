@@ -232,9 +232,9 @@ func TestSticky_FailureCooldownExpires(t *testing.T) {
 	assert.True(t, time.Since(p.failed.at) >= failureCooldown, "failure should be expired")
 }
 
-// TestSticky_FleetCase verifies that when one host in a fleet fails, the chat moves
-// to another host and stays there, even as the fleet continues to serve other chats.
-func TestSticky_FleetCase(t *testing.T) {
+// TestSticky_FailureLeavesOneChatAndNotTheOthers: one chat leaves the host that failed it
+// while the other chats of the fleet go on where they are.
+func TestSticky_FailureLeavesOneChatAndNotTheOthers(t *testing.T) {
 	t.Parallel()
 
 	w := makeWrapper(t, defaultStickyConfig())
