@@ -356,18 +356,11 @@ func SetModelChoiceHeaders(w http.ResponseWriter, r *http.Request, endpoint *dom
 
 // SetHostChoiceHeaders names in X-Olla-Routing-Reason a host that the routing chose for a
 // reason of its own, and not for the order of the day. It says nothing when the routing had no
-// reason to depart from it, nor when the answer already names a reason of its own: one reason
-// stands in that header, and the first one written is it. Like SetModelChoiceHeaders it must
-// come before w.WriteHeader().
+// reason to depart from it. Like SetModelChoiceHeaders it must come before w.WriteHeader().
 func SetHostChoiceHeaders(w http.ResponseWriter, r *http.Request) {
-	choice := constants.GetHostChoice(r.Context())
-	if choice == nil || choice.Reason == "" {
-		return
+	if choice := constants.GetHostChoice(r.Context()); choice != nil && choice.Reason != "" {
+		w.Header().Set(constants.HeaderXOllaRoutingReason, choice.Reason)
 	}
-	if w.Header().Get(constants.HeaderXOllaRoutingReason) != "" {
-		return
-	}
-	w.Header().Set(constants.HeaderXOllaRoutingReason, choice.Reason)
 }
 
 // SetResponseHeaders sets common response headers
