@@ -233,7 +233,7 @@ Anything that needs the better model before the load has begun puts it off for t
 
 These never go back: hosts with nothing loaded, held ones, those with `only_when_loaded`, models in `alongside_models`, models that are not in the ranking, and hosts behind a linked gateway, which has its own rule. The dashboard says when a host goes back and to what, and the log why.
 
-**With `quality.recent_need`,** the host goes back to the best model that requests needed within that time, and to the default model only when none was. That is 15 minutes with a ranking file, and `0s` goes to the default model alone:
+**With `quality.recent_need`,** the host goes back to the best model that requests needed within that time, and to the default model only when none was. That is 15 minutes only where `downgrade_after` is left to its own default: a config that sets `downgrade_after` gets `0s`, the old behaviour, until it says otherwise:
 
 ```yaml
 quality:

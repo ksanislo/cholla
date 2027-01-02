@@ -208,7 +208,7 @@ A config with only the addresses of the hosts already shares out requests in the
 | [`proxy.context_fit`](../concepts/load-balancing.md#context-fit) | on | A long request skips hosts with too small a context |
 | [`proxy.model_affinity.load_empty_at_percent`](../concepts/load-balancing.md#load-empty-hosts) | `50` | An empty host gets the model before the others are full |
 | [`quality.downgrade_after`](../concepts/model-ranking.md#making-room-again) | `30m` with a ranking, else `0s` | A better model that nothing needs any more makes room, for the `default_model` also by itself |
-| [`quality.recent_need`](../concepts/model-ranking.md#making-room-again) | `15m` with a ranking, else `0s` | Where a host goes back to: the best model that requests needed within that time, not only the `default_model` |
+| [`quality.recent_need`](../concepts/model-ranking.md#making-room-again) | `15m` with a ranking that leaves `downgrade_after` to its own default, else `0s` | Where a host goes back to: the best model that requests needed within that time, not only the `default_model` |
 
 What your config says wins, also what switches off, such as `enabled: false` or `load_empty_at_percent: 0`. With another `load_balancer` in the config or in `OLLA_PROXY_LOAD_BALANCER`, all the others here are off unless you switch them on, and the queue cannot be. The log says at the start what is in force, in the line `Requests are shared out by these settings`.
 
@@ -821,7 +821,7 @@ Where the [history of requests](../concepts/request-statistics.md#history) is ke
 |-------|------|---------|-------------|
 | `model_ranking_file` | string | `""` | Path of the file. A relative one is relative to the main configuration |
 | `quality.downgrade_after` | duration | `30m` with a ranking | Once nothing has needed a better model for this long, the host [goes back](../concepts/model-ranking.md#making-room-again) to the `default_model` by itself, or to a lesser task's model with the next request for it. `0s`: never |
-| `quality.recent_need` | duration | `15m` with a ranking | How far back Olla looks for what requests needed when a host [goes back](../concepts/model-ranking.md#making-room-again) by itself: the best of those it can load takes the place of the better model, and the `default_model` only if none was. `0s`: the `default_model` alone |
+| `quality.recent_need` | duration | `15m` with a ranking, and only where `downgrade_after` is not set | How far back Olla looks for what requests needed when a host [goes back](../concepts/model-ranking.md#making-room-again) by itself: the best of those it can load takes the place of the better model, and the `default_model` only if none was. `0s`: the `default_model` alone. A config that sets `downgrade_after` gets `0s` here unless it says otherwise |
 
 In that file:
 
