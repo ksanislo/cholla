@@ -111,7 +111,7 @@ clients:
   - {name: voice, key_hash: "sha256:..."}       # stands alone, as before
 ```
 
-The limit counts the requests of the whole group, those waiting at a [linked gateway](../concepts/peers.md) included, and is released once per request like every other. **A client's own `max_concurrent` still counts** beside it, and so does [`leave_free`](#settings). A group that no client is in, or a name that is not an endpoint, is refused at the start and by `--validate-config`. A change of a group counts [without a restart](#changes), like a change of the clients in it.
+The limit counts the requests of the whole group, those waiting at a [linked gateway](../concepts/peers.md) included, and is released once per request like every other. **A client's own `max_concurrent` still counts** beside it, and so does [`leave_free`](#settings). A client that names a group that is not there, or a host that is not an endpoint, is refused at the start and by `--validate-config`. A group that no client is in is not: it limits nobody until a client joins it. A change of a group counts [without a restart](#changes), like a change of the clients in it.
 
 ## Keys as Hashes {#key-hash}
 

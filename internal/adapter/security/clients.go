@@ -101,27 +101,21 @@ func (r *ClientRegistry) TakeOver(previous *ClientRegistry, generation uint64) {
 // NewClientRegistry resolves the configured clients, or returns nil when there are none.
 // Errors name the client and endpoint but never a secret.
 func NewClientRegistry(cfg *config.Config) (*ClientRegistry, error) {
-	if len(cfg.Clients) == 0 {
-		return nil, nil //nolint:nilnil // nil means client keys are not required
+	endpoints, err := endpointNames(cfg)
+	if err != nil {
+		return nil, err
 	}
-
-	endpoints := make(map[string]*config.EndpointConfig, len(cfg.Discovery.Static.Endpoints))
-	for i := range cfg.Discovery.Static.Endpoints {
-		ep := &cfg.Discovery.Static.Endpoints[i]
-		if ep.Name == "" {
-			return nil, fmt.Errorf("discovery.static.endpoints[%d]: name is required when clients are configured", i)
-		}
-		if _, dup := endpoints[ep.Name]; dup {
-			return nil, fmt.Errorf("endpoint name %q is used twice; names must be unique when clients are configured", ep.Name)
-		}
-		endpoints[ep.Name] = ep
-	}
-
-	r := &ClientRegistry{clients: make(map[[sha256.Size]byte]*AuthenticatedClient, len(cfg.Clients))}
+	// The groups are checked before the return for a setup with no clients, so that a name in
+	// limit_groups is refused whichever it is.
 	groups, err := limitGroups(cfg, endpoints)
 	if err != nil {
 		return nil, err
 	}
+	if len(cfg.Clients) == 0 {
+		return nil, nil //nolint:nilnil // nil means client keys are not required
+	}
+
+	r := &ClientRegistry{clients: make(map[[sha256.Size]byte]*AuthenticatedClient, len(cfg.Clients))}
 	names := make(map[string]struct{}, len(cfg.Clients))
 	for i := range cfg.Clients {
 		c := &cfg.Clients[i]
@@ -143,6 +137,30 @@ func NewClientRegistry(cfg *config.Config) (*ClientRegistry, error) {
 		}
 	}
 	return r, nil
+}
+
+// endpointNames indexes the static endpoints by the name that a client's keychain uses. Only a
+// client needs them set and unique, so a setup without clients keeps going with what it has.
+func endpointNames(cfg *config.Config) (map[string]*config.EndpointConfig, error) {
+	needNames := len(cfg.Clients) > 0
+	endpoints := make(map[string]*config.EndpointConfig, len(cfg.Discovery.Static.Endpoints))
+	for i := range cfg.Discovery.Static.Endpoints {
+		ep := &cfg.Discovery.Static.Endpoints[i]
+		if ep.Name == "" {
+			if !needNames {
+				continue
+			}
+			return nil, fmt.Errorf("discovery.static.endpoints[%d]: name is required when clients are configured", i)
+		}
+		if _, dup := endpoints[ep.Name]; dup {
+			if !needNames {
+				continue
+			}
+			return nil, fmt.Errorf("endpoint name %q is used twice; names must be unique when clients are configured", ep.Name)
+		}
+		endpoints[ep.Name] = ep
+	}
+	return endpoints, nil
 }
 
 func (r *ClientRegistry) addViewer(file string) error {
@@ -211,8 +229,9 @@ func resolveClientKey(c *config.ClientConfig) (hash [sha256.Size]byte, err error
 	return hashKey(key), nil
 }
 
-// limitGroups checks every configured group and gives each one the limits to count. A name that
-// no client or no endpoint has would otherwise limit nobody, and look as if it did.
+// limitGroups checks every configured group and gives each one the limits to count. A host name
+// that no endpoint has would otherwise limit nobody, and look as if it did. A group that no
+// client names is left alone: it limits nobody, and may be there for the clients to come.
 func limitGroups(cfg *config.Config, endpoints map[string]*config.EndpointConfig) (map[string]*domain.LimitGroup, error) {
 	if len(cfg.LimitGroups) == 0 {
 		return nil, nil

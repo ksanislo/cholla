@@ -58,6 +58,20 @@ func TestNewClientRegistry_LimitGroups(t *testing.T) {
 		})
 	}
 
+	// A group is checked even with no clients, since its host names are the operator's own.
+	t.Run("with no clients", func(t *testing.T) {
+		cfg := clientsConfig()
+		cfg.LimitGroups = map[string]config.LimitGroupConfig{"shared": {Hosts: map[string]int{"nowhere": 2}}}
+		_, err := NewClientRegistry(cfg)
+		require.Error(t, err)
+		assert.ErrorContains(t, err, `limit_groups "shared"`)
+
+		cfg.LimitGroups = map[string]config.LimitGroupConfig{"orphan": {MaxConcurrent: 4, Hosts: map[string]int{"open": 2}}}
+		registry, err := NewClientRegistry(cfg)
+		require.NoError(t, err, "a group that no client is in limits nobody")
+		assert.Nil(t, registry)
+	})
+
 	// A change of a group is a change of the clients that are in it, so that it takes effect
 	// while running where their own settings do.
 	t.Run("a change is noticed", func(t *testing.T) {
