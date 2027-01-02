@@ -3587,8 +3587,9 @@ def scenario_join(f):
     stays, returns = Chat(f, "stays"), Chat(f, "returns")
     r = stays.say()
     f.check("the next chat begins on the first one that joins", r.endpoint == "b", r.endpoint)
+    # b and c have a second place each, which waits for the main host to be full.
     got = hold(6)
-    f.check("then the emptiest gets the next", got == ["b", "c", "a", "b", "c", "a"], got)
+    f.check("then the emptiest gets the next, and no second place yet", got == ["b", "c", "a", "a", "a", "b"], got)
     f.close_streams()
     time.sleep(2.5)
     got = hold(3)
@@ -3600,6 +3601,27 @@ def scenario_join(f):
     time.sleep(2.5)
     got = [(r.endpoint, r.sticky) for r in (stays.say(), returns.say())]
     f.check("a chat stays where the host keeps its chats, and goes back from the other", got == [("b", "hit"), ("a", "repin")], got)
+
+
+def scenario_join_places(f):
+    """A host that joins fills up one place at a time: its second waits for the main one."""
+    a, b = Saguaro(f, "a", ["m"], 8), Saguaro(f, "b", ["m"], 2)
+    for s in (a, b):
+        s.set(settle=False, capacity=True)
+    f.start_olla([saguaro_endpoint(a, 100, 0, ["m"]),
+                  saguaro_endpoint(b, 50, 0, ["m"], join_at_percent=50, return_to_priority=False)], proxy={"queue": QUEUE})
+
+    def hold(n):
+        return [f.send([user(f"join {time.monotonic()}")], stream=True).endpoint for _ in range(n)]
+
+    got = hold(4)
+    f.check("the main host takes the first half of itself", got == ["a"] * 4, got)
+    r = f.send([user("the fifth")], stream=True)
+    f.check("at the mark the other takes its first place", r.endpoint == "b", r.endpoint)
+    got = hold(4)
+    f.check("its second place waits while the main one has room", got == ["a"] * 4, got)
+    r = f.send([user("the last")], stream=True)
+    f.check("and takes it once the main one is full", r.endpoint == "b", r.endpoint)
 
 
 def scenario_saguaro_reports(f):
