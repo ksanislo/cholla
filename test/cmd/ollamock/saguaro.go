@@ -88,10 +88,12 @@ type mockChat struct {
 	id     int     // the same for all tags of one chat
 }
 
-// mockFailure is an error answer. Error is what goes under that name in its body.
+// mockFailure is an error answer. Error is what goes under that name in its body, and
+// RetryAfter the header that a refusal of a busy host carries, "" for none.
 type mockFailure struct {
-	Error  map[string]any `json:"error"`
-	Status int            `json:"status"`
+	Error      map[string]any `json:"error"`
+	Status     int            `json:"status"`
+	RetryAfter string         `json:"retry_after"`
 }
 
 // UnmarshalJSON starts afresh, or an answer would keep the fields of the one set before.
@@ -263,8 +265,11 @@ func (srv *mockServer) saguaroInference(w http.ResponseWriter, r *http.Request, 
 	s.lastReq = rec
 	s.seen++
 	req.Model = s.realName(req.Model)
-	if status, detail := s.failure(&req, len(body)); detail != nil {
+	if status, detail, after := s.failure(&req, len(body)); detail != nil {
 		s.mu.Unlock()
+		if after != "" {
+			w.Header().Set("Retry-After", after)
+		}
 		writeJSON(w, status, map[string]any{"error": detail})
 		return
 	}
@@ -556,14 +561,14 @@ func (s *saguaro) realName(name string) string {
 
 // failure is the error that a request gets instead of an answer, or nil. The caller holds
 // the lock.
-func (s *saguaro) failure(req *inferenceRequest, size int) (status int, detail map[string]any) {
-	if s.state.Fail != nil {
-		return s.state.Fail.Status, s.state.Fail.Error
+func (s *saguaro) failure(req *inferenceRequest, size int) (status int, detail map[string]any, after string) {
+	if fail := s.state.Fail; fail != nil {
+		return fail.Status, fail.Error, fail.RetryAfter
 	}
 	if about, known := s.state.Installed[req.Model]; (known && about.MissingFiles) || (!known && len(s.state.Installed) > 0 && s.state.StrictNames) {
 		return http.StatusNotFound, map[string]any{
 			"message": "model '" + req.Model + "' not found", "type": "invalid_request_error", "code": "model_not_found", "saguaro_code": "ERR-5",
-		}
+		}, ""
 	}
 	limit := s.state.Context
 	if own, ok := s.state.Installed[s.model]; ok {
@@ -577,9 +582,9 @@ func (s *saguaro) failure(req *inferenceRequest, size int) (status int, detail m
 		if req.MaxTokens > 0 {
 			detail["max_tokens"] = req.MaxTokens
 		}
-		return http.StatusBadRequest, detail
+		return http.StatusBadRequest, detail, ""
 	}
-	return 0, nil
+	return 0, nil, ""
 }
 
 // startSwap begins to load an installed model that is not the loaded one. The caller holds

@@ -3892,6 +3892,47 @@ def scenario_engine_gone(f):
     unable_host(f, "dead")
 
 
+def scenario_no_room_on_the_card(f):
+    """A Saguaro of 1.4.5-beta.3 says that there is no room on its card for a conversation,
+    before any header, while the model is loaded. Another host is asked at once, and nothing is
+    concluded from the words: no load is expected, and the host keeps its health."""
+    about = {"slots": 4, "context": 4000}
+    a, b = Saguaro(f, "a", ["m"]), Saguaro(f, "b", ["m"])
+    for host in (a, b):
+        host.set(settle=False, capacity=True, installed={"m": about})
+    f.start_olla([saguaro_endpoint(a, 100, 0, ["m"]), saguaro_endpoint(b, 90, 0, ["m"])])
+
+    def ask(stream=False):
+        return f.send([user(f"a chat {time.monotonic()}")], stream=stream)
+
+    def refuse(code, started):
+        a.set(settle=False, fail={"status": 503, "retry_after": "5", "error": {
+            "code": code, "started": started, "retryable": True, "message": f"what {code} means, in words"}})
+
+    before = a.stats()
+    refuse("model_loading", False)
+    got = host_and_status(ask())
+    f.check("no room on the card goes to another host", got == ("b", 200), got)
+    got = host_and_status(ask(stream=True))
+    f.check("the same for a stream", got == ("b", 200), got)
+    f.close_streams()
+    after = a.stats()
+    f.check("and nothing is expected of the host that refused", after["loads"] == before["loads"] and after["swaps"] == before["swaps"],
+            (before, after))
+    f.check("it keeps its health and takes no hold", "a" in f.healthy(), sorted(f.healthy()))
+
+    refuse("model_loading", True)
+    got = host_and_status(ask())
+    f.check("one that came after the start is not repeated", got == ("a", 503), got)
+    refuse("engine_crashed", False)
+    got = host_and_status(ask())
+    f.check("nor one that says its engine crashed", got == ("a", 503), got)
+
+    a.set(settle=False, fail=None)
+    got = host_and_status(ask())
+    f.check("once it has room again it is used again", got == ("a", 200), got)
+
+
 def scenario_listed_models(f):
     """What can be used is what the hosts report. Names in a file add nothing to it."""
     a, b = Mock(f, "a", ["big", "mid"], "big"), Mock(f, "b", ["other", "mid"], "other")
