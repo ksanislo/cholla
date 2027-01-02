@@ -81,6 +81,18 @@ export const nameVia = (host: Pick<PeerHost, 'name'>, via: EndpointSummary): str
 /** The marker on such a host's card, which also says when its gateway cannot be reached. */
 export const viaText = (via: EndpointSummary): string => `via peer ${via.name}${via.status === 'healthy' ? '' : ` (${via.status})`}`;
 
+/**
+ * How many endpoints can answer, and how many there are: own ones and those behind linked
+ * gateways. A gateway itself answers nothing, so it is never one of them, and while it is away
+ * nothing is known about those behind it. One that is behind two gateways counts twice: nothing
+ * in their reports says that it is the same.
+ */
+export function endpointsUp(endpoints: EndpointSummary[]): { up: number; total: number } {
+  const behind = endpoints.filter((e) => e.peer && e.status === 'healthy').flatMap((e) => e.hosts ?? []);
+  const all = [...endpoints.filter((e) => !e.peer), ...behind];
+  return { up: all.filter((e) => e.status === 'healthy').length, total: all.length };
+}
+
 /** What of a host behind a linked gateway may be used from here, or "" without a limit. */
 export function allowedText(via: EndpointSummary, load: EndpointLoad | null | undefined): string {
   if (!load || load.max_active <= 0) return '';

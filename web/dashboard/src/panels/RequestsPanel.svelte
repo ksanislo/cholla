@@ -72,7 +72,7 @@
   ];
   const modelColumns: Column[] = [
     { key: 'name', label: 'Model', sortable: true, sticky: true },
-    { key: 'host', label: 'Host', sortable: true, title: 'The machine that answered, and the link it was behind' },
+    { key: 'host', label: 'Endpoint', sortable: true, title: 'The endpoint that answered, and the peer it was reached through' },
     ...shared,
     { key: 'estimate', label: 'Estimate', ...number, hideNarrow: true, title: "A turn with the model's usual prompt, from this host's speeds" },
   ];
@@ -87,7 +87,7 @@
 
 {#snippet hostCell(link: string, behind: string)}
   {@const linked = isLink(link)}
-  <td class="request-party" title={hostText(link, behind, linked)}>{behind || (!linked && link) || DASH}{' '}{#if behind || linked}<div class="request-dim request-via">via {link}</div>{/if}</td>
+  <td class="request-party" title={hostText(link, behind, linked)}>{behind || (!linked && link) || DASH}{' '}{#if behind || linked}<div class="request-dim request-via">via peer {link}</div>{/if}</td>
 {/snippet}
 
 {#snippet summaryTable(rows: SummaryRow[], columns: Column[], ofModels: boolean)}
@@ -119,7 +119,7 @@
           <div class="table-scroll">
             <table class="requests">
               <thead>
-                <tr>{@render headings([['State'], ['Model'], ['Host'], ['Client'], ['Since', 'align-right'], ['Prompt', 'align-right hide-narrow'], ['Output', 'align-right'], ['Write/s', 'align-right hide-narrow']])}</tr>
+                <tr>{@render headings([['State'], ['Model'], ['Endpoint'], ['Client'], ['Since', 'align-right'], ['Prompt', 'align-right hide-narrow'], ['Output', 'align-right'], ['Write/s', 'align-right hide-narrow']])}</tr>
               </thead>
               <tbody>
                 {#each data.live as r}
@@ -168,7 +168,7 @@
           <div class="table-scroll">
             <table class="requests">
               <thead>
-                <tr>{@render headings([['Ended'], ['Model'], ['Host'], ['Client'], ['With'], ['Took', 'align-right'], ['Wait / read / write', 'align-right hide-narrow'], ['Prompt', 'align-right hide-narrow'], ['Output', 'align-right']])}</tr>
+                <tr>{@render headings([['Ended'], ['Model'], ['Endpoint'], ['Client'], ['With'], ['Took', 'align-right'], ['Wait / read / write', 'align-right hide-narrow'], ['Prompt', 'align-right hide-narrow'], ['Output', 'align-right']])}</tr>
               </thead>
               <tbody>
                 {#each data.recent as r}

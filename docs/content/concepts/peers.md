@@ -95,7 +95,7 @@ clients:
 
 It is off by default, and without `clients` nothing is sent. Both sides need version 0.11.0. A version before that does not start with `show_hosts` in its config, so take it out before you go back to one.
 
-The [Requests](request-statistics.md) page names the machine that answered a request that went through the peer, with the peer below it as "via NAME". Only where the report lists the peer's hosts, so `show_hosts` is needed for it too. A client's key is told neither the hosts nor which machine answered.
+The [Requests](request-statistics.md) page names the machine that answered a request that went through the peer, with "via peer NAME" below it. Only where the report lists the peer's hosts, so `show_hosts` is needed for it too. A client's key is told neither the hosts nor which machine answered.
 
 **What the other side sees**, of the hosts that this client may use and no others:
 

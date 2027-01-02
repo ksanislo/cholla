@@ -90,7 +90,7 @@ export const DASH = '—';
  * is only the note; an own host is the machine itself.
  */
 export const hostText = (link: string, behind: string, linked = false): string =>
-  behind ? `${behind} via ${link}` : linked && link ? `via ${link}` : link;
+  behind ? `${behind} via peer ${link}` : linked && link ? `via peer ${link}` : link;
 
 /** How the host column sorts: by the machine shown, and the link only between two of the same name. */
 export const hostSortKey = (link: string, behind: string): string => (behind ? `${behind}\u0000${link}` : link);

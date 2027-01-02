@@ -342,6 +342,6 @@ describe('a linked gateway with one host in the glance table', () => {
     const cell = document.querySelector<HTMLElement>('[data-endpoint-id="id-a"]')!;
     expect(cell.textContent).toContain('gpu-1');
     expect(cell.title).toBe('Open north in the Endpoints panel');
-    expect(cell.parentElement!.textContent).toContain('via north');
+    expect(cell.parentElement!.textContent).toContain('via peer north');
   });
 });

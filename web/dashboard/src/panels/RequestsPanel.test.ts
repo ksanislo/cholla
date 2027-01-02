@@ -122,15 +122,15 @@ describe('RequestsPanel', () => {
     endpoints.refresh();
     await vi.waitFor(() => expect(endpoints.data?.endpoints?.length).toBe(1));
     flushSync();
-    for (const id of ['requests-live', 'requests-models', 'requests-recent']) expect(text(id)).toContain('gpu-1 via north');
+    for (const id of ['requests-live', 'requests-models', 'requests-recent']) expect(text(id)).toContain('gpu-1 via peer north');
     expect(text('requests-recent')).toContain('gone');
     // The link's name never stands in the place of a host: with no machine known yet the host
     // is a dash with the link below, and an own host is its own name with no note.
     expect(document.querySelectorAll('.request-via')).toHaveLength(5); // every row behind the link, known machine or not
-    expect(document.querySelector('[title="gpu-1 via north"]')?.textContent).toBe('gpu-1 via north');
-    expect(document.querySelector('[title="via north"]')?.textContent).toBe('— via north');
+    expect(document.querySelector('[title="gpu-1 via peer north"]')?.textContent).toBe('gpu-1 via peer north');
+    expect(document.querySelector('[title="via peer north"]')?.textContent).toBe('— via peer north');
     const shown = () => [...document.querySelectorAll('[data-testid="requests-models"] tbody tr')].map((r) => r.querySelector('.request-party')?.textContent);
-    expect(shown()).toEqual(['gpu-1 via north', '— via north']); // two machines behind one link, two lines
+    expect(shown()).toEqual(['gpu-1 via peer north', '— via peer north']); // two machines behind one link, two lines
   });
 
   it('sorts by the machine shown, and then by the link', async () => {
@@ -144,13 +144,13 @@ describe('RequestsPanel', () => {
     await vi.waitFor(() => expect(requests.data?.models.length).toBe(4));
     flushSync();
     const shown = () => [...document.querySelectorAll('[data-testid="requests-models"] tbody tr')].map((r) => r.querySelector('.request-party')?.textContent);
-    expect(shown()).toEqual(['gpu-1 via south', 'gpu-1 via north', 'gpu-2 via north', 'aardvark via south']); // by time per turn to begin with
+    expect(shown()).toEqual(['gpu-1 via peer south', 'gpu-1 via peer north', 'gpu-2 via peer north', 'aardvark via peer south']); // by time per turn to begin with
     const heads = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="requests-models"] th button')];
-    heads.find((h) => h.textContent?.startsWith('Host'))?.click();
+    heads.find((h) => h.textContent?.startsWith('Endpoint'))?.click();
     flushSync();
-    expect(shown()).toEqual(['gpu-2 via north', 'gpu-1 via south', 'gpu-1 via north', 'aardvark via south']); // the first click is the other way
-    heads.find((h) => h.textContent?.startsWith('Host'))?.click();
+    expect(shown()).toEqual(['gpu-2 via peer north', 'gpu-1 via peer south', 'gpu-1 via peer north', 'aardvark via peer south']); // the first click is the other way
+    heads.find((h) => h.textContent?.startsWith('Endpoint'))?.click();
     flushSync();
-    expect(shown()).toEqual(['aardvark via south', 'gpu-1 via north', 'gpu-1 via south', 'gpu-2 via north']); // the machine first, and the link between two of the same name
+    expect(shown()).toEqual(['aardvark via peer south', 'gpu-1 via peer north', 'gpu-1 via peer south', 'gpu-2 via peer north']); // the machine first, and the link between two of the same name
   });
 });
