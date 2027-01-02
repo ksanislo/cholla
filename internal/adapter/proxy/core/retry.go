@@ -569,6 +569,11 @@ func (h *RetryHandler) afterRefusal(ctx context.Context, turn *turn, declined *d
 	endpoint *domain.Endpoint, model string, err error,
 ) (left []*domain.Endpoint, refunded int) {
 	if errors.Is(err, ErrTooLong) {
+		// The host says the request was longer than what was remembered of it could allow
+		// for, so that number is of no use to the next turn either.
+		if memory := domain.ChatMemoryFrom(ctx); memory != nil {
+			memory.ForgetPrompt(ctx)
+		}
 		return roomier(ctx, h.removeFailedEndpoint(endpoints, endpoint), model, err), 0
 	}
 	if errors.Is(err, ErrWontSwitch) {

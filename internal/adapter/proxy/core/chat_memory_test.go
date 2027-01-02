@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,8 +23,8 @@ type remembering struct {
 	notes     int
 }
 
-func (m *remembering) PromptOf(_ context.Context, _ string) (domain.ChatPrompt, bool) {
-	if !m.known {
+func (m *remembering) PromptOf(_ context.Context, model string) (domain.ChatPrompt, bool) {
+	if !m.known || m.prompt.Model != model {
 		return domain.ChatPrompt{}, false
 	}
 	return m.prompt, true
@@ -96,5 +97,172 @@ func TestExecuteWithRetry_KeepsALongChatOnTheHostThatAlreadyReadIt(t *testing.T)
 	}
 	if asked != "host" {
 		t.Errorf("the chat went to %q, want the host that already read it", asked)
+	}
+}
+
+// TestPromptTokens is rules 2 and 3: the number the host reported is the start, what the body
+// has grown by is all that is added, and the estimate stays between the least any text could
+// be and today's own.
+func TestPromptTokens(t *testing.T) {
+	h := retryHandlerWith(proxyconfig.RetryPolicy{ContextBytesPerToken: 3.5})
+	const perToken = 2.97 // the 3.3 the host measured, with the careful share off it
+	body := []byte(chatBody(longChatWords, "}"))
+	now := h.measureText(body)
+	guess := now.tokens(perToken)
+	// 2,970 bytes more than the turn before, which at 2.97 each is 999 tokens.
+	said := domain.ChatPrompt{Bytes: now.bytes - 2970, Tokens: 200000, Model: "m"}
+
+	for _, tt := range []struct {
+		name   string
+		prompt domain.ChatPrompt
+		known  bool
+		model  string
+		want   int64
+	}{
+		{name: "what has been added is all that is added", prompt: said, known: true, model: "m", want: 200999},
+		{name: "no number at all", known: false, model: "m", want: guess},
+		{name: "another model", prompt: said, known: true, model: "n", want: guess},
+		{name: "a body that has grown", prompt: domain.ChatPrompt{Bytes: now.bytes, Tokens: 200000, Model: "m"}, known: true, model: "m", want: 200000},
+		{name: "a shorter body is guessed anew", prompt: domain.ChatPrompt{Bytes: now.bytes + 10, Tokens: 200000, Model: "m"}, known: true, model: "m", want: guess},
+		{name: "never below bytes over six", prompt: domain.ChatPrompt{Bytes: now.bytes - 10, Tokens: 1000, Model: "m"}, known: true, model: "m",
+			want: int64(float64(now.bytes)/minBytesPerToken + now.blobs)},
+		{name: "never above the guess", prompt: domain.ChatPrompt{Bytes: now.bytes - 10, Tokens: 900000, Model: "m"}, known: true, model: "m", want: guess},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := chatCtx(t, &remembering{prompt: tt.prompt, known: tt.known})
+			if got := h.promptTokens(ctx, tt.model, perToken, now); got != tt.want {
+				t.Errorf("got %d tokens, want %d (the guess is %d)", got, tt.want, guess)
+			}
+		})
+	}
+}
+
+// TestPromptTokens_WithABlob is rule 3: the encoded data counts as it does today, above the
+// least that the text alone could be.
+func TestPromptTokens_WithABlob(t *testing.T) {
+	h := retryHandlerWith(proxyconfig.RetryPolicy{ContextBytesPerToken: 3.5})
+	const perToken = 2.97
+	body := []byte(chatBody(100, `"},{"role":"user","content":"data:image/png;base64,`+strings.Repeat("iVBORw0KGgo", 4000)+`"}]}`))
+	now := h.measureText(body)
+	require := func(ok bool) {
+		if !ok {
+			t.Fatal("the body has no encoded data to count")
+		}
+	}
+	require(now.blobs > 0)
+	said := domain.ChatPrompt{Bytes: now.bytes - 10, Tokens: 10, Model: "m"}
+	ctx := chatCtx(t, &remembering{prompt: said, known: true})
+	want := int64(float64(now.bytes)/minBytesPerToken + now.blobs)
+	if got := h.promptTokens(ctx, "m", perToken, now); got != want {
+		t.Errorf("got %d tokens, want %d", got, want)
+	}
+}
+
+// TestExecuteWithRetry_RemembersWhatTheAnswerSaid is rule 3 for the two APIs: the number kept
+// is the whole prompt, the cached part included, whichever way the host writes it.
+func TestExecuteWithRetry_RemembersWhatTheAnswerSaid(t *testing.T) {
+	for _, tt := range []struct {
+		name, answer string
+		want         int64
+	}{
+		{
+			name:   "OpenAI counts the cached part in",
+			answer: `{"choices":[{"message":{"content":"x"},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":60}}}`,
+			want:   100,
+		},
+		{
+			name:   "Anthropic counts it apart",
+			answer: `{"type":"message","content":[{"type":"text","text":"x"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"cache_read_input_tokens":80,"cache_creation_input_tokens":5,"output_tokens":2}}`,
+			want:   95,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := retryHandlerWith(proxyconfig.RetryPolicy{ContextBytesPerToken: 3.5})
+			memory := &remembering{}
+			body := chatBody(longChatWords, "}")
+			progress := domain.NewRequestProgress(domain.RequestAbout{Model: "m"})
+			ctx := domain.WithRequestProgress(chatCtx(t, memory), progress)
+			err := h.ExecuteWithRetry(ctx, httptest.NewRecorder(),
+				httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body)),
+				[]*domain.Endpoint{longChatHost(), {Name: "other", URLString: "http://other", ContextSize: 1048576}},
+				&firstSelector{}, &ports.RequestStats{Model: "m"},
+				func(_ context.Context, w http.ResponseWriter, _ *http.Request, _ *domain.Endpoint, _ *ports.RequestStats) error {
+					// What the engine does with the answer it was given.
+					resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+						Body: io.NopCloser(strings.NewReader(tt.answer))}
+					WatchAnswer(ctx, resp, nil)
+					_, _ = io.ReadAll(resp.Body)
+					_ = resp.Body.Close()
+					w.WriteHeader(http.StatusOK)
+					return nil
+				})
+			if err != nil {
+				t.Fatalf("%v", err)
+			}
+			if memory.notes != 1 {
+				t.Fatalf("noted %d times", memory.notes)
+			}
+			if memory.prompt.Tokens != tt.want {
+				t.Errorf("kept %d tokens, want %d", memory.prompt.Tokens, tt.want)
+			}
+			if want := h.measureText([]byte(body)).bytes; memory.prompt.Bytes != want {
+				t.Errorf("kept %d bytes, want %d", memory.prompt.Bytes, want)
+			}
+			if memory.prompt.Model != "m" {
+				t.Errorf("kept the model %q", memory.prompt.Model)
+			}
+		})
+	}
+}
+
+// TestExecuteWithRetry_TooLongForgetsTheChat is rule 4: a host that refuses the request as too
+// long is passed by for one with more room, and what was remembered of the conversation is of
+// no use afterwards.
+func TestExecuteWithRetry_TooLongForgetsTheChat(t *testing.T) {
+	h := retryHandlerWith(proxyconfig.RetryPolicy{ContextBytesPerToken: 3.5})
+	memory := &remembering{known: true, prompt: domain.ChatPrompt{Bytes: 1000, Tokens: 900, Model: "m"}}
+	refusal := &RefusalError{
+		Cause: ErrTooLong, Endpoint: "a", Status: 400,
+		Body: []byte(`{"error":{"prompt_tokens":900,"max_tokens":200,"limit":1000}}`),
+	}
+	tried := ""
+	err := h.ExecuteWithRetry(chatCtx(t, memory), httptest.NewRecorder(),
+		httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader("{}")),
+		[]*domain.Endpoint{
+			{Name: "a", URLString: "http://a", ContextSize: 1000},
+			{Name: "b", URLString: "http://b", ContextSize: 4000},
+		}, &firstSelector{}, &ports.RequestStats{Model: "m"},
+		func(_ context.Context, _ http.ResponseWriter, _ *http.Request, e *domain.Endpoint, _ *ports.RequestStats) error {
+			tried += e.Name + " "
+			if e.Name == "a" {
+				return refusal
+			}
+			return nil
+		})
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+	if tried != "a b " {
+		t.Errorf("tried %q, want the host with more room after the one that refused", tried)
+	}
+	if !memory.forgotten || memory.known {
+		t.Errorf("what was remembered is still there: %+v", memory.prompt)
+	}
+}
+
+// TestExecuteWithRetry_NothingWhenTheAnswerSaysNothing keeps no number for a conversation whose
+// host did not say how long its prompt was.
+func TestExecuteWithRetry_NothingWhenTheAnswerSaysNothing(t *testing.T) {
+	h := retryHandlerWith(proxyconfig.RetryPolicy{ContextBytesPerToken: 3.5})
+	memory := &remembering{}
+	body := chatBody(longChatWords, "}")
+	err := h.ExecuteWithRetry(chatCtx(t, memory), httptest.NewRecorder(),
+		httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body)),
+		[]*domain.Endpoint{longChatHost()}, &firstSelector{}, &ports.RequestStats{Model: "m"},
+		func(_ context.Context, _ http.ResponseWriter, _ *http.Request, _ *domain.Endpoint, _ *ports.RequestStats) error {
+			return nil
+		})
+	if err != nil || memory.notes != 0 || memory.known {
+		t.Errorf("%d notes, known %t, %v", memory.notes, memory.known, err)
 	}
 }
