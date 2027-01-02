@@ -216,3 +216,9 @@ type EndpointSelector interface {
 	IncrementConnections(endpoint *Endpoint)
 	DecrementConnections(endpoint *Endpoint)
 }
+
+// FailureNotifier is implemented by selectors that track which hosts failed a chat,
+// so the next turn can avoid them. The sticky session wrapper implements this.
+type FailureNotifier interface {
+	NoteFailure(ctx context.Context, endpoint *Endpoint)
+}

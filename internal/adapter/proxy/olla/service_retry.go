@@ -198,35 +198,8 @@ func (s *Service) proxyToSingleEndpoint(ctx context.Context, w http.ResponseWrit
 	firstData.Note(stats)
 	stats.TotalBytes = bytesWritten
 
-	if streamErr != nil && !errors.Is(streamErr, context.Canceled) {
-		if core.IsClientAbort(ctx, streamErr) {
-			rlog.Debug("client aborted during streaming", "error", streamErr)
-			return common.MakeUserFriendlyError(streamErr, time.Since(stats.StartTime), "streaming", cfg.GetResponseTimeout())
-		}
-		rlog.Error("streaming failed", "error", streamErr)
-		s.RecordFailure(ctx, endpoint, resolvedModel, time.Since(stats.StartTime), streamErr)
-		return common.MakeUserFriendlyError(streamErr, time.Since(stats.StartTime), "streaming", cfg.GetResponseTimeout())
-	}
-
-	// The response is relayed whatever its status, but a backend 5xx is still a
-	// failed request as far as the stats are concerned.
-	duration := time.Since(stats.StartTime)
-	if resp.StatusCode >= http.StatusInternalServerError {
-		s.RecordUpstreamError(ctx, endpoint, resolvedModel, resp.StatusCode, duration, int64(bytesWritten))
-	} else {
-		s.RecordSuccess(endpoint, resolvedModel, duration.Milliseconds(), int64(bytesWritten))
-
-		s.PublishEvent(core.ProxyEvent{
-			Type:      core.EventTypeProxySuccess,
-			RequestID: stats.RequestID,
-			Endpoint:  endpoint.Name,
-			Duration:  duration,
-			Metadata: core.ProxyEventMetadata{
-				BytesSent:  int64(bytesWritten),
-				StatusCode: resp.StatusCode,
-				Model:      stats.Model,
-			},
-		})
+	if err := s.settleAfterStream(ctx, resp, endpoint, resolvedModel, stats, int64(bytesWritten), streamErr, cfg, rlog); err != nil {
+		return err
 	}
 
 	// Stats update
@@ -272,6 +245,58 @@ func (s *Service) ProxyRequestWithRetry(ctx context.Context, w http.ResponseWrit
 		return err
 	}
 	return s.ProxyRequestToEndpointsWithRetry(ctx, w, r, endpoints, stats, rlog)
+}
+
+// noteChatFailure tells the sticky wrapper that endpoint failed the chat, so the next
+// turn goes elsewhere if another host can serve it. engine_crashed never reaches here:
+// the caller does not note it (see mayRunElsewhere in proxy/core/unavailable.go).
+func (s *Service) noteChatFailure(ctx context.Context, endpoint *domain.Endpoint) {
+	if notifier, ok := s.Selector.(domain.FailureNotifier); ok {
+		notifier.NoteFailure(ctx, endpoint)
+	}
+}
+
+// settleAfterStream records stats and notes chat failures after the response stream ends.
+// It returns an error when the stream failed in a way the caller must report.
+func (s *Service) settleAfterStream(ctx context.Context, resp *http.Response, endpoint *domain.Endpoint, resolvedModel string, stats *ports.RequestStats, bytesWritten int64, streamErr error, cfg *Configuration, rlog logger.StyledLogger) error {
+	if streamErr != nil && !errors.Is(streamErr, context.Canceled) {
+		if core.IsClientAbort(ctx, streamErr) {
+			rlog.Debug("client aborted during streaming", "error", streamErr)
+			return common.MakeUserFriendlyError(streamErr, time.Since(stats.StartTime), "streaming", cfg.GetResponseTimeout())
+		}
+		rlog.Error("streaming failed", "error", streamErr)
+		s.RecordFailure(ctx, endpoint, resolvedModel, time.Since(stats.StartTime), streamErr)
+		// A connection that broke before any of the answer's text reached the client
+		// is a failure: the next turn of this chat should go elsewhere.
+		if bytesWritten == 0 {
+			s.noteChatFailure(ctx, endpoint)
+		}
+		return common.MakeUserFriendlyError(streamErr, time.Since(stats.StartTime), "streaming", cfg.GetResponseTimeout())
+	}
+
+	// The response is relayed whatever its status, but a backend 5xx is still a
+	// failed request as far as the stats are concerned.
+	duration := time.Since(stats.StartTime)
+	if resp.StatusCode >= http.StatusInternalServerError {
+		s.RecordUpstreamError(ctx, endpoint, resolvedModel, resp.StatusCode, duration, bytesWritten)
+		// A 5xx that Cholla passes on is a failure: the next turn of this chat
+		// should go elsewhere if another host can serve it.
+		s.noteChatFailure(ctx, endpoint)
+	} else {
+		s.RecordSuccess(endpoint, resolvedModel, duration.Milliseconds(), bytesWritten)
+		s.PublishEvent(core.ProxyEvent{
+			Type:      core.EventTypeProxySuccess,
+			RequestID: stats.RequestID,
+			Endpoint:  endpoint.Name,
+			Duration:  duration,
+			Metadata: core.ProxyEventMetadata{
+				BytesSent:  bytesWritten,
+				StatusCode: resp.StatusCode,
+				Model:      stats.Model,
+			},
+		})
+	}
+	return nil
 }
 
 // stillAllowed is core.StillAllowed. It ends the breaker's probe when the answer is no, since

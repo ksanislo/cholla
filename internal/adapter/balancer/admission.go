@@ -257,6 +257,14 @@ func (a *Admission) DecrementConnections(endpoint *domain.Endpoint) {
 	a.wake()
 }
 
+// NoteFailure tells the sticky wrapper that endpoint failed the chat in ctx, so the
+// next turn of that chat goes elsewhere if another host can serve it.
+func (a *Admission) NoteFailure(ctx context.Context, endpoint *domain.Endpoint) {
+	if a.sticky != nil {
+		a.sticky.NoteFailure(ctx, endpoint)
+	}
+}
+
 func (a *Admission) wake() {
 	select {
 	case a.kick <- struct{}{}:
