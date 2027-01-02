@@ -2189,7 +2189,7 @@ def scenario_peers_wait_large(f):
 
 def scenario_peers_wait_restart(f):
     """The peer restarts while a request waits there."""
-    y, c, _, held = held_pair(f, places=1, max_wait="40s")
+    y, c, hold, held = held_pair(f, places=1, max_wait="40s")
     for how in (signal.SIGTERM, signal.SIGKILL):
         mine = Later(f, [user(f"waits through {how.name}")], headers=RANK[5], timeout=60)
         wait_for(lambda: queue_stats(y)["waiting"] == 1, 10, "it to wait at the peer")
@@ -2208,9 +2208,13 @@ def scenario_peers_wait_restart(f):
             wait_for(lambda: "m" in listed(f) and "peer" in f.healthy(), 20, "the first Olla to see it again")
             time.sleep(2.5)
         else:
-            text = mine.reply.drain().decode()
-            f.check("a killed peer may have begun it, so it ends there", ended and mine.reply.status == 502
-                    and "may have begun" in text and ran_on([c], "SIGKILL") is None, (mine.result(0), text))
+            hold.unlink()  # nothing of the answer reached the client, so the host here takes it
+            got = mine.result(30)
+            f.check("a killed peer does not end a request that reached no byte of its answer",
+                    got == ("a", 200) and ran_on([c], "SIGKILL") is None, got)
+            mine.reply.close()
+            hold.touch()
+            time.sleep(2.5)
     wait_for(lambda: "m" in listed(f) and "peer" in f.healthy(), 20, "the first Olla to see it again")
     time.sleep(2.5)
     held = y.send([user("agent")], stream=True, headers=RANK[2])
@@ -2226,6 +2230,26 @@ def scenario_peers_wait_restart(f):
     f.check("and is not held up", time.monotonic() - stopped < 3, time.monotonic() - stopped)
     f.check("the peer forgets it", wait_for(lambda: queue_stats(y)["waiting"] == 0, 5, "the peer to forget it") < 2 and ran_on([c], "stops") is None)
     held.close()
+
+
+def scenario_peers_wait_gone(f):
+    """The linked gateway is killed while a request of ours waits in its line."""
+    y, c, hold, held = held_pair(f, places=1, max_wait="60s")
+    mine = Later(f, [user("rank 5")], headers=RANK[5], timeout=90)
+    wait_for(lambda: queue_stats(y)["waiting"] == 1, 10, "it to wait at the peer")
+    y.proc.kill()
+    y.proc.wait(20)
+    for r in held:
+        r.close()
+    hold.unlink()  # the host here can take it now
+    wait_for(lambda: "a" in f.healthy(), 20, "the own host to take requests again")
+    got = mine.result(60)
+    f.check("the own host takes a request the killed gateway took with it", got == ("a", 200), got)
+    mine.reply.close()
+    time.sleep(2.1)  # sums are kept for two seconds
+    recent = [r for r in get_json(f.port, "/internal/stats/requests?recent=50")[1]["recent"] if r["model"] == "m"]
+    f.check("the record says it was tried again on another host",
+            [(r["host"], r["attempts"] > 1) for r in recent] == [("a", True)], recent)
 
 
 def scenario_peers_wait_proxy(f):
