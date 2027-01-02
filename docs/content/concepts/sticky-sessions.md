@@ -118,13 +118,14 @@ The new host is chosen by the usual rules, so it may have a lower priority. It m
 
 ## When a host fails a chat {#failure}
 
-A host that answers a chat with a 5xx, an error event in the stream, or a connection break leaves that chat on a different host for the next ten minutes. This keeps a conversation away from a host that has proved unreliable, without waiting for health checks to mark it unhealthy.
+A host that answers a chat with a 5xx, an error event in the stream, or a connection break leaves that chat on a different host for the next ten minutes. This keeps a conversation away from a host that has proved unreliable, without waiting for health checks to mark it unhealthy. Both engines do it, in the one place where the retry handler settles an attempt, so the answer of either is judged the same way.
 
-- **What counts as a failure**: a 5xx response, an error event in a streaming response, or a connection break before any answer text reaches the client. A 4xx is the client's fault and does not move the chat.
-- **Where the chat goes**: the next turn is routed to another host that has the model, chosen by the usual rules. If no other host is available, the chat stays on the failed host.
-- **How long the exclusion lasts**: ten minutes from the failure. After that, the chat may return to the host if it is healthy again.
-- **The `engine_crashed` exception**: when a host reports that its engine crashed (`error.code: engine_crashed` or the Saguaro `ERR-10` code), the chat stays on that host. The crash may have been caused by the request itself, and sending it elsewhere would only crash the next host too.
-- **Repeated failures across chats**: when three different chats fail on the same host within five minutes and none succeeds in between, Olla logs a warning. This helps operators notice a host that is failing multiple conversations, not just one.
+- **What counts as a failure**: a 5xx response, an error event in a streaming response, or a connection break before any answer text reaches the client. A 4xx is the client's fault and does not move the chat, and neither does an answer whose text has already gone to the client: the next turn is then a fresh question, not the same one sent twice.
+- **Where the chat goes**: the next turn is routed to another host that has the model, chosen by the usual rules. If no other host that may take the request can serve it, the chat stays on the failed host: this never makes a request wait, or fail, that would have been served.
+- **How long the exclusion lasts**: ten minutes from the failure. After that, the chat may return to the host if it is healthy again. It stays out for the whole ten minutes even once the chat has moved on: the host failed it, and the next turn is not a reason to try it again.
+- **The `engine_crashed` exception**: when a host says the request itself brought its engine down (`error.code: engine_crashed`, or the words "engine stopped unexpectedly"), or that its own time for the request has run out (`ERR-10`), the chat stays on that host. Another host would only see the same.
+- **Repeated failures across chats**: when three different chats fail on the same host within five minutes and none succeeds in between, Olla logs a warning once, naming the host and the last error it answered with, cut to 200 characters. This helps operators notice a host that is failing multiple conversations, not just one, and it says nothing about the host's health.
+- **A linked gateway**: a peer is never left out as a whole for a failure of one of its hosts. It runs this same program and applies the rule to its own hosts, so the chat goes on through it.
 
 The failure record is kept with the chat's pin, using the same LRU bounds and TTL as the session store. A chat with no key source configured has no pin and is not affected.
 
