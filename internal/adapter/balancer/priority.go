@@ -250,11 +250,13 @@ func (p *PrioritySelector) leastBusy(endpoints []*domain.Endpoint, model func(*d
 		own := p.activeRequests(endpoint)
 		// Compares own/ownLimit with active/limit without rounding.
 		diff := own*limit - active*ownLimit
-		if len(least) == 0 || diff < 0 {
+		// At an equal share the smaller one goes first, so that it has its second chat when the
+		// larger is half full. Idle ones stay equal, or the smaller would get every single chat.
+		if len(least) == 0 || diff < 0 || diff == 0 && active > 0 && ownLimit < limit {
 			least, active, limit = least[:0], own, ownLimit
 			diff = 0
 		}
-		if diff == 0 {
+		if diff == 0 && (active == 0 || ownLimit == limit) {
 			least = append(least, endpoint)
 		}
 	}

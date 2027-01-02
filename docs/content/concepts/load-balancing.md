@@ -119,8 +119,9 @@ both are `0` the endpoint has no limit and never counts as busy, unless it
 
 **Endpoints of the same priority** are filled evenly once all their limits are known: a
 new request goes to the one with the smallest share of its places in use, so with 5 of 12
-against 0 of 2 it goes to the second. Equal shares, and tiers where a limit is not known,
-use the status-weighted choice. Pins, loaded models and
+against 0 of 2 it goes to the second. At an equal share the smaller one goes first, such as
+with 8 of 16 against 1 of 2. Idle ones, and tiers where a limit is not known, use the
+status-weighted choice. Pins, loaded models and
 [ranking levels](model-ranking.md) come first: among equals, one that would have to load
 the model gets nothing while another that has it loaded has a free place. Simultaneous
 requests are counted one by one with the [queue](queueing.md) on.

@@ -101,7 +101,7 @@ func mayJoin(self joinView, views []joinView) bool {
 	steps := max(1, self.fill.places-1)
 	// The share as points over steps, so that n places of J compare without rounding.
 	points := int64(self.endpoint.JoinAtPercent) * steps
-	if taken := min(self.fill.used, steps); taken > 0 {
+	if taken := min(self.fill.used, steps); taken > 0 && self.fill.places > 1 && !self.fill.unlimited {
 		points += int64(100-self.endpoint.JoinAtPercent) * taken
 	}
 	return used*100*steps >= points*places

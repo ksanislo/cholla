@@ -457,7 +457,7 @@ func TestJoin_ARowOfChats(t *testing.T) {
 		if len(chats["b"]) < 2 || chats["b"][0] > 1 {
 			t.Errorf("the fast one took %d chats early, want its first at once: %v", len(chats["b"]), chats["b"])
 		}
-		if slow, _ := before(chats["b"][1]); slow < 8 || slow > 9 {
+		if slow, _ := before(chats["b"][1]); slow != 8 {
 			t.Errorf("the fast one took its second chat with %d of 16 on the slow one", slow)
 		}
 		if slow, fast := before(chats["c"][0]); slow+fast != 9 {
@@ -476,6 +476,20 @@ func TestJoin_ALoadGoesByPriority(t *testing.T) {
 		g.running("a", 1) // something that is not in its list
 		if got := g.next(modelCtx(t, "m")); got != "a" {
 			t.Errorf("%s loads the model, want a", got)
+		}
+	})
+}
+
+// Without a limit there are no places to fill one by one, and with a single one there is only the first.
+func TestJoin_WithoutPlacesToCount(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := joinGate(t, []int{18, 9, 0}, []int{0, 50, 0})
+		b := g.endpoints[1]
+		b.MaxActive, b.ReservedSlots = 0, 0
+		g.running("a", 9)
+		g.running("b", 1)
+		if got := g.next(modelCtx(t, "m")); got != "b" {
+			t.Errorf("without a limit, one chat running there: %s, want b", got)
 		}
 	})
 }
