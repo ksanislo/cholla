@@ -270,6 +270,7 @@ func (s *Service) settleAfterStream(ctx context.Context, resp *http.Response, en
 		// is a failure: the next turn of this chat should go elsewhere.
 		if bytesWritten == 0 {
 			s.noteChatFailure(ctx, endpoint)
+			s.failureTracker.noteFailure(ctx, endpoint, streamErr.Error(), s.logWarn)
 		}
 		return common.MakeUserFriendlyError(streamErr, time.Since(stats.StartTime), "streaming", cfg.GetResponseTimeout())
 	}
@@ -282,8 +283,11 @@ func (s *Service) settleAfterStream(ctx context.Context, resp *http.Response, en
 		// A 5xx that Cholla passes on is a failure: the next turn of this chat
 		// should go elsewhere if another host can serve it.
 		s.noteChatFailure(ctx, endpoint)
+		errText := "HTTP " + http.StatusText(resp.StatusCode)
+		s.failureTracker.noteFailure(ctx, endpoint, errText, s.logWarn)
 	} else {
 		s.RecordSuccess(endpoint, resolvedModel, duration.Milliseconds(), bytesWritten)
+		s.failureTracker.noteSuccess(endpoint)
 		s.PublishEvent(core.ProxyEvent{
 			Type:      core.EventTypeProxySuccess,
 			RequestID: stats.RequestID,
@@ -297,6 +301,11 @@ func (s *Service) settleAfterStream(ctx context.Context, resp *http.Response, en
 		})
 	}
 	return nil
+}
+
+// logWarn is a helper for the failure tracker to log warnings.
+func (s *Service) logWarn(msg string, args ...any) {
+	s.Logger.Warn(msg, args...)
 }
 
 // stillAllowed is core.StillAllowed. It ends the breaker's probe when the answer is no, since
