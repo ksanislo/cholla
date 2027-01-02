@@ -364,18 +364,24 @@ func (l *LoadedModels) bestRecent(endpoint *domain.Endpoint, asked map[string]st
 		if now.Sub(r.at) > l.recentNeed {
 			continue
 		}
+		key := config.QualityModelKey(r.name)
 		rank, ranked := l.tierOf(r.name)
-		if !ranked || best != "" && rank >= tier || l.loadsAlongside(r.name) || !endpoint.Availability.MayLoad(r.name) ||
+		if !ranked || l.loadsAlongside(r.name) || !endpoint.Availability.MayLoad(r.name) ||
 			endpoint.Availability.DeclinedLoadSince(r.name, now.Add(-domain.FailedLoadPause)) {
 			continue
 		}
 		// Nothing here could ever have asked this host for it, as where the hosts do not carry the
 		// same models. Such a request could not be served, and the host would rest for nothing.
-		if _, could := asked[config.QualityModelKey(r.name)]; !could {
+		if _, could := asked[key]; !could {
 			continue
 		}
 		// Another of our own hosts has it with a place free, so this one need not load it too.
 		if elsewhere != nil && elsewhere(endpoint, r.name) {
+			continue
+		}
+		// Two of one tier are told apart by their name: the map has no order of its own, and the
+		// target would otherwise change from one turn to the next.
+		if best != "" && (rank > tier || rank == tier && key > config.QualityModelKey(best)) {
 			continue
 		}
 		best, tier = r.name, rank

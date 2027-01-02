@@ -683,6 +683,23 @@ func TestGoBack_ANeedBeforeTheLoadPutsItOff(t *testing.T) {
 	})
 }
 
+// Two models of one tier were both needed: which of them the host goes to is settled by their
+// names, so that it does not change from one turn to the next.
+func TestGoBack_TwoOfOneTier(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		f := newSwapFleet()
+		f.models.SetRanking(map[string]int{"big": 0, "mid": 1, "mid2": 1, "small": 2}, 30*time.Minute, 15*time.Minute)
+		g := &goBackFleet{swapFleet: f, t: t}
+		tiers := map[string]int{"big": 0, "mid": 1, "mid2": 1, "small": 2}
+		g.report("big", "", "")
+		g.after(20*time.Minute, "big", "", "")
+		g.askForIn(tiers, "b", "mid2", "big")
+		g.askForIn(tiers, "b", "mid", "big")
+		g.after(11*time.Minute, "big", "", "")
+		assert.Equal(t, "a:mid ready", g.lookFor(tiers, []string{"small", "mid", "mid2", "big"}, nil))
+	})
+}
+
 // Rule 6: what the target would do for goes past the better model while the host is leaving it, as
 // it does for the default model, and the host loads the target and nothing else beside it.
 func TestGoBack_WhatGoesPastGoesToTheTarget(t *testing.T) {
