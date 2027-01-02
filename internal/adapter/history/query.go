@@ -638,7 +638,7 @@ func (n *GroupNames) text() string {
 		parts = append(parts, fmt.Sprintf("on %s via peer %s", *n.Behind, *n.Host))
 	case n.Host == nil:
 	case *n.Host == "":
-		parts = append(parts, "on no host")
+		parts = append(parts, "on no endpoint")
 	default:
 		parts = append(parts, fmt.Sprintf("on %s", *n.Host))
 	}
