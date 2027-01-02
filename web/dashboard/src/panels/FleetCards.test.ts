@@ -126,7 +126,7 @@ describe('FleetCards', () => {
 
   it('shows hosts behind a linked gateway like own ones, with a marker', async () => {
     const gpu = {
-      id: 'x', name: 'gpu', type: 'saguaro', status: 'healthy', places: { running: 1, others: 1, max_active: 4 },
+      id: 'x', name: 'gpu', type: 'saguaro', status: 'healthy', places: { running: 1, others: 1, max_active: 4 }, share: { places: 3, in_use: 1 },
       loaded_models: [{ model: `Big-${EVIL}`, in_use: true }], installed_models: [{ model: 'Small' }],
       host: { program: 'Saguaro', version: '1.4.5', error: { message: EVIL }, hardware: { ram_total: 68719476736, ram_available: 34359738368 } },
     };
@@ -151,8 +151,9 @@ describe('FleetCards', () => {
     for (const text of texts.slice(1)) {
       for (const want of ['paused from here, gets no new requests from this Cholla', `tests ${EVIL}`, 'you may use 3, 1 in use, shared by 2 hosts', 'gets new chats once the hosts before it are 50% full']) expect(text).toContain(want);
     }
-    for (const want of [`via peer ${site.name}`, '2 / 4 places busy', `Big-${EVIL}`, 'level 1 of 1 · in use', 'can load Small', `last load failed: ${EVIL}`, 'memory 32.00 GB of 64.00 GB', 'Saguaro 1.4.5']) expect(texts[1]).toContain(want);
+    for (const want of [`via peer ${site.name}`, '2 / 4 places busy', '1 / 3 in use of the places allowed here', `Big-${EVIL}`, 'level 1 of 1 · in use', 'can load Small', `last load failed: ${EVIL}`, 'memory 32.00 GB of 64.00 GB', 'Saguaro 1.4.5']) expect(texts[1]).toContain(want);
     expect(texts[0]).not.toContain('via');
+    for (const text of [texts[0], texts[2]]) expect(text).not.toContain('places allowed here');
     expect(texts[2]).toContain('loading Mid');
     expect(cards[1].querySelector('a')!.getAttribute('href')).toBe('https://x.example');
     expect(part('ranking')!.textContent).toContain(`loaded on gpu (via peer ${site.name})`);

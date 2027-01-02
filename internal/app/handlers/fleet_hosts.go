@@ -28,6 +28,9 @@ type hostsSeen struct {
 	details  []string // the revisions of the details that it holds
 	states   []string // for one that routes by host: the FleetHost.State of what it holds
 	asked    bool
+	// shares is set by a caller that wants to know what it may use of each host, for its own
+	// display. It changes nothing else of the report.
+	shares bool
 	// routes is set by a caller that wants to choose among the hosts itself. All that is only
 	// for that is left out for others, so that an older Olla gets what it always got.
 	routes bool
@@ -37,7 +40,7 @@ func seenHosts(r *http.Request) hostsSeen {
 	query := r.URL.Query()
 	return hostsSeen{
 		asked: query.Has("hosts"), revision: query.Get("hosts"), details: strings.Split(query.Get("details"), "."),
-		routes: query.Has("states"), states: strings.Split(query.Get("states"), "."),
+		shares: query.Has("share"), routes: query.Has("states"), states: strings.Split(query.Get("states"), "."),
 	}
 }
 
@@ -51,7 +54,8 @@ func (a *Application) addFleetHosts(ctx context.Context, report *domain.FleetRep
 	if !seen.asked || client == nil || client.Hosts.Access == domain.HostsNone {
 		return false
 	}
-	hosts := a.fleetHosts(ctx, seen.routes, client.Hosts.Access)
+	// A client that sees only its own share needs it whether it asked for it or not.
+	hosts := a.fleetHosts(ctx, seen.routes || seen.shares || client.Hosts.Access == domain.HostsLimited, client.Hosts.Access)
 	if seen.routes {
 		return addRoutedHosts(report, hosts, &seen)
 	}
@@ -124,9 +128,9 @@ func toSixteenth(part, whole int64) int64 {
 }
 
 // fleetHosts describes this Olla's own hosts that the client in ctx may use, with its share of
-// them for one that routes by host or sees only that. Those of its peers are never
-// among them, so that two Ollas do not show each other their own ones.
-func (a *Application) fleetHosts(ctx context.Context, routes bool, access domain.HostAccess) domain.FleetHosts {
+// them when shares is set. Those of its peers are never among them, so that two Ollas do not
+// show each other their own ones.
+func (a *Application) fleetHosts(ctx context.Context, shares bool, access domain.HostAccess) domain.FleetHosts {
 	endpoints, err := a.repository.GetAll(ctx)
 	if err != nil {
 		a.logger.Error("Failed to list endpoints for the hosts in the fleet report", "error", err)
@@ -140,10 +144,9 @@ func (a *Application) fleetHosts(ctx context.Context, routes bool, access domain
 	if a.admissionStatsFn != nil {
 		load, _ = a.admissionStatsFn(ctx, nil)
 	}
-	// A client that sees only its own share needs it whether it routes by host or not.
-	var shares map[string]*domain.FleetShare
-	if (routes || access == domain.HostsLimited) && a.sharesFn != nil {
-		shares = a.sharesFn(a.withHighestRank(ctx), own)
+	var each map[string]*domain.FleetShare
+	if shares && a.sharesFn != nil {
+		each = a.sharesFn(a.withHighestRank(ctx), own)
 	}
 	listed, err := a.modelRegistry.GetEndpointModelMap(ctx)
 	if err != nil {
@@ -157,7 +160,7 @@ func (a *Application) fleetHosts(ctx context.Context, routes bool, access domain
 			places.ContextTotal, places.ContextActive = 0, 0 // nothing shows them, and they change all the time
 			host.Places = &places
 		}
-		if share := shares[endpoint.Name]; share != nil {
+		if share := each[endpoint.Name]; share != nil {
 			if host.Paused != "" || !endpoint.Status.IsRoutable() {
 				share.Free, share.Overtake = 0, nil
 			}

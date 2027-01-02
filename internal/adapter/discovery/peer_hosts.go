@@ -26,7 +26,8 @@ const (
 )
 
 // fleetHostsURL is where to ask for endpoint's report with its hosts, and says what is known
-// of those. A peer that is too old for that ignores it.
+// of those. A peer that is too old for that ignores it. It also asks for what may be used of
+// each host, which an older peer has no share to tell.
 func fleetHostsURL(endpoint *domain.Endpoint, query url.Values) (string, error) {
 	address, err := url.Parse(endpoint.LoadedModelsURLString)
 	if err != nil {
@@ -35,6 +36,7 @@ func fleetHostsURL(endpoint *domain.Endpoint, query url.Values) (string, error) 
 	all := address.Query()
 	maps.Copy(all, query)
 	all.Set("hosts", "")
+	all.Set("share", "") // only for display: what this gateway may use of each host
 	if known := endpoint.Availability.PeerHosts(); known != nil {
 		all.Set("hosts", known.Revision)
 		details := slices.Clone(known.Unwanted)
@@ -127,10 +129,10 @@ func isPeerRevision(revision string) bool {
 // cleanPeerHost bounds what a peer says about a host, or returns ok false if that is of no use.
 func cleanPeerHost(host domain.FleetHost) (clean domain.FleetHost, ok bool) {
 	host.Name = cleanNote(host.Name)
-	host.ForYou, host.State = nil, "" // not asked for yet
 	if host.Name == "" || !isPeerRevision(host.Revision) {
 		return host, false
 	}
+	host.State = "" // for one that routes by host, which this is not
 	host.Type, host.Paused, host.ComingModel = cleanNote(host.Type), cleanNote(host.Paused), cleanNote(host.ComingModel)
 	switch domain.EndpointStatus(host.Status) {
 	case domain.StatusHealthy, domain.StatusBusy, domain.StatusOffline, domain.StatusWarming, domain.StatusUnhealthy:
@@ -146,6 +148,12 @@ func cleanPeerHost(host domain.FleetHost) (clean domain.FleetHost, ok bool) {
 		host.Places = &domain.EndpointLoad{
 			Name: host.Name, Running: within(host.Places.Running, maxPeerCount), Others: within(host.Places.Others, maxPeerCount),
 			MaxActive: within(host.Places.MaxActive, maxPeerCount), ReservedSlots: within(host.Places.ReservedSlots, maxPeerCount),
+		}
+	}
+	if share := host.ForYou; share != nil {
+		host.ForYou = &domain.FleetShare{
+			Free: within(share.Free, maxPeerCount), Places: within(share.Places, maxPeerCount), Queued: max(0, share.Queued),
+			ContextTotal: within(share.ContextTotal, maxPeerContext), ContextActive: within(share.ContextActive, maxPeerContext),
 		}
 	}
 	if host.LoadedModels != nil {

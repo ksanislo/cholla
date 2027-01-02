@@ -28,13 +28,14 @@ func newPeerHostsApp() (app *Application, own, peer *domain.Endpoint) {
 		{
 			Name: "gpu", Type: "saguaro", Status: "healthy", Lists: listsInstalled, Revision: "a",
 			Places:       &domain.EndpointLoad{Name: "gpu", Running: 1, Others: 1, MaxActive: 4},
+			ForYou:       &domain.FleetShare{Places: 3, Free: 2, Queued: 1},
 			LoadedModels: []domain.LoadedModelStatus{{Model: "Shared", InUse: true}},
 			Details: &domain.FleetHostDetails{
 				Host:   &domain.HostStatus{Program: "Saguaro", Version: "1.4.5", Hardware: &domain.Hardware{RAMTotal: 1 << 30}},
 				Models: []domain.FleetHostModel{modelBehind("Shared", false, "nick"), failed},
 			},
 		},
-		{Name: "loads", Type: "saguaro", Status: "offline", Paused: "loading", ComingModel: "Coming", Revision: "b"},
+		{Name: "loads", Type: "saguaro", Status: "offline", Paused: "loading", ComingModel: "Coming", Revision: "b", ForYou: &domain.FleetShare{Places: domain.FleetNoLimit, Free: domain.FleetNoLimit}},
 	}})
 	app = &Application{
 		Config: config.DefaultConfig(), logger: &mockStyledLogger{}, statsCollector: &mockStatsCollector{},
@@ -76,6 +77,10 @@ func TestPeerHostStatuses(t *testing.T) {
 	require.Len(t, first.InstalledModels, 1)
 	assert.Equal(t, "Bad", first.InstalledModels[0].Model)
 	assert.Equal(t, int64(4), first.Places.MaxActive)
+	// What may be used of it from here, and how much of that is taken.
+	require.NotNil(t, first.Share)
+	assert.Equal(t, &PeerHostShare{Places: 3, InUse: 1}, first.Share)
+	assert.Nil(t, hosts[1].Share, "a host without places to count has none")
 	assert.Equal(t, []string{"loading", "Coming"}, []string{hosts[1].Paused, hosts[1].ComingModel})
 	assert.NotEqual(t, first.ID, hosts[1].ID)
 
@@ -96,6 +101,7 @@ func TestPeerHostStatuses(t *testing.T) {
 	assert.Equal(t, "unknown", hosts[0].Status, "nothing was heard for a while")
 	assert.Nil(t, hosts[0].LoadedModels)
 	assert.Nil(t, hosts[0].Places)
+	assert.Nil(t, hosts[0].Share, "nothing was heard about it lately")
 	assert.Nil(t, hosts[0].Host.Hardware)
 	assert.Equal(t, "1.4.5", hosts[0].Host.Version)
 	assert.Empty(t, hosts[1].Paused)

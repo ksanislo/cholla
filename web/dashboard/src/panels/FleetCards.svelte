@@ -166,6 +166,12 @@
             </div>
           {/if}
 
+          {#if via && e.share}
+            <div class="card-places" title="What the gateway there allows this Cholla of the host, of all it has">
+              <span><strong>{e.share.in_use} / {e.share.places}</strong> in use of the places allowed here</span>
+            </div>
+          {/if}
+
           {#if via && allowedText(via, viaLoad)}
             <div class="card-dim">{allowedText(via, viaLoad)}</div>
           {/if}

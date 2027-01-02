@@ -507,6 +507,42 @@ func TestFleetHosts_Limited(t *testing.T) {
 	assert.NotContains(t, body, "abilities")
 }
 
+// A caller that asks for the share gets what it may use of each host, and nothing else changes.
+func TestFleetHosts_ShareAsked(t *testing.T) {
+	t.Parallel()
+	f := newFleetOfHosts()
+	f.SetSharesFn(func(_ context.Context, endpoints []*domain.Endpoint) map[string]*domain.FleetShare {
+		shares := map[string]*domain.FleetShare{}
+		for _, e := range endpoints {
+			shares[e.Name] = &domain.FleetShare{Free: 2, Places: 3, Overtake: []int{0, 1}, Queued: 5, ContextTotal: 160_000, ContextActive: 16_000}
+		}
+		return shares
+	})
+	plain, body, _ := f.ask(t.Context(), gateway(true), "?hosts=")
+	assert.NotContains(t, body, "for_you", "nobody gets it who does not ask")
+
+	report, body, _ := f.ask(t.Context(), gateway(true), "?hosts=&share=")
+	require.Len(t, report.Hosts, 2)
+	for _, host := range report.Hosts {
+		require.NotNil(t, host.ForYou, host.Name)
+		assert.Equal(t, 3, host.ForYou.Places, host.Name)
+		assert.Equal(t, map[string]int{"held": 0, "ready": 2}[host.Name], host.ForYou.Free, host.Name)
+	}
+	assert.Empty(t, report.Abilities, "it is no caller that routes by host")
+	assert.Empty(t, report.HostNames)
+	assert.Equal(t, plain.Revision, report.Revision, "routing sees no change")
+	assert.NotContains(t, body, "host_names")
+
+	closed, closedBody, _ := f.ask(t.Context(), gateway(false), "?hosts=&share=")
+	assert.Empty(t, closed.Hosts)
+	assert.NotContains(t, closedBody, "for_you")
+
+	limited, _, _ := f.ask(t.Context(), &domain.Client{Name: "gateway", Hosts: domain.HostView{Access: domain.HostsLimited},
+		Keychain: map[string]domain.ClientCredential{"ready": {}}}, "?hosts=")
+	require.Len(t, limited.Hosts, 1)
+	assert.NotNil(t, limited.Hosts[0].ForYou, "one that sees only its share does not have to ask")
+}
+
 // The report itself says nothing of the room for one that sees only its own share, and says all
 // of it to everybody else.
 func TestLimitReport(t *testing.T) {

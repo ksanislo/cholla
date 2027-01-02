@@ -890,7 +890,8 @@ def saguaro_pair(f, show=True, y_bin=None):
             "peer": {"max_active": 3},
             "proxy": {"queue": {"enabled": True, "max_wait": "20s"}},
             "clients": [
-                {"name": f"secret-{other}", "key": key[other], "keychain": {"gpu": {"key": f"{other}-on-gpu"}}, **may},
+                # A limit of its own, so that the gateway it belongs to has a share to be told.
+                {"name": f"secret-{other}", "key": key[other], "max_concurrent": 8, "keychain": {"gpu": {"key": f"{other}-on-gpu"}}, **may},
                 {"name": "user", "key": f"user-of-{me}-0123456789", "keychain": {"gpu": {"key": "u-on-gpu"}, "spare": {"key": "u-on-spare"}, "peer": {"key": key[me]}}},
                 {"name": "closed", "key": f"closed-of-{me}-0123456789", "keychain": {"gpu": {"key": f"{me}-on-gpu"}}, "show_hosts": False},
                 {"name": "limited", "key": f"limited-of-{me}-0123456789", "keychain": {"gpu": {"key": f"{me}-on-gpu"}}, "show_hosts": "limited"},
@@ -922,6 +923,7 @@ def scenario_peers_hosts(f):
     got = {k: gpu[k] for k in same}
     f.check("with all that the peer itself shows of it", got == want and got["host"]["hardware"]["cards"][0]["name"] == "card-y", (got, want))
     f.check("and its places", gpu["places"]["max_active"] == 4, gpu["places"])
+    f.check("and what may be used of it from here", gpu.get("share", {}).get("places") == 4 and gpu["share"]["in_use"] == 0, gpu.get("share"))
 
     def raw(who, query=""):
         return json.dumps(get_json(y.port, f"/olla/fleet{query}", headers=bearer(who))[1])
@@ -944,6 +946,8 @@ def scenario_peers_hosts(f):
     y.send([user("busy")], model="deep", stream=True, headers=bearer(key["x"]))
     took = wait_for(lambda: shown_behind(f)["gpu"]["places"]["running"] == 1, 6, "a taken place shown")
     f.check(f"a taken place is shown ({took:.1f}s)", took < 4)
+    took = wait_for(lambda: shown_behind(f)["gpu"]["share"]["in_use"] == 1, 6, "our request counted against the share")
+    f.check(f"and it counts against what may be used of it ({took:.1f}s)", took < 4)
 
     page = get_json(f.port, "/internal/status/models?catalogue=true")[1]["catalogue"]
     columns = [(h["name"], h.get("via")) for h in page["hosts"]]
