@@ -116,18 +116,27 @@ service_of() {
   name=$(sed -nE 's|^[0-9]+:[^:]*:/([^/]+\.slice/)*([^/]+)\.service(/.*)?$|\2|p' "/proc/$1/cgroup" 2>/dev/null | sed -n 1p) || true
   [[ $name == user@* ]] || printf '%s' "$name"
 }
-# need_room KILOBYTES FOLDER...: a full disk has to be found before anything is changed. What goes
-# away for it may be counted in $freed.
-need_room() {
+# no_room KILOBYTES FOLDER...: why the disks are full or almost, or nothing. It changes nothing and
+# says nothing itself, so that status may ask it too. What goes away for it may be counted in $freed.
+no_room() {
   local need=$1 at free files all
   shift
   for at; do
     while [[ ! -d $at ]]; do at=$(dirname "$at"); done
     read -r free files all < <(df -k --output=avail,iavail,itotal "$at" | tail -1) || continue
-    ((free + ${freed:-0} >= need)) ||
-      fail "the disk of $at is full, or almost: $((free / 1024)) MB are free, and $(((need + 1023) / 1024)) MB are needed. Nothing was changed"
-    [[ ! $all =~ ^[1-9][0-9]*$ ]] || ((files >= 100)) || fail "the disk of $at has no room for more files. Nothing was changed"
+    if ((free + ${freed:-0} < need)); then
+      echo "the disk of $at is full, or almost: $((free / 1024)) MB are free, and $(((need + 1023) / 1024)) MB are needed"
+      return
+    fi
+    [[ ! $all =~ ^[1-9][0-9]*$ ]] || ((files >= 100)) || { echo "the disk of $at has no room for more files"; return; }
   done
+}
+
+# need_room KILOBYTES FOLDER...: a full disk has to be found before anything is changed.
+need_room() {
+  local why
+  why=$(no_room "$@") || true
+  [[ -z $why ]] || fail "$why. Nothing was changed"
 }
 in_container() { systemd-detect-virt --container --quiet; }
 
@@ -220,6 +229,14 @@ valid() {
   ! grep -q '^\[FAIL' <<<"$report" && grep -q '^\[WARN' <<<"$report" # the service starts with warnings
 }
 
+# absolute_paths FOLDER PATTERN: the lines of the files in FOLDER that match PATTERN outside a
+# comment, each as FILE:LINE: TEXT. A '#' begins a comment where a line or a space begins it, and
+# what follows it is not looked at. Taking too much for a comment can only let a value pass that
+# should have been refused, never refuse a note that only says where a file used to be.
+absolute_paths() {
+  find "$1" -type f -exec awk -v pat="$2" '{ sub(/(^|[[:space:]])#.*/, "") } $0 ~ pat { printf "%s:%d: %s\n", FILENAME, FNR, $0 }' {} +
+}
+
 # rights FOLDER [EDITOR]: everything belongs to root and is read-only for all others. Keys and
 # settings are for the service only. In staging, EDITOR owns the settings until the activation.
 rights() {
@@ -297,6 +314,9 @@ unpack() {
 stage() {
   local part settled= base names checksum sources need freed=0
   one_disk
+  # Before anything is written, so that a full disk leaves nothing half done. What is to be copied
+  # is looked at again below, once its size is known.
+  need_room 10240 "$(dirname "$dir")" "$keep"
   if [[ -e $dir-staging ]]; then
     [[ -n $replace ]] || fail "$dir-staging holds $(name_of "$dir-staging") already. Go on with it, or throw it away with --replace"
     names=$(foreign "$dir-staging" | sed -n 1,4p | xargs)
@@ -379,7 +399,7 @@ free_port() {
 }
 
 test_staged() {
-  local print port staged address against faults=0 logs=/run/cholla-deploy.logs began streams=() took run place apart= behind=cholla
+  local print port staged address against faults=0 logs=/run/cholla-deploy.logs began streams=() took run place apart= behind=cholla odd=
   complete "$dir-staging" || fail "$dir-staging holds nothing complete. Begin with: stage"
   genuine "$dir-staging" || fail "the program in $dir-staging is not the one that was released"
   one_disk
@@ -387,9 +407,17 @@ test_staged() {
   rm -f "$dir-staging/tested"
   print=$(fingerprint "$dir-staging") || fail "$dir-staging cannot be tested"
   rights "$dir-staging" "$who"
-  if grep -rnE "(^|[^A-Za-z0-9._/-])$dir(-staging|-old)?/" "$dir-staging/settings" >&2; then
+  odd=$(absolute_paths "$dir-staging/settings" "(^|[^A-Za-z0-9._/-])$dir(-staging|-old)?/")
+  [[ -z $odd ]] || {
+    echo "$odd" >&2
     fail "paths in the settings have to be relative to the release, such as keys/name.key, or it would read the files of another one"
-  fi
+  }
+  # They would work for the staged service too, and there they mean something nobody meant.
+  odd=$(unit_lines "$dir-staging")
+  [[ -z $odd ]] || {
+    echo "$odd" >&2
+    fail "settings/service.conf has [Unit] lines, which would work for the staged service as well. Put them in a drop-in of the live one, /etc/systemd/system/cholla.service.d/, and nothing was changed"
+  }
   valid "$dir-staging" || fail "$version does not accept its settings, see above"
   port_note "$(program "$dir-staging" --trial address)"
   if [[ -z $live_at ]]; then
@@ -473,6 +501,31 @@ test_staged() {
 #                            says that the other one worked
 # The one that was DIR-old goes along in "older" and is deleted only after the proof. Every state can be
 # finished or undone from there: by repair at the next call, and by boot before anything starts.
+
+# unit_lines FOLDER: the lines of [Unit] in settings/service.conf that systemd would act on for the
+# staged service as well, since unit_of puts them in its file too. They name services of the machine
+# and say when this one starts, which is not what they mean when the staged one fails or is stopped.
+# Only a word about what the service is may pass.
+unit_lines() {
+  local file=$1/settings/service.conf section= line bare
+  [[ -f $file ]] || return 0
+  while IFS= read -r line; do
+    line=${line%$'\r'}
+    # systemd reads an indented section header and an indented comment as well, so the look at the
+    # line has to strip the leading space first or one under an indented header would pass.
+    bare=${line#"${line%%[![:space:]]*}"}
+    case $bare in ''|'#'*) continue ;; esac
+    case $bare in
+      \[*\]) section=${bare#\[}; section=${section%%\]} ;;
+      *)
+        [[ $section == Unit ]] || continue
+        [[ $line =~ ^[[:space:]]*([^[:space:]=]+)[[:space:]]*= ]] || continue
+        case ${BASH_REMATCH[1]} in Description|Documentation|Maintainers) continue ;; esac
+        printf '%s\n' "$line"
+        ;;
+    esac
+  done <"$file"
+}
 
 # unit_of FOLDER PLACE: the service file of the release in FOLDER when it is at PLACE.
 unit_of() {
@@ -1220,6 +1273,9 @@ status() {
     elif [[ $(cat "$folder/activated" 2>/dev/null) != "$(fingerprint "$folder")" ]]; then state+=", CHANGED BY HAND after it was activated"; fi
     echo "$(field "$folder" version)  $(kind_of "$(field "$folder" version)")  commit $(field "$folder" commit)$state$within"
   done
+  # A full disk is said here too, since status is what one looks at first and it has to work then.
+  why=$(no_room 10240 "$(dirname "$dir")" "$dir-staging" /var/lib /var/log "$units" "$log") || true
+  [[ -z $why ]] || echo "the disk is full or almost: $why. stage, test and activate refuse until there is room"
   echo "service: $(systemctl is-active cholla 2>/dev/null || true)$(if runs_its_file; then echo ", runs the live release"; elif runs_live; then echo ", runs the live release, BUT ITS PROGRAM FILE WAS REPLACED OR DELETED SINCE"; else echo ", DOES NOT RUN THE LIVE RELEASE"; fi), $(property NRestarts) restarts after a crash"
   if complete "$dir"; then port_note "$(program "$dir" --trial address 2>/dev/null || true)"; fi
   [[ ! -e $log ]] || tail -n 5 "$log"

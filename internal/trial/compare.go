@@ -63,12 +63,19 @@ func (t *Trial) readOffers(ctx context.Context, base string) *offers {
 // comparison collects what compare finds.
 type comparison struct {
 	apart map[string]string // hosts that cannot be compared, and why
-	wrong []string
-	left  []string // what was not compared
+	// renamed is a host of the live one by the name it has in the new settings, where the same URL
+	// is under another name. It is no host that is gone.
+	renamed map[string]string
+	notes   []string // what is worth saying and is no fault
+	wrong   []string
+	left    []string // what was not compared
 }
 
 func (c *comparison) wrongf(format string, args ...any) {
 	c.wrong = append(c.wrong, fmt.Sprintf(format, args...))
+}
+func (c *comparison) notef(format string, args ...any) {
+	c.notes = append(c.notes, fmt.Sprintf(format, args...))
 }
 func (c *comparison) leftf(format string, args ...any) {
 	c.left = append(c.left, fmt.Sprintf(format, args...))
@@ -77,7 +84,7 @@ func (c *comparison) leftf(format string, args ...any) {
 // compare holds the new one against the live one. A host that is not there on both sides is
 // left out by itself, and the others are compared all the same.
 func (t *Trial) compare(ctx context.Context) *comparison {
-	c := &comparison{apart: map[string]string{}}
+	c := &comparison{apart: map[string]string{}, renamed: map[string]string{}}
 	stage, err := t.status(ctx, t.Stage)
 	if err != nil {
 		c.wrongf("%v", err)
@@ -127,6 +134,14 @@ func (c *comparison) hosts(stage, live map[string]host) {
 		was := live[name].Status
 		switch {
 		case !there:
+			if other, ok := c.called(live, stage, live[name].URL); ok {
+				c.renamed[name] = other
+				c.notef("the host %s is now called %s", name, other)
+				if was == healthy && stage[other].Status != healthy {
+					c.wrongf("%s is %s", other, stage[other].Status)
+				}
+				break
+			}
 			c.wrongf("the host %s is gone", name)
 			c.apart[name] = "it is gone"
 		case h.Status == healthy && was == healthy:
@@ -141,7 +156,7 @@ func (c *comparison) hosts(stage, live map[string]host) {
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(stage)) {
-		if _, known := live[name]; known {
+		if _, known := live[name]; known || slices.Contains(slices.Collect(maps.Values(c.renamed)), name) {
 			continue
 		}
 		c.apart[name] = "it is new"
@@ -154,7 +169,37 @@ func (c *comparison) hosts(stage, live map[string]host) {
 	}
 }
 
-// offers compares host by host, so that what is missing at one is not hidden by another.
+// called is the name that a host has in the new settings now, when the same URL is there under
+// another one. An endpoint that was only renamed is no host that is gone. A name the live one
+// already has is no new name: two hosts whose URLs differ only by a query string share one display
+// URL, and the match would then call the host that is there the new name of one that is gone, and
+// hide the loss.
+func (c *comparison) called(live, stage map[string]host, url string) (string, bool) {
+	if url == "" {
+		return "", false
+	}
+	for _, name := range slices.Sorted(maps.Keys(stage)) {
+		if _, there := live[name]; there {
+			continue
+		}
+		if stage[name].URL == url {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+// today is the name a host of the live one is called in the new settings, which is its own unless
+// it was renamed.
+func (c *comparison) today(name string) string {
+	if other, renamed := c.renamed[name]; renamed {
+		return other
+	}
+	return name
+}
+
+// offers compares host by host, so that what is missing at one is not hidden by another. A host
+// that was renamed is compared under the name it has now.
 func (c *comparison) offers(now, before *offers, stage map[string]host) {
 	for _, client := range before.all {
 		if !slices.Contains(now.all, client) && now.all != nil {
@@ -165,18 +210,19 @@ func (c *comparison) offers(now, before *offers, stage map[string]host) {
 		if c.apart[name] != "" {
 			continue
 		}
+		today := c.today(name)
 		for _, client := range before.clients[name] {
-			if now.clients[name] != nil && !slices.Contains(now.clients[name], client) && slices.Contains(now.all, client) {
-				c.wrongf("the client %s may not use %s any more", client, name)
+			if now.clients[today] != nil && !slices.Contains(now.clients[today], client) && slices.Contains(now.all, client) {
+				c.wrongf("the client %s may not use %s any more", client, today)
 			}
 		}
-		if stage[name].Peer {
-			c.leftf("the models of %s: what a linked gateway offers changes all the time", name)
+		if stage[today].Peer {
+			c.leftf("the models of %s: what a linked gateway offers changes all the time", today)
 			continue
 		}
 		for _, key := range slices.Sorted(maps.Keys(before.models[name])) {
-			if _, ok := now.models[name][key]; !ok {
-				c.wrongf("%s has no model %s", name, before.models[name][key])
+			if _, ok := now.models[today][key]; !ok {
+				c.wrongf("%s has no model %s", today, before.models[name][key])
 			}
 		}
 	}

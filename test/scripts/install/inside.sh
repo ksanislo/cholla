@@ -164,6 +164,19 @@ part_untested() { # 1, 2, 7
   sed -i "s|keys/agents.key|$D/keys/agents.key|" $D-staging/settings/cholla.yaml
   no "a path into the live release" "have to be relative" tool test
   ok "again" tool stage --settings --replace
+  echo "# the keys were at $D/keys before, and now they are in keys/ # nothing else" >>$D-staging/settings/cholla.yaml
+  ok "a note that names the live folder is no reason to refuse" tool test
+  sed -i "s|keys/agents.key|$D/keys/agents.key|" $D-staging/settings/cholla.yaml
+  no "the same path as a value is" "have to be relative" tool test
+  ok "again" tool stage --settings --replace
+  echo "- a [Unit] line in service.conf"
+  printf '[Unit]\nOnFailure=host-1.service\n' >$D-staging/settings/service.conf
+  no "one that names another service" "cholla.service.d" tool test
+  printf '  [Unit]\nOnFailure=host-1.service\n' >$D-staging/settings/service.conf
+  no "one under an indented header" "cholla.service.d" tool test
+  printf '[Unit]\nDescription=Cholla\n' >$D-staging/settings/service.conf
+  ok "a word about what the service is is no reason to refuse" tool test
+  ok "again" tool stage --settings --replace
   sed -i "s|19001|19009|" $D-staging/settings/cholla.yaml
   no "a host that is not there" "has not passed" tool test
   ok "again" tool stage --settings --replace
@@ -424,12 +437,14 @@ part_full() { # a disk without any room
   ok "1.0.0 goes live" bring_up; ok "stage" tool stage 1.0.1
   echo "# an hour of work" >>$D-staging/settings/cholla.yaml; rm $D-staging/cholla; : >$D-staging/cholla; fill
   no "what is staged is not thrown away if the next has no room" "the disk of /opt is full" tool stage 1.0.1-rc.1 --replace
-  ok "the edit is still there" grep -q "an hour of work" $D-staging/settings/cholla.yaml; rm /opt/filler
+  ok "the edit is still there" grep -q "an hour of work" $D-staging/settings/cholla.yaml
+  ok "status still works" tool status; ok "and says so" grep "the disk of /opt is full" /tmp/prev; rm /opt/filler
   echo "- with everything that deploy.sh writes on it"
   for f in var/lib var/log etc/systemd/system; do mkdir -p /opt/.all/$f; cp -a /$f/. /opt/.all/$f/; mount --bind /opt/.all/$f /$f; done
   ok "1.0.1 is ready" ready 1.0.1; was=$(pid); fill
   no "an activation says so first" "is full, or almost" tool activate; ok "nothing was restarted" as_before "$was"; ok "the folders" folders 1.0.1 1.0.0 -; nothing_open
   no "a test says so" "is full, or almost" tool test
+  ok "status still works" tool status; ok "and says so" grep "is full, or almost" /tmp/prev
   rm /opt/filler; ok "test" tool test; ok "with room" tool activate; ok "1.0.1 runs" runs 1.0.1
   echo "- it fills up in the middle"
   ok "1.0.1-rc.1 is ready" ready 1.0.1-rc.1; ok "restarted" until_paused 4 tool activate; job=$!; fill; rm -f /run/cholla-deploy.pause-*
@@ -551,7 +566,8 @@ part_compare() { # a difference that would break clients
   finds "a host is missing, and an alias is misspelt" "BAD   the host host-2 is gone"
   ok "  the model" grep "BAD   no model large-chat" /tmp/last; ok "  the alias" grep "BAD   the name old-name is gone" /tmp/last
   again; without 's/name: host-2, \(.*\)19002/name: host-9, \119002/'; without 's/"old-name"/"typo-name"/' ranking.yaml
-  finds "a new host hides nothing" "BAD   the name old-name is gone"; ok "  it is named" grep "NOT compared or tried: the host host-9: it is new" /tmp/last
+  finds "a renamed host hides nothing" "BAD   the name old-name is gone"; ok "  it is said that it is only renamed" grep "note  the host host-2 is now called host-9" /tmp/last
+  ok "  and not taken for a new one" bash -c "! grep 'the host host-9: it is new' /tmp/last"
   again; without 's/{name: agents,/{name: another,/'
   finds "a client is missing" "BAD   the client agents is gone"
   again; without 's/{name: agents,/{name: agents, keychain: {host-1: {shared: true}},/'

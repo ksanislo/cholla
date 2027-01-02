@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -36,20 +37,25 @@ type gateway struct {
 	peer    bool
 	loaded  string // "-" for none
 	rank    string
-	more    string   // a second host, with the model large-chat
-	gone    string   // a name that is not there
-	clients []string // who may use host-1, default: agents and home
+	rename  map[string]string // a host by the name it has in the new settings
+	more    string            // a second host, with the model large-chat
+	url2    string            // the URL of the second host, default: http://host-2:19002
+	gone    string            // a name that is not there
+	clients []string          // who may use host-1, default: agents and home
 	full    bool
 	state   string // of host-1, default: healthy
 	unknown string // what names that it does not know mean, "-" if it does not tell
 }
 
+// called is the name of a host in the settings of this gateway.
+func (g gateway) called(name string) string { return cmp.Or(g.rename[name], name) }
+
 // status is that of every endpoint. A second host is the same with another name.
 func (g gateway) status() string {
 	loaded := map[bool]string{false: `{"model":"small-chat"}`}[g.loaded == "-"]
-	hosts := fmt.Sprintf(`{"name":"host-1","status":%q,"peer":%t,"model_count":%d,"loaded_models":[%s]}`, cmp.Or(g.state, healthy), g.peer, g.models, loaded)
+	hosts := fmt.Sprintf(`{"name":%q,"url":"http://host-1:19001","status":%q,"peer":%t,"model_count":%d,"loaded_models":[%s]}`, g.called("host-1"), cmp.Or(g.state, healthy), g.peer, g.models, loaded)
 	if g.more != "" {
-		hosts += fmt.Sprintf(`,{"name":"host-2","status":%q,"model_count":1,"loaded_models":[]}`, g.more)
+		hosts += fmt.Sprintf(`,{"name":%q,"url":%q,"status":%q,"model_count":1,"loaded_models":[]}`, g.called("host-2"), cmp.Or(g.url2, "http://host-2:19002"), g.more)
 	}
 	unknown := fmt.Sprintf(`,"unknown_names":{"answered_by":%q}`, g.unknown)
 	if g.unknown == "-" {
@@ -64,9 +70,9 @@ func (g gateway) catalogue() string {
 		clients = []string{"agents", "home"}
 	}
 	list, _ := json.Marshal(clients)
-	hosts, second, models := fmt.Sprintf(`{"name":"host-1","clients":%s}`, list), "", ""
+	hosts, second, models := fmt.Sprintf(`{"name":%q,"clients":%s}`, g.called("host-1"), list), "", ""
 	if g.more != "" {
-		hosts += `,{"name":"host-2","clients":["agents"]}`
+		hosts += fmt.Sprintf(`,{"name":%q,"clients":["agents"]}`, g.called("host-2"))
 		second = `,{"state":"absent"}`
 		models = `,{"name":"large-chat","marks":[{"state":"absent"},{"state":"installed"}]}`
 	}
@@ -379,6 +385,49 @@ func TestTrial_Compare(t *testing.T) {
 	assert.Contains(t, out.String(), "sum   NOT compared or tried: the host host-2: it is gone")
 }
 
+// A host that is only renamed is no host that is gone, and what it offers is still compared, under
+// the name it has now.
+func TestTrial_ARenamedHost(t *testing.T) {
+	t.Parallel()
+	two := gateway{models: 1, places: 2, more: healthy}
+	renamed := func(change func(*gateway)) gateway {
+		g := two
+		g.rename = map[string]string{"host-2": "host-9"}
+		change(&g)
+		return g
+	}
+	const note = "the host host-2 is now called host-9"
+	// Without the new name the models of host-2 would be looked for at a host that is not there.
+	trial, _ := prepared(t, renamed(func(*gateway) {}), two)
+	c := trial.compare(t.Context())
+	assert.Empty(t, c.wrong)
+	assert.Empty(t, c.left)
+	assert.Equal(t, []string{note}, c.notes)
+
+	// The new name hides nothing: what is wrong at it is still found.
+	trial, _ = prepared(t, renamed(func(g *gateway) { g.more = "offline" }), two)
+	c = trial.compare(t.Context())
+	assert.Equal(t, []string{"host-9 is offline", "no model large-chat"}, c.wrong)
+	assert.Equal(t, []string{note}, c.notes)
+
+	// What is said, and not only collected.
+	trial, out := prepared(t, renamed(func(*gateway) {}), two)
+	assert.Zero(t, trial.Run(t.Context()), out.String())
+	assert.Contains(t, out.String(), "note  "+note, out.String())
+	assert.NotContains(t, out.String(), "is gone", out.String())
+}
+
+// Two hosts whose URLs differ only by a query string share one display URL, so the rename match
+// must not take the host that is there for the new name of the one that is gone.
+func TestTrial_ARenameDoesNotHideAGoneHost(t *testing.T) {
+	t.Parallel()
+	live := gateway{models: 1, places: 2, more: healthy, url2: "http://host-1:19001"}
+	trial, _ := prepared(t, gateway{models: 1, places: 2}, live)
+	c := trial.compare(t.Context())
+	assert.Contains(t, c.wrong, "the host host-2 is gone")
+	assert.Empty(t, c.notes, "host-1 is no new name for host-2")
+}
+
 func TestTrial_Ranks(t *testing.T) {
 	t.Parallel()
 	trial, out := prepared(t, gateway{models: 1, rank: "5"}, gateway{models: 1, rank: "9"})
@@ -446,6 +495,81 @@ func TestTrial_Finds(t *testing.T) {
 			assert.Contains(t, out.String(), tt.want)
 		})
 	}
+}
+
+// pages are the ones that need no key, and that the access policy answers by the address the
+// request comes from.
+var pages = []string{"/", "/internal/ui/", endpointsPath, "/internal/stats/requests", "/internal/stats/history", placesPath}
+
+// pagesAs serves the pages as a Cholla does: one of the machine may read them, one that says it
+// came through a proxy may not. reads is false for a gateway that does not read that header, and
+// open names a page that it leaves to everybody.
+func pagesAs(t *testing.T, g gateway, local, reads bool, open string) string {
+	t.Helper()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		known := r.Header.Get("Authorization") != "" || r.Header.Get(constants.HeaderXOllaViewerKey) != ""
+		if !known && slices.Contains(pages, r.URL.Path) {
+			if r.URL.Path == open {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			switch {
+			case reads && r.Header.Get("Forwarded") != "":
+				w.WriteHeader(http.StatusForbidden)
+			case !local:
+				w.WriteHeader(http.StatusUnauthorized)
+			default:
+				w.WriteHeader(http.StatusOK)
+			}
+			return
+		}
+		g.ServeHTTP(w, r)
+	}))
+	t.Cleanup(s.Close)
+	return s.URL
+}
+
+// The staged one is asked on the machine, where every caller counts as one of it, and the live one
+// over the network, where none does. So both are asked as from outside, or the comparison says
+// nothing. Where the staged one lets a stranger in, the live one is asked the same way: its refusal
+// is a fault, and both letting one in is said and left out.
+func TestTrial_PagesAreAskedAlike(t *testing.T) {
+	t.Parallel()
+	same := gateway{models: 1, places: 2}
+	trial, out := prepared(t, same, same)
+	trial.Stage, trial.Live = pagesAs(t, same, true, true, ""), pagesAs(t, same, false, true, "")
+	trial.pages(t.Context())
+	assert.Zero(t, trial.faults, out.String())
+	assert.Contains(t, out.String(), "ok    /internal/stats/history without a right: 403 as live", out.String())
+	assert.NotContains(t, out.String(), "without a right: 200", out.String())
+
+	// One that does not read the header lets a stranger in while the live one refuses: a fault,
+	// though it may be only an old version. The false alarm is taken on purpose.
+	trial, out = prepared(t, same, same)
+	trial.Stage, trial.Live = pagesAs(t, same, true, false, ""), pagesAs(t, same, false, true, "")
+	trial.pages(t.Context())
+	trial.sum()
+	assert.NotZero(t, trial.faults, out.String())
+	assert.Contains(t, out.String(), "BAD   /internal/stats/history without a right: 200, live 403", out.String())
+
+	// The dashboard is open on the staged one while the live one refuses a stranger: a fault, so
+	// that a release that opens the dashboard does not pass the gate.
+	trial, out = prepared(t, same, same)
+	trial.Stage, trial.Live = pagesAs(t, same, true, true, "/internal/stats/history"), pagesAs(t, same, false, true, "")
+	trial.pages(t.Context())
+	trial.sum()
+	assert.NotZero(t, trial.faults, out.String())
+	assert.Contains(t, out.String(), "BAD   /internal/stats/history without a right: 200, live 403", out.String())
+
+	// Both let a stranger in: there is no answer to compare, and it is no fault of the new one
+	// alone, so that is said and nothing is passed as ok.
+	trial, out = prepared(t, same, same)
+	trial.Stage, trial.Live = pagesAs(t, same, false, true, "/internal/stats/history"), pagesAs(t, same, false, true, "/internal/stats/history")
+	trial.pages(t.Context())
+	trial.sum()
+	assert.Zero(t, trial.faults, out.String())
+	assert.Contains(t, out.String(), "/internal/stats/history without a right: NOT compared, a request from outside is let in by both", out.String())
+	assert.NotContains(t, out.String(), "ok    /internal/stats/history without a right", out.String())
 }
 
 func TestTrial_ExtraRequests(t *testing.T) {

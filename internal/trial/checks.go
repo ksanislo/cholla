@@ -26,6 +26,7 @@ import (
 // host is what an endpoint's status says, as far as two gateways can be compared by it.
 type host struct {
 	Name         string `json:"name"`
+	URL          string `json:"url"` // without any key of its own, as the status says it
 	Status       string `json:"status"`
 	LoadedModels []struct {
 		Model string `json:"model"`
@@ -102,6 +103,9 @@ func (t *Trial) hosts(ctx context.Context) {
 		t.leftOut("everything: there is no live one")
 	} else {
 		t.verdict("hosts, clients, models, names, places and contexts are as live", c.wrong)
+	}
+	for _, text := range c.notes {
+		t.notef("%s", text)
 	}
 	for _, text := range c.left {
 		t.leftOut(text)
@@ -262,9 +266,27 @@ func (t *Trial) pages(ctx context.Context) {
 				t.okf("%s with the viewer key", path)
 			}
 		}
-		t.asLive(ctx, path+" without a right", path, nil)
-		t.asLive(ctx, path+" with a wrong viewer key", path, stranger)
+		t.asLive(ctx, path+" without a right", path, outsider(nil))
+		t.asLive(ctx, path+" with a wrong viewer key", path, outsider(stranger))
 	}
+}
+
+// outsider says that a request came through a proxy. Both gateways read that as a caller from
+// outside, whatever address the connection came from, and refuse it: see util.ViaProxy, which the
+// access policy and the trusted networks both ask. It opens nothing, it only refuses.
+//
+// It is needed because the staged one listens on 127.0.0.1, where every caller counts as one of the
+// machine, while the live one may be asked over the network, where none does. Without this a page
+// that is closed from outside looks like a fault of the new one.
+func outsider(h http.Header) http.Header {
+	out := h.Clone()
+	if out == nil {
+		out = http.Header{}
+	}
+	// "Forwarded" and not "X-Forwarded-For", which a rate limit may take for the address of the
+	// caller and so answer differently for the two.
+	out.Set("Forwarded", "for=203.0.113.7")
+	return out
 }
 
 // asLive asks both and wants the same status. Without a live one it only must not fail.
@@ -287,7 +309,15 @@ func (t *Trial) asLive(ctx context.Context, what, path string, header http.Heade
 	case err != nil:
 		t.badf("%s: the live one: %v", what, err)
 	case a.status != l.status:
+		// A staged one that lets a stranger in is a fault when the live one refuses, since a
+		// release that opens the dashboard must not pass the gate. An old version that does not
+		// read the header at all is then flagged too, which is the false alarm that is taken on
+		// purpose: it is better than an open dashboard.
 		t.badf("%s: %d, live %d", what, a.status, l.status)
+	case a.status == http.StatusOK:
+		// Both let a stranger in, so there is nothing to compare, and it is no fault of the new
+		// one alone. It is said and left out, never ok.
+		t.leftOut(what + ": NOT compared, a request from outside is let in by both")
 	default:
 		t.okf("%s: %d as live", what, a.status)
 	}
