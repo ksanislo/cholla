@@ -43,6 +43,27 @@ func (f *swapFleet) atLeastIn(ctx context.Context, tiers map[string]int, change 
 	return constants.WithModelChoice(ctx, choice), choice
 }
 
+// atLeastEach is atLeastIn where every host has models of its own, as the hosts do when they do
+// not carry the same ones. The last of each list is the one that host would load.
+func (f *swapFleet) atLeastEach(ctx context.Context, tiers map[string]int, byHost map[string][]string) (context.Context, *domain.ModelChoice) {
+	floor := 0
+	candidates := make(map[string][]string, len(byHost))
+	for url, models := range byHost {
+		candidates[url] = models
+		for _, model := range models {
+			floor = max(floor, tiers[model])
+		}
+	}
+	levels := &domain.ModelLevels{Level: map[string]int{}, Floor: floor}
+	for _, models := range candidates {
+		for _, model := range models {
+			levels.Level[model] = floor - tiers[model]
+		}
+	}
+	choice := domain.NewModelChoice(candidates, nil).WithLevels(levels)
+	return constants.WithModelChoice(ctx, choice), choice
+}
+
 var (
 	wantMid   = []string{"mid", "mid2", "big"}
 	wantSmall = []string{"small", "mid", "mid2", "big"}

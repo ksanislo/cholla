@@ -64,10 +64,16 @@ func inRecentFleet(t *testing.T, recentNeed time.Duration, test func(t *testing.
 // lookFor is look for a task of its own on a ranking of its own.
 func (f *goBackFleet) lookFor(tiers map[string]int, models []string, endpoints []*domain.Endpoint) string {
 	f.t.Helper()
+	ctx, _ := f.atLeastIn(f.t.Context(), tiers, nil, models...)
+	return f.lookIn(ctx, endpoints)
+}
+
+// lookIn is look for a request of its own.
+func (f *goBackFleet) lookIn(ctx context.Context, endpoints []*domain.Endpoint) string {
+	f.t.Helper()
 	if endpoints == nil {
 		endpoints = f.endpoints
 	}
-	ctx, _ := f.atLeastIn(f.t.Context(), tiers, nil, models...)
 	found := f.selector.GoBack(ctx, endpoints)
 	if found.Endpoint == nil {
 		return "none"
@@ -644,6 +650,24 @@ func TestGoBack_PassesOverWhatItCannotLoad(t *testing.T) {
 		f.after(11*time.Minute, "big", "mid", "")
 		f.endpoint("a").Availability.DeclineLoad("mid") // it has not long since, which is what counts
 		assert.Equal(t, "a:small ready", f.lookFor(recentTiers, needTiny, nil))
+	})
+}
+
+// (i2) A model that this host could never be asked for is not aimed for, though another host was
+// asked for it and so noted the need. The record of what was needed is for the whole fleet, while
+// what a host may be asked for is its own.
+func TestGoBack_WhatItCouldNeverBeAskedFor(t *testing.T) {
+	inRecentFleet(t, 15*time.Minute, func(t *testing.T, f *goBackFleet) {
+		// The hosts do not carry the same models: a can have big or small, b big or mid.
+		a, b := f.endpoint("a"), f.endpoint("b")
+		f.report("big", "", "")
+		f.after(20*time.Minute, "big", "", "")
+		// b is asked for a task of its own, for mid, which a could never have.
+		ask, choice := f.atLeastEach(t.Context(), recentTiers, map[string][]string{b.URLString: {"big", "mid"}})
+		assert.Equal(t, "b:mid", f.send(ask, "b", choice), "b was asked for mid, which a could not have")
+		// The timer asks for the models a can have.
+		ask, _ = f.atLeastEach(t.Context(), recentTiers, map[string][]string{a.URLString: {"big", "small"}})
+		assert.Equal(t, "a:small ready", f.after(11*time.Minute, "big", "", "").lookIn(ask, nil))
 	})
 }
 

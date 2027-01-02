@@ -322,7 +322,7 @@ func (l *LoadedModels) setTargets(ctx context.Context, endpoints []*domain.Endpo
 			continue
 		}
 		target := backTo{model: model, home: true}
-		if needed := l.bestRecent(endpoint, now, elsewhere); needed != "" && config.QualityModelKey(needed) != config.QualityModelKey(model) {
+		if needed := l.bestRecent(endpoint, mayAskFor(choice, endpoint), now, elsewhere); needed != "" && config.QualityModelKey(needed) != config.QualityModelKey(model) {
 			target = backTo{model: needed}
 		}
 		targets[endpoint.URLString] = target
@@ -341,9 +341,21 @@ func (l *LoadedModels) setTargets(ctx context.Context, endpoints []*domain.Endpo
 	}
 }
 
+// mayAskFor is the models that endpoint may be asked for by the request that decides where it goes
+// back, by config.QualityModelKey. What was needed is noted for the whole fleet, while what a host
+// can be asked for is its own.
+func mayAskFor(choice *domain.ModelChoice, endpoint *domain.Endpoint) map[string]struct{} {
+	names := choice.Candidates(endpoint.URLString)
+	asked := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		asked[config.QualityModelKey(name)] = struct{}{}
+	}
+	return asked
+}
+
 // bestRecent is the highest-ranked model that requests needed within recentNeed and that endpoint
 // could load, or "" when the default model is the one to go to. The caller holds the lock.
-func (l *LoadedModels) bestRecent(endpoint *domain.Endpoint, now time.Time, elsewhere func(*domain.Endpoint, string) bool) string {
+func (l *LoadedModels) bestRecent(endpoint *domain.Endpoint, asked map[string]struct{}, now time.Time, elsewhere func(*domain.Endpoint, string) bool) string {
 	if l.recentNeed <= 0 {
 		return ""
 	}
@@ -355,6 +367,11 @@ func (l *LoadedModels) bestRecent(endpoint *domain.Endpoint, now time.Time, else
 		rank, ranked := l.tierOf(r.name)
 		if !ranked || best != "" && rank >= tier || l.loadsAlongside(r.name) || !endpoint.Availability.MayLoad(r.name) ||
 			endpoint.Availability.DeclinedLoadSince(r.name, now.Add(-domain.FailedLoadPause)) {
+			continue
+		}
+		// Nothing here could ever have asked this host for it, as where the hosts do not carry the
+		// same models. Such a request could not be served, and the host would rest for nothing.
+		if _, could := asked[config.QualityModelKey(r.name)]; !could {
 			continue
 		}
 		// Another of our own hosts has it with a place free, so this one need not load it too.
