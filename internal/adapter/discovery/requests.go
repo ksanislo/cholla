@@ -22,6 +22,9 @@ type RequestSink interface {
 	NoteHostRequests(endpoint string, report domain.HostRequests) []domain.LoweredRank
 	// OwnRequests returns the IDs under which endpoint may list requests of ours.
 	OwnRequests(endpoint string) map[string]struct{}
+	// NoteForeignRequests takes in the requests of others that endpoint says have ended,
+	// for the overview's numbers. Only rows that are new since the last look belong here.
+	NoteForeignRequests(endpoint string, rows []domain.HostRequest)
 }
 
 // ReportRequests sets who wants to know about running and ended requests. Call it before
@@ -86,6 +89,11 @@ func (p *LoadedModelsPoller) pollRequests(ctx context.Context, endpoint *domain.
 		// Ours are looked up after the answer, so that none that began in between is missing.
 		own := p.requests.OwnRequests(endpoint.Name)
 		endpoint.Availability.SetOtherRanks(domain.OthersIn(answer.Live, func(id string) bool { _, ok := own[id]; return ok }, asOf))
+	}
+	if asked {
+		// Only the rows that are new since the last look, so that each is counted once; the
+		// ones of ours carry the mark of this process and are counted where they end.
+		p.requests.NoteForeignRequests(endpoint.Name, answer.Ended)
 	}
 	for _, lowered := range p.requests.NoteHostRequests(endpoint.Name, answer.HostRequests) {
 		p.logger.Warn("Host gives requests a lower rank than they ask for, so they go ahead of fewer others there. Set \"max_priority\": 9 for the key in the host's settings",

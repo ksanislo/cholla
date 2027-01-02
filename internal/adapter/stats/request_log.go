@@ -44,6 +44,9 @@ type RequestLog struct {
 	// awaited are ended requests that their host has not reported as ended yet, by the name
 	// that the host knows them by.
 	awaited map[string]awaitedReport
+	// recent holds the running sums of what each endpoint did over the last few minutes,
+	// by 10 second buckets, so that the overview never walks the records.
+	recent map[recentKey]*recentHost
 	// ended is a ring once it is full, with the oldest at next.
 	ended []endedRequest
 	// settled are the records that nothing will change any more, for whoever calls Settled.
@@ -204,6 +207,9 @@ func (l *RequestLog) Finish(progress *domain.RequestProgress, outcome domain.Req
 	reported := entry.report != nil && entry.report.ID == at.HostID && entry.report.State == hostEnded
 	if reported {
 		record = withHostReport(record, entry.report)
+	}
+	if record.Host != "" {
+		l.recentOf(record.Host, record.Behind).addRecord(record, now)
 	}
 	place := l.file(endedRequest{record: record, keys: entry.keys})
 	if at.HostID == "" || reported || !l.await(at.HostID, awaitedReport{record: record, rank: at.Rank, place: place}) {
