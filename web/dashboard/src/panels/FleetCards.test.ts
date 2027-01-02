@@ -74,6 +74,15 @@ describe('FleetCards', () => {
     expect(part('hosts')!.textContent).not.toContain('can load');
   });
 
+  it('shows two Saguaros of one machine behind one link as two hosts, each with its own numbers', async () => {
+    const other = { enabled: false, clients: [], endpoints: [] };
+    const behind = (name: string, read: number) => ({ id: name, name, type: 'saguaro', status: 'healthy', loaded_models: [{ model: 'Big', in_use: true }], recent: { window_s: 300, turns: 3, turns_per_min: 0.6, read_tps: read } });
+    const site = { ...base, id: 'p', name: 'box', peer: true, type: 'openai-compatible', hosts: [behind('box-1', 120), behind('box-2', 90)] };
+    await show({ endpoints: [site] }, other, {});
+    const rows = [...part('hosts')!.querySelectorAll('article')].map((c) => [c.getAttribute('aria-label'), c.querySelector('[data-testid="card-recent"]')!.textContent!.replace(/\s+/g, ' ')]);
+    expect(rows).toEqual([['box-1 (via peer box)', '120 read tok/s · 0.6 turns/min'], ['box-2 (via peer box)', '90 read tok/s · 0.6 turns/min']]);
+  });
+
   it('says when the window holds nothing, and dims the last known speeds with their age', async () => {
     const other = { enabled: false, clients: [], endpoints: [] };
     const at = new Date(Date.now() - 2 * 3600e3 - 300e3).toISOString();

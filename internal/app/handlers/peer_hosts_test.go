@@ -191,3 +191,45 @@ func TestModelCatalogue_HostsBehindPeers(t *testing.T) {
 		}
 	}
 }
+
+// Two Saguaros on one machine, behind one link: their names are free names, so each is its own
+// host with its own row, and each counts what went to it alone.
+func TestPeerHostStatuses_TwoSaguarosOfOneMachine(t *testing.T) {
+	t.Parallel()
+	app, _, peer := newPeerHostsApp()
+	said := peer.Availability.PeerHosts()
+	said.Hosts = []domain.FleetHost{
+		{Name: "box-1", Type: "saguaro", Status: "healthy", Revision: "a"},
+		{Name: "box-2", Type: "saguaro", Status: "healthy", Revision: "b"},
+	}
+	peer.Availability.SetPeerHosts(&domain.PeerHosts{At: time.Now(), Revision: "r", Hosts: said.Hosts})
+
+	log := stats.NewRequestLog()
+	app.SetRequestLog(log)
+	for _, behind := range []string{"box-1", "box-2"} {
+		progress := log.Begin(domain.RequestAbout{Started: time.Now(), ID: "t-" + behind, Model: "Shared"}, domain.StickyAffinity{})
+		progress.Attempt(peer, "Shared")
+		progress.NotePeerAnswer(behind, "Shared")
+		progress.NoteAnswer(domain.AnswerFacts{End: domain.EndAnswer, Prompt: domain.Known[int64](100), Output: domain.Known[int64](10)})
+		log.Finish(progress, domain.RequestOutcome{Status: http.StatusOK})
+	}
+
+	r := httptest.NewRequest(http.MethodGet, "/internal/status/endpoints", http.NoBody)
+	w := httptest.NewRecorder()
+	app.endpointsStatusHandler(w, r)
+	var got EndpointStatusResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	var hosts []PeerHostStatus
+	for _, e := range got.Endpoints {
+		if e.Peer {
+			hosts = e.Hosts
+		}
+	}
+	require.Len(t, hosts, 2, "two hosts, not one joined by their beginning")
+	assert.Equal(t, []string{"box-1", "box-2"}, []string{hosts[0].Name, hosts[1].Name})
+	assert.NotEqual(t, hosts[0].ID, hosts[1].ID)
+	require.NotNil(t, hosts[0].Recent)
+	require.NotNil(t, hosts[1].Recent)
+	assert.Equal(t, 1, hosts[0].Recent.Turns, "each counted once")
+	assert.Equal(t, 1, hosts[1].Recent.Turns)
+}
