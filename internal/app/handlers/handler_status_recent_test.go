@@ -54,11 +54,23 @@ func TestEndpointsStatusHandler_Recent(t *testing.T) {
 
 	assert.Nil(t, byName(get(nil))["box-1"].Recent, "nothing is known before any request")
 
+	// The ETag is what the page polls against, so it has to move when the numbers move, or
+	// the dashboard would go on showing the old ones. Nothing else about the answer changes
+	// between the two looks.
+	etag := func() string {
+		w := httptest.NewRecorder()
+		app.endpointsStatusHandler(w, httptest.NewRequest(http.MethodGet, "/internal/status/endpoints", nil))
+		require.Equal(t, http.StatusOK, w.Code)
+		return w.Header().Get("ETag")
+	}
+	quiet := etag()
+
 	progress := log.Begin(domain.RequestAbout{Started: time.Now(), ID: "one", Model: "m"}, domain.StickyAffinity{})
 	progress.Attempt(&domain.Endpoint{Name: "box-1"}, "m")
 	progress.NoteAnswer(domain.AnswerFacts{End: domain.EndAnswer, Prompt: domain.Known[int64](100), Output: domain.Known[int64](10)})
 	log.Finish(progress, domain.RequestOutcome{Status: http.StatusOK})
 
+	assert.NotEqual(t, quiet, etag(), "the numbers that moved carry the ETag with them")
 	own := byName(get(nil))
 	require.NotNil(t, own["box-1"].Recent, "the numbers belong to the endpoint")
 	assert.Equal(t, 1, own["box-1"].Recent.Turns)
