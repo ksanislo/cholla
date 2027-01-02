@@ -1,4 +1,4 @@
-package olla
+package core
 
 import (
 	"context"
@@ -25,24 +25,25 @@ type failureRecord struct {
 	errorText string
 }
 
-// failureTracker logs when several chats fail on one host in a short window.
-type failureTracker struct {
+// FailureTracker logs when several chats fail on one host in a short window.
+type FailureTracker struct {
 	mu        sync.Mutex
 	failures  map[string][]failureRecord // by endpoint URL
 	successes map[string][]time.Time     // by endpoint URL
 	logged    map[string]bool            // endpoints we've already logged for
 }
 
-func newFailureTracker() *failureTracker {
-	return &failureTracker{
+// NewFailureTracker creates a new FailureTracker.
+func NewFailureTracker() *FailureTracker {
+	return &FailureTracker{
 		failures:  make(map[string][]failureRecord),
 		successes: make(map[string][]time.Time),
 		logged:    make(map[string]bool),
 	}
 }
 
-// noteFailure records a chat's failure on an endpoint.
-func (t *failureTracker) noteFailure(ctx context.Context, endpoint *domain.Endpoint, errorText string, logFn func(string, ...any)) {
+// NoteFailure records a chat's failure on an endpoint.
+func (t *FailureTracker) NoteFailure(ctx context.Context, endpoint *domain.Endpoint, errorText string, logFn func(string, ...any)) {
 	if endpoint == nil {
 		return
 	}
@@ -101,8 +102,8 @@ func (t *failureTracker) noteFailure(ctx context.Context, endpoint *domain.Endpo
 	t.logged[url] = true
 }
 
-// noteSuccess records a chat's success on an endpoint.
-func (t *failureTracker) noteSuccess(endpoint *domain.Endpoint) {
+// NoteSuccess records a chat's success on an endpoint.
+func (t *FailureTracker) NoteSuccess(endpoint *domain.Endpoint) {
 	if endpoint == nil {
 		return
 	}
@@ -118,7 +119,7 @@ func (t *failureTracker) noteSuccess(endpoint *domain.Endpoint) {
 }
 
 // prune removes records older than the window.
-func (t *failureTracker) prune(url string, now time.Time) {
+func (t *FailureTracker) prune(url string, now time.Time) {
 	cutoff := now.Add(-failureLogWindow)
 
 	// Prune failures.
@@ -149,23 +150,29 @@ func (t *failureTracker) prune(url string, now time.Time) {
 }
 
 // logRepeatedFailures writes a warning about repeated failures.
-func (t *failureTracker) logRepeatedFailures(endpoint *domain.Endpoint, failures []failureRecord, _ time.Time, logFn func(string, ...any)) {
-	// Count distinct chats.
-	unique := make(map[string]string) // chatKey -> errorText
+func (t *FailureTracker) logRepeatedFailures(endpoint *domain.Endpoint, failures []failureRecord, _ time.Time, logFn func(string, ...any)) {
+	// Count distinct chats and use the most recent error text for each.
+	unique := make(map[string]failureRecord) // chatKey -> most recent failure
 	for _, f := range failures {
-		if _, exists := unique[f.chatKey]; !exists {
-			unique[f.chatKey] = f.errorText
+		if existing, exists := unique[f.chatKey]; !exists || f.timestamp.After(existing.timestamp) {
+			unique[f.chatKey] = f
 		}
 	}
 
-	// Build the log message.
-	errorText := ""
-	for _, text := range unique {
-		errorText = text
-		break // Just use the first one.
+	// Use the most recent error text across all chats for the log message.
+	var errorText string
+	var mostRecent time.Time
+	for _, f := range unique {
+		if f.timestamp.After(mostRecent) {
+			mostRecent = f.timestamp
+			errorText = f.errorText
+		}
 	}
-	if len(errorText) > maxErrorTextLen {
-		errorText = errorText[:maxErrorTextLen]
+
+	// Cut to 200 runes (characters), not bytes, to avoid splitting multi-byte runes.
+	runes := []rune(errorText)
+	if len(runes) > maxErrorTextLen {
+		errorText = string(runes[:maxErrorTextLen])
 	}
 
 	logFn("multiple chats failed on host, may be unwell",

@@ -87,9 +87,6 @@ type Service struct {
 	endpointPools   xsync.Map[string, *connectionPool]
 	circuitBreakers xsync.Map[string, *circuitBreaker]
 
-	// Failure tracker for logging repeated failures across different chats
-	failureTracker *failureTracker
-
 	// Cleanup management
 	cleanupOnce sync.Once
 }
@@ -154,10 +151,9 @@ func NewService(
 		BaseProxyComponents: base,
 		bufferPool:          bufferPool,
 		transport:           transport,
-		retryHandler:        core.NewRetryHandler(discoveryService, logger, core.WithRetryPolicy(configuration.GetRetryPolicy())),
+		retryHandler:        core.NewRetryHandler(discoveryService, logger, core.WithRetryPolicy(configuration.GetRetryPolicy()), core.WithSelector(selector)),
 		circuitBreakers:     *xsync.NewMap[string, *circuitBreaker](),
 		endpointPools:       *xsync.NewMap[string, *connectionPool](),
-		failureTracker:      newFailureTracker(),
 		cleanupTicker:       time.NewTicker(5 * time.Minute),
 		cleanupStop:         make(chan struct{}),
 	}

@@ -247,15 +247,6 @@ func (s *Service) ProxyRequestWithRetry(ctx context.Context, w http.ResponseWrit
 	return s.ProxyRequestToEndpointsWithRetry(ctx, w, r, endpoints, stats, rlog)
 }
 
-// noteChatFailure tells the sticky wrapper that endpoint failed the chat, so the next
-// turn goes elsewhere if another host can serve it. engine_crashed never reaches here:
-// the caller does not note it (see mayRunElsewhere in proxy/core/unavailable.go).
-func (s *Service) noteChatFailure(ctx context.Context, endpoint *domain.Endpoint) {
-	if notifier, ok := s.Selector.(domain.FailureNotifier); ok {
-		notifier.NoteFailure(ctx, endpoint)
-	}
-}
-
 // settleAfterStream records stats and notes chat failures after the response stream ends.
 // It returns an error when the stream failed in a way the caller must report.
 func (s *Service) settleAfterStream(ctx context.Context, resp *http.Response, endpoint *domain.Endpoint, resolvedModel string, stats *ports.RequestStats, bytesWritten int64, streamErr error, cfg *Configuration, rlog logger.StyledLogger) error {
@@ -269,8 +260,7 @@ func (s *Service) settleAfterStream(ctx context.Context, resp *http.Response, en
 		// A connection that broke before any of the answer's text reached the client
 		// is a failure: the next turn of this chat should go elsewhere.
 		if bytesWritten == 0 {
-			s.noteChatFailure(ctx, endpoint)
-			s.failureTracker.noteFailure(ctx, endpoint, streamErr.Error(), s.logWarn)
+			s.retryHandler.NoteChatFailure(ctx, endpoint, streamErr.Error())
 		}
 		return common.MakeUserFriendlyError(streamErr, time.Since(stats.StartTime), "streaming", cfg.GetResponseTimeout())
 	}
@@ -282,12 +272,11 @@ func (s *Service) settleAfterStream(ctx context.Context, resp *http.Response, en
 		s.RecordUpstreamError(ctx, endpoint, resolvedModel, resp.StatusCode, duration, bytesWritten)
 		// A 5xx that Cholla passes on is a failure: the next turn of this chat
 		// should go elsewhere if another host can serve it.
-		s.noteChatFailure(ctx, endpoint)
 		errText := "HTTP " + http.StatusText(resp.StatusCode)
-		s.failureTracker.noteFailure(ctx, endpoint, errText, s.logWarn)
+		s.retryHandler.NoteChatFailure(ctx, endpoint, errText)
 	} else {
 		s.RecordSuccess(endpoint, resolvedModel, duration.Milliseconds(), bytesWritten)
-		s.failureTracker.noteSuccess(endpoint)
+		s.retryHandler.NoteChatSuccess(endpoint)
 		s.PublishEvent(core.ProxyEvent{
 			Type:      core.EventTypeProxySuccess,
 			RequestID: stats.RequestID,
