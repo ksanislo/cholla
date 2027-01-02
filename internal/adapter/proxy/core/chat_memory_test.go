@@ -21,7 +21,11 @@ type remembering struct {
 	known     bool
 	forgotten bool
 	notes     int
+	// unpinned stands for a conversation that the sticky sessions no longer keep.
+	unpinned bool
 }
+
+func (m *remembering) Pinned(context.Context) bool { return !m.unpinned }
 
 func (m *remembering) PromptOf(_ context.Context, model string) (domain.ChatPrompt, bool) {
 	if !m.known || m.prompt.Model != model {
@@ -235,6 +239,49 @@ func TestExecuteWithRetry_RemembersOnlyWhatIsWorthKeeping(t *testing.T) {
 			ctx := domain.WithRequestProgress(chatCtx(t, memory), progress)
 			err := h.ExecuteWithRetry(ctx, httptest.NewRecorder(),
 				httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body)),
+				[]*domain.Endpoint{{Name: "host", URLString: "http://host", ContextSize: 1048576}},
+				&firstSelector{}, &ports.RequestStats{Model: "m"},
+				func(_ context.Context, w http.ResponseWriter, _ *http.Request, _ *domain.Endpoint, _ *ports.RequestStats) error {
+					resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+						Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"x"}}],"usage":{"prompt_tokens":1000}}`))}
+					WatchAnswer(ctx, resp, nil)
+					_, _ = io.ReadAll(resp.Body)
+					_ = resp.Body.Close()
+					w.WriteHeader(http.StatusOK)
+					return nil
+				})
+			if err != nil {
+				t.Fatalf("%v", err)
+			}
+			if memory.notes != tt.want {
+				t.Errorf("noted %d times, want %d", memory.notes, tt.want)
+			}
+		})
+	}
+}
+
+// TestExecuteWithRetry_CountsOnlyWhatAPinCouldHold is the other half of that: a request whose
+// conversation the sticky sessions do not keep, or where there is no ratio to count by, is not
+// read for a number that nothing will ever use.
+func TestExecuteWithRetry_CountsOnlyWhatAPinCouldHold(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		memory   *remembering
+		perToken float64
+		want     int
+	}{
+		{name: "a conversation that is kept", memory: &remembering{}, perToken: 3.5, want: 1},
+		{name: "one the sessions do not keep", memory: &remembering{unpinned: true}, perToken: 3.5, want: 0},
+		{name: "and no ratio to count by", memory: &remembering{}, perToken: 0, want: 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := retryHandlerWith(proxyconfig.RetryPolicy{ContextBytesPerToken: tt.perToken})
+			memory := tt.memory
+			progress := domain.NewRequestProgress(domain.RequestAbout{Model: "m"})
+			ctx := domain.WithRequestProgress(chatCtx(t, memory), progress)
+			err := h.ExecuteWithRetry(ctx, httptest.NewRecorder(),
+				httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+					strings.NewReader(chatBody(longChatWords, "}"))),
 				[]*domain.Endpoint{{Name: "host", URLString: "http://host", ContextSize: 1048576}},
 				&firstSelector{}, &ports.RequestStats{Model: "m"},
 				func(_ context.Context, w http.ResponseWriter, _ *http.Request, _ *domain.Endpoint, _ *ports.RequestStats) error {

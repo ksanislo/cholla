@@ -29,6 +29,9 @@ type ChatMemory interface {
 	// ForgetPrompt drops what is remembered of the conversation, as after a host said the
 	// request was too long for it.
 	ForgetPrompt(ctx context.Context)
+	// Pinned says whether the conversation of the request in ctx is one that is kept, so
+	// that a number noted for it will be found by its next turn.
+	Pinned(ctx context.Context) bool
 }
 
 type chatMemoryKey struct{}

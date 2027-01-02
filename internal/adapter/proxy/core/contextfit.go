@@ -90,20 +90,6 @@ func (h *RetryHandler) fittingInto(ctx context.Context, endpoints []*domain.Endp
 // nothing, so there is nothing to remember, and a request that short costs nothing extra.
 const rememberFrom = 8 << 10
 
-// fittingAndCount leaves out the endpoints whose context is certainly too small, and keeps
-// what the body counts for when that number is worth having: the answer is measured against it
-// for the next turn of the same conversation. The body is read once at most, by whichever of
-// the two needs it first.
-func (h *RetryHandler) fittingAndCount(ctx context.Context, endpoints []*domain.Endpoint, model string, r *http.Request,
-	body []byte, counted *textSize,
-) []*domain.Endpoint {
-	left := h.fittingInto(ctx, endpoints, model, r, body, counted)
-	if counted.bytes == 0 && len(body) >= rememberFrom && Generates(r.Method, r.URL.Path) {
-		*counted = h.measureText(body)
-	}
-	return left
-}
-
 // allowNearest lets the nearest level that is left be loaded, when the length of the
 // request rules out one that may be.
 func allowNearest(ctx context.Context, endpoints []*domain.Endpoint, model string, before int) {
@@ -228,11 +214,23 @@ func grownTokens(said domain.ChatPrompt, ok bool, text textSize, perToken float6
 
 // rememberPrompt keeps what the answer said of its own prompt, so that the next, longer turn
 // of the same conversation is measured from it rather than guessed anew. Nothing is kept when
-// the answer did not say how long its prompt was.
-func (h *RetryHandler) rememberPrompt(ctx context.Context, model string, counted textSize) {
+// the answer did not say how long its prompt was, or when no pin of the conversation could
+// hold the number. Where the fit of a context has not read the body on the way, it is read
+// here: this is after the answer, so the client has had its first byte all along.
+func (h *RetryHandler) rememberPrompt(ctx context.Context, r *http.Request, model string, body []byte, counted textSize) {
 	memory := domain.ChatMemoryFrom(ctx)
 	said := domain.RequestProgressFrom(ctx).Answer()
-	if memory == nil || model == "" || counted.bytes <= 0 || !said.Prompt.Known || said.Prompt.Value <= 0 {
+	if memory == nil || model == "" || !said.Prompt.Known || said.Prompt.Value <= 0 {
+		return
+	}
+	if counted.bytes <= 0 {
+		if h.policy.ContextBytesPerToken <= 0 || len(body) < rememberFrom ||
+			!Generates(r.Method, r.URL.Path) || !memory.Pinned(ctx) {
+			return
+		}
+		counted = h.measureText(body)
+	}
+	if counted.bytes <= 0 {
 		return
 	}
 	memory.NotePrompt(ctx, domain.ChatPrompt{Bytes: counted.bytes, Tokens: said.Prompt.Value, Model: model})

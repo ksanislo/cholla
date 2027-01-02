@@ -45,6 +45,19 @@ func (s *StickySessionWrapper) NotePrompt(ctx context.Context, prompt domain.Cha
 	}
 }
 
+// Pinned says whether sticky sessions keep the conversation of the request in ctx, so that a
+// number noted for it will be found by its next turn.
+func (s *StickySessionWrapper) Pinned(ctx context.Context) bool {
+	affinity := constants.GetStickyAffinity(ctx)
+	// Has and not Get: asking about a conversation is no reason to stretch its lifetime.
+	for _, key := range append([]string{affinity.Key, affinity.Also}, affinity.Lookup...) {
+		if key != "" && s.store.Has(key) {
+			return true
+		}
+	}
+	return false
+}
+
 // ForgetPrompt drops what is remembered of the conversation, as after a host said that the
 // request was too long for it. The pin stays: only its number is not to be trusted.
 func (s *StickySessionWrapper) ForgetPrompt(ctx context.Context) {
@@ -96,6 +109,10 @@ func (a *Admission) NotePrompt(ctx context.Context, prompt domain.ChatPrompt) {
 	if a.sticky != nil {
 		a.sticky.NotePrompt(ctx, prompt)
 	}
+}
+
+func (a *Admission) Pinned(ctx context.Context) bool {
+	return a.sticky != nil && a.sticky.Pinned(ctx)
 }
 
 func (a *Admission) ForgetPrompt(ctx context.Context) {
