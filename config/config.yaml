@@ -160,6 +160,19 @@ discovery:
       #     type: basic           # bearer / api_key also supported
       #     username: "user"
       #     password: "pass"
+      #
+      # Instead of a priority and join_at_percent, an endpoint may say when it gets new
+      # chats in one word: all-first, front-loaded, normal (the default), rear-loaded or
+      # all-last. An endpoint that has both a class and one of those two is an error.
+      #
+      # - url: "http://fast-gpu:8080"
+      #   name: "fast-gpu"
+      #   type: "openai-compatible"
+      #   load_class: "all-first"   # every new chat while it has a place
+      # - url: "http://old-machine:8080"
+      #   name: "old-machine"
+      #   type: "openai-compatible"
+      #   load_class: "rear-loaded"  # once those before it are half full
   model_discovery:
     enabled: true
     interval: 1m

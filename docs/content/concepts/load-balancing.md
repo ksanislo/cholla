@@ -168,6 +168,52 @@ An endpoint with a lower priority normally gets work only when the others have n
 
 `/olla/places` and `max_active` work as before.
 
+#### Classes of hosts {#load-class}
+
+A priority and a mark say the same thing twice: which hosts get new chats first. `load_class` says it in one word per endpoint, and takes the place of both:
+
+```yaml
+discovery:
+  static:
+    endpoints:
+      - url: "http://fast-1:8080"
+        name: "fast-1"
+        type: "saguaro"
+        load_class: all-first       # every new chat while it has a place
+      - url: "http://fast-2:8080"
+        name: "fast-2"
+        type: "saguaro"
+        load_class: all-first
+      - url: "http://normal-1:8080"
+        name: "normal-1"
+        type: "saguaro"
+        load_class: normal          # the default, and what an endpoint without one is
+      - url: "http://old-1:8080"
+        name: "old-1"
+        type: "saguaro"
+        load_class: rear-loaded     # joins once those before it are half full
+```
+
+A place of an endpoint opens for a new chat by how full the other endpoints are, the ones a request could not use left out. With four places:
+
+| `load_class` | its places open when |
+| --- | --- |
+| `all-first` | always, and no other class gets a chat while one of its places is free |
+| `front-loaded` | the normal ones are 0, 12.5, 25 and 50 per cent full |
+| `normal` | an equal share of the fill among the normal ones |
+| `rear-loaded` | those before it are 50, 75, 87.5 and 100 per cent full |
+| `all-last` | every endpoint before it is full |
+
+Front-loaded is the mirror of rear-loaded: with `n` places, place `k` opens at 50 / 2<sup>n-k</sup> per cent, the first at 0 and the last at 50. It is the class for a host that is quicker than most but not the one to spend first, and its marks are the ones those of the normal class fill.
+
+- **The class comes before the priority, and the priority decides within it.** Endpoints of one class and one priority fill evenly, as always: the emptiest goes first, and on a tie the smaller one. Several endpoints of one class share equally.
+- **It never makes a request wait or fail.** What a request needs comes first, as always: a loaded model over one that would have to be loaded, the [nearest level](model-ranking.md) of a ranking, the room for a context, a task's `prefer_hosts`. Where no endpoint of another class could take the request, the place is open.
+- **Chats stay where they began**, by the [sticky rules](sticky-sessions.md) of today, whatever the class. A pinned chat of a rear-loaded host goes back to the ones before it as `join_at_percent` would have it.
+- **A linked gateway has a class like any other endpoint**, and its hosts are counted together as [today](peers.md).
+- **`priority` and `join_at_percent` keep working** for every endpoint without a `load_class`. An endpoint that has a `load_class` and one of them is an error at the start, which names the endpoint: the two do not mix.
+
+Nothing here comes from a measured speed yet: a class is what the operator says it is. `/internal/status/endpoints` names the class of every endpoint.
+
 #### Avoid swapping models that are in use
 
 Backends that load models on demand, such as [llama-swap](https://github.com/mostlygeek/llama-swap), evict one model to serve another. Spreading requests without looking at what is loaded can make them swap constantly. Give the priority balancer each endpoint's list of loaded models and it steers around that:
@@ -212,7 +258,7 @@ proxy:
     load_empty_at_percent: 50    # the default; 0: never
 ```
 
-- **When it happens:** a new request comes, and the loaded endpoints with the same or a higher priority have this share of their places in use, all taken together and without that request. With 16 places on one host that is from 8 running requests on. An endpoint with [`join_at_percent`](#join-at-percent) goes by its own mark instead, and only those with a higher priority count. If all work goes to endpoints with a lower priority, those count.
+- **When it happens:** a new request comes, and the loaded endpoints with the same or a higher priority have this share of their places in use, all taken together and without that request. With 16 places on one host that is from 8 running requests on. An endpoint with [`join_at_percent`](#join-at-percent) goes by its own mark instead, and only those with a higher priority count. One with a [`load_class`](#load-class) goes by the mark of its class, and a front-loaded one, whose first place opens at once, by this setting: it waits for those of its own class and those before it, or for the normal ones where no other host of its class or before it can answer the request. If all work goes to endpoints with a lower priority, those count.
 - **Nobody waits for it.** Olla sends a request of its own that asks for a single token, with the key of the client whose request came. That one and all others go to loaded endpoints until the model is there. If those have no place left, a request goes to the loading one and waits there, as without this setting. The host counts the small request like any other.
 - **With little work the endpoint stays empty.** Below the mark nothing is loaded, and nothing is kept loaded.
 - **Nothing is replaced.** An endpoint with any model loaded is left alone, and so is one that is [paused](#pausing-an-endpoint), has `only_when_loaded`, does not say what it has loaded, or could not load the model in the last 5 minutes.

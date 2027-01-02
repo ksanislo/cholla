@@ -69,6 +69,10 @@ type Endpoint struct {
 	// AuthHeaderValue is the fully composed header value (e.g. "Bearer tok", "Basic base64(...)").
 	// Never serialised; leaking credentials through logs or status endpoints would be a security issue.
 	AuthHeaderValue string `json:"-"`
+	// LoadClass says when this endpoint gets new chats by its class rather than by those two
+	// numbers. The normal one, which is what an endpoint that says nothing has, shares the
+	// work as it always has.
+	LoadClass LoadClass
 	// Since is the generation in which the endpoint was added, see Client.Generation.
 	Since               uint64 `json:"-"`
 	LastLatency         time.Duration

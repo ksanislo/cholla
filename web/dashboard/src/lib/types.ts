@@ -131,6 +131,9 @@ export interface EndpointSummary {
   host?: HostReport;
   // The setting: how full the others are before this one gets new chats.
   join_at_percent?: number;
+  // When this endpoint gets new chats by its class rather than by a priority and a mark:
+  // all-first, front-loaded, normal, rear-loaded or all-last. Every endpoint has one.
+  load_class?: LoadClass;
   // Set for a linked gateway.
   peer?: boolean;
   // For such a one: the hosts behind it, if it shows them.
@@ -139,6 +142,9 @@ export interface EndpointSummary {
   // known, and for a linked gateway, whose hosts carry their own.
   recent?: RecentPerf;
 }
+
+/** When an endpoint gets new chats, in place of a priority and a mark. */
+export type LoadClass = 'all-first' | 'front-loaded' | 'normal' | 'rear-loaded' | 'all-last';
 
 // What one endpoint did over the last few minutes. A rate that nothing was measured for is
 // absent or null, because 0 would say "not measured" is a speed of zero, which it is not.

@@ -253,6 +253,7 @@ func (r *StaticEndpointRepository) build(configs []config.EndpointConfig) (map[s
 			MaxActive:             cfg.MaxActive,
 			ReservedSlots:         cfg.ReservedSlots,
 			JoinAtPercent:         cfg.JoinAtPercent,
+			LoadClass:             loadClass(cfg),
 			ReturnToPriority:      cfg.ReturnToPriority,
 			MaxOtherVRAM:          int64(cfg.PauseWhenVRAMOtherGB * (1 << 30)),
 			ContextSize:           cfg.ContextSize,
@@ -293,7 +294,15 @@ func (r *StaticEndpointRepository) build(configs []config.EndpointConfig) (map[s
 	return newEndpoints, nil
 }
 
-// warnJoinsNobody warns about endpoints that wait for others to fill, when there are none.
+// loadClass is the class the endpoint names, or the normal one. The config has already said
+// whether the word is one of the five.
+func loadClass(cfg config.EndpointConfig) domain.LoadClass {
+	class, _ := domain.ParseLoadClass(cfg.LoadClass)
+	return class
+}
+
+// warnJoinsNobody warns about endpoints that wait for others to fill, when there are none for
+// them to wait for.
 func (r *StaticEndpointRepository) warnJoinsNobody(endpoints map[string]*domain.Endpoint) {
 	if r.logger == nil {
 		return
@@ -303,40 +312,95 @@ func (r *StaticEndpointRepository) warnJoinsNobody(endpoints map[string]*domain.
 		highest = max(highest, endpoint.Priority)
 	}
 	for _, endpoint := range endpoints {
-		if endpoint.JoinAtPercent > 0 && endpoint.Priority == highest {
+		switch {
+		case endpoint.JoinAtPercent > 0 && endpoint.Priority == highest:
 			r.logger.Warn("join_at_percent does nothing, because no endpoint has a higher priority", "endpoint", endpoint.Name)
+		case waitsForEarlier(endpoint) && noOneToWaitFor(endpoint, endpoints):
+			r.logger.Warn("the load_class does nothing, because there is no endpoint for it to wait for", "endpoint", endpoint.Name)
 		}
 	}
 }
 
-// warnJoinsUnseen warns about endpoints that do not say what they have loaded, where a
-// join_at_percent goes by that.
+// warnJoinsUnseen warns about endpoints that do not say what they have loaded, where a join
+// goes by that.
 func (r *StaticEndpointRepository) warnJoinsUnseen(endpoints map[string]*domain.Endpoint) {
 	if r.logger == nil {
 		return
 	}
 	for _, name := range joinsUnseen(endpoints) {
-		r.logger.Warn("join_at_percent neither adds nor counts this endpoint while others report their loaded models, because it does not: set loaded_models_url or slots_url",
+		r.logger.Warn("the join neither adds nor counts this endpoint while others report their loaded models, because it does not: set loaded_models_url or slots_url",
 			"endpoint", name)
 	}
 }
 
-// joinsUnseen names the endpoints that join others or are joined by one, and report nothing.
+// joinsUnseen names the endpoints that take part in a join and report nothing: the ones that
+// wait for others to fill, and the ones a waiter counts, for the marks need both to report.
 func joinsUnseen(endpoints map[string]*domain.Endpoint) []string {
-	lowest := math.MaxInt // of the endpoints that join
-	for _, endpoint := range endpoints {
-		if endpoint.JoinAtPercent > 0 {
-			lowest = min(lowest, endpoint.Priority)
-		}
-	}
 	var names []string
 	for _, endpoint := range endpoints {
-		if (endpoint.JoinAtPercent > 0 || endpoint.Priority > lowest) && !endpoint.ReportsLoaded() {
+		if endpoint.ReportsLoaded() {
+			continue
+		}
+		if waitsForOthers(endpoint) || countedBySomeone(endpoint, endpoints) {
 			names = append(names, endpoint.Name)
 		}
 	}
 	slices.Sort(names)
 	return names
+}
+
+// waitsForOthers reports whether the endpoint opens its places one at a time, waiting for others
+// to fill first, as a join_at_percent or a waiting class does.
+func waitsForOthers(e *domain.Endpoint) bool {
+	return e.JoinAtPercent > 0 || e.LoadClass.Waits()
+}
+
+// noOneToWaitFor reports whether no other endpoint is one the waiter counts, so its marks have
+// nothing to count and the waiting never holds it back.
+func noOneToWaitFor(endpoint *domain.Endpoint, all map[string]*domain.Endpoint) bool {
+	for _, other := range all {
+		if other != endpoint && countedBy(other, endpoint) {
+			return false
+		}
+	}
+	return true
+}
+
+// countedBySomeone reports whether some endpoint that waits counts v among the fills it watches.
+func countedBySomeone(v *domain.Endpoint, all map[string]*domain.Endpoint) bool {
+	for _, self := range all {
+		if self != v && waitsForOthers(self) && countedBy(v, self) {
+			return true
+		}
+	}
+	return false
+}
+
+// standsBehind reports whether a stands behind b in the order the classes and the priorities
+// give, the order the balancer ranks endpoints by.
+func standsBehind(a, b *domain.Endpoint) bool {
+	if rank := a.LoadClass.Rank() - b.LoadClass.Rank(); rank != 0 {
+		return rank > 0
+	}
+	return a.Priority < b.Priority
+}
+
+// countedBy reports whether v is among the endpoints whose fill decides when self takes a new
+// chat: those that stand before it, and for the front-loaded only the normal ones, which are
+// what its marks are the mirror of. It follows the order the balancer uses.
+func countedBy(v, self *domain.Endpoint) bool {
+	if self.LoadClass == domain.ClassFrontLoaded {
+		return v.LoadClass.Rank() == domain.ClassNormal.Rank()
+	}
+	return standsBehind(self, v)
+}
+
+// waitsForEarlier reports whether the class holds its chats back for the endpoints before it to
+// fill first, as the rear-loaded and all-last ones do. The front-loaded one is not: it opens its
+// first place at once and mirrors the normal endpoints, so it takes chats even when there are no
+// normal ones, and so is never called out for having nothing to wait for.
+func waitsForEarlier(e *domain.Endpoint) bool {
+	return e.LoadClass == domain.ClassRearLoaded || e.LoadClass == domain.ClassAllLast
 }
 
 // noteURL records which endpoint first claimed a URL and warns when a later one repeats it.

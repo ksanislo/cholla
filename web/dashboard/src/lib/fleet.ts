@@ -60,7 +60,7 @@ export const parseSettings = guarded((raw: unknown): DashboardSettings | null =>
 
 export interface HostCard {
   // A host behind a linked gateway says the same as an own one, but for holds and issues.
-  endpoint: PeerHost & Partial<Pick<EndpointSummary, 'issues' | 'holds' | 'host_paused' | 'url' | 'join_at_percent' | 'models_from' | 'hosts' | 'peer'>>;
+  endpoint: PeerHost & Partial<Pick<EndpointSummary, 'issues' | 'holds' | 'host_paused' | 'url' | 'join_at_percent' | 'load_class' | 'models_from' | 'hosts' | 'peer'>>;
   load: EndpointLoad | null;
   links: SiteLink[];
   // The linked gateway that the host is behind.
@@ -77,6 +77,22 @@ export const isLink = (name: string, endpoints: EndpointSummary[]): boolean => n
 
 /** An endpoint's type. A linked gateway speaks like any other server, but is something else. */
 export const typeText = (e: Pick<EndpointSummary, 'type' | 'peer'>): string => (e.peer ? 'peer' : e.type);
+
+/** When an endpoint of a class gets new chats, for its card. Nothing for the normal one. */
+export const classText = (e: Pick<EndpointSummary, 'load_class'>): string => {
+  switch (e.load_class) {
+    case 'all-first':
+      return 'gets every new chat while it has a place';
+    case 'front-loaded':
+      return 'gets new chats before the normal ones, one place at a time';
+    case 'rear-loaded':
+      return 'gets new chats once the hosts before it are half full';
+    case 'all-last':
+      return 'gets a new chat only when every other host is full';
+    default:
+      return '';
+  }
+};
 
 /** Whether a linked gateway's hosts say themselves which models they have loaded. */
 export const hostsTellModels = (e: Pick<EndpointSummary, 'hosts'>): boolean => !!e.hosts?.some((h) => h.loaded_models);

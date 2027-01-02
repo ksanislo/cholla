@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -93,6 +95,83 @@ func TestEndpointsStatusHandler_AdditiveFields(t *testing.T) {
 	assert.Equal(t, int64(0), idle.MaxLatencyMs, "max_latency_ms zero-value for no traffic (A3 convention)")
 	assert.Nil(t, idle.AvgLatencyMs, "avg_latency_ms must be omitted for no traffic")
 	assert.Equal(t, int64(0), idle.ActiveConnections)
+}
+
+// Every endpoint names its class to whoever runs Olla, whether the config says one or not, and
+// a client is told neither the class nor the mark that says the same about the capacity plan.
+func TestEndpointsStatusHandler_LoadClass(t *testing.T) {
+	endpoints := []*domain.Endpoint{
+		{Name: "fast", Type: "ollama", URLString: "http://fast:11434", Status: domain.StatusHealthy, Priority: 100, LoadClass: domain.ClassAllFirst},
+		{Name: "plain", Type: "ollama", URLString: "http://plain:11434", Status: domain.StatusHealthy, Priority: 100, JoinAtPercent: 50},
+	}
+	app := &Application{
+		repository:     &mockStatusEndpointRepository{endpoints: endpoints},
+		statsCollector: &mockStatusStatsCollector{},
+		modelRegistry:  &mockStatusModelRegistry{},
+	}
+
+	classes := func(ctx context.Context) map[string]string {
+		var raw map[string]any
+		w := httptest.NewRecorder()
+		app.endpointsStatusHandler(w, httptest.NewRequest(http.MethodGet, "/internal/status/endpoints", nil).WithContext(ctx))
+		require.NoError(t, json.NewDecoder(w.Body).Decode(&raw))
+		list, _ := raw["endpoints"].([]any)
+		require.Len(t, list, 2)
+
+		got := map[string]string{}
+		for _, entry := range list {
+			first, _ := entry.(map[string]any)
+			class, hasClass := first["load_class"].(string)
+			mark, hasMark := first["join_at_percent"]
+			name := first["name"].(string)
+			switch {
+			case hasClass && hasMark:
+				got[name] = class + "/" + fmt.Sprint(mark)
+			case hasClass:
+				got[name] = class
+			case hasMark:
+				got[name] = fmt.Sprint(mark)
+			default:
+				got[name] = ""
+			}
+		}
+		return got
+	}
+
+	assert.Equal(t, map[string]string{"fast": "all-first", "plain": "normal/50"}, classes(t.Context()))
+	bob := &domain.Client{Name: "bob", Keychain: map[string]domain.ClientCredential{"fast": {}, "plain": {}}}
+	assert.Equal(t, map[string]string{"fast": "", "plain": ""}, classes(domain.WithClient(t.Context(), bob)))
+}
+
+// The list comes back in the order the page shows the hosts: by class, then by priority within
+// it, then by name.
+func TestEndpointsStatusHandler_SortedByClassThenPriority(t *testing.T) {
+	endpoints := []*domain.Endpoint{
+		{Name: "zz-last", Type: "ollama", URLString: "http://zz-last:11434", Status: domain.StatusHealthy, Priority: 100, LoadClass: domain.ClassAllLast},
+		{Name: "aa-first", Type: "ollama", URLString: "http://aa-first:11434", Status: domain.StatusHealthy, Priority: 10, LoadClass: domain.ClassAllFirst},
+		{Name: "mm", Type: "ollama", URLString: "http://mm:11434", Status: domain.StatusHealthy, Priority: 50},
+		{Name: "cc", Type: "ollama", URLString: "http://cc:11434", Status: domain.StatusHealthy, Priority: 90},
+		{Name: "bb", Type: "ollama", URLString: "http://bb:11434", Status: domain.StatusHealthy, Priority: 90},
+	}
+	app := &Application{
+		repository:     &mockStatusEndpointRepository{endpoints: endpoints},
+		statsCollector: &mockStatusStatsCollector{},
+		modelRegistry:  &mockStatusModelRegistry{},
+	}
+
+	var raw map[string]any
+	w := httptest.NewRecorder()
+	app.endpointsStatusHandler(w, httptest.NewRequest(http.MethodGet, "/internal/status/endpoints", nil))
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&raw))
+	list, _ := raw["endpoints"].([]any)
+	require.Len(t, list, len(endpoints))
+
+	var got []string
+	for _, entry := range list {
+		first, _ := entry.(map[string]any)
+		got = append(got, first["name"].(string))
+	}
+	assert.Equal(t, []string{"aa-first", "bb", "cc", "mm", "zz-last"}, got)
 }
 
 // The sanitised URL field must not echo userinfo or query strings even when

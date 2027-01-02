@@ -32,20 +32,42 @@ func TestAdmissionConfig(t *testing.T) {
 
 	const priority = "proxy:\n  load_balancer: priority\n"
 	for yaml, want := range map[string]string{
-		"proxy:\n  load_balancer: round-robin\n  queue:\n    enabled: true\n":        "load_balancer",
-		"proxy:\n  load_balancer: round-robin\n" + endpoint + "reserved_slots: 1\n":  "load_balancer",
-		priority + "  queue:\n    enabled: true\n    max_wait: 0s\n":                 "max_wait",
-		priority + "  queue:\n    enabled: true\n    age_step: -1s\n":                "age_step",
-		priority + "  queue:\n    enabled: true\n    max_queued_bytes: 0\n":          "max_queued_bytes",
-		priority + "  context_fit:\n    enabled: true\n    bytes_per_token: 0.5\n":   "bytes_per_token",
-		priority + endpoint + "reserved_slots: 2\n":                                  "max_active",
-		priority + endpoint + "reserved_slots: -1\n":                                 "reserved_slots",
-		priority + endpoint + "join_at_percent: 101\n":                               "join_at_percent",
-		priority + endpoint + "join_at_percent: -1\n":                                "join_at_percent",
-		"proxy:\n  load_balancer: round-robin\n" + endpoint + "join_at_percent: 5\n": "load_balancer",
-		priority + endpoint + "context_size: -1\n":                                   "context_size",
+		"proxy:\n  load_balancer: round-robin\n  queue:\n    enabled: true\n":           "load_balancer",
+		"proxy:\n  load_balancer: round-robin\n" + endpoint + "reserved_slots: 1\n":     "load_balancer",
+		priority + "  queue:\n    enabled: true\n    max_wait: 0s\n":                    "max_wait",
+		priority + "  queue:\n    enabled: true\n    age_step: -1s\n":                   "age_step",
+		priority + "  queue:\n    enabled: true\n    max_queued_bytes: 0\n":             "max_queued_bytes",
+		priority + "  context_fit:\n    enabled: true\n    bytes_per_token: 0.5\n":      "bytes_per_token",
+		priority + endpoint + "reserved_slots: 2\n":                                     "max_active",
+		priority + endpoint + "reserved_slots: -1\n":                                    "reserved_slots",
+		priority + endpoint + "join_at_percent: 101\n":                                  "join_at_percent",
+		priority + endpoint + "join_at_percent: -1\n":                                   "join_at_percent",
+		"proxy:\n  load_balancer: round-robin\n" + endpoint + "join_at_percent: 5\n":    "load_balancer",
+		priority + endpoint + "context_size: -1\n":                                      "context_size",
+		priority + endpoint + "load_class: first\n":                                     "load_class",
+		priority + endpoint + "load_class: rear-loaded\n        priority: 60\n":         "one",
+		priority + endpoint + "load_class: rear-loaded\n        join_at_percent: 50\n":  "one",
+		"proxy:\n  load_balancer: round-robin\n" + endpoint + "load_class: all-first\n": "load_balancer",
 	} {
 		_, err = loadRetryYAML(t, yaml)
 		require.ErrorContains(t, err, want, yaml)
 	}
+}
+
+// TestLoadClassSetting says that the word of an endpoint reaches the config as it is, and
+// that one that says nothing is left to the priority and join_at_percent as before.
+func TestLoadClassSetting(t *testing.T) {
+	cfg, err := loadRetryYAML(t, "proxy:\n  load_balancer: priority\n  queue:\n    enabled: true\n"+
+		"discovery:\n  static:\n    endpoints:\n"+
+		"      - url: http://localhost:8080\n        name: one\n        load_class: front-loaded\n"+
+		"      - url: http://localhost:8081\n        name: two\n        load_class: normal\n"+
+		"      - url: http://localhost:8082\n        name: three\n        priority: 60\n        join_at_percent: 50\n")
+	require.NoError(t, err)
+	assert.Empty(t, cfg.UnknownKeys)
+	endpoints := cfg.Discovery.Static.Endpoints
+	assert.Equal(t, "front-loaded", endpoints[0].LoadClass)
+	assert.Equal(t, "normal", endpoints[1].LoadClass)
+	assert.Empty(t, endpoints[2].LoadClass)
+	assert.Equal(t, 60, *endpoints[2].Priority)
+	assert.Equal(t, 50, endpoints[2].JoinAtPercent)
 }

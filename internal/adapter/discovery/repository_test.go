@@ -265,6 +265,32 @@ func TestLoadFromConfig_WithMinimalEndpoints(t *testing.T) {
 	}
 }
 
+// TestLoadFromConfig_LoadClass says that the word an endpoint gives reaches the balancer as
+// its class, and that one that says nothing is the normal one.
+func TestLoadFromConfig_LoadClass(t *testing.T) {
+	t.Parallel()
+
+	repo := NewStaticEndpointRepository()
+	endpoints := []config.EndpointConfig{
+		{Name: "fast", URL: "http://fast", LoadClass: "all-first"},
+		{Name: "front", URL: "http://front", LoadClass: "front-loaded"},
+		{Name: "plain", URL: "http://plain"},
+		{Name: "slow", URL: "http://slow", LoadClass: "rear-loaded"},
+		{Name: "last", URL: "http://last", LoadClass: "all-last"},
+	}
+	require.NoError(t, repo.LoadFromConfig(t.Context(), endpoints))
+	got, err := repo.GetAll(t.Context())
+	require.NoError(t, err)
+	require.Len(t, got, len(endpoints))
+	slices.SortFunc(got, func(a, b *domain.Endpoint) int { return strings.Compare(a.Name, b.Name) })
+	want := []domain.LoadClass{domain.ClassAllFirst, domain.ClassFrontLoaded, domain.ClassAllLast, domain.ClassNormal, domain.ClassRearLoaded}
+	for i, class := range want {
+		if got[i].LoadClass != class {
+			t.Errorf("%s is %q, want %q", got[i].Name, got[i].LoadClass, class)
+		}
+	}
+}
+
 // TestLoadFromConfig_ZeroPriorityRoundTrip is a regression test ensuring that an
 // endpoint configured with priority: 0 reaches the domain layer with Priority == 0,
 // not silently upgraded to the default (100).
@@ -914,8 +940,13 @@ func TestJoinsUnseen(t *testing.T) {
 	plain := func(name string, at, join int) config.EndpointConfig {
 		return config.EndpointConfig{Name: name, URL: "http://" + name, Priority: priority(at), JoinAtPercent: join}
 	}
+	classed := func(name, class string) config.EndpointConfig {
+		return config.EndpointConfig{Name: name, URL: "http://" + name, LoadClass: class}
+	}
 	swaps, slots, peer, sag := plain("swaps", 100, 0), plain("slots", 90, 0), plain("peer", 85, 0), plain("sag", 80, 50)
 	swaps.LoadedModelsURL, slots.SlotsURL, peer.Peer, sag.LoadedModelsURL = "/running", "/slots", true, "/health"
+	rearSays, frontSays := classed("rear", "rear-loaded"), classed("front", "front-loaded")
+	rearSays.LoadedModelsURL, frontSays.LoadedModelsURL = "/running", "/running"
 	for _, tt := range []struct {
 		name      string
 		endpoints []config.EndpointConfig
@@ -926,6 +957,9 @@ func TestJoinsUnseen(t *testing.T) {
 		{"one that is joined does not", []config.EndpointConfig{plain("a", 100, 0), swaps, sag}, []string{"a"}},
 		{"one that nobody asks about", []config.EndpointConfig{swaps, sag, plain("low", 10, 0)}, nil},
 		{"nobody joins", []config.EndpointConfig{plain("a", 100, 0), plain("b", 60, 0)}, nil},
+		{"a classed one that does not report", []config.EndpointConfig{classed("rear", "rear-loaded"), swaps}, []string{"rear"}},
+		{"a classed one that counts a silent one", []config.EndpointConfig{rearSays, plain("quiet", 100, 0)}, []string{"quiet"}},
+		{"a front-loaded one counts the normal ones", []config.EndpointConfig{frontSays, plain("quiet", 100, 0)}, []string{"quiet"}},
 	} {
 		var logged bytes.Buffer
 		repo := NewStaticEndpointRepository()
@@ -939,6 +973,45 @@ func TestJoinsUnseen(t *testing.T) {
 				got = append(got, gjson.Get(line, "endpoint").String())
 			}
 		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%s: warned about %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
+// The startup warnings know the classes: a waiting class with nothing before it to wait for is
+// called out, as a join_at_percent with nothing above it is.
+func TestJoinsNobody(t *testing.T) {
+	t.Parallel()
+	classed := func(name, class string) config.EndpointConfig {
+		return config.EndpointConfig{Name: name, URL: "http://" + name, LoadClass: class}
+	}
+	plain := func(name string, at int) config.EndpointConfig {
+		return config.EndpointConfig{Name: name, URL: "http://" + name, Priority: &at}
+	}
+	for _, tt := range []struct {
+		name      string
+		endpoints []config.EndpointConfig
+		want      []string
+	}{
+		{"a class with nothing before it", []config.EndpointConfig{classed("rear", "rear-loaded")}, []string{"rear"}},
+		{"a class with one before it", []config.EndpointConfig{classed("rear", "rear-loaded"), plain("fast", 100)}, nil},
+		{"only the one with nothing before it", []config.EndpointConfig{classed("last", "all-last"), classed("rear", "rear-loaded")}, []string{"rear"}},
+		{"a front-loaded one opens its first place at once", []config.EndpointConfig{classed("front", "front-loaded"), classed("last", "all-last")}, nil},
+	} {
+		var logged bytes.Buffer
+		repo := NewStaticEndpointRepository()
+		repo.SetLogger(logger.NewPlainStyledLogger(slog.New(slog.NewJSONHandler(&logged, nil))))
+		if err := repo.LoadFromConfig(t.Context(), tt.endpoints); err != nil {
+			t.Fatalf("%s: %v", tt.name, err)
+		}
+		var got []string
+		for line := range strings.Lines(logged.String()) {
+			if strings.Contains(line, "load_class does nothing") {
+				got = append(got, gjson.Get(line, "endpoint").String())
+			}
+		}
+		slices.Sort(got)
 		if !slices.Equal(got, tt.want) {
 			t.Errorf("%s: warned about %v, want %v", tt.name, got, tt.want)
 		}

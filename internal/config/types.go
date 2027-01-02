@@ -499,6 +499,10 @@ type EndpointConfig struct {
 	// reached it without Olla. Without LoadedModelsURL it is for a server that runs one model,
 	// such as llama.cpp's own, which then counts as loaded. Optional.
 	SlotsURL string `yaml:"slots_url"`
+	// LoadClass says when the endpoint takes new chats by its class: all-first, front-loaded,
+	// normal, rear-loaded or all-last. It stands in for priority and join_at_percent, which
+	// may not be set beside it. An endpoint that says nothing is normal.
+	LoadClass string `yaml:"load_class,omitempty"`
 	// HoldFiles pause the endpoint while any of them exists. A directory counts while it
 	// has a *.json file whose "until" time has not passed.
 	HoldFiles []string `yaml:"hold_files,omitempty"`

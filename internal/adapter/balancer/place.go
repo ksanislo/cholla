@@ -110,10 +110,11 @@ func (p *PrioritySelector) selectPlace(ctx context.Context, endpoints []*domain.
 	return chosen
 }
 
-// filedAmongEquals narrows picked to the endpoint with url if none has a higher priority.
+// filedAmongEquals narrows picked to the endpoint with url if none stands before it, which is
+// the order the classes and the priorities give.
 func filedAmongEquals(picked []*domain.Endpoint, url string) []*domain.Endpoint {
 	i := slices.IndexFunc(picked, func(e *domain.Endpoint) bool { return e.URLString == url })
-	if i < 0 || slices.ContainsFunc(picked, func(e *domain.Endpoint) bool { return e.Priority > picked[i].Priority }) {
+	if i < 0 || slices.ContainsFunc(picked, func(e *domain.Endpoint) bool { return e != picked[i] && after(picked[i], e) }) {
 		return picked
 	}
 	return []*domain.Endpoint{picked[i]}

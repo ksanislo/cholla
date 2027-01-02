@@ -64,6 +64,32 @@ describe('FleetCards', () => {
     expect(anchors.every((a) => a.rel.includes('noopener'))).toBe(true);
   });
 
+  it('names the class of a host on its card', async () => {
+    const other = { enabled: false, clients: [], endpoints: [] };
+    await show(
+      {
+        endpoints: [
+          { ...base, id: 'first', name: 'host-first', load_class: 'all-first', loaded_models: [] },
+          { ...base, id: 'front', name: 'host-front', load_class: 'front-loaded', loaded_models: [] },
+          { ...base, id: 'normal', name: 'host-normal', load_class: 'normal', loaded_models: [] },
+          { ...base, id: 'rear', name: 'host-rear', load_class: 'rear-loaded', loaded_models: [] },
+          { ...base, id: 'last', name: 'host-last', load_class: 'all-last', loaded_models: [] },
+        ],
+      },
+      other,
+      {}
+    );
+    const lines = [...part('hosts')!.querySelectorAll('article')].map((c) => c.textContent!.replace(/\s+/g, ' '));
+    expect(lines[0]).toContain('gets every new chat while it has a place');
+    expect(lines[1]).toContain('gets new chats before the normal ones, one place at a time');
+    expect(lines[2]).not.toContain('gets every new chat');
+    expect(lines[2]).not.toContain('before the normal ones');
+    expect(lines[2]).not.toContain('once the hosts before it are');
+    expect(lines[2]).not.toContain('only when every other host is full');
+    expect(lines[3]).toContain('gets new chats once the hosts before it are half full');
+    expect(lines[4]).toContain('gets a new chat only when every other host is full');
+  });
+
   it('shows what each host did over the last minutes, where the can-load line was', async () => {
     const other = { enabled: false, clients: [], endpoints: [] };
     const recent = { window_s: 300, turns: 12, turns_per_min: 2.4, read_tps: 48.2, write_tps: 12, total_write_tps: 30 };
