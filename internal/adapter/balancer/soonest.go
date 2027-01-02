@@ -55,20 +55,26 @@ func (p *PrioritySelector) pickSoonest(ctx context.Context, candidates []swapCan
 		}
 		return 0, false
 	}
+	// The quickest of what is measured comes first, as when nothing is measured nothing more
+	// need be found and the order of the day is not worth working out.
+	var best *domain.Endpoint
+	quickest := 0.0
+	for _, endpoint := range picked {
+		if seconds, ok := soonest(endpoint); ok && (best == nil || seconds < quickest) {
+			best, quickest = endpoint, seconds
+		}
+	}
+	if best == nil {
+		return picked // nothing measured at all, so nothing can be said about a gain
+	}
 	// The order of the day is what has to be beaten, and it is not the first of picked: that
 	// is only the order in which the steps that narrowed it found the hosts.
 	today := todayIs(candidates, picked)
 	worst, known := soonest(today)
 	if !known {
-		return picked // nothing measured there, so nothing can be said about the gain
+		return picked // nothing measured there, so the gain cannot be worked out
 	}
-	best, quickest := today, worst
-	for _, endpoint := range picked {
-		if seconds, ok := soonest(endpoint); ok && seconds < quickest {
-			best, quickest = endpoint, seconds
-		}
-	}
-	if best == today {
+	if today == best {
 		return picked
 	}
 	if saved := worst - quickest; saved > soonestSaved && saved > soonestShare*worst {
