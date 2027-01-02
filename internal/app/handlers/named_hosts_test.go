@@ -29,7 +29,9 @@ func TestNamedHosts_EveryRoute(t *testing.T) {
 	t.Parallel()
 	const chat, anthropicPath = "/olla/proxy/v1/chat/completions", "/olla/anthropic/v1/messages"
 	for _, passthrough := range []bool{true, false} {
-		f, h := newClientFleet(t, passthrough, func(c *config.Config) { c.Clients[0].ShowHosts = true })
+		f, h := newClientFleet(t, passthrough, func(c *config.Config) {
+			c.Clients[0].ShowHosts = config.ShowHostsFor(domain.HostView{Access: domain.HostsFull, Named: true})
+		})
 		vllm := f.providers[domain.ProfileVLLM]
 		for _, tt := range []struct {
 			name, path, key, model string
@@ -100,7 +102,9 @@ func TestNamedHosts_EveryRoute(t *testing.T) {
 // Whether a name exists here must not show in the answer.
 func TestNamedHosts_NamesCannotBeTriedOut(t *testing.T) {
 	t.Parallel()
-	_, h := newClientFleet(t, true, func(c *config.Config) { c.Clients[0].ShowHosts = true })
+	_, h := newClientFleet(t, true, func(c *config.Config) {
+		c.Clients[0].ShowHosts = config.ShowHostsFor(domain.HostView{Access: domain.HostsFull, Named: true})
+	})
 	answer := func(host string) (int, string) {
 		w := sendAs(h, http.MethodPost, "/olla/proxy/v1/chat/completions", aliceKey, chatBody("mistral-small3.2"), naming(host))
 		return w.Code, w.Body.String()

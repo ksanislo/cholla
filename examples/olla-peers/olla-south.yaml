@@ -87,7 +87,7 @@ clients:
   # they came from there.
   - name: north-main
     key_file: "/etc/olla/clients/north-main.key"
-    # show_hosts: true           # let the north dashboard show the hosts below
+    # show_hosts: true           # let the north dashboard show the hosts below; "limited" for its own share only
     max_rank: 5
     keychain:
       gpu-1: { key_file: "/etc/olla/hosts/north-main@gpu-1.key" }

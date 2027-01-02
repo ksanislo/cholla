@@ -73,9 +73,25 @@ func (a *Application) fleetReport(ctx context.Context) *domain.FleetReport {
 	report.Waits = a.Config.Proxy.Queue.Enabled
 	report.Recalls = report.Waits && a.giveBackFn != nil
 	report.Cholla = version.Version // nothing new to anyone who may ask: /version says it to the same keys
+	limitReport(&report, domain.ClientFrom(ctx))
 	report.Revision = revisionOf(&report)
 	report.Changing = beingChanged() // no news to wait for, only to be found by who asks
 	return &report
+}
+
+// limitReport takes out the room this Olla has: how many slots are free over all its hosts and
+// on each name, and what a full host would still take. A client that sees only its own share
+// keeps the names it may use and what it has of the hosts, and nothing of the rest. It is done
+// before the revision, so that a change of the room is no news to it.
+func limitReport(report *domain.FleetReport, client *domain.Client) {
+	if client == nil || client.Hosts.Access != domain.HostsLimited {
+		return
+	}
+	report.Free = 0
+	for i := range report.Models {
+		model := &report.Models[i]
+		model.Slots, model.Free, model.Places, model.Overtake = domain.FleetSlots{}, 0, 0, nil
+	}
 }
 
 // beingChanged reports whether the deploy tool is at work here. It says so with a file in the

@@ -48,6 +48,9 @@ type Config struct {
 	Quality       QualityConfig `yaml:"quality,omitempty"`
 	// Clients are the users of Olla and their keys. Empty means no key is needed.
 	Clients []ClientConfig `yaml:"clients,omitempty"`
+	// LimitGroups are limits that several clients share, by name, for the clients that name
+	// one in limit_group. Empty means every client is limited on its own.
+	LimitGroups map[string]LimitGroupConfig `yaml:"limit_groups,omitempty"`
 	// QualityTiers ranks models, best tier first, for requests that name a minimum tier.
 	QualityTiers     []QualityTier       `yaml:"quality_tiers,omitempty"`
 	UnknownKeys      []UnknownKey        `yaml:"-"` // keys in the file that nothing reads

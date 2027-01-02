@@ -82,8 +82,12 @@ discovery:
 
 # Who may use this Olla. Each user has one key here and one per host, so hosts can tell
 # users apart. An endpoint missing from a keychain is never used for that user.
+#
+# limit_groups:                 # uncomment to give the two users of this site one limit
+#   north: {max_concurrent: 8, hosts: {gpu-1: 4}}
 clients:
   - name: north-main
+#    limit_group: north
     key_file: "/etc/olla/clients/north-main.key"
     keychain:
       gpu-1: { key_file: "/etc/olla/hosts/north-main@gpu-1.key" }
@@ -100,7 +104,7 @@ clients:
   # they came from there.
   - name: south-main
     key_file: "/etc/olla/clients/south-main.key"
-    # show_hosts: true           # let the south dashboard show the hosts below
+    # show_hosts: true           # let the south dashboard show the hosts below; "limited" for its own share only
     max_rank: 5
     keychain:
       gpu-1: { key_file: "/etc/olla/hosts/south-main@gpu-1.key" }

@@ -63,6 +63,8 @@ clients:
 
 `max_concurrent` is how many of a client's requests may run at once, over all endpoints. In a keychain entry it is the limit on that endpoint. A request counts from when it is given to a host until its answer ends, for whatever reason. One that waits does not count.
 
+Several clients can share one limit with [`limit_group`](../configuration/clients.md#limit-groups), which counts over all of them together.
+
 Without the queue, a request over the limit gets `429` with `Retry-After: 5`. With it, the request waits. One that is over the limit of one endpoint only goes to another.
 
 ## Places kept free

@@ -97,6 +97,8 @@ type Admission struct {
 	// kick wakes the dispatcher when a place was given back.
 	kick    chan struct{}
 	clients map[string]*clientLoad
+	// groups counts what the clients of each limit_group have together, by its name.
+	groups map[string]*groupLoad
 	// contexts holds the running requests of each endpoint, by URL, whose length is known.
 	contexts map[string]map[*contextPlace]struct{}
 	// waitedFor holds, by URL, the endpoints where a request waits that has its turn before
@@ -129,17 +131,66 @@ type clientLoad struct {
 	// closing ends the waits at peers, with the shutdown or when the client is removed.
 	closing context.Context
 	// limits is the client as last seen; nil without client keys.
-	limits  *domain.Client
+	limits *domain.Client
+	// group are the counts that this client shares with the others of its limit_group, nil
+	// when it stands alone.
+	group *groupLoad
+	end   context.CancelCauseFunc
+	// running, inLine, handed, total and waiting are its own.
+	usage
+	notStarted domain.NotStarted
+	waiting    int
+}
+
+func newUsage() usage { return usage{running: make(map[string]int), inLine: make(map[string]int)} }
+
+// groupLoad is what the clients of one limit_group have together, so that a side with several
+// keys does not get one limit for each of them.
+type groupLoad struct {
+	// limits are those of the last client of the group that was seen, as with a client's own.
+	limits *domain.LimitGroup
+	usage
+}
+
+// usage counts the requests that one client, or one group of clients, has running and in line.
+// Everything in it belongs to Admission's lock.
+type usage struct {
 	running map[string]int // by endpoint name
 	// inLine are those that wait at a peer, by its name. They may begin at any time, so they
-	// count for the client's limits.
+	// count for the limits as much as those that run.
 	inLine map[string]int
-	end    context.CancelCauseFunc
-	// notStarted counts since the start.
-	notStarted domain.NotStarted
-	handed     int // all of inLine
-	total      int
-	waiting    int
+	// handed is all of inLine.
+	handed int
+	total  int
+}
+
+// begin counts a request on endpoint until release is called.
+func (u *usage) begin(host string) {
+	u.total++
+	u.running[host]++
+}
+
+// release ends what begin counted.
+func (u *usage) release(host string) {
+	u.total--
+	if u.running[host]--; u.running[host] == 0 {
+		delete(u.running, host)
+	}
+}
+
+// join counts a request that waits at a peer. It may begin at any time, so it counts for the
+// limits as much as one that runs.
+func (u *usage) join(host string) {
+	u.handed++
+	u.inLine[host]++
+}
+
+// leave ends what join counted.
+func (u *usage) leave(host string) {
+	u.handed--
+	if u.inLine[host]--; u.inLine[host] == 0 {
+		delete(u.inLine, host)
+	}
 }
 
 // handover is a request that waits at a peer.
@@ -148,6 +199,9 @@ type handover struct {
 	askAfter time.Time
 	// w has a ticket of its own, since the request goes on using the other.
 	w *waiter
+	// group is the limit group of the request as it went in line, which it leaves when its
+	// wait ends, whichever that is by then.
+	group *groupLoad
 	// recall tells the request that it is to come back, nil if the peer cannot be asked. It is
 	// not sent before askAfter, asked counts how often it was in vain.
 	recall chan struct{}
@@ -225,6 +279,7 @@ func NewAdmission(selector domain.EndpointSelector, priority *PrioritySelector, 
 		logger:           log,
 		kick:             make(chan struct{}, 1),
 		clients:          make(map[string]*clientLoad),
+		groups:           make(map[string]*groupLoad),
 		contexts:         make(map[string]map[*contextPlace]struct{}),
 		late:             make(map[string]time.Time),
 		turns:            make(map[string]keptTurn),
@@ -271,29 +326,73 @@ func (a *Admission) load(client *domain.Client) *clientLoad {
 	}
 	load, ok := a.clients[name]
 	if !ok {
-		load = &clientLoad{running: make(map[string]int), inLine: make(map[string]int)}
+		load = &clientLoad{usage: newUsage()}
 		load.closing, load.end = context.WithCancelCause(a.closing)
 		a.clients[name] = load
 	}
 	load.seen(client, a.closing)
+	a.bind(load, client)
 	return load
 }
 
-// full reports whether the client has all the requests running that it may, besides w.
+// bind puts load in the counts of the limit group that its client names now, and takes it out
+// of the one it was in when the client no longer names any. The caller holds the lock.
+func (a *Admission) bind(load *clientLoad, client *domain.Client) {
+	current, valid := client.Current()
+	a.setGroup(load, current, valid)
+}
+
+// setGroup is bind for a client that has already been looked up. The caller holds the lock.
+func (a *Admission) setGroup(load *clientLoad, current *domain.Client, valid bool) {
+	if !valid {
+		return // an old request must not move its group
+	}
+	if current == nil || current.Group == nil {
+		load.group = nil
+		return
+	}
+	group, ok := a.groups[current.Group.Name]
+	if !ok {
+		group = &groupLoad{usage: newUsage()}
+		a.groups[current.Group.Name] = group
+	}
+	group.limits = current.Group
+	load.group = group
+}
+
+// full reports whether the client, or the group it belongs to, has all the requests running
+// that it may.
 func (c *clientLoad) full(w *waiter) bool {
 	others := c.total + c.handed
 	if w != nil && w.handover != nil {
 		others--
 	}
-	return c.limits != nil && c.limits.MaxConcurrent > 0 && others >= c.limits.MaxConcurrent
+	if c.limits != nil && c.limits.MaxConcurrent > 0 && others >= c.limits.MaxConcurrent {
+		return true
+	}
+	if group := c.group; group != nil && group.limits != nil && group.limits.MaxConcurrent > 0 {
+		there := group.total + group.handed
+		if w != nil && w.handover != nil && w.handover.group == group {
+			// It leaves the peer's line to take a place here, so its own count does not grow.
+			there--
+		}
+		return there >= group.limits.MaxConcurrent
+	}
+	return false
 }
 
 func (c *clientLoad) fullOn(endpoint *domain.Endpoint) bool {
-	if c.limits == nil {
-		return false
+	if c.limits != nil {
+		limit := c.limits.Keychain[endpoint.Name].MaxConcurrent
+		if limit > 0 && c.running[endpoint.Name]+c.inLine[endpoint.Name] >= limit {
+			return true
+		}
 	}
-	limit := c.limits.Keychain[endpoint.Name].MaxConcurrent
-	return limit > 0 && c.running[endpoint.Name]+c.inLine[endpoint.Name] >= limit
+	if group := c.group; group != nil && group.limits != nil {
+		limit := group.limits.Hosts[endpoint.Name]
+		return limit > 0 && group.running[endpoint.Name]+group.inLine[endpoint.Name] >= limit
+	}
+	return false
 }
 
 // contextFits reports whether endpoint has the memory left for a request of so many tokens.
@@ -320,14 +419,19 @@ func (a *Admission) contextFits(endpoint *domain.Endpoint, tokens int64) bool {
 // conversation's turn has ended. The caller holds the lock.
 func (a *Admission) occupy(load *clientLoad, endpoint *domain.Endpoint, ticket *domain.Ticket, rank int, turn *turnEnd) *domain.Place {
 	leave := a.fill(endpoint, ticket, rank)
-	load.total++
-	load.running[endpoint.Name]++
+	// The group is taken now, so that a client that has left one in the config still gives
+	// back what it took from it.
+	group := load.group
+	load.begin(endpoint.Name)
+	if group != nil {
+		group.begin(endpoint.Name)
+	}
 	return domain.NewPlace(endpoint, func() {
 		turn.note()
 		a.mu.Lock()
-		load.total--
-		if load.running[endpoint.Name]--; load.running[endpoint.Name] == 0 {
-			delete(load.running, endpoint.Name)
+		load.release(endpoint.Name)
+		if group != nil {
+			group.release(endpoint.Name)
 		}
 		leave()
 		a.mu.Unlock()
@@ -1034,7 +1138,7 @@ func (a *Admission) handedTo(endpoint *domain.Endpoint) (waiting int64) {
 // holds the lock.
 func (a *Admission) handOver(w *waiter, endpoint *domain.Endpoint, turn *turnEnd) *domain.Place {
 	stands, ticket := *w, *w.ticket
-	h := &handover{since: w.since.Add(-w.ticket.Waited), w: &stands, peer: endpoint}
+	h := &handover{since: w.since.Add(-w.ticket.Waited), w: &stands, peer: endpoint, group: w.load.group}
 	stands.ticket, stands.handover = &ticket, h
 	if w.recalls {
 		h.recall = make(chan struct{}, 1)
@@ -1042,8 +1146,10 @@ func (a *Admission) handOver(w *waiter, endpoint *domain.Endpoint, turn *turnEnd
 	a.handed[h] = struct{}{}
 	a.queuedBytes += w.ticket.BodyBytes
 	w.load.waiting++
-	w.load.handed++
-	w.load.inLine[endpoint.Name]++
+	w.load.join(endpoint.Name)
+	if h.group != nil {
+		h.group.join(endpoint.Name)
+	}
 	place := domain.NewPlace(endpoint, func() {
 		a.mu.Lock()
 		waited := a.leaveLine(h)
@@ -1080,9 +1186,9 @@ func (a *Admission) leaveLine(h *handover) bool {
 	delete(a.handed, h)
 	a.queuedBytes -= h.w.ticket.BodyBytes
 	h.w.load.waiting--
-	h.w.load.handed--
-	if h.w.load.inLine[h.peer.Name]--; h.w.load.inLine[h.peer.Name] == 0 {
-		delete(h.w.load.inLine, h.peer.Name)
+	h.w.load.leave(h.peer.Name)
+	if h.group != nil {
+		h.group.leave(h.peer.Name)
 	}
 	return true
 }

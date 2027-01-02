@@ -88,12 +88,18 @@ The dashboard can show each host behind a peer like one of your own: a card with
 clients:
   - name: north-gateway
     key_file: /etc/olla/clients/north-gateway.key
-    show_hosts: true          # default: false
+    show_hosts: true          # true (the default), "limited", or false
     keychain:
       gpu-1: {key_file: /etc/olla/keys/north@gpu-1.key}
 ```
 
-It is off by default, and without `clients` nothing is sent. Both sides need version 0.11.0. A version before that does not start with `show_hosts` in its config, so take it out before you go back to one.
+Without `clients` nothing is sent. Both sides need version 0.11.0. A version before that does not start with `show_hosts` in its config, so take it out before you go back to one.
+
+`show_hosts` says how much of it that gateway sees:
+
+- **`true`, and nothing written** (the default since 0.17.0): all of it, as listed below. Writing nothing gives no more than this: such a client still may not [ask for a host by name](../api-reference/fleet.md#named-hosts), which needs `true`.
+- **`"limited"`**: each host with its name, its state and whether it takes requests, the models this client may use with their abilities and context, and [its own share](../api-reference/fleet.md#for-choosing-a-host) of the host. Nothing of all its places, of what others run there, or of the machine.
+- **`false`**: none of them, as before 0.17.0. This is the line that puts a client back to seeing nothing.
 
 The [Requests](request-statistics.md) page names the machine that answered a request that went through the peer, with "via peer NAME" below it. Only where the report lists the peer's hosts, so `show_hosts` is needed for it too. A client's key is told neither the hosts nor which machine answered.
 
@@ -104,13 +110,14 @@ The [Requests](request-statistics.md) page names the machine that answered a req
 - Its loaded models, since when, and whether they are in use.
 - The models it could load, with their other names, size, format, context, places, abilities, speed and load time.
 - What it says about itself: program, version, start time, memory and cards with their use, the progress of a load, why it cannot load, and its last errors in its own words, without addresses and with only the last part of absolute paths. A text that names a filtered model is left out, and only the error's code is sent.
+- With `?share=` next to `hosts`, what that client may use of each host: how many places it could have there and how many more it could begin on now. Your own dashboard uses this to say, on the card of each host behind a peer, how much of it is in use.
 
 **What the other side may ask for.** With `show_hosts` that client may also send a request for one of these hosts by name, or for the first of several that has a place. It gets no host that it could not get before: its keychain, limits, `max_rank`, `model_filter` and your holds count as always. If none of the named hosts may take the request, it waits or is refused, and no other host gets it. Cholla does not send such requests itself yet. The format is in [the API reference](../api-reference/fleet.md#named-hosts).
 
 **What is never sent:** addresses, keys, headers, the files and notes of holds, names of clients, anything about single requests, when a model was last needed, and models that a [`model_filter`](../configuration/filters.md) keeps away. Whoever has the client's key can read all this, not only the other gateway's dashboard.
 
 - **Only one gateway deep.** A gateway passes on its own hosts, never those of its peers, so two that list each other do not get their own back.
-- **It is for display.** Requests still go to the peer as one endpoint, and the gateway there picks the host. What you set for the peer here, such as `max_active` or a hold, counts for all its hosts together. The dashboard shows it on the card of each host, with "shared by 2 hosts" at a limit that several have together.
+- **It is for display.** Requests still go to the peer as one endpoint, and the gateway there picks the host. What you set for the peer here, such as `max_active` or a hold, counts for all its hosts together. The dashboard shows it on the card of each host, with "shared by 2 hosts" at a limit that several have together. Beside it, when the peer tells one, is what this Olla may use there: `2 / 4 in use of the places allowed here`.
 - **Names may be the same on both sides,** also those of a gateway and a host behind it. To put a link on such a host's card, write `endpoint: other-site/gpu-1` in [`dashboard.links`](../configuration/dashboard.md#title-and-links).
 - **On your side, clients do not see these hosts,** only those who may see the whole dashboard.
 - **If the peer is silent,** its hosts show as `unknown` within about 35 seconds, or sooner once it counts as down. A peer whose hosts are all held or loading gets no requests, but is still asked about them every 5 seconds.

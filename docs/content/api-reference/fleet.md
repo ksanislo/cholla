@@ -89,7 +89,7 @@ A request for a [task with a `context`](../concepts/model-ranking.md#context-siz
 
 ## Hosts
 
-With `?hosts=<hosts_revision>` a client with [`show_hosts`](../concepts/peers.md#hosts) also gets the hosts that it may use, up to 64. Leave the value empty the first time. For everybody else the parameter does nothing.
+With `?hosts=<hosts_revision>` a client with [`show_hosts`](../concepts/peers.md#hosts) also gets the hosts that it may use, up to 64. Leave the value empty the first time. For everybody else the parameter does nothing. A client with `show_hosts: "limited"` gets each host without its `places`, `loaded_models` and `details.host`, and with only `name`, `type`, `status`, `paused`, `revision`, its `for_you` and `details.models` without `slots` or `load_s`; the report itself then has no `free`, and no `slots`, `free`, `places` or `overtake` on its models. A client with `show_hosts: false` gets none of the hosts.
 
 | Field | Description |
 |---|---|
@@ -119,7 +119,9 @@ With `states=` next to `hosts`, also empty the first time, the same client gets 
 | `hosts[].for_you.queued` | Requests that wait inside the host |
 | `hosts[].for_you.context_total`, `context_active` | Tokens that fit in its memory, and those of running requests |
 
-`for_you` is absent when places are not counted. The limit of the client counts for all its hosts together, so do not add up `free`.
+With `share=` next to `hosts`, also empty the first time, the caller gets `for_you` of each host and nothing else changes. This is for display: the gateway asks for it to say on the card of each host behind a peer what may be used of it from there.
+
+`for_you` is absent when places are not counted. The limit of the client counts for all its hosts together, so do not add up `free`. The limits of a [`limit_group`](../configuration/clients.md#limit-groups) count as the client's own.
 
 Name the states that you have in `states=<state>.<state>`, and only hosts that have changed since are sent. The `revision` of this report also changes with places, holds, loaded models and the queue of each host, so a request with `wait` ends at once then. Memory, context and the progress of a load change all the time. They come with the next answer, and context only when it has moved by about a sixteenth.
 
