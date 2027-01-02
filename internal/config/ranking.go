@@ -577,7 +577,7 @@ func (c *Config) readRanking() error {
 
 func (c *Config) loadRanking() error {
 	needsPriority := c.ModelRankingFile != "" || c.Quality.DowngradeAfter > 0
-	needsRanking := c.Quality.DowngradeAfter > 0
+	needsRanking := c.Quality.DowngradeAfter > 0 || c.Quality.RecentNeed > 0
 	for i := range c.Clients {
 		if c.Clients[i].AnyModel != "" && c.ModelRankingFile == "" {
 			return fmt.Errorf("client %q: any_model names a task, which needs a model_ranking_file", c.Clients[i].Name)
@@ -591,7 +591,7 @@ func (c *Config) loadRanking() error {
 	case c.ModelRankingFile != "" && len(c.QualityTiers) > 0:
 		return errors.New("model_ranking_file and quality_tiers are both set; use exactly one")
 	case needsRanking && c.ModelRankingFile == "" && len(c.QualityTiers) == 0:
-		return errors.New("quality.downgrade_after and clients[].or_better need a model_ranking_file")
+		return errors.New("quality.downgrade_after, quality.recent_need and clients[].or_better need a model_ranking_file")
 	case needsPriority && c.Proxy.LoadBalancer != queueLoadBalancer:
 		return fmt.Errorf("model_ranking_file, quality.downgrade_after and clients[].or_better need proxy.load_balancer %q, got %q",
 			queueLoadBalancer, c.Proxy.LoadBalancer)

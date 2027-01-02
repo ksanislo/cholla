@@ -148,10 +148,10 @@ func TestDefaultsThatDependOnOthers(t *testing.T) {
 
 func TestRoutingInForceSaysWhatIsOff(t *testing.T) {
 	cfg := DefaultConfig()
-	assert.Equal(t, "[load_balancer priority queue_max_wait 20m0s sticky_sessions on context_fit on load_empty_at_percent 50 downgrade_after off]",
+	assert.Equal(t, "[load_balancer priority queue_max_wait 20m0s sticky_sessions on context_fit on load_empty_at_percent 50 downgrade_after off recent_need off]",
 		fmt.Sprint(cfg.RoutingInForce()))
 	cfg.Proxy.LoadBalancer = "round-robin"
 	cfg.settleDefaults(nil)
-	assert.Equal(t, "[load_balancer round-robin queue_max_wait off sticky_sessions off context_fit off load_empty_at_percent off downgrade_after off]",
+	assert.Equal(t, "[load_balancer round-robin queue_max_wait off sticky_sessions off context_fit off load_empty_at_percent off downgrade_after off recent_need off]",
 		fmt.Sprint(cfg.RoutingInForce()))
 }

@@ -119,5 +119,6 @@ func (c *Config) RoutingInForce() []any {
 		"context_fit", or(c.Proxy.ContextFit.Enabled, "on"),
 		"load_empty_at_percent", or(affinity.LoadEmptyAtPercent > 0, affinity.LoadEmptyAtPercent),
 		"downgrade_after", or(c.Quality.DowngradeAfter > 0, c.Quality.DowngradeAfter),
+		"recent_need", or(c.Quality.RecentNeed > 0, c.Quality.RecentNeed),
 	}
 }
