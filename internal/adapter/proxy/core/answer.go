@@ -23,7 +23,10 @@ const (
 	maxAnswerBody = 8 << 20
 
 	// maxPeerAnswerName bounds the names that another gateway's answer gives about the
-	// machine that answered and the model that answered there.
+	// machine that answered and the model that answered there. It is meant to be read with
+	// the bounds the peer's own report keeps to: cleanNote in discovery cuts a host name at
+	// 120 runes and domain.MaxFleetHosts keeps at most 64 hosts, so a name past those can
+	// never match the report, and the machine stays unknown however it is spelled here.
 	maxPeerAnswerName = 128
 )
 
