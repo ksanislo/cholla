@@ -87,7 +87,7 @@
 
 {#snippet hostCell(link: string, behind: string)}
   {@const linked = isLink(link)}
-  <td class="request-party" title={hostText(link, behind, linked)}>{behind || (!linked && link) || DASH}{#if behind || linked}<div class="request-dim request-via">via {link}</div>{/if}</td>
+  <td class="request-party" title={hostText(link, behind, linked)}>{behind || (!linked && link) || DASH}{' '}{#if behind || linked}<div class="request-dim request-via">via {link}</div>{/if}</td>
 {/snippet}
 
 {#snippet summaryTable(rows: SummaryRow[], columns: Column[], ofModels: boolean)}
