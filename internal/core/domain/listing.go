@@ -90,16 +90,19 @@ func (a *Availability) ModelNames() ModelNames {
 	return ModelNames{}
 }
 
-// namesOf folds one listing of the backend's models into the table.
+// namesOf folds one listing of the backend's models into the table. Two listed names that
+// differ only by case fold to no spelling, so each stays as it was asked: there is no way
+// to tell which of them a name in another case stands for.
 func namesOf(models []InstalledModel, known map[string]string) ModelNames {
 	var names ModelNames
 	if len(known) == 0 && len(models) == 0 {
 		return names
 	}
-	spelling := make(map[string]string, len(models))
-	for _, model := range models {
-		spelling[strings.ToLower(model.Name)] = model.Name
+	entries := make([]nameEntry, 0, len(models))
+	for i := range models {
+		entries = append(entries, nameEntry{strings.ToLower(models[i].Name), models[i].Name})
 	}
+	spelling := foldOwn(entries)
 	size := len(spelling) + len(known)
 	// A model's own name stands in the map too, under the lower case it is looked up by, so
 	// that a request under another case finds the spelling the backend lists for it.
