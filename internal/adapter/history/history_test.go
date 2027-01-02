@@ -123,6 +123,21 @@ func TestHistogram_Ends(t *testing.T) {
 	}
 }
 
+func TestHistogram_APercentileOfTwo(t *testing.T) {
+	t.Parallel()
+	// A group of two showed a median turn of 0.6 s beside 2.2 s of writing. The writing is a
+	// share of the mean turn, so no turn of that group can have been the whole of it: the
+	// percentile of two turns lies between them, however far apart the buckets are.
+	var h histogram
+	h.add(0.6)
+	h.add(3.8)
+	assert.InDelta(t, 2.2, h.quantile(0.5), 0.3)
+	assert.InDelta(t, 3.48, h.quantile(0.9), 0.3)
+	spread := h.spread()
+	require.NotNil(t, spread)
+	assert.Greater(t, spread.Median, spread.Mean*0.5)
+}
+
 func TestHistory_SurvivesRestart(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
