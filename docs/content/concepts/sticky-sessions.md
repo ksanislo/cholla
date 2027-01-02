@@ -116,6 +116,18 @@ With the [queue](queueing.md) enabled, a chat waits for its own host while that 
 
 The new host is chosen by the usual rules, so it may have a lower priority. It must have a suitable model loaded: a move never loads one. If no such host is free, the chat waits on and takes the first place it can get. With `max_wait_seconds: 0` it moves only at the end of the queue's `max_wait`. A request from another Olla cannot wait here, so it goes to a free host at once.
 
+## When a host fails a chat {#failure}
+
+A host that answers a chat with a 5xx, an error event in the stream, or a connection break leaves that chat on a different host for the next ten minutes. This keeps a conversation away from a host that has proved unreliable, without waiting for health checks to mark it unhealthy.
+
+- **What counts as a failure**: a 5xx response, an error event in a streaming response, or a connection break before any answer text reaches the client. A 4xx is the client's fault and does not move the chat.
+- **Where the chat goes**: the next turn is routed to another host that has the model, chosen by the usual rules. If no other host is available, the chat stays on the failed host.
+- **How long the exclusion lasts**: ten minutes from the failure. After that, the chat may return to the host if it is healthy again.
+- **The `engine_crashed` exception**: when a host reports that its engine crashed (`error.code: engine_crashed` or the Saguaro `ERR-10` code), the chat stays on that host. The crash may have been caused by the request itself, and sending it elsewhere would only crash the next host too.
+- **Repeated failures across chats**: when three different chats fail on the same host within five minutes and none succeeds in between, Olla logs a warning. This helps operators notice a host that is failing multiple conversations, not just one.
+
+The failure record is kept with the chat's pin, using the same LRU bounds and TTL as the session store. A chat with no key source configured has no pin and is not affected.
+
 ## Going back to a better host {#return}
 
 A chat that began while the main host was away or full would otherwise stay on a smaller one for as long as it lasts. With the [queue](queueing.md) enabled, its next turn goes to a host with a higher `priority` (`repin`) when that host is allowed for the request, has the model or a better suitable one loaded, and has a free place and enough context. This never loads a model.
