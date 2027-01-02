@@ -43,9 +43,11 @@ func TestJoin_AtTheMark(t *testing.T) {
 		{"below the mark", []int{16, 2}, []int{0, 50}, []int{7, 0}, "a"},
 		{"at the mark", []int{16, 2}, []int{0, 50}, []int{8, 0}, "b"},
 		{"it is the fuller one then", []int{16, 2}, []int{0, 50}, []int{9, 2}, "a"},
-		{"and the emptier one again", []int{16, 2}, []int{0, 50}, []int{12, 1}, "b"},
+		// Its second place waits for all of a, although b is the emptier by share.
+		{"and the emptier one, but not its second place", []int{16, 2}, []int{0, 50}, []int{12, 1}, "a"},
 		{"equal shares", []int{16, 2}, []int{0, 50}, []int{8, 1}, "a"},
-		{"a small host with a big one behind it", []int{2, 16}, []int{0, 50}, []int{1, 7}, "b"},
+		// With 7 of 16 running, its next is the eighth place, which opens at 73 % of a.
+		{"a small host with a big one behind it", []int{2, 16}, []int{0, 50}, []int{1, 7}, "a"},
 		{"all places of the others count", []int{16, 2, 4}, []int{0, 0, 50}, []int{8, 0, 0}, "a"},
 		{"of two hosts", []int{16, 2, 4}, []int{0, 0, 50}, []int{9, 0, 0}, "c"},
 		{"without the setting", []int{16, 2}, nil, []int{15, 0}, "a"},
@@ -156,7 +158,8 @@ func TestJoin_Peer(t *testing.T) {
 		{"below the mark", 0, 2, 3, "a"},
 		{"at the mark", 0, 2, 4, "b"},
 		{"half of what it has for us is in use", 1, 1, 4, "a"},
-		{"and the main host is fuller", 1, 1, 5, "b"},
+		// What it has left is its second place, which waits for all of a.
+		{"and the main host is fuller", 1, 1, 5, "a"},
 		{"nothing left there", 0, 0, 7, "a"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

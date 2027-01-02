@@ -79,11 +79,32 @@ func filled(views []joinView, counts func(*joinView) bool) (used, places int64, 
 func heldBack(views []joinView) []*domain.Endpoint {
 	var held []*domain.Endpoint
 	for i := range views {
-		if e := views[i].endpoint; e.JoinAtPercent > 0 && !othersReach(e, views, e.JoinAtPercent) {
+		if e := views[i].endpoint; e.JoinAtPercent > 0 && !mayJoin(views[i], views) {
 			held = append(held, e)
 		}
 	}
 	return held
+}
+
+// mayJoin reports whether the usable endpoints with a higher priority than self are in use
+// to the share at which its next free place opens.
+//
+// An endpoint fills up one place at a time rather than all at once, so that two chats at
+// once do not make a slow host slow for both: place k of n opens once those before it are
+// J + (100-J)*(k-1)/(n-1) full, k counting what runs there now plus this one. With a single
+// place, or with no limit at all, that mark is J alone, as it has always been.
+func mayJoin(self joinView, views []joinView) bool {
+	used, places, limited := filled(views, func(v *joinView) bool { return v.usable && v.endpoint.Priority > self.endpoint.Priority })
+	if !limited {
+		return false
+	}
+	steps := max(1, self.fill.places-1)
+	// The share as points over steps, so that n places of J compare without rounding.
+	points := int64(self.endpoint.JoinAtPercent) * steps
+	if taken := min(self.fill.used, steps); taken > 0 {
+		points += int64(100-self.endpoint.JoinAtPercent) * taken
+	}
+	return used*100*steps >= points*places
 }
 
 // holdBack blocks the candidates that may not join yet.
