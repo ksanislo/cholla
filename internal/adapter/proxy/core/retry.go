@@ -326,13 +326,9 @@ func (h *RetryHandler) ExecuteWithRetry(
 		connErrCount++
 
 		var refunded int
-		// Kept apart from lost because every host of Olla's own hands back nil there: a later
-		// failure says nothing against a peer whose line already broke, and so must not clear it.
-		var lostHere error
-		availableEndpoints, refunded, err, lostHere = h.afterConnectionFailure(ctx, r, &turn, endpoint, started, lastErr, attemptCount, availableEndpoints, maxRetries)
-		if lostHere != nil {
-			lost = lostHere
-		}
+		var lostLink error
+		availableEndpoints, refunded, err, lostLink = h.afterConnectionFailure(ctx, r, &turn, endpoint, started, lastErr, attemptCount, availableEndpoints, maxRetries)
+		lost = keepLost(lost, lostLink)
 		if err != nil {
 			return err
 		}
@@ -362,6 +358,15 @@ func (h *RetryHandler) afterNoContact(w *ResponseStartedWriter, available []*dom
 		return h.removeFailedEndpoint(available, endpoint), cause, true
 	}
 	return available, cause, false
+}
+
+// keepLost says what stands of a line lost at a peer. Every host of Olla's own hands back nil,
+// and a failure at one of them says nothing against a peer whose line already broke.
+func keepLost(lost, here error) error {
+	if here != nil {
+		return here
+	}
+	return lost
 }
 
 // lostAtPeer picks what to answer once the loop is done. A host at a peer may have begun the
