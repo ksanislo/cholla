@@ -254,7 +254,7 @@ proxy:
 |-------|------|---------|-------------|
 | `model_affinity.hot_overflow` | integer | `2` | Priority balancer with `loaded_models_url` only: requests above its limit that an endpoint already holding the model takes before another endpoint swaps to it |
 | `model_affinity.swap_protect` | duration | `10m` | How long after a pinned conversation's last turn its model still counts as in use. See [Load Balancing](../concepts/load-balancing.md#avoid-swapping-models-that-are-in-use) |
-| `model_affinity.load_empty_at_percent` | integer | `50` | [Load the model on an empty endpoint](../concepts/load-balancing.md#load-empty-hosts) once the loaded ones before it are this full, from 1 to 100, without a client waiting for it. An endpoint with `join_at_percent` goes by that instead. `0`: never |
+| `model_affinity.load_empty_at_percent` | integer | `50` | [Load the model on an empty endpoint](../concepts/load-balancing.md#load-empty-hosts) once the loaded ones before it are this full, from 1 to 100, without a client waiting for it. An endpoint with `join_at_percent` goes by that instead, and one with a `load_class` by the mark of its class. `0`: never |
 | `model_affinity.alongside_models` | array | `[]` | Models the backends keep loaded next to the others, such as a small embedding model on CPU. They never count as occupying an endpoint |
 | `rank_routing.enabled` | boolean | `false` | Priority balancer only: choose endpoints by each request's rank, 0 (least important) to 9. See [Ranks](../concepts/ranks.md) for their meaning and [Load Balancing](../concepts/load-balancing.md#route-by-request-rank) for the choice |
 | `rank_routing.body_field` | string | `"priority"` | Top-level JSON field holding the rank, read before the headers. Empty disables it |

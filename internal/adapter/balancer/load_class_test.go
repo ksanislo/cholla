@@ -243,6 +243,83 @@ func TestLoadClass_BehavesAsTheNumber(t *testing.T) {
 	}
 }
 
+// A front-loaded endpoint has no mark of its own, its first place opening at once, so
+// load_empty_at_percent is what holds a load ahead for it back. It waits for the normal ones it
+// takes its chats from; where another endpoint of its own class or of those before it can answer,
+// that is what the load waits for, as with the others.
+func TestLoadClass_FrontLoadedWaitsForThePercent(t *testing.T) {
+	l := NewLoadedModels(2, 10*time.Minute)
+	l.LoadEmptyAt(50)
+	front := &domain.Endpoint{Name: "front", Priority: 100, LoadClass: domain.ClassFrontLoaded}
+	view := func(class domain.LoadClass, used, places int64) joinView {
+		return joinView{endpoint: &domain.Endpoint{Name: class.String(), Priority: 100, LoadClass: class}, fill: newFill(used, places, 0), usable: true}
+	}
+	for _, tt := range []struct {
+		name  string
+		views []joinView
+		chose int // which of them the request goes to
+		want  bool
+	}{
+		{"the normal ones idle", []joinView{view(domain.ClassNormal, 0, 16)}, 0, false},
+		{"the normal ones below half", []joinView{view(domain.ClassNormal, 7, 16)}, 0, false},
+		{"the normal ones at half", []joinView{view(domain.ClassNormal, 8, 16)}, 0, true},
+		{"another of its own class, idle", []joinView{view(domain.ClassFrontLoaded, 0, 16), view(domain.ClassNormal, 16, 16)}, 0, false},
+		{"another of its own class, at half", []joinView{view(domain.ClassFrontLoaded, 8, 16), view(domain.ClassNormal, 16, 16)}, 0, true},
+		{"one before it, at half", []joinView{view(domain.ClassAllFirst, 8, 16), view(domain.ClassNormal, 16, 16)}, 1, true},
+		{"and the work stops behind it", []joinView{view(domain.ClassAllFirst, 0, 16), view(domain.ClassNormal, 16, 16)}, 0, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := l.dueToLoad(front, tt.views[tt.chose].endpoint, tt.views); got != tt.want {
+				t.Errorf("due to load %t, want %t", got, tt.want)
+			}
+		})
+	}
+}
+
+// And so a chat finds the front-loaded endpoint loaded or not, as load_empty_at_percent says,
+// rather than every request asking for the load.
+func TestLoadClass_FrontLoadedIsLoadedAheadAtThePercent(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := markFleet(t, 16, 2, false, func(e *domain.Endpoint) { e.LoadClass = domain.ClassFrontLoaded })
+		g.report("m", "") // only the normal one has m, so the chat begins there
+		g.models.LoadEmptyAt(50)
+		ctx := modelCtx(t, "m")
+		g.running("main", 6)
+		g.wantAhead(ctx, "main", "")
+		g.running("main", 2)
+		g.wantAhead(ctx, "main", "mark")
+	})
+}
+
+// The one that would take the chat first is the one to load first: the earlier class, then the
+// higher priority, and on a tie the one that loads the quicker.
+func TestLoadsBefore_GoesByTheClass(t *testing.T) {
+	candidate := func(class domain.LoadClass, priority int, loadTime time.Duration) swapCandidate {
+		return swapCandidate{endpoint: &domain.Endpoint{Name: class.String(), LoadClass: class, Priority: priority}, loadTime: loadTime}
+	}
+	for _, tt := range []struct {
+		name       string
+		x, y       swapCandidate
+		wantXFirst bool
+	}{
+		{"a front-loaded before the normal ones", candidate(domain.ClassFrontLoaded, 100, time.Minute), candidate(domain.ClassNormal, 100, 2*time.Minute), true},
+		{"and the normal ones before a rear-loaded", candidate(domain.ClassNormal, 100, time.Minute), candidate(domain.ClassRearLoaded, 100, 2*time.Minute), true},
+		{"the class before the priority", candidate(domain.ClassFrontLoaded, 10, time.Hour), candidate(domain.ClassNormal, 90, time.Minute), true},
+		{"then the priority", candidate(domain.ClassNormal, 90, time.Hour), candidate(domain.ClassNormal, 10, time.Minute), true},
+		{"and last the quicker to load", candidate(domain.ClassNormal, 90, time.Minute), candidate(domain.ClassNormal, 90, 2*time.Minute), true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			x, y := tt.x, tt.y
+			if got := loadsBefore(&x, &y); got != tt.wantXFirst {
+				t.Errorf("%s loads before %s: %t", x.endpoint.Name, y.endpoint.Name, got)
+			}
+			if got := loadsBefore(&y, &x); got == tt.wantXFirst {
+				t.Errorf("%s and %s agree on the order", y.endpoint.Name, x.endpoint.Name)
+			}
+		})
+	}
+}
+
 // All five classes at once, two places each: the whole row from an empty fleet to a full one.
 //
 // a takes both of its chats at once. b opens its first at once, and its second only once c has

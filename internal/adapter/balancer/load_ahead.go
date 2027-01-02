@@ -128,10 +128,15 @@ func (p *PrioritySelector) loadAhead(ctx context.Context, candidates []swapCandi
 	}
 }
 
-// loadsBefore reports whether x rather than y is to load next.
+// loadsBefore reports whether x rather than y is to load next: the one that would take the chat
+// first, which is the earlier in the order the classes and the priorities give, and on a tie the
+// one that loads the quicker.
 func loadsBefore(x, y *swapCandidate) bool {
-	if x.endpoint.Priority != y.endpoint.Priority {
-		return x.endpoint.Priority > y.endpoint.Priority
+	if after(x.endpoint, y.endpoint) {
+		return false
+	}
+	if after(y.endpoint, x.endpoint) {
+		return true
 	}
 	return x.loadTime > 0 && x.loadTime < y.loadTime
 }
@@ -196,23 +201,33 @@ func aheadViews(candidates []swapCandidate) []joinView {
 // those of the same class count as well. If work goes past e because there is none before it,
 // those count. chosen is where the work goes now.
 func (l *LoadedModels) dueToLoad(e, chosen *domain.Endpoint, views []joinView) bool {
-	percent, alike := l.loadEmptyAt, false
+	percent, alike, mirrors := l.loadEmptyAt, false, false
 	switch {
 	case e.JoinAtPercent > 0:
 		percent = e.JoinAtPercent
-	case e.LoadClass.Waits():
+	case e.LoadClass == domain.ClassRearLoaded, e.LoadClass == domain.ClassAllLast:
 		percent = classMark(e.LoadClass)
 	default:
 		if after(e, chosen) {
 			return false // it would get nothing yet
 		}
+		// The classes that take new chats at once, and the front-loaded one: its first place
+		// opens at once, so it has no mark of its own and loadEmptyAt is the only thing that
+		// holds a load ahead back.
 		alike = true
+		mirrors = e.LoadClass == domain.ClassFrontLoaded
 	}
 	before := func(v *joinView) bool {
 		return v.usable && (alike && v.endpoint.LoadClass.Rank() == e.LoadClass.Rank() || after(e, v.endpoint))
 	}
 	if !slices.ContainsFunc(views, func(v joinView) bool { return before(&v) }) {
-		before = func(v *joinView) bool { return v.usable }
+		if mirrors {
+			// It is the mirror of the normal ones, so where none of its own class or of those
+			// before it can answer the request, they are what its load waits for.
+			before = func(v *joinView) bool { return v.usable && v.endpoint.LoadClass.Rank() == domain.ClassNormal.Rank() }
+		} else {
+			before = func(v *joinView) bool { return v.usable }
+		}
 	}
 	used, places, limited := filled(views, before)
 	return limited && places > 0 && used*100 >= int64(percent)*places
