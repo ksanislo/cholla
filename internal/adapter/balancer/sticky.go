@@ -67,6 +67,9 @@ type pin struct {
 	tags []string
 	// length is that of the request, 0 if nobody noted it.
 	length promptLength
+	// prompt is what the conversation's last answer said of its own prompt, zero if nothing
+	// was remembered. It goes on with the pin from turn to turn.
+	prompt domain.ChatPrompt
 	// degraded is set when model was not good enough for the request.
 	degraded bool
 }

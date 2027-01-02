@@ -29,6 +29,14 @@ const (
 // estimate may be wrong, and a backend's own error is one that clients know: agents shorten
 // a conversation when they get it.
 func (h *RetryHandler) fitting(ctx context.Context, endpoints []*domain.Endpoint, model string, r *http.Request, body []byte) []*domain.Endpoint {
+	return h.fittingInto(ctx, endpoints, model, r, body, nil)
+}
+
+// fittingInto is fitting, and counts the body into counted when it reads it properly, so that
+// the answer can be measured against it later. counted may be nil.
+func (h *RetryHandler) fittingInto(ctx context.Context, endpoints []*domain.Endpoint, model string, r *http.Request,
+	body []byte, counted *textSize,
+) []*domain.Endpoint {
 	if h.policy.ContextBytesPerToken <= 0 || len(body) == 0 || !Generates(r.Method, r.URL.Path) {
 		return endpoints
 	}
@@ -54,10 +62,13 @@ func (h *RetryHandler) fitting(ctx context.Context, endpoints []*domain.Endpoint
 
 	// Reading the body properly is only worth it when it is this long.
 	text := h.measureText(body)
-	need := text.tokens(h.policy.ContextBytesPerToken) + answer
+	if counted != nil {
+		*counted = text
+	}
+	need := h.promptTokens(ctx, model, h.policy.ContextBytesPerToken, text) + answer
 	mayLoad := nearestLevel(ctx, endpoints, model)
 	kept := keepContexts(ctx, endpoints, model, func(endpoint *domain.Endpoint, name string, size int64) bool {
-		return size == 0 || size >= text.tokens(h.bytesPerToken(endpoint, name))+answer
+		return size == 0 || size >= h.promptTokens(ctx, model, h.bytesPerToken(endpoint, name), text)+answer
 	})
 	if len(kept) == 0 {
 		h.logger.Debug("Request looks too long for every endpoint, trying the largest", "estimated_tokens", need, "context", largest)
@@ -144,8 +155,55 @@ func (h *RetryHandler) tokensToPlace(ctx context.Context, endpoints []*domain.En
 			perToken = min(perToken, h.bytesPerToken(endpoint, name))
 		}
 	}
-	prompt = h.measureText(body).tokens(perToken)
+	prompt = h.promptTokens(ctx, model, perToken, h.measureText(body))
 	return prompt, prompt + answerTokens(body)
+}
+
+// chatMemoryOf gives the request the memory of what a host said of a prompt, which the
+// selector that knows the conversations keeps with its pins.
+func chatMemoryOf(ctx context.Context, selector domain.EndpointSelector) context.Context {
+	if memory, ok := selector.(domain.ChatMemory); ok {
+		return domain.WithChatMemory(ctx, memory)
+	}
+	return ctx
+}
+
+// minBytesPerToken is the least that any text is taken for. An estimate below it cannot be
+// right for any tokenizer, so it is not trusted however the conversation's last answer said.
+const minBytesPerToken = 6
+
+// promptTokens is how many tokens the prompt of the request takes on a host that has
+// perToken bytes for each token. Where the conversation's last answer is known, that number
+// is the start and only what the body has grown since is added; otherwise the ratio is all
+// there is to go by.
+func (h *RetryHandler) promptTokens(ctx context.Context, model string, perToken float64, text textSize) int64 {
+	guess := text.tokens(perToken)
+	memory := domain.ChatMemoryFrom(ctx)
+	if memory == nil {
+		return guess
+	}
+	said, ok := memory.PromptOf(ctx, model)
+	// Only a body that has grown may build on what was counted before. A shorter one has
+	// been cut or rewritten, and then nothing of the old number stands.
+	if !ok || text.bytes < said.Bytes {
+		return guess
+	}
+	grown := said.Tokens + int64(float64(text.bytes-said.Bytes)/perToken)
+	// Too small an estimate costs a refusal from the host, too large a chat its own host. So
+	// the number stays between the least any text could be and the guess.
+	return min(max(grown, int64(float64(text.bytes)/minBytesPerToken+text.blobs)), guess)
+}
+
+// rememberPrompt keeps what the answer said of its own prompt, so that the next, longer turn
+// of the same conversation is measured from it rather than guessed anew. Nothing is kept when
+// the answer did not say how long its prompt was.
+func (h *RetryHandler) rememberPrompt(ctx context.Context, model string, counted textSize) {
+	memory := domain.ChatMemoryFrom(ctx)
+	said := domain.RequestProgressFrom(ctx).Answer()
+	if memory == nil || model == "" || counted.bytes <= 0 || !said.Prompt.Known || said.Prompt.Value <= 0 {
+		return
+	}
+	memory.NotePrompt(ctx, domain.ChatPrompt{Bytes: counted.bytes, Tokens: said.Prompt.Value, Model: model})
 }
 
 // answerTokens is how long an answer the request allows, which has to fit as well.

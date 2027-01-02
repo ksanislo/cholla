@@ -44,9 +44,10 @@ const (
 	longChatHostContext       = 294912 // the host's own
 )
 
-func chatBody(words int, more string) string {
+// chatBody is a chat of words repetitions of "some words " and whatever else the turn adds.
+func chatBody(words int, tail string) string {
 	return `{"model":"m","max_tokens":65536,"messages":[{"role":"user","content":"` +
-		strings.Repeat("some words ", words) + `"` + more + `}]}`
+		strings.Repeat("some words ", words) + `"` + tail + `]}`
 }
 
 func longChatHost() *domain.Endpoint {
@@ -61,9 +62,13 @@ func longChatHost() *domain.Endpoint {
 }
 
 func chatCtx(t *testing.T, memory domain.ChatMemory) context.Context {
-	return constants.WithStickyAffinity(t.Context(), domain.StickyAffinity{
+	ctx := constants.WithStickyAffinity(t.Context(), domain.StickyAffinity{
 		Key: "conv:0123456789abcdef", Source: "conversation", Lookup: []string{"conv:0123456789abcdef"},
 	})
+	if memory != nil {
+		ctx = domain.WithChatMemory(ctx, memory)
+	}
+	return ctx
 }
 
 // TestExecuteWithRetry_KeepsALongChatOnTheHostThatAlreadyReadIt is the case from the report:
@@ -80,7 +85,7 @@ func TestExecuteWithRetry_KeepsALongChatOnTheHostThatAlreadyReadIt(t *testing.T)
 	asked := ""
 	err := h.ExecuteWithRetry(chatCtx(t, memory), httptest.NewRecorder(),
 		httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
-			strings.NewReader(chatBody(longChatWords, `},{"role":"assistant","content":"sure"},{"role":"user","content":"and on"}]}`))),
+			strings.NewReader(chatBody(longChatWords, `},{"role":"assistant","content":"sure"},{"role":"user","content":"and on"}`))),
 		endpoints, &firstSelector{}, &ports.RequestStats{Model: "m"},
 		func(_ context.Context, _ http.ResponseWriter, _ *http.Request, e *domain.Endpoint, _ *ports.RequestStats) error {
 			asked = e.Name

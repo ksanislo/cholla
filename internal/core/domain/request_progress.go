@@ -328,6 +328,16 @@ func (p *RequestProgress) NoteAnswer(answer AnswerFacts) {
 	p.answer = answer
 }
 
+// Answer returns what the answer has said about itself so far.
+func (p *RequestProgress) Answer() AnswerFacts {
+	if p == nil {
+		return AnswerFacts{}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.answer
+}
+
 // NotePeerAnswer notes what a peer's answer says about the machine that answered there and
 // the model that answered. Both are names from another gateway, so the caller has checked
 // them first; an empty one leaves what is known as it is.

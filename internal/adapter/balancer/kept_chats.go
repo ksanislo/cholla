@@ -26,6 +26,8 @@ type chatHome struct {
 	pin pin
 	// length is that of its last request, 0 if unknown.
 	length promptLength
+	// prompt is what its last answer said of its own prompt, zero if nothing was remembered.
+	prompt domain.ChatPrompt
 	// alone is set when no other conversation is likely to have been found in its place.
 	alone bool
 	// restored is set when the endpoint said so, and not a pin.
@@ -52,7 +54,7 @@ func (h *chatHome) movedTo(url string) time.Time {
 
 // next is the pin after the next turn has gone to chosen.
 func (h *chatHome) next(chosen *domain.Endpoint) pin {
-	to := pin{url: chosen.URLString, availability: chosen.Availability, moved: h.movedTo(chosen.URLString), left: h.left}
+	to := pin{url: chosen.URLString, availability: chosen.Availability, moved: h.movedTo(chosen.URLString), left: h.left, prompt: h.prompt}
 	if to.left == nil && h.url != "" && h.url != to.url && h.pin.availability.BrieflyOut() {
 		to.left = &leftPin{at: time.Now(), pin: h.pin}
 	}
@@ -81,6 +83,7 @@ func (s *StickySessionWrapper) homeOf(ctx context.Context, affinity domain.Stick
 		keepModel(ctx, pinned.model)
 		if !hasDropped(pinned, affinity, endpoints) {
 			home.url, home.model, home.moved, home.length = pinned.url, pinned.model, pinned.moved, pinned.length
+			home.prompt = pinned.prompt
 			home.pin, home.pin.left = pinned, nil
 			if item.Key() == affinity.Also {
 				home.source = affinity.AlsoSource
