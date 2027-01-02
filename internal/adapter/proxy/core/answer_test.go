@@ -160,19 +160,20 @@ func TestWatchAnswer_PeerAnswer(t *testing.T) {
 	good := peer("box-a", "box-b")
 	for _, tt := range []struct {
 		name, host, model, behind, want string
+		noReport                        bool // the peer has listed no hosts in its report
 	}{
-		{"a host the report lists", "box-a", "real-model", "box-a", "real-model"},
-		{"a host the report does not list", "box-z", "real-model", "", "real-model"},
-		{"no hosts in the report", "box-a", "real-model", "", "real-model"},
-		{"a name with a control character", "box\x01a", "real-model", "", "real-model"},
-		{"a name that is too long", strings.Repeat("x", maxPeerAnswerName+1), "real-model", "", "real-model"},
-		{"a model with a control character", "box-a", "real\x00model", "box-a", "asked"},
-		{"a model that is too long", "box-a", strings.Repeat("m", maxPeerAnswerName+1), "box-a", "asked"},
+		{"a host the report lists", "box-a", "real-model", "box-a", "real-model", false},
+		{"a host the report does not list", "box-z", "real-model", "", "real-model", false},
+		{"no hosts in the report", "box-a", "real-model", "", "real-model", true},
+		{"a name with a control character", "box\x01a", "real-model", "", "real-model", false},
+		{"a name that is too long", strings.Repeat("x", maxPeerAnswerName+1), "real-model", "", "real-model", false},
+		{"a model with a control character", "box-a", "real\x00model", "box-a", "asked", false},
+		{"a model that is too long", "box-a", strings.Repeat("m", maxPeerAnswerName+1), "box-a", "asked", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			endpoint := good
-			if tt.name == "no hosts in the report" {
+			if tt.noReport {
 				endpoint = peer()
 			}
 			at := answer(endpoint, tt.host, tt.model).Snapshot()
