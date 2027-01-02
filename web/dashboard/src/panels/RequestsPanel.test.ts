@@ -1,7 +1,6 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { requests } from '../lib/stores/requests.svelte';
-import { endpoints } from '../lib/stores/endpoints.svelte';
 import { queue } from '../lib/stores/queue.svelte';
 import RequestsPanel from './RequestsPanel.svelte';
 
@@ -100,20 +99,52 @@ describe('RequestsPanel', () => {
     await vi.waitFor(() => expect(text('requests-refusals')).toBe(''));
   });
 
-  it('names the only host behind a linked gateway, not the gateway', async () => {
+  it('names the machine that answered behind a linked gateway, with the link below it', async () => {
     const now = new Date().toISOString();
     const body = {
-      since: now, kept: 1, limit: 9, tasks: [],
-      live: [{ id: '1', started: now, state: 'writing', model: 'm', host: 'north', attempts: 1, total_s: 1 }],
-      models: [{ model: 'm', host: 'north', count: 1, ends: { answer: 1 }, classes: [] }],
-      recent: [{ id: '0', started: now, ended: now, end: 'answer', model: 'm', host: 'gone', attempts: 1, total_s: 1 }],
-      endpoints: [{ name: 'north', id: 'p', peer: true, status: 'healthy', hosts: [{ id: 'x', name: 'gpu-1', type: 'saguaro', status: 'healthy' }] }],
+      since: now, kept: 2, limit: 9, tasks: [],
+      live: [
+        { id: '1', started: now, state: 'writing', model: 'm', host: 'north', behind: 'gpu-1', attempts: 1, total_s: 1 },
+        { id: '2', started: now, state: 'writing', model: 'm', host: 'north', attempts: 1, total_s: 1 },
+      ],
+      models: [
+        { model: 'm', host: 'north', behind: 'gpu-1', count: 1, ends: { answer: 1 }, turn_s: spread(5), classes: [] },
+        { model: 'm', host: 'north', count: 1, ends: { answer: 1 }, turn_s: spread(9), classes: [] },
+      ],
+      recent: [
+        { id: '0', started: now, ended: now, end: 'answer', model: 'm', host: 'north', behind: 'gpu-1', attempts: 1, total_s: 1 },
+        { id: '3', started: now, ended: now, end: 'answer', model: 'm', host: 'gone', attempts: 1, total_s: 1 },
+      ],
     };
     await show(() => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }));
-    endpoints.refresh();
-    await vi.waitFor(() => expect([requests.data?.live[0]?.host, endpoints.data?.endpoints?.length]).toEqual(['north', 1]));
+    await vi.waitFor(() => expect(requests.data?.models.length).toBe(2));
     flushSync();
-    for (const id of ['requests-live', 'requests-models']) expect(text(id)).toContain('gpu-1via peer north');
+    for (const id of ['requests-live', 'requests-models', 'requests-recent']) expect(text(id)).toContain('gpu-1via north');
     expect(text('requests-recent')).toContain('gone');
+    expect(document.querySelectorAll('.request-via')).toHaveLength(3); // one per row that knows the machine
+    expect(document.querySelector('[title="gpu-1 via north"]')?.textContent).toBe('gpu-1via north');
+    const shown = () => [...document.querySelectorAll('[data-testid="requests-models"] tbody tr')].map((r) => r.querySelector('.request-party')?.textContent);
+    expect(shown()).toEqual(['gpu-1via north', 'north']); // two machines behind one link, two lines
+  });
+
+  it('sorts by the machine shown, and then by the link', async () => {
+    const now = new Date().toISOString();
+    const row = (host: string, behind: string, turn: number) => ({ model: 'm', host, behind, count: 1, ends: { answer: 1 }, turn_s: spread(turn), classes: [] });
+    const body = {
+      since: now, kept: 4, limit: 9, tasks: [], live: [], recent: [],
+      models: [row('south', 'aardvark', 30), row('north', 'gpu-1', 10), row('north', 'gpu-2', 20), row('south', 'gpu-1', 5)],
+    };
+    await show(() => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    await vi.waitFor(() => expect(requests.data?.models.length).toBe(4));
+    flushSync();
+    const shown = () => [...document.querySelectorAll('[data-testid="requests-models"] tbody tr')].map((r) => r.querySelector('.request-party')?.textContent);
+    expect(shown()).toEqual(['gpu-1via south', 'gpu-1via north', 'gpu-2via north', 'aardvarkvia south']); // by time per turn to begin with
+    const heads = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="requests-models"] th button')];
+    heads.find((h) => h.textContent?.startsWith('Host'))?.click();
+    flushSync();
+    expect(shown()).toEqual(['gpu-2via north', 'gpu-1via south', 'gpu-1via north', 'aardvarkvia south']); // the first click is the other way
+    heads.find((h) => h.textContent?.startsWith('Host'))?.click();
+    flushSync();
+    expect(shown()).toEqual(['aardvarkvia south', 'gpu-1via north', 'gpu-1via south', 'gpu-2via north']); // the machine first, and the link between two of the same name
   });
 });

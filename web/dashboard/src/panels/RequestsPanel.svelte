@@ -5,10 +5,8 @@
   import SortableTable, { type Column, type SortState } from '../components/SortableTable.svelte';
   import StatusBanner from '../components/StatusBanner.svelte';
   import { requests } from '../lib/stores/requests.svelte';
-  import { endpoints } from '../lib/stores/endpoints.svelte';
   import { queue } from '../lib/stores/queue.svelte';
-  import { classesText, countText, DASH, endsText, endText, leftOutText, notStartedByClient, notStartedText, promptText, secondsText, speedText, timesText, timesTitle } from '../lib/requests';
-  import { partyOf, partyText } from '../lib/fleet';
+  import { classesText, countText, DASH, endsText, endText, hostSortKey, hostText, leftOutText, notStartedByClient, notStartedText, promptText, secondsText, speedText, timesText, timesTitle } from '../lib/requests';
   import { fmtAgo, fmtInt, fmtUntil } from '../lib/format';
   import { getNow } from '../lib/clock.svelte';
   import type { RequestSummary } from '../lib/types';
@@ -16,17 +14,14 @@
   $effect(() => {
     requests.start();
     queue.start();
-    endpoints.start();
     return () => {
       requests.stop();
       queue.stop();
-      endpoints.stop();
     };
   });
 
   const now = $derived(getNow());
   const data = $derived(requests.data);
-  const known = $derived(endpoints.data?.endpoints ?? []);
 
   interface SummaryRow extends Record<string, unknown> {
     id: string;
@@ -39,9 +34,10 @@
 
   function rowOf(s: RequestSummary): SummaryRow {
     return {
-      id: JSON.stringify([s.model, s.host, s.task]),
+      // The machine behind the link is part of what makes a line its own.
+      id: JSON.stringify([s.model, s.host, s.behind, s.task]),
       name: s.model || s.task || 'unknown model',
-      host: partyText(partyOf(s.host, known)),
+      host: hostSortKey(s.host, s.behind),
       summary: s,
       count: s.count,
       turn: s.turn_s?.mean,
@@ -68,7 +64,7 @@
   ];
   const modelColumns: Column[] = [
     { key: 'name', label: 'Model', sortable: true, sticky: true },
-    { key: 'host', label: 'Host', sortable: true },
+    { key: 'host', label: 'Host', sortable: true, title: 'The machine that answered, and the link it was behind' },
     ...shared,
     { key: 'estimate', label: 'Estimate', ...number, hideNarrow: true, title: "A turn with the model's usual prompt, from this host's speeds" },
   ];
@@ -81,9 +77,8 @@
   {#each columns as [label, cls]}<th class={cls}><span class="sort-btn" style="cursor:default">{label}</span></th>{/each}
 {/snippet}
 
-{#snippet hostCell(name: string)}
-  {@const party = partyOf(name, known)}
-  <td class="request-party" title={partyText(party)}>{party.name || DASH}{#if party.via}<div class="request-dim request-via">via peer {party.via.name}</div>{/if}</td>
+{#snippet hostCell(link: string, behind: string)}
+  <td class="request-party" title={hostText(link, behind)}>{behind || link || DASH}{#if behind}<div class="request-dim request-via">via {link}</div>{/if}</td>
 {/snippet}
 
 {#snippet summaryTable(rows: SummaryRow[], columns: Column[], ofModels: boolean)}
@@ -91,7 +86,7 @@
     {#snippet rowSnippet({ row, cellClass })}
       {@const s = row.summary}
       <td class="col-sticky request-name"><strong>{row.name}</strong></td>
-      {#if ofModels}{@render hostCell(s.host)}{/if}
+      {#if ofModels}{@render hostCell(s.host, s.behind)}{/if}
       <td class={cellClass('count')} title={endsText(s.ends)}>{fmtInt(s.count)}{#if leftOutText(s.ends)}<div class="request-dim">{leftOutText(s.ends)}</div>{/if}</td>
       <td class={cellClass('turn')} title={classesText(s.classes)}>{secondsText(s.turn_s?.mean)}</td>
       <td class={cellClass('median')}>{secondsText(s.turn_s?.median)}</td>
@@ -122,7 +117,7 @@
                   <tr>
                     <td data-request-state={r.state}>{r.state}{#if r.waits_for}<div class="request-dim" title="What is loaded there cannot answer this request, and other chats have used it lately. It is replaced when they have been quiet for long enough">for recent chats with {r.waits_for.model} on {r.waits_for.host}, over {fmtUntil(r.waits_for.until, now)}</div>{/if}{#if r.attempts > 1}<div class="request-dim">attempt {r.attempts}</div>{/if}</td>
                     <td class="request-name"><strong>{r.model || DASH}</strong>{#if r.task}<div class="request-dim">for {r.task}</div>{/if}</td>
-                    {@render hostCell(r.host)}
+                    {@render hostCell(r.host, r.behind)}
                     <td class="request-party" title={r.client}>{r.client || DASH}</td>
                     <td class="num align-right">{secondsText(r.total_s)}</td>
                     <td class="num align-right hide-narrow">{promptText(r)}</td>
@@ -171,7 +166,7 @@
                   <tr>
                     <td>{fmtAgo(r.ended, now)}</td>
                     <td class="request-name"><strong>{r.model || DASH}</strong>{#if r.task}<div class="request-dim">for {r.task}</div>{/if}</td>
-                    {@render hostCell(r.host)}
+                    {@render hostCell(r.host, r.behind)}
                     <td class="request-party" title={r.client}>{r.client || DASH}</td>
                     <td>{r.end === 'unknown' ? 'unknown' : endText(r.end)}</td>
                     <td class="num align-right">{secondsText(r.total_s)}</td>

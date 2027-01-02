@@ -423,7 +423,7 @@
               <span class="glyph g-{statusCls(e.status)}" aria-hidden="true">{statusGlyph(e.status)}</span>
               <span class="txt">{e.party.name}</span>
             </button>
-            {#if e.party.via}<div class="glance-via">via peer {e.party.via.name}</div>{/if}
+            {#if e.party.via}<div class="glance-via">via {e.party.via.name}</div>{/if}
           </td>
           <td><StatusTag status={e.status} issues={issueList(e.issues)} lines={tipLines(e)} /></td>
           <td class={cellClass('success_rate_num')}><PctBar pct={e.success_rate_num} hasData={e.request_count > 0} status={e.status} /></td>
