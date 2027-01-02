@@ -135,12 +135,48 @@ export interface EndpointSummary {
   peer?: boolean;
   // For such a one: the hosts behind it, if it shows them.
   hosts?: PeerHost[];
+  // What the endpoint did over the last few minutes, for the overview. Absent when nothing is
+  // known, and for a linked gateway, whose hosts carry their own.
+  recent?: RecentPerf;
+}
+
+// What one endpoint did over the last few minutes. A rate that nothing was measured for is
+// absent or null, because 0 would say "not measured" is a speed of zero, which it is not.
+export interface RecentPerf {
+  // The seconds the rates cover: the whole window, or the time since the start where less.
+  window_s: number;
+  // Requests that ended with an answer in the window, of every client.
+  turns: number;
+  turns_per_min: number;
+  read_tps?: number;
+  write_tps?: number;
+  // What the endpoint wrote in all per second over the window, running answers included.
+  total_write_tps?: number;
+  // The last known speeds, howsoever old, for a window with nothing in it.
+  last?: RecentLast;
+}
+
+export interface RecentLast {
+  read_tps?: number | null;
+  write_tps?: number | null;
+  at: string;
 }
 
 // A host behind a linked gateway. Its name is only unique there.
 export interface PeerHost
-  extends Pick<EndpointSummary, 'id' | 'name' | 'type' | 'status' | 'paused' | 'coming_model' | 'loaded_models' | 'installed_models' | 'host'> {
+  extends Pick<EndpointSummary, 'id' | 'name' | 'type' | 'status' | 'paused' | 'coming_model' | 'loaded_models' | 'installed_models' | 'host' | 'recent'> {
   places?: Partial<EndpointLoad>;
+  // What this Cholla may use of the host, as the gateway there says. Absent when it has none to
+  // tell, such as an older one, so the places of everybody are all there is.
+  share?: PeerHostShare;
+}
+
+// What may be used of a host behind a linked gateway from here.
+export interface PeerHostShare {
+  // How many requests may run there at most from here.
+  places: number;
+  // How many of those are taken, by this Cholla and by others.
+  in_use: number;
 }
 
 export interface LoadError {

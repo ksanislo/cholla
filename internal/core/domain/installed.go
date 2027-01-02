@@ -64,9 +64,11 @@ func (a *Availability) SetInstalled(models []InstalledModel) {
 	if models == nil {
 		a.installed.Store(nil)
 		a.aliases.Store(nil)
+		a.names.Store(nil)
 		return
 	}
-	a.aliases.Store(new(aliasesOf(models)))
+	known := aliasesOf(models)
+	a.aliases.Store(&known)
 	state := a.backendState(backendMaxAge)
 	for i := range models {
 		model := &models[i]
@@ -92,6 +94,7 @@ func (a *Availability) SetInstalled(models []InstalledModel) {
 		})
 	}
 	a.installed.Store(&models)
+	a.names.Store(new(namesOf(models, known)))
 }
 
 // KeepInstalled drops the installed models that are not to be used.
@@ -102,6 +105,11 @@ func (a *Availability) KeepInstalled(use func(model string) bool) {
 	if models := a.installed.Load(); models != nil {
 		kept := slices.DeleteFunc(slices.Clone(*models), func(m InstalledModel) bool { return !use(m.Name) })
 		a.installed.Store(&kept)
+		var known map[string]string
+		if aliases := a.aliases.Load(); aliases != nil {
+			known = *aliases
+		}
+		a.names.Store(new(namesOf(kept, known)))
 	}
 }
 

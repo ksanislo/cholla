@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/thushan/olla/internal/adapter/balancer"
+	"github.com/thushan/olla/internal/adapter/stats"
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/domain"
 )
@@ -28,13 +29,14 @@ func newPeerHostsApp() (app *Application, own, peer *domain.Endpoint) {
 		{
 			Name: "gpu", Type: "saguaro", Status: "healthy", Lists: listsInstalled, Revision: "a",
 			Places:       &domain.EndpointLoad{Name: "gpu", Running: 1, Others: 1, MaxActive: 4},
+			ForYou:       &domain.FleetShare{Places: 3, Free: 2, Queued: 1},
 			LoadedModels: []domain.LoadedModelStatus{{Model: "Shared", InUse: true}},
 			Details: &domain.FleetHostDetails{
 				Host:   &domain.HostStatus{Program: "Saguaro", Version: "1.4.5", Hardware: &domain.Hardware{RAMTotal: 1 << 30}},
 				Models: []domain.FleetHostModel{modelBehind("Shared", false, "nick"), failed},
 			},
 		},
-		{Name: "loads", Type: "saguaro", Status: "offline", Paused: "loading", ComingModel: "Coming", Revision: "b"},
+		{Name: "loads", Type: "saguaro", Status: "offline", Paused: "loading", ComingModel: "Coming", Revision: "b", ForYou: &domain.FleetShare{Places: domain.FleetNoLimit, Free: domain.FleetNoLimit}},
 	}})
 	app = &Application{
 		Config: config.DefaultConfig(), logger: &mockStyledLogger{}, statsCollector: &mockStatsCollector{},
@@ -76,6 +78,10 @@ func TestPeerHostStatuses(t *testing.T) {
 	require.Len(t, first.InstalledModels, 1)
 	assert.Equal(t, "Bad", first.InstalledModels[0].Model)
 	assert.Equal(t, int64(4), first.Places.MaxActive)
+	// What may be used of it from here, and how much of that is taken.
+	require.NotNil(t, first.Share)
+	assert.Equal(t, &PeerHostShare{Places: 3, InUse: 1}, first.Share)
+	assert.Nil(t, hosts[1].Share, "a host without places to count has none")
 	assert.Equal(t, []string{"loading", "Coming"}, []string{hosts[1].Paused, hosts[1].ComingModel})
 	assert.NotEqual(t, first.ID, hosts[1].ID)
 
@@ -96,9 +102,50 @@ func TestPeerHostStatuses(t *testing.T) {
 	assert.Equal(t, "unknown", hosts[0].Status, "nothing was heard for a while")
 	assert.Nil(t, hosts[0].LoadedModels)
 	assert.Nil(t, hosts[0].Places)
+	assert.Nil(t, hosts[0].Share, "nothing was heard about it lately")
 	assert.Nil(t, hosts[0].Host.Hardware)
 	assert.Equal(t, "1.4.5", hosts[0].Host.Version)
 	assert.Empty(t, hosts[1].Paused)
+}
+
+// The numbers of a host behind a link are the gateway's own; where it says none, what our own
+// requests through the link showed of the machine that answered stands in.
+func TestPeerHostStatuses_Recent(t *testing.T) {
+	t.Parallel()
+	app, _, peer := newPeerHostsApp()
+	log := stats.NewRequestLog()
+	app.SetRequestLog(log)
+	progress := log.Begin(domain.RequestAbout{Started: time.Now(), ID: "t", Model: "Shared"}, domain.StickyAffinity{})
+	progress.Attempt(peer, "Shared")
+	progress.NotePeerAnswer("gpu", "Shared")
+	progress.NoteAnswer(domain.AnswerFacts{End: domain.EndAnswer, Prompt: domain.Known[int64](100), Output: domain.Known[int64](10)})
+	log.Finish(progress, domain.RequestOutcome{Status: http.StatusOK})
+
+	get := func() []PeerHostStatus {
+		r := httptest.NewRequest(http.MethodGet, "/internal/status/endpoints", http.NoBody)
+		w := httptest.NewRecorder()
+		app.endpointsStatusHandler(w, r)
+		var got EndpointStatusResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+		for _, e := range got.Endpoints {
+			if e.Peer {
+				return e.Hosts
+			}
+		}
+		return nil
+	}
+
+	hosts := get()
+	require.Len(t, hosts, 2)
+	require.NotNil(t, hosts[0].Recent, "the machine that answered is the one named in the report")
+	assert.Equal(t, 1, hosts[0].Recent.Turns)
+	assert.Nil(t, hosts[1].Recent, "no request of ours went to the other one")
+
+	said := peer.Availability.PeerHosts()
+	said.Hosts[0].Recent = &domain.RecentPerf{Turns: 9}
+	peer.Availability.SetPeerHosts(said)
+	hosts = get()
+	assert.Equal(t, 9, hosts[0].Recent.Turns, "what the gateway says stands over what we saw")
 }
 
 func TestModelCatalogue_HostsBehindPeers(t *testing.T) {
@@ -149,4 +196,46 @@ func TestModelCatalogue_HostsBehindPeers(t *testing.T) {
 			assert.Equal(t, ModelMark{State: modelOffline}, m.Marks[2])
 		}
 	}
+}
+
+// Two Saguaros on one machine, behind one link: their names are free names, so each is its own
+// host with its own row, and each counts what went to it alone.
+func TestPeerHostStatuses_TwoSaguarosOfOneMachine(t *testing.T) {
+	t.Parallel()
+	app, _, peer := newPeerHostsApp()
+	said := peer.Availability.PeerHosts()
+	said.Hosts = []domain.FleetHost{
+		{Name: "box-1", Type: "saguaro", Status: "healthy", Revision: "a"},
+		{Name: "box-2", Type: "saguaro", Status: "healthy", Revision: "b"},
+	}
+	peer.Availability.SetPeerHosts(&domain.PeerHosts{At: time.Now(), Revision: "r", Hosts: said.Hosts})
+
+	log := stats.NewRequestLog()
+	app.SetRequestLog(log)
+	for _, behind := range []string{"box-1", "box-2"} {
+		progress := log.Begin(domain.RequestAbout{Started: time.Now(), ID: "t-" + behind, Model: "Shared"}, domain.StickyAffinity{})
+		progress.Attempt(peer, "Shared")
+		progress.NotePeerAnswer(behind, "Shared")
+		progress.NoteAnswer(domain.AnswerFacts{End: domain.EndAnswer, Prompt: domain.Known[int64](100), Output: domain.Known[int64](10)})
+		log.Finish(progress, domain.RequestOutcome{Status: http.StatusOK})
+	}
+
+	r := httptest.NewRequest(http.MethodGet, "/internal/status/endpoints", http.NoBody)
+	w := httptest.NewRecorder()
+	app.endpointsStatusHandler(w, r)
+	var got EndpointStatusResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	var hosts []PeerHostStatus
+	for _, e := range got.Endpoints {
+		if e.Peer {
+			hosts = e.Hosts
+		}
+	}
+	require.Len(t, hosts, 2, "two hosts, not one joined by their beginning")
+	assert.Equal(t, []string{"box-1", "box-2"}, []string{hosts[0].Name, hosts[1].Name})
+	assert.NotEqual(t, hosts[0].ID, hosts[1].ID)
+	require.NotNil(t, hosts[0].Recent)
+	require.NotNil(t, hosts[1].Recent)
+	assert.Equal(t, 1, hosts[0].Recent.Turns, "each counted once")
+	assert.Equal(t, 1, hosts[1].Recent.Turns)
 }

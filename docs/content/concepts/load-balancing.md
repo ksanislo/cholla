@@ -119,8 +119,9 @@ both are `0` the endpoint has no limit and never counts as busy, unless it
 
 **Endpoints of the same priority** are filled evenly once all their limits are known: a
 new request goes to the one with the smallest share of its places in use, so with 5 of 12
-against 0 of 2 it goes to the second. Equal shares, and tiers where a limit is not known,
-use the status-weighted choice. Pins, loaded models and
+against 0 of 2 it goes to the second. At an equal share the smaller one goes first, such as
+with 8 of 16 against 1 of 2. Idle ones, and tiers where a limit is not known, use the
+status-weighted choice. Pins, loaded models and
 [ranking levels](model-ranking.md) come first: among equals, one that would have to load
 the model gets nothing while another that has it loaded has a free place. Simultaneous
 requests are counted one by one with the [queue](queueing.md) on.
@@ -158,6 +159,7 @@ An endpoint with a lower priority normally gets work only when the others have n
 - **Below the mark it gets nothing new.** What counts are the running requests on all endpoints with a higher priority, divided by their places. Only endpoints that this request could use count: healthy, not paused, allowed for the key, with a suitable model loaded and room for the context. If there is none, the endpoint is used at once.
 - **Every endpoint has to say what it has loaded.** Set `loaded_models_url` or `slots_url` on the endpoint and on those with a higher priority. A Saguaro and a peer report it without that. One that says nothing is not counted, and does not join before the others are full, as soon as any endpoint reports its models or a [ranking](model-ranking.md) is used. Olla warns about such endpoints at start.
 - **From the mark on, the emptiest wins.** The endpoint is compared with the others by the share of places in use. The one with the higher priority wins if they are equal, or if the model has to be loaded first. Of several endpoints that have joined, the one with the higher priority goes first, and it counts as one of the others for the next.
+- **It fills up one place at a time.** The first place of such an endpoint opens for a new chat at `join_at_percent`, each further one halfway from the mark before it to full, and the last one only when the endpoints before it have no place left for that request. With `join_at_percent: 50` that is 50 and 100 per cent for two places, 50, 75 and 100 for three, and 50, 75, 87.5 and 100 for four. So a slow host is full only when all are. Its places are those for its loaded model, at most `max_active`. What counts is what runs there now, requests of others included, plus the new chat. It never makes a request wait: where no other endpoint could take it, the place is open.
 - **Better reasons come first**, as always: a loaded model over one that would have to be loaded, the [nearest level](model-ranking.md) of a ranking, and a task's `prefer_hosts` among those that may be used.
 - **Chats stay.** A pinned chat goes on there below the mark as well. With the [queue](queueing.md) it [goes back](sticky-sessions.md#return) once the others are more than 10 points below the mark. A lower priority does not have to mean slower: `return_to_priority: false` on the endpoint keeps its chats there, which saves reading them again.
 - An endpoint without any limit is never filled, so nobody joins it.

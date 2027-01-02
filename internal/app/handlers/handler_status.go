@@ -476,6 +476,22 @@ func hashEtagInt64Ptr(h hash.Hash, v *int64) {
 	hashEtagInt64(h, *v)
 }
 
+// hashEtagFloat64 encodes a rate in base 10 with full precision, so the ETag
+// moves only when the number itself does.
+func hashEtagFloat64(h hash.Hash, v float64) {
+	_, _ = h.Write(strconv.AppendFloat(nil, v, 'g', -1, 64))
+	_, _ = h.Write(etagSep)
+}
+
+// hashEtagFloat64Ptr encodes presence, as hashEtagInt64Ptr does for integers.
+func hashEtagFloat64Ptr(h hash.Hash, v *float64) {
+	if v == nil {
+		_, _ = h.Write(etagSep)
+		return
+	}
+	hashEtagFloat64(h, *v)
+}
+
 // hashEtagTime encodes a wall-clock instant via UnixNano. Only absolute event
 // times reach this path; the relative time-ago / time-until renderings used in
 // the dashboard (uptime, last_check, next_check, last_seen, last_model_sync)

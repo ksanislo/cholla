@@ -19,6 +19,33 @@ import (
 	"github.com/thushan/olla/internal/logger"
 )
 
+// saidTrue and saidFalse are the words of the "started" field of a refusal, notSaid the
+// refusal of a host that does not say, as those before 1.4.5 do not.
+const (
+	saidTrue  = "true"
+	saidFalse = "false"
+	notSaid   = ""
+)
+
+// The codes that 1.4.5-beta.3 gives, and one that no version knows.
+const (
+	noRoomCode   = "model_loading"
+	switchedCode = "model_switched"
+	stoppingCode = "server_stopping"
+	crashedCode  = "engine_crashed"
+	laterCode    = "something_new"
+)
+
+// refusal makes the error body of 1.4.5-beta.3 for one of its codes, with the word that says
+// whether the request had begun. notSaid leaves that word out, as a host before 1.4.5 does.
+func refusal(code, word string) string {
+	said := ""
+	if word != notSaid {
+		said = `,"started":` + word
+	}
+	return `{"error":{"code":"` + code + `","message":"what ` + code + ` means, in words","retryable":true` + said + `}}`
+}
+
 func TestDeclined_Saguaro(t *testing.T) {
 	const tooLong = `{"error":{"code":"context_length_exceeded","prompt_tokens":900,"max_tokens":200,"limit":1000}}`
 	for _, tt := range []struct {
@@ -61,6 +88,24 @@ func TestDeclined_Saguaro(t *testing.T) {
 		{name: "no such model", status: 404, body: `{"error":{"code":"model_not_found"}}`, want: ErrNoSuchModel},
 		{name: "another 404", status: 404, body: `not found`},
 		{name: "a page", status: 500, body: strings.Repeat("x", maxRefusalBody+1)},
+
+		// What 1.4.5-beta.3 adds. "started" is the only word that decides, so the three
+		// cases of each code behave as it says, and no code changes that.
+		{name: "no room on the card", status: 503, retryAfter: "5", body: refusal(noRoomCode, saidFalse), want: ErrUnavailable},
+		{name: "no room on the card, after the start", status: 503, retryAfter: "5", body: refusal(noRoomCode, saidTrue)},
+		{name: "no room on the card, without a word", status: 503, retryAfter: "5", body: refusal(noRoomCode, notSaid)},
+		{name: "the model is switched for another", status: 503, retryAfter: "5", body: refusal(switchedCode, saidFalse), want: ErrUnavailable},
+		{name: "the model is switched for another, after the start", status: 503, retryAfter: "5", body: refusal(switchedCode, saidTrue)},
+		{name: "the model is switched for another, without a word", status: 503, retryAfter: "5", body: refusal(switchedCode, notSaid)},
+		{name: "the program is stopping", status: 503, retryAfter: "5", body: refusal(stoppingCode, saidFalse), want: ErrUnavailable},
+		{name: "the program is stopping, after the start", status: 503, retryAfter: "5", body: refusal(stoppingCode, saidTrue)},
+		{name: "the program is stopping, without a word", status: 503, retryAfter: "5", body: refusal(stoppingCode, notSaid)},
+		{name: "the engine crashed", status: 503, retryAfter: "5", body: refusal(crashedCode, saidFalse)},
+		{name: "the engine crashed, after the start", status: 503, retryAfter: "5", body: refusal(crashedCode, saidTrue)},
+		{name: "the engine crashed, without a word", status: 503, retryAfter: "5", body: refusal(crashedCode, notSaid)},
+		{name: "a code of a later version", status: 503, retryAfter: "5", body: refusal(laterCode, saidFalse), want: ErrUnavailable},
+		{name: "a code of a later version, after the start", status: 503, retryAfter: "5", body: refusal(laterCode, saidTrue)},
+		{name: "a code of a later version, without a word", status: 503, retryAfter: "5", body: refusal(laterCode, notSaid)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			host := &domain.Endpoint{Name: "s", Type: domain.ProfileSaguaro, Availability: domain.NewAvailability(nil, false, 0)}
@@ -87,6 +132,66 @@ func TestDeclined_Saguaro(t *testing.T) {
 				t.Error("other backends mean something else")
 			}
 		})
+	}
+}
+
+// A refusal of one of the errors of 1.4.5-beta.3 keeps what the host said: its own status, its
+// Retry-After and its body, and no host having had the request, so that a gateway calling this
+// one may try elsewhere and its client gets one clear 503.
+func TestSaguaroRefusal_KeepsItsMeaning(t *testing.T) {
+	host := &domain.Endpoint{Name: "s", URLString: "http://s", Type: domain.ProfileSaguaro, Availability: domain.NewAvailability(nil, false, 0)}
+	host.Availability.SetInstalled([]domain.InstalledModel{{Name: "m", Loaded: true}})
+	// What the host reports of what it has loaded is what keeps this from being taken for a
+	// load of the model. A report older than backendMaxAge says nothing, and then a load is
+	// expected as for any other refusal (TestNoteLoad_NoRoomOnTheCard).
+	host.Availability.SetBackend(domain.BackendState{At: time.Now(), Loaded: []string{"m"}})
+	stats := &ports.RequestStats{Model: "m"}
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"m"}`))
+	err := retryHandlerWith(proxyconfig.RetryPolicy{}).ExecuteWithRetry(t.Context(), httptest.NewRecorder(), r,
+		[]*domain.Endpoint{host}, &firstSelector{}, stats,
+		func(_ context.Context, _ http.ResponseWriter, req *http.Request, e *domain.Endpoint, _ *ports.RequestStats) error {
+			resp := answer(http.StatusServiceUnavailable, "5", refusal(noRoomCode, saidFalse))
+			defer func() { _ = resp.Body.Close() }()
+			resp.Request = req
+			return retryHandlerWith(proxyconfig.RetryPolicy{}).Declined(resp, e)
+		})
+
+	refused, ok := errors.AsType[*RefusalError](err)
+	if !ok {
+		t.Fatalf("got %v, want the host's own refusal", err)
+	}
+	if !errors.Is(err, ErrUnavailable) || refused.Status != http.StatusServiceUnavailable {
+		t.Errorf("got %v at %d", err, refused.Status)
+	}
+	if got := refused.Header.Get(headerRetryAfter); got != "5" {
+		t.Errorf("Retry-After %q, want the one the host asked for", got)
+	}
+	if string(refused.Body) != refusal(noRoomCode, saidFalse) {
+		t.Errorf("the body is %q", refused.Body)
+	}
+	if stats.Attempted {
+		t.Error("no host had the request, so a calling gateway may try elsewhere")
+	}
+	if host.Availability.Swapping() || len(host.Availability.Holds()) > 0 {
+		t.Error("nothing is expected of the host now")
+	}
+
+	// The same, seen from the gateway that calls this one: its mark is what says that no host
+	// there had the request, and the wait it asked for is kept.
+	peer := &domain.Endpoint{Name: "p", URLString: "http://p", Peer: true}
+	got := answer(http.StatusServiceUnavailable, "9", `{"error":{"message":"every host is full"}}`)
+	defer func() { _ = got.Body.Close() }()
+	got.Header.Set(constants.HeaderXOllaUnserved, "true")
+	kept := retryHandlerWith(proxyconfig.RetryPolicy{}).Declined(got, peer)
+	if !errors.Is(kept, ErrPeerUnserved) {
+		t.Errorf("got %v, want the peer's refusal", kept)
+	}
+	peerRefusal, ok := errors.AsType[*RefusalError](kept)
+	if !ok {
+		t.Fatalf("got %v, want the peer's refusal", kept)
+	}
+	if after := peerRefusal.Header.Get(headerRetryAfter); after != "9" {
+		t.Errorf("Retry-After %q is lost", after)
 	}
 }
 
@@ -444,6 +549,39 @@ func TestSaguaro_GetsTheRankOnce(t *testing.T) {
 		if got := string(WithoutRank([]byte(body))); got != want {
 			t.Errorf("%s became %s, want %s", body, got, want)
 		}
+	}
+}
+
+// No room on the card for a conversation is no load of the model: the host has it already, so
+// nothing of it may be expected, remembered or waited for. A report of the host that is older
+// than backendMaxAge cannot say what is loaded, and then a load is expected as for any other
+// refusal.
+func TestNoteLoad_NoRoomOnTheCard(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		age     time.Duration
+		swaps   bool
+		paused  bool
+		decline bool
+	}{
+		{name: "the host says it has the model", age: 0},
+		{name: "its report is too old to count", age: 11 * time.Second, swaps: true, paused: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			host := &domain.Endpoint{Name: "s", URLString: "http://s", Type: domain.ProfileSaguaro, Availability: domain.NewAvailability(nil, false, 0)}
+			host.Availability.SetInstalled([]domain.InstalledModel{{Name: "m", Loaded: true}})
+			host.Availability.SetBackend(domain.BackendState{At: time.Now().Add(-tt.age), Loaded: []string{"m"}})
+			noteLoad(t.Context(), host, "m", &RefusalError{Cause: ErrUnavailable})
+			if got := host.Availability.Swapping(); got != tt.swaps {
+				t.Errorf("a load is expected: %v, want %v", got, tt.swaps)
+			}
+			if got := host.Availability.Paused() != ""; got != tt.paused {
+				t.Errorf("paused %q, want a pause %v", host.Availability.Paused(), tt.paused)
+			}
+			if host.Availability.DeclinedLoadSince("m", time.Now().Add(-time.Minute)) {
+				t.Error("a refusal that is no load is no refusal to load")
+			}
+		})
 	}
 }
 

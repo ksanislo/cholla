@@ -49,11 +49,20 @@ func (a *Admission) Shares(ctx context.Context, endpoints []*domain.Endpoint) ma
 // more now. Those in line at a peer count, as they may begin at any time.
 func (c *clientLoad) roomOn(endpoint *domain.Endpoint) (most, left int) {
 	most, left = noLimit, noLimit
+	if group := c.group; group != nil && group.limits != nil {
+		// What the group has left is the client's too: it is one limit over all of them.
+		if limit := group.limits.MaxConcurrent; limit > 0 {
+			most, left = min(most, limit), min(left, limit-group.total-group.handed)
+		}
+		if limit := group.limits.Hosts[endpoint.Name]; limit > 0 {
+			most, left = min(most, limit), min(left, limit-group.running[endpoint.Name]-group.inLine[endpoint.Name])
+		}
+	}
 	if c.limits == nil {
 		return most, left
 	}
 	if limit := c.limits.MaxConcurrent; limit > 0 {
-		most, left = limit, limit-c.total-c.handed
+		most, left = min(most, limit), min(left, limit-c.total-c.handed)
 	}
 	if limit := c.limits.Keychain[endpoint.Name].MaxConcurrent; limit > 0 {
 		most, left = min(most, limit), min(left, limit-c.running[endpoint.Name]-c.inLine[endpoint.Name])

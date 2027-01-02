@@ -25,6 +25,7 @@ const contractRequests = `{"rev": 1798680005, "complete": true,
 
 type recordingRequests struct {
 	reports []domain.HostRequests
+	foreign []domain.HostRequest
 	own     map[string]struct{}
 	quiet   bool
 }
@@ -36,6 +37,10 @@ func (r *recordingRequests) OwnRequests(string) map[string]struct{} { return r.o
 func (r *recordingRequests) NoteHostRequests(_ string, report domain.HostRequests) []domain.LoweredRank {
 	r.reports = append(r.reports, report)
 	return nil
+}
+
+func (r *recordingRequests) NoteForeignRequests(_ string, rows []domain.HostRequest) {
+	r.foreign = append(r.foreign, rows...)
 }
 
 func TestPollRequests_Contract(t *testing.T) {
@@ -87,6 +92,35 @@ func TestPollRequests_AsksForNewOnes(t *testing.T) {
 	poller.pollRequests(t.Context(), endpoint)
 	assert.Equal(t, []string{"", "after=42"}, queries)
 	assert.False(t, sink.reports[0].Ended[0].Output.Known, "a field of another form is unknown")
+}
+
+// The overview counts the requests of others where the host tells of them, and each once:
+// the rows of the first look may be older than the window, so they are left out.
+func TestPollRequests_ForeignCountedOnce(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var queries []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/requests" {
+			_, _ = w.Write([]byte(`{"status":"ok","model":"M"}`))
+			return
+		}
+		mu.Lock()
+		queries = append(queries, r.URL.RawQuery)
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{"rev":42,"live":[],"ended":[{"id":"x","state":"ended","finish":"stop","prompt_tokens":10,"reused":0,"output_tokens":4}]}`))
+	}))
+	t.Cleanup(server.Close)
+	poller, _, endpoint := saguaroPoller(t, &fakeSaguaro{}, config.EndpointConfig{})
+	endpoint.URLString = server.URL
+	sink := &recordingRequests{}
+	poller.ReportRequests(sink)
+	poller.pollRequests(t.Context(), endpoint)
+	assert.Empty(t, sink.foreign, "the first look may bring rows too old to count")
+	poller.pollRequests(t.Context(), endpoint)
+	require.Len(t, sink.foreign, 1)
+	assert.Equal(t, "x", sink.foreign[0].ID)
+	assert.Equal(t, []string{"", "after=42"}, queries)
 }
 
 func TestPollRequests_OldSaguaro(t *testing.T) {

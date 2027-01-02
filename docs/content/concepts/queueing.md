@@ -63,6 +63,8 @@ clients:
 
 `max_concurrent` is how many of a client's requests may run at once, over all endpoints. In a keychain entry it is the limit on that endpoint. A request counts from when it is given to a host until its answer ends, for whatever reason. One that waits does not count.
 
+Several clients can share one limit with [`limit_group`](../configuration/clients.md#limit-groups), which counts over all of them together.
+
 Without the queue, a request over the limit gets `429` with `Retry-After: 5`. With it, the request waits. One that is over the limit of one endpoint only goes to another.
 
 ## Places kept free
@@ -163,7 +165,7 @@ At a full peer that is not enough: others wait there too, and a freed place is t
 - **Each time is a new request to the peer**, with its whole body: 3 a minute, or up to 12 for each of the three at an older peer. A body of 1 MB is then sent as 12 MB a minute. They count for the peer's [request limits](../configuration/reference.md). One that these refuse waits at your side until the peer's `Retry-After` is over.
 - **When the client leaves**, both forget it at once. If that happens in the first 22 seconds and before the answer begins, your Olla counts the request as given up and names no host for it, even if one at the peer had just begun.
 - **When your Olla stops**, the client gets a `503` with `Retry-After` at once, as if it had waited here. When the peer stops, the request goes on waiting at your side.
-- **When the connection breaks** while it waits there, the client gets a `502` that says so. A host may have begun by then, so the request is not sent again. It is if the peer could not be reached in the first place, or did not get all of it.
+- **When the connection breaks** while it waits there, the request goes to another host if one is left, since nothing of the answer had reached the client. Only where there is none does the client get a `502` that says a host may have begun it.
 
 A free place anywhere comes first, and a chat still waits for its own host as long as that is worth it. A peer that is too old for this, or has no queue, refuses with `Retry-After: 2` when it is full, as does yours when an older one asks. The request then waits at your side only.
 

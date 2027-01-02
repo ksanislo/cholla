@@ -23,6 +23,9 @@ func (a *Admission) MembersChanged() {
 		if load.limits = current; !valid {
 			load.end(domain.ErrClientRemoved())
 		}
+		// A client that has left its group leaves its counts now, and not at its next request,
+		// so that the group can be forgotten once what it held has ended.
+		a.setGroup(load, current, valid)
 	}
 	if a.cfg.Enabled {
 		now := time.Now()
@@ -63,8 +66,8 @@ func (a *Admission) refuse(w *waiter, err error) {
 	close(w.done)
 }
 
-// forgetIdle drops the counts of clients that are gone and have nothing running any more.
-// The caller holds the lock.
+// forgetIdle drops the counts of clients that are gone and have nothing running any more, and
+// then those of groups that no client of theirs is left. The caller holds the lock.
 func (a *Admission) forgetIdle() {
 	for name, load := range a.clients {
 		if load.limits.Removed() && load.total == 0 && load.waiting == 0 {
@@ -72,6 +75,22 @@ func (a *Admission) forgetIdle() {
 			delete(a.clients, name)
 		}
 	}
+	for name, group := range a.groups {
+		if group.total > 0 || group.handed > 0 || a.stillIn(name) {
+			continue
+		}
+		delete(a.groups, name)
+	}
+}
+
+// stillIn reports whether a client that is here counts for the group. The caller holds the lock.
+func (a *Admission) stillIn(name string) bool {
+	for _, load := range a.clients {
+		if load.group != nil && load.group.limits != nil && load.group.limits.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // seen notes the client of a request that is counted here.

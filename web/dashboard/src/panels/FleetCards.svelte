@@ -7,7 +7,7 @@
   import { overview } from '../lib/stores/overview.svelte';
   import { queue } from '../lib/stores/queue.svelte';
   import { settings } from '../lib/stores/settings.svelte';
-  import { allowedText, cardsText, clientLabel, hardwareText, hostCards, installedText, levelText, loadText, looseLinks, modelStateText, nameVia, partyOf, partyText, pausedText, places, rankingLevels, shortWait, unansweredTasks, versionWarning, dayText, viaText } from '../lib/fleet';
+  import { allowedText, cardsText, clientLabel, hardwareText, hostCards, levelText, loadText, looseLinks, modelStateText, nameVia, partyOf, partyText, pausedText, places, rankingLevels, recentEmptyText, recentLastText, recentParts, recentTitle, shortWait, unansweredTasks, versionWarning, dayText, viaText } from '../lib/fleet';
   import { fmtAgo, fmtClock, fmtDuration, fmtInt } from '../lib/format';
   import { issueList } from '../lib/herd';
   import { jumpToEndpoint } from '../lib/jump-to-endpoint';
@@ -147,9 +147,15 @@
             <div class="card-dim" title="Its models are those that it listed then">not seen since this Cholla was started, last on {dayText(e.models_from)}</div>
           {/if}
 
-          {#if e.installed_models?.length && !linkOnly}
-            <div class="card-dim">
-              can load {#each e.installed_models as m, j}{#if j > 0}{', '}{/if}<span title={installedText(m)}>{m.model}{#if m.load_failed}{' '}(failed){/if}</span>{/each}
+          {#if e.recent && !linkOnly}
+            {@const p = e.recent}
+            {@const last = recentLastText(p, now)}
+            <div class="card-places" data-testid="card-recent" title={recentTitle(p)}>
+              {#if p.turns > 0}
+                <span>{#each recentParts(p) as part, i}{#if i > 0}<span class="card-dim">{' · '}</span>{/if}<strong>{part.number}</strong> <span class="card-dim">{part.words}</span>{/each}</span>
+              {:else}
+                <span>{recentEmptyText(p)}{#if last}<span class="card-dim">{' · '}{last}</span>{/if}</span>
+              {/if}
             </div>
           {/if}
 
@@ -163,6 +169,12 @@
                 </div>
               {/if}
               {#if p.detail}<span class="card-dim">{p.detail}</span>{/if}
+            </div>
+          {/if}
+
+          {#if via && e.share}
+            <div class="card-places" title="What the gateway there allows this Cholla of the host, of all it has">
+              <span><strong>{e.share.in_use} / {e.share.places}</strong> in use of the places allowed here</span>
             </div>
           {/if}
 

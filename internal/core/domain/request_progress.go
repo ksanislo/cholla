@@ -153,7 +153,8 @@ func RequestProgressFrom(ctx context.Context) *RequestProgress {
 	return progress
 }
 
-// Attempt notes that the request is now sent to endpoint, as model there. What an earlier
+// Attempt notes that the request is now sent to endpoint, as model there. The record keeps the
+// spelling endpoint has for that model, not the name a client asked for. What an earlier
 // attempt found is dropped.
 func (p *RequestProgress) Attempt(endpoint *Endpoint, model string) {
 	if p == nil {
@@ -165,13 +166,14 @@ func (p *RequestProgress) Attempt(endpoint *Endpoint, model string) {
 	}
 	// What a peer sends the request to is not known here.
 	mayPause := endpoint.Peer || endpoint.Availability.RanksRunning()
+	name := endpoint.Availability.ModelNames().Of(model)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.attempts++
 	p.waitFor = nil
 	p.mayPause, p.inLine = mayPause, false
 	p.sent, p.firstToken = time.Now(), time.Time{}
-	p.host, p.model, p.hostID = endpoint.Name, model, hostID
+	p.host, p.model, p.hostID = endpoint.Name, name, hostID
 	// Which machine answered is what the last attempt's answer said, not the next one's.
 	p.behind = ""
 	p.answer, p.stream, p.hostStatus = AnswerFacts{}, false, 0

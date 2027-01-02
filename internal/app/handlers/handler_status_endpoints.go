@@ -24,16 +24,20 @@ type EndpointSummary struct {
 	LastModelSyncAt *time.Time `json:"last_model_sync_at,omitempty"`
 	// ModelsFrom is the day on which the endpoint last listed its models, if it has not since
 	// this Olla was started.
-	ModelsFrom    *time.Time `json:"models_from,omitempty"`
-	Name          string     `json:"name"`
-	Type          string     `json:"type"`
-	Status        string     `json:"status"`
-	LastModelSync string     `json:"last_model_sync,omitempty"`
-	HealthCheck   string     `json:"health_check"`
-	ResponseTime  string     `json:"response_time,omitempty"`
-	SuccessRate   string     `json:"success_rate"`
-	Issues        string     `json:"issues,omitempty"`
-	URL           string     `json:"url"`
+	ModelsFrom *time.Time `json:"models_from,omitempty"`
+	// Recent is what the endpoint did over the last few minutes, for the overview. It is
+	// absent for a client, which sees no request statistics of others, for a linked gateway,
+	// whose hosts carry their own, and where nothing is known yet.
+	Recent        *domain.RecentPerf `json:"recent,omitempty"`
+	Name          string             `json:"name"`
+	Type          string             `json:"type"`
+	Status        string             `json:"status"`
+	LastModelSync string             `json:"last_model_sync,omitempty"`
+	HealthCheck   string             `json:"health_check"`
+	ResponseTime  string             `json:"response_time,omitempty"`
+	SuccessRate   string             `json:"success_rate"`
+	Issues        string             `json:"issues,omitempty"`
+	URL           string             `json:"url"`
 	// ID is a stable, opaque identifier derived from the SANITISED endpoint
 	// URL (scheme+host+port+path) via buildEndpointIDs, so credentials in the
 	// query string cannot influence it and credential rotation leaves it
@@ -43,10 +47,10 @@ type EndpointSummary struct {
 	ID string `json:"id"`
 	// Page is where this visitor finds the host's own page here, if there is one for them.
 	Page string `json:"page,omitempty"`
+	PausedStatus
 	// LoadedModels is absent for an endpoint that does not report them, and empty for one
 	// that has none loaded.
 	LoadedModels []domain.LoadedModelStatus `json:"loaded_models,omitzero"`
-	PausedStatus
 	// Hosts are those behind a linked gateway, if it shows them.
 	Hosts []PeerHostStatus `json:"hosts,omitempty"`
 	// JoinAtPercent is the setting of that name. A client is not shown it.
@@ -113,6 +117,11 @@ func (a *Application) endpointsStatusHandler(w http.ResponseWriter, r *http.Requ
 		summary.Page = a.machinePath(r, endpoint)
 		if domain.ClientFrom(ctx) == nil {
 			summary.JoinAtPercent = endpoint.JoinAtPercent
+			// The records are kept by the endpoint's name, which two endpoints may share;
+			// a linked gateway has no line of its own, its hosts have theirs.
+			if !endpoint.Peer {
+				summary.Recent = a.requestLog.RecentPerf(endpoint.Name, "")
+			}
 		}
 		summary.Hosts = a.peerHostStatuses(ctx, endpoint, summary.ID)
 		summaries = append(summaries, summary)
@@ -411,6 +420,29 @@ func hashEndpointSummary(h hash.Hash, s *EndpointSummary) {
 	hashEtagInt64(h, s.MaxLatencyMs)
 	hashEtagInt64(h, s.ActiveConnections)
 	hashEtagInt64Ptr(h, s.AvgLatencyMs)
+	hashRecentPerf(h, s.Recent)
+}
+
+// hashRecentPerf feeds the overview's numbers to the ETag. They move only when a request
+// ends or the window slides with turns in it, so an idle fleet keeps its ETag.
+func hashRecentPerf(h hash.Hash, p *domain.RecentPerf) {
+	if p == nil {
+		hashEtagString(h, "")
+		return
+	}
+	hashEtagInt64(h, int64(p.WindowS))
+	hashEtagInt64(h, int64(p.Turns))
+	hashEtagFloat64(h, p.TurnsPerMin)
+	hashEtagFloat64Ptr(h, p.ReadTPS)
+	hashEtagFloat64Ptr(h, p.WriteTPS)
+	hashEtagFloat64Ptr(h, p.TotalWriteTPS)
+	if p.Last == nil {
+		hashEtagString(h, "")
+		return
+	}
+	hashEtagFloat64(h, p.Last.ReadTPS.Value)
+	hashEtagFloat64(h, p.Last.WriteTPS.Value)
+	hashEtagTime(h, p.Last.At)
 }
 
 // unparseableURLSentinel is returned by sanitiseDisplayURL when url.Parse

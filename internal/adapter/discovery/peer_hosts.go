@@ -25,8 +25,13 @@ const (
 	maxPeerSeconds  = 24 * 60 * 60
 )
 
+// earliestPeerTime is the earliest a peer may name for a time it reports: a time before this is
+// no time this program has ever seen.
+var earliestPeerTime = time.Date(2020, time.January, 1, 0, 0, 0, 0, time.UTC)
+
 // fleetHostsURL is where to ask for endpoint's report with its hosts, and says what is known
-// of those. A peer that is too old for that ignores it.
+// of those. A peer that is too old for that ignores it. It also asks for what may be used of
+// each host, which an older peer has no share to tell.
 func fleetHostsURL(endpoint *domain.Endpoint, query url.Values) (string, error) {
 	address, err := url.Parse(endpoint.LoadedModelsURLString)
 	if err != nil {
@@ -35,6 +40,7 @@ func fleetHostsURL(endpoint *domain.Endpoint, query url.Values) (string, error) 
 	all := address.Query()
 	maps.Copy(all, query)
 	all.Set("hosts", "")
+	all.Set("share", "") // only for display: what this gateway may use of each host
 	if known := endpoint.Availability.PeerHosts(); known != nil {
 		all.Set("hosts", known.Revision)
 		details := slices.Clone(known.Unwanted)
@@ -127,10 +133,10 @@ func isPeerRevision(revision string) bool {
 // cleanPeerHost bounds what a peer says about a host, or returns ok false if that is of no use.
 func cleanPeerHost(host domain.FleetHost) (clean domain.FleetHost, ok bool) {
 	host.Name = cleanNote(host.Name)
-	host.ForYou, host.State = nil, "" // not asked for yet
 	if host.Name == "" || !isPeerRevision(host.Revision) {
 		return host, false
 	}
+	host.State = "" // for one that routes by host, which this is not
 	host.Type, host.Paused, host.ComingModel = cleanNote(host.Type), cleanNote(host.Paused), cleanNote(host.ComingModel)
 	switch domain.EndpointStatus(host.Status) {
 	case domain.StatusHealthy, domain.StatusBusy, domain.StatusOffline, domain.StatusWarming, domain.StatusUnhealthy:
@@ -148,6 +154,15 @@ func cleanPeerHost(host domain.FleetHost) (clean domain.FleetHost, ok bool) {
 			MaxActive: within(host.Places.MaxActive, maxPeerCount), ReservedSlots: within(host.Places.ReservedSlots, maxPeerCount),
 		}
 	}
+	if host.Recent != nil {
+		host.Recent = cleanRecentPerf(host.Recent)
+	}
+	if share := host.ForYou; share != nil {
+		host.ForYou = &domain.FleetShare{
+			Free: within(share.Free, maxPeerCount), Places: within(share.Places, maxPeerCount), Queued: within(max(0, share.Queued), maxPeerCount),
+			ContextTotal: within(share.ContextTotal, maxPeerContext), ContextActive: within(share.ContextActive, maxPeerContext),
+		}
+	}
 	if host.LoadedModels != nil {
 		loaded := make([]domain.LoadedModelStatus, 0, min(len(host.LoadedModels), maxPeerLoaded))
 		for _, model := range host.LoadedModels[:min(len(host.LoadedModels), maxPeerLoaded)] {
@@ -161,6 +176,39 @@ func cleanPeerHost(host domain.FleetHost) (clean domain.FleetHost, ok bool) {
 		host.Details = &domain.FleetHostDetails{Host: cleanHostStatus(host.Details.Host), Models: cleanPeerModels(host.Details.Models)}
 	}
 	return host, true
+}
+
+// cleanRecentPerf bounds what a peer says of a host's recent speed, the way every other
+// number of a report is bounded.
+func cleanRecentPerf(perf *domain.RecentPerf) *domain.RecentPerf {
+	clean := &domain.RecentPerf{
+		WindowS:     within(perf.WindowS, maxPeerSeconds),
+		Turns:       within(perf.Turns, maxPeerCount),
+		TurnsPerMin: within(perf.TurnsPerMin, maxPeerCount),
+	}
+	rate := func(value *float64) *float64 {
+		if value == nil {
+			return nil
+		}
+		return new(within(*value, maxPeerCount))
+	}
+	clean.ReadTPS, clean.WriteTPS, clean.TotalWriteTPS = rate(perf.ReadTPS), rate(perf.WriteTPS), rate(perf.TotalWriteTPS)
+	if perf.Last != nil {
+		known := func(maybe domain.Maybe[float64]) domain.Maybe[float64] {
+			if !maybe.Known {
+				return maybe
+			}
+			return domain.Known(within(maybe.Value, maxPeerCount))
+		}
+		clean.Last = &domain.RecentLast{ReadTPS: known(perf.Last.ReadTPS), WriteTPS: known(perf.Last.WriteTPS), At: perf.Last.At}
+	}
+	// A last speed is only worth its age: a peer that names a time before this program existed
+	// or well after now would make the card read "205000d ago" or "0s ago". The clocks of two
+	// machines are never quite the same.
+	if clean.Last != nil && (clean.Last.At.Before(earliestPeerTime) || clean.Last.At.After(time.Now().Add(time.Minute))) {
+		clean.Last = nil
+	}
+	return clean
 }
 
 func cleanPeerModels(models []domain.FleetHostModel) []domain.FleetHostModel {

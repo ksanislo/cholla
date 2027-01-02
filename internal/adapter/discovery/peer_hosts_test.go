@@ -39,15 +39,15 @@ func TestPeerHosts_KeepsWhatItHas(t *testing.T) {
 		return strings.TrimSuffix(strings.TrimPrefix(<-queries, "after=r&"), "&wait=1s"), endpoint.Availability.PeerHosts()
 	}
 	query, got := next()
-	assert.Equal(t, "hosts=", query)
+	assert.Equal(t, "hosts=&share=", query, "it asks for what it may use of each host")
 	require.Len(t, got.Hosts, 2)
 	query, got = next()
-	assert.Equal(t, "details=d1&hosts=h1", query, "the details of b are still to come")
+	assert.Equal(t, "details=d1&hosts=h1&share=", query, "the details of b are still to come")
 	assert.Equal(t, "offline", got.Hosts[0].Status)
 	assert.Equal(t, "1.4.5", got.Hosts[0].Details.Host.Version, "from the report before")
 	assert.Equal(t, "m", got.Hosts[1].Details.Models[0].Model)
 	query, same := next()
-	assert.Equal(t, "details=d1.d2&hosts=h2", query)
+	assert.Equal(t, "details=d1.d2&hosts=h2&share=", query)
 	assert.Equal(t, got.Hosts, same.Hosts)
 	assert.False(t, same.At.Before(got.At))
 	require.NoError(t, poller.poll(t.Context(), endpoint))
@@ -82,6 +82,31 @@ func TestPeerHosts_DroppedOnesAreNotAskedForAgain(t *testing.T) {
 	assert.Contains(t, hear(`"hosts":[{"name":"a\u0000","revision":"d2","details":{}}]`), "details=d2&")
 }
 
+// The report of a peer is what folds the name of its answers: the names of the models that
+// its hosts list, with their aliases, and those they say they have loaded.
+func TestPeerNames_FromTheReport(t *testing.T) {
+	t.Parallel()
+	endpoint := &domain.Endpoint{Peer: true, Availability: domain.NewAvailability(nil, false, 0)}
+	hear := func(text string) {
+		report, err := parseFleet([]byte(`{"version":1,"hosts_revision":"h",`+text+`}`), http.StatusOK)
+		require.NoError(t, err)
+		notePeerHosts(endpoint, report)
+	}
+	hear(`"hosts":[
+		{"name":"a","status":"healthy","revision":"d1","details":{"models":[{"model":"Qwen4-35B-A3B-UD-Q4_K_XL","aliases":["qwen4"]}]}},
+		{"name":"b","status":"healthy","revision":"d2","loaded_models":[{"model":"Big"}]}]`)
+	names := endpoint.Availability.PeerNames
+	assert.Equal(t, "Qwen4-35B-A3B-UD-Q4_K_XL", names("a").Of("qwen4"), "an alias the host lists")
+	assert.Equal(t, "Qwen4-35B-A3B-UD-Q4_K_XL", names("a").Of("qwen4-35b-a3b-ud-q4_k_xl"), "another case of a listed name")
+	assert.Equal(t, "Big", names("b").Of("big"), "what the other host says it has loaded")
+	assert.Equal(t, "qwen4", names("b").Of("qwen4"), "the host that answered lists its own models, and folds by those")
+	assert.Equal(t, "Qwen4-35B-A3B-UD-Q4_K_XL", names("").Of("qwen4"), "the peer does not say which machine answered")
+	assert.Equal(t, "other-model", names("a").Of("other-model"), "a name that no host knows stays as it is")
+
+	hear(`"hosts":[{"name":"a","status":"healthy","revision":"d9"}]`)
+	assert.Equal(t, "qwen4", endpoint.Availability.PeerNames("a").Of("qwen4"), "a host that names no model folds nothing")
+}
+
 func TestPeerHosts_AreBounded(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("x", 5000)
@@ -94,6 +119,10 @@ func TestPeerHosts_AreBounded(t *testing.T) {
 		map[string]any{
 			"name": "a\u202e\x1b[31m\n<b>", "type": long, "status": "<script>", "paused": "x\x00y", "revision": "r1", "lists": "all", "loaded_models": loaded,
 			"places": map[string]any{"name": "other", "running": -1, "max_active": 1 << 40},
+			"recent": map[string]any{
+				"window_s": -5, "turns": 1 << 40, "turns_per_min": 1e300, "read_tps": -1, "write_tps": 50, "total_write_tps": 1e300,
+				"last": map[string]any{"read_tps": 1e300, "write_tps": nil, "at": "2026-05-04T03:02:01Z"},
+			},
 			"details": map[string]any{"models": models, "host": map[string]any{
 				"program": long, "version_differs": true, "priority_range": []int{1, 2, 3}, "load": map[string]any{"share": 7, "eta_s": 1e300},
 				"hardware": map[string]any{"ram_total": -1, "cards": make([]struct{}, 99)},
@@ -125,6 +154,21 @@ func TestPeerHosts_AreBounded(t *testing.T) {
 	assert.Equal(t, []string{"unknown", "x y", ""}, []string{first.Status, first.Paused, first.Lists})
 	assert.LessOrEqual(t, len(first.Type), maxHoldNote+3)
 	assert.Equal(t, &domain.EndpointLoad{Name: first.Name, MaxActive: maxPeerCount}, first.Places)
+	require.NotNil(t, first.Recent, "the numbers of a peer's host are bounded, not dropped")
+	assert.Zero(t, first.Recent.WindowS)
+	assert.Equal(t, maxPeerCount, first.Recent.Turns)
+	assert.InDelta(t, float64(maxPeerCount), first.Recent.TurnsPerMin, 0)
+	require.NotNil(t, first.Recent.ReadTPS)
+	assert.Zero(t, *first.Recent.ReadTPS)
+	require.NotNil(t, first.Recent.WriteTPS)
+	assert.InDelta(t, 50, *first.Recent.WriteTPS, 0)
+	require.NotNil(t, first.Recent.TotalWriteTPS)
+	assert.InDelta(t, float64(maxPeerCount), *first.Recent.TotalWriteTPS, 0)
+	require.NotNil(t, first.Recent.Last)
+	assert.True(t, first.Recent.Last.ReadTPS.Known)
+	assert.InDelta(t, float64(maxPeerCount), first.Recent.Last.ReadTPS.Value, 0)
+	assert.False(t, first.Recent.Last.WriteTPS.Known, "null stands for not measured")
+	assert.Equal(t, time.Date(2026, 5, 4, 3, 2, 1, 0, time.UTC), first.Recent.Last.At)
 	assert.Len(t, first.LoadedModels, maxPeerLoaded)
 	assert.Len(t, first.Details.Models, domain.MaxFleetHostModels)
 	model := first.Details.Models[0]
@@ -153,6 +197,24 @@ func TestPeerHosts_AreBounded(t *testing.T) {
 		assert.Equal(t, 3, report.Free)
 		assert.Empty(t, report.HostsRevision, odd)
 	}
+}
+
+// What may be used of a host from here is kept for display, and bounded as the rest is.
+func TestPeerHosts_ShareIsKept(t *testing.T) {
+	t.Parallel()
+	endpoint := &domain.Endpoint{Peer: true, Availability: domain.NewAvailability(nil, false, 0)}
+	report, err := parseFleet([]byte(`{"version":1,"hosts_revision":"r","hosts":[
+		{"name":"a","revision":"d1","for_you":{"places":3,"free":2,"queued":4,"overtake":[1,2],"context_total":100,"context_active":10}},
+		{"name":"b","revision":"d2","for_you":{"places":`+strconv.Itoa(1<<40)+`,"free":-7,"queued":`+strconv.Itoa(1<<40)+`,"context_total":-1}}]}`), http.StatusOK)
+	require.NoError(t, err)
+	notePeerHosts(endpoint, report)
+
+	got := endpoint.Availability.PeerHosts().Hosts
+	require.Len(t, got, 2)
+	assert.Equal(t, &domain.FleetShare{Places: 3, Free: 2, Queued: 4, ContextTotal: 100, ContextActive: 10}, got[0].ForYou,
+		"what a host would take over its fullness is not for display")
+	assert.Equal(t, &domain.FleetShare{Places: maxPeerCount, Queued: maxPeerCount}, got[1].ForYou)
+	assert.Empty(t, got[0].State)
 }
 
 // A peer whose only host is held answers 503 and gets no requests, but still tells of it.
@@ -187,4 +249,20 @@ func TestPeerHosts_WhilePeerServesNothing(t *testing.T) {
 	poller.pollAll(t.Context())
 	poller.looking.Wait()
 	assert.False(t, endpoint.Availability.PeerHosts().Current(time.Now()))
+}
+
+// A last speed is only worth its age, so a peer that names a time this program has never seen
+// gets no last speed at all, rather than an age of 205000d or of none.
+func TestPeerHosts_LastSpeedWithoutAUsefulTime(t *testing.T) {
+	t.Parallel()
+	perf := func(at time.Time) *domain.RecentPerf {
+		return cleanRecentPerf(&domain.RecentPerf{
+			WindowS: 300, Turns: 2,
+			Last: &domain.RecentLast{ReadTPS: domain.Known(48.0), At: at},
+		})
+	}
+	assert.NotNil(t, perf(time.Now().Add(-time.Minute)).Last, "a time from a minute ago stands")
+	assert.NotNil(t, perf(time.Date(2020, time.January, 1, 0, 0, 0, 0, time.UTC)).Last)
+	assert.Nil(t, perf(time.Time{}).Last, "the year 1 would read as 205000d ago")
+	assert.Nil(t, perf(time.Now().Add(time.Hour)).Last, "a time the clock has not reached would read as 0s ago")
 }

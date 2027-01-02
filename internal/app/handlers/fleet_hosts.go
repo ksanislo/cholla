@@ -28,6 +28,9 @@ type hostsSeen struct {
 	details  []string // the revisions of the details that it holds
 	states   []string // for one that routes by host: the FleetHost.State of what it holds
 	asked    bool
+	// shares is set by a caller that wants to know what it may use of each host, for its own
+	// display. It changes nothing else of the report.
+	shares bool
 	// routes is set by a caller that wants to choose among the hosts itself. All that is only
 	// for that is left out for others, so that an older Olla gets what it always got.
 	routes bool
@@ -37,7 +40,7 @@ func seenHosts(r *http.Request) hostsSeen {
 	query := r.URL.Query()
 	return hostsSeen{
 		asked: query.Has("hosts"), revision: query.Get("hosts"), details: strings.Split(query.Get("details"), "."),
-		routes: query.Has("states"), states: strings.Split(query.Get("states"), "."),
+		shares: query.Has("share"), routes: query.Has("states"), states: strings.Split(query.Get("states"), "."),
 	}
 }
 
@@ -48,12 +51,19 @@ func (a *Application) addFleetHosts(ctx context.Context, report *domain.FleetRep
 	ctx = a.present(ctx)
 	client := domain.ClientFrom(ctx)
 	// Without client keys there is nobody that the operator could have allowed it.
-	if !seen.asked || client == nil || !client.ShowHosts {
+	if !seen.asked || client == nil || client.Hosts.Access == domain.HostsNone {
 		return false
 	}
-	hosts := a.fleetHosts(ctx, seen.routes)
+	// A client that sees only its own share needs it whether it asked for it or not.
+	hosts := a.fleetHosts(ctx, seen.routes || seen.shares || client.Hosts.Access == domain.HostsLimited, client.Hosts.Access)
 	if seen.routes {
 		return addRoutedHosts(report, hosts, &seen)
+	}
+	// The numbers of every request that ended belong to the host, and move with them, so the
+	// revision that tells the caller what it already has must carry them, or they would stand
+	// still until something else changed.
+	for i := range hosts {
+		hosts[i].Recent = a.requestLog.RecentPerf(hosts[i].Name, "")
 	}
 	revisions := make([]domain.FleetHost, len(hosts))
 	for i := range hosts {
@@ -124,9 +134,9 @@ func toSixteenth(part, whole int64) int64 {
 }
 
 // fleetHosts describes this Olla's own hosts that the client in ctx may use, with its share of
-// them for one that routes by host. Those of its peers are never
-// among them, so that two Ollas do not show each other their own ones.
-func (a *Application) fleetHosts(ctx context.Context, routes bool) domain.FleetHosts {
+// them when shares is set. Those of its peers are never among them, so that two Ollas do not
+// show each other their own ones.
+func (a *Application) fleetHosts(ctx context.Context, shares bool, access domain.HostAccess) domain.FleetHosts {
 	endpoints, err := a.repository.GetAll(ctx)
 	if err != nil {
 		a.logger.Error("Failed to list endpoints for the hosts in the fleet report", "error", err)
@@ -140,9 +150,9 @@ func (a *Application) fleetHosts(ctx context.Context, routes bool) domain.FleetH
 	if a.admissionStatsFn != nil {
 		load, _ = a.admissionStatsFn(ctx, nil)
 	}
-	var shares map[string]*domain.FleetShare
-	if routes && a.sharesFn != nil {
-		shares = a.sharesFn(a.withHighestRank(ctx), own)
+	var each map[string]*domain.FleetShare
+	if shares && a.sharesFn != nil {
+		each = a.sharesFn(a.withHighestRank(ctx), own)
 	}
 	listed, err := a.modelRegistry.GetEndpointModelMap(ctx)
 	if err != nil {
@@ -156,11 +166,21 @@ func (a *Application) fleetHosts(ctx context.Context, routes bool) domain.FleetH
 			places.ContextTotal, places.ContextActive = 0, 0 // nothing shows them, and they change all the time
 			host.Places = &places
 		}
-		if share := shares[endpoint.Name]; share != nil {
+		if share := each[endpoint.Name]; share != nil {
 			if host.Paused != "" || !endpoint.Status.IsRoutable() {
 				share.Free, share.Overtake = 0, nil
 			}
 			host.ForYou = share
+		}
+		if access == domain.HostsLimited {
+			// What it may see is its own share and the models it may use, so the Revision
+			// names those and nothing that comes and goes beside them.
+			host = limitedHost(host)
+			details := domain.FleetHostDetails{}
+			if host.Details != nil {
+				details = *host.Details
+			}
+			host.Revision = detailsRevision(endpoint.Name, details)
 		}
 		hosts = append(hosts, host)
 	}
@@ -266,6 +286,33 @@ func (a *Application) fleetHost(endpoint *domain.Endpoint, listed *domain.Endpoi
 	host.Revision = detailsRevision(endpoint.Name, details)
 	host.Details = &details
 	return host
+}
+
+// limitedHost takes out what a client with HostsLimited may not see: all the places of the
+// host, what runs there of others, and the machine. What is left is its own share of the
+// host and the models the client may use.
+func limitedHost(host domain.FleetHost) domain.FleetHost {
+	host.Places, host.ComingModel, host.Lists, host.LoadedModels, host.State = nil, "", "", nil, ""
+	if share := host.ForYou; share != nil {
+		host.ForYou = &domain.FleetShare{Places: share.Places, Free: share.Free}
+	}
+	if details := host.Details; details != nil && len(details.Models) > 0 {
+		models := make([]domain.FleetHostModel, 0, len(details.Models))
+		for _, model := range details.Models {
+			models = append(models, limitedModel(model))
+		}
+		host.Details = &domain.FleetHostDetails{Models: models}
+	} else {
+		host.Details = nil
+	}
+	return host
+}
+
+// limitedModel leaves of a model the room it has on the host and how long a load there takes:
+// what the host can do, not what the client may use.
+func limitedModel(model domain.FleetHostModel) domain.FleetHostModel {
+	model.Slots, model.LoadS = 0, 0
+	return model
 }
 
 // detailsRevision stays the same for changes that nobody would notice. Times count by the

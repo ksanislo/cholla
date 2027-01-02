@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { allowedText, endpointsUp, hostCards, isLink, isWebUrl, levelText, looseLinks, modelStateText, parseQueue, parseSettings, partyOf, partyText, places, rankingLevels, shortWait, typeText, unansweredTasks } from './fleet';
-import type { EndpointSummary, ModelRanking, SiteLink } from './types';
+import { allowedText, endpointsUp, hostCards, installedText, isLink, isWebUrl, levelText, looseLinks, modelStateText, parseQueue, parseSettings, partyOf, partyText, places, rankingLevels, recentEmptyText, recentLastText, recentParts, recentTitle, shortWait, typeText, unansweredTasks } from './fleet';
+import type { EndpointSummary, ModelRanking, RecentPerf, SiteLink } from './types';
 
 const host = (name: string, extra: Partial<EndpointSummary> = {}): EndpointSummary => ({
   name, id: name, type: 'openai', status: 'healthy', health_check: '', success_rate: 'N/A', url: '', priority: 1,
@@ -88,6 +88,36 @@ describe('modelStateText', () => {
   });
 });
 
+describe('recent numbers', () => {
+  const busy: RecentPerf = { window_s: 300, turns: 12, turns_per_min: 2.4, read_tps: 48.2, write_tps: 12, total_write_tps: 30 };
+  const twoHoursAgo = new Date(Date.now() - 2 * 3600e3).toISOString();
+
+  it('shows what the window did, strongest number first, and leaves out what was not measured', () => {
+    expect(recentParts(busy)).toEqual([
+      { number: '48', words: 'read tok/s' },
+      { number: '12', words: 'write tok/s' },
+      { number: '2.4', words: 'turns/min' },
+    ]);
+    expect(recentParts({ window_s: 90, turns: 3, turns_per_min: 0.6 })).toEqual([{ number: '0.6', words: 'turns/min' }]);
+  });
+
+  it('says which window it is and what the host wrote in all where the title asks', () => {
+    expect(recentTitle(busy)).toBe('over the last 5 min · wrote 30 tok/s in all, running answers included');
+    expect(recentTitle({ window_s: 90, turns: 3, turns_per_min: 0.6 })).toBe('since the start');
+    // The line says no turns, so the title claims no rate either.
+    expect(recentTitle({ window_s: 300, turns: 0, turns_per_min: 0, total_write_tps: 30 })).toBe('over the last 5 min');
+  });
+
+  it('names the last speeds with their age when the window holds nothing', () => {
+    const idle: RecentPerf = { window_s: 300, turns: 0, turns_per_min: 0, last: { read_tps: 48, write_tps: null, at: twoHoursAgo } };
+    expect(recentEmptyText(idle)).toBe('no turns in the last 5 min');
+    expect(recentEmptyText({ window_s: 90, turns: 0, turns_per_min: 0 })).toBe('no turns since the start');
+    expect(recentLastText(idle, Date.now())).toBe('last 48 tok/s read, 2h ago');
+    expect(recentLastText({ ...idle, last: { read_tps: 48, write_tps: 12, at: twoHoursAgo } }, Date.now())).toBe('last 48 tok/s read and 12 tok/s write, 2h ago');
+    expect(recentLastText({ window_s: 300, turns: 0, turns_per_min: 0 }, Date.now())).toBe('');
+  });
+});
+
 describe('ranking', () => {
   const ranking: ModelRanking = {
     loaded_at: '', file: 'r.yaml', ranking: [['Big'], ['Mid', 'mid-code:latest']],
@@ -139,5 +169,15 @@ describe('a linked gateway with one host', () => {
     expect(allowedText(two, load('south', { max_active: 2, running: 1, reserved_slots: 1 }))).toBe('you may use 2, 1 in use, 1 reserved for higher ranks, shared by 2 hosts');
     expect(allowedText(one, load('north', { max_active: 0 }))).toBe('');
     expect(allowedText(one, null)).toBe('');
+  });
+});
+
+describe('what is known about a model that is not loaded', () => {
+  it('says what it can do, what its last load said and how long it takes', () => {
+    expect(installedText({ model: 'Small', context: 262144, slots: 4, images: false, load_s: 60.4 })).toBe('256K context · 4 places · no images · loads in 60s');
+    expect(installedText({ model: 'Big', images: true, tools: false, thinking: 'always', quant: 'Q4', read_tps: 48.2, write_tps: 12 })).toBe('reads images · no tools · always thinks · Q4 · reads 48 tokens/s · writes 12 tokens/s');
+    expect(installedText({ model: 'Gone', error: { message: 'out of memory' } })).toBe('last load failed: out of memory');
+    expect(installedText({ model: 'Gone', load_failed: true })).toBe('could not be loaded just now');
+    expect(installedText({ model: 'Plain' })).toBe('');
   });
 });

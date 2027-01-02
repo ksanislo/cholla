@@ -10,6 +10,7 @@ import (
 
 	"github.com/tidwall/gjson"
 
+	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
 	"github.com/thushan/olla/internal/core/ports"
 )
@@ -67,6 +68,12 @@ func (t *turn) accepting(ctx context.Context, endpoints []*domain.Endpoint, mode
 
 // take picks an endpoint and counts the request there until the place is released.
 func (t *turn) take(ctx context.Context, endpoints []*domain.Endpoint, stats *ports.RequestStats) (*domain.Place, error) {
+	// A host is named for the attempt that chose it, so each attempt starts with an empty
+	// name. Otherwise an answer that came after a retry would name a host the request never
+	// went to, although that host is what the routing departed from.
+	if note := constants.GetHostChoice(ctx); note != nil {
+		note.Host, note.Reason = "", ""
+	}
 	if t.admitter == nil {
 		endpoint, err := t.selector.Select(ctx, endpoints)
 		if err != nil {

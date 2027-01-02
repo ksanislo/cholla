@@ -16,9 +16,10 @@ var (
 	level = regexp.MustCompile(`\b(WARN|ERROR|FATAL|panic:)|"level":"(WARN|ERROR)`)
 	// varies is what differs from one line to the next about the same thing.
 	varies = regexp.MustCompile(`"[^"]*"|\S*[0-9]\S*`)
-	// harmless are the wrong keys and unknown names that the trial itself comes with, whose answers
-	// it looks at, and hosts that are slow to answer at a start, which are compared anyway.
-	harmless = []string{"Client rejected", "Request rejected", "Starting without all endpoints"}
+	// harmless are the wrong keys, the unknown names and the stranger at the dashboard that the
+	// trial itself comes with, whose answers it looks at, and hosts that are slow to answer at a
+	// start, which are compared anyway.
+	harmless = []string{"Client rejected", "Request rejected", "dashboard access denied", "Starting without all endpoints"}
 )
 
 // NewWarnings reports warnings and errors in stage whose like is not in live.

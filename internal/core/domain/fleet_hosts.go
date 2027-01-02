@@ -50,9 +50,12 @@ type FleetHost struct {
 	ForYou *FleetShare `json:"for_you,omitempty"`
 	// Details is absent when the reader has those of this Revision, or gets them later.
 	Details *FleetHostDetails `json:"details,omitempty"`
-	Name    string            `json:"name"`
-	Type    string            `json:"type"`
-	Status  string            `json:"status"`
+	// Recent is what the host did over the last few minutes, as the gateway here knows it.
+	// It is absent when nothing is known, and an older gateway reports none.
+	Recent *RecentPerf `json:"recent,omitempty"`
+	Name   string      `json:"name"`
+	Type   string      `json:"type"`
+	Status string      `json:"status"`
 	// Paused is why the host takes no new requests, if it does not.
 	Paused      string `json:"paused,omitempty"`
 	ComingModel string `json:"coming_model,omitempty"`
@@ -137,10 +140,12 @@ type PeerHosts struct {
 // Current reports whether that still counts at now.
 func (p *PeerHosts) Current(now time.Time) bool { return now.Sub(p.At) < peerHostsMaxAge }
 
-// SetPeerHosts records what a peer says about its hosts, or nil if it says nothing.
+// SetPeerHosts records what a peer says about its hosts, or nil if it says nothing. The
+// names they list are folded there and then, so that no answer pays for the walk.
 func (a *Availability) SetPeerHosts(hosts *PeerHosts) {
 	if a != nil {
 		a.peerHosts.Store(hosts)
+		a.peerNames.Store(peerNamesOf(hosts))
 	}
 }
 

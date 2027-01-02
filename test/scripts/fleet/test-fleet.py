@@ -172,10 +172,10 @@ class Mock:
 class Saguaro(Mock):
     """A mock Saguaro. The first model is the real one, the others are aliases of it."""
 
-    def __init__(self, fleet, name, models, slots=2, tps=1):
+    def __init__(self, fleet, name, models, slots=2, tps=1, chunks=60):
         self.fleet, self.name, self.port = fleet, name, free_port()
         self.args = [fleet.mock_bin, "--addr", f"127.0.0.1:{self.port}", "--name", name, "--saguaro", str(slots),
-                     "--models", ",".join(models), "--tps", str(tps), "--stream-chunks", "60"]
+                     "--models", ",".join(models), "--tps", str(tps), "--stream-chunks", str(chunks)]
         self.start()
 
     control = "/_mock/saguaro"
@@ -868,7 +868,7 @@ def shown_behind(f, peer="peer"):
     return {h["name"]: h for e in entries if e["name"] == peer for h in e.get("hosts", [])}
 
 
-def saguaro_pair(f, allow=True, y_bin=None):
+def saguaro_pair(f, show=True, y_bin=None):
     """Two gateways that list each other, each with two Saguaros of the same names. The far one
     lets the near one use only its first."""
     GIB = 1 << 30
@@ -883,14 +883,18 @@ def saguaro_pair(f, allow=True, y_bin=None):
     key = {side: f"gateway-{side}-0123456789" for side in "xy"}
 
     def side(me, other):
-        may = {"show_hosts": True} if allow else {}
+        # show is True, False or None: what the operator wrote for the client that may see them.
+        may = {} if show is None else {"show_hosts": show}
         return {
             "peer_key": key[me],
             "peer": {"max_active": 3},
             "proxy": {"queue": {"enabled": True, "max_wait": "20s"}},
             "clients": [
-                {"name": f"secret-{other}", "key": key[other], "keychain": {"gpu": {"key": f"{other}-on-gpu"}}, **may},
+                # A limit of its own, so that the gateway it belongs to has a share to be told.
+                {"name": f"secret-{other}", "key": key[other], "max_concurrent": 8, "keychain": {"gpu": {"key": f"{other}-on-gpu"}}, **may},
                 {"name": "user", "key": f"user-of-{me}-0123456789", "keychain": {"gpu": {"key": "u-on-gpu"}, "spare": {"key": "u-on-spare"}, "peer": {"key": key[me]}}},
+                {"name": "closed", "key": f"closed-of-{me}-0123456789", "keychain": {"gpu": {"key": f"{me}-on-gpu"}}, "show_hosts": False},
+                {"name": "limited", "key": f"limited-of-{me}-0123456789", "keychain": {"gpu": {"key": f"{me}-on-gpu"}}, "show_hosts": "limited"},
             ],
         }
 
@@ -919,6 +923,7 @@ def scenario_peers_hosts(f):
     got = {k: gpu[k] for k in same}
     f.check("with all that the peer itself shows of it", got == want and got["host"]["hardware"]["cards"][0]["name"] == "card-y", (got, want))
     f.check("and its places", gpu["places"]["max_active"] == 4, gpu["places"])
+    f.check("and what may be used of it from here", gpu.get("share", {}).get("places") == 4 and gpu["share"]["in_use"] == 0, gpu.get("share"))
 
     def raw(who, query=""):
         return json.dumps(get_json(y.port, f"/olla/fleet{query}", headers=bearer(who))[1])
@@ -926,11 +931,23 @@ def scenario_peers_hosts(f):
     asked = raw(key["x"], "?hosts=")
     f.check("the report has no addresses, clients or keys", not any(s in asked for s in ("127.0.0.1", "secret", "0123456789")), asked)
     f.check("the hosts are only sent when asked for", '"hosts"' not in raw(key["x"]))
-    f.check("nor to another client", '"hosts"' not in raw("user-of-y-0123456789", "?hosts="))
+    f.check("nor to another client", '"hosts"' not in raw("closed-of-y-0123456789", "?hosts="))
+    f.check("and to a client that wrote nothing, all of them", '"hosts"' in raw("user-of-y-0123456789", "?hosts="))
+
+    shown = json.loads(raw("limited-of-y-0123456789", "?hosts="))
+    far = {h["name"]: h for h in shown["hosts"]}
+    f.check("a client with show_hosts: limited sees its own share of each host",
+            bool(far) and all(h.get("for_you", {}).get("places") for h in far.values()), far)
+    f.check("and nothing of the places of the host, of what runs there, or of the machine",
+            not any(s in raw("limited-of-y-0123456789", "?hosts=") for s in ("places\":{", "hardware", "loaded_models", "overtake", "running")), shown)
+    f.check("nor of the room this gateway has", shown["free"] == 0 and
+            all(m["slots"]["loaded"] == 0 and m["slots"]["empty"] == 0 and not m["free"] for m in shown["data"]), shown["data"])
 
     y.send([user("busy")], model="deep", stream=True, headers=bearer(key["x"]))
     took = wait_for(lambda: shown_behind(f)["gpu"]["places"]["running"] == 1, 6, "a taken place shown")
     f.check(f"a taken place is shown ({took:.1f}s)", took < 4)
+    took = wait_for(lambda: shown_behind(f)["gpu"]["share"]["in_use"] == 1, 6, "our request counted against the share")
+    f.check(f"and it counts against what may be used of it ({took:.1f}s)", took < 4)
 
     page = get_json(f.port, "/internal/status/models?catalogue=true")[1]["catalogue"]
     columns = [(h["name"], h.get("via")) for h in page["hosts"]]
@@ -1033,9 +1050,9 @@ def scenario_peers_named_hosts(f):
 
 
 def scenario_peers_hosts_off(f):
-    y, _, _, key = saguaro_pair(f, allow=False)
+    y, _, _, key = saguaro_pair(f, show=False)
     time.sleep(4)
-    f.check("without show_hosts nothing is shown", shown_behind(f) == {} == shown_behind(y), shown_behind(f))
+    f.check("with show_hosts: false nothing is shown", shown_behind(f) == {} == shown_behind(y), shown_behind(f))
 
 
 def scenario_peers_hosts_older(f):
@@ -2189,7 +2206,7 @@ def scenario_peers_wait_large(f):
 
 def scenario_peers_wait_restart(f):
     """The peer restarts while a request waits there."""
-    y, c, _, held = held_pair(f, places=1, max_wait="40s")
+    y, c, hold, held = held_pair(f, places=1, max_wait="40s")
     for how in (signal.SIGTERM, signal.SIGKILL):
         mine = Later(f, [user(f"waits through {how.name}")], headers=RANK[5], timeout=60)
         wait_for(lambda: queue_stats(y)["waiting"] == 1, 10, "it to wait at the peer")
@@ -2208,9 +2225,13 @@ def scenario_peers_wait_restart(f):
             wait_for(lambda: "m" in listed(f) and "peer" in f.healthy(), 20, "the first Olla to see it again")
             time.sleep(2.5)
         else:
-            text = mine.reply.drain().decode()
-            f.check("a killed peer may have begun it, so it ends there", ended and mine.reply.status == 502
-                    and "may have begun" in text and ran_on([c], "SIGKILL") is None, (mine.result(0), text))
+            hold.unlink()  # nothing of the answer reached the client, so the host here takes it
+            got = mine.result(30)
+            f.check("a killed peer does not end a request that reached no byte of its answer",
+                    got == ("a", 200) and ran_on([c], "SIGKILL") is None, got)
+            mine.reply.close()
+            hold.touch()
+            time.sleep(2.5)
     wait_for(lambda: "m" in listed(f) and "peer" in f.healthy(), 20, "the first Olla to see it again")
     time.sleep(2.5)
     held = y.send([user("agent")], stream=True, headers=RANK[2])
@@ -2226,6 +2247,26 @@ def scenario_peers_wait_restart(f):
     f.check("and is not held up", time.monotonic() - stopped < 3, time.monotonic() - stopped)
     f.check("the peer forgets it", wait_for(lambda: queue_stats(y)["waiting"] == 0, 5, "the peer to forget it") < 2 and ran_on([c], "stops") is None)
     held.close()
+
+
+def scenario_peers_wait_gone(f):
+    """The linked gateway is killed while a request of ours waits in its line."""
+    y, c, hold, held = held_pair(f, places=1, max_wait="60s")
+    mine = Later(f, [user("rank 5")], headers=RANK[5], timeout=90)
+    wait_for(lambda: queue_stats(y)["waiting"] == 1, 10, "it to wait at the peer")
+    y.proc.kill()
+    y.proc.wait(20)
+    for r in held:
+        r.close()
+    hold.unlink()  # the host here can take it now
+    wait_for(lambda: "a" in f.healthy(), 20, "the own host to take requests again")
+    got = mine.result(60)
+    f.check("the own host takes a request the killed gateway took with it", got == ("a", 200), got)
+    mine.reply.close()
+    time.sleep(2.1)  # sums are kept for two seconds
+    recent = [r for r in get_json(f.port, "/internal/stats/requests?recent=50")[1]["recent"] if r["model"] == "m"]
+    f.check("the record says it was tried again on another host",
+            [(r["host"], r["attempts"] > 1) for r in recent] == [("a", True)], recent)
 
 
 def scenario_peers_wait_proxy(f):
@@ -3587,8 +3628,9 @@ def scenario_join(f):
     stays, returns = Chat(f, "stays"), Chat(f, "returns")
     r = stays.say()
     f.check("the next chat begins on the first one that joins", r.endpoint == "b", r.endpoint)
+    # b and c have a second place each, which waits for the main host to be full.
     got = hold(6)
-    f.check("then the emptiest gets the next", got == ["b", "c", "a", "b", "c", "a"], got)
+    f.check("then the emptiest gets the next, and no second place yet", got == ["b", "c", "a", "a", "a", "b"], got)
     f.close_streams()
     time.sleep(2.5)
     got = hold(3)
@@ -3600,6 +3642,27 @@ def scenario_join(f):
     time.sleep(2.5)
     got = [(r.endpoint, r.sticky) for r in (stays.say(), returns.say())]
     f.check("a chat stays where the host keeps its chats, and goes back from the other", got == [("b", "hit"), ("a", "repin")], got)
+
+
+def scenario_join_places(f):
+    """A host that joins fills up one place at a time: its second waits for the main one."""
+    a, b = Saguaro(f, "a", ["m"], 8), Saguaro(f, "b", ["m"], 2)
+    for s in (a, b):
+        s.set(settle=False, capacity=True)
+    f.start_olla([saguaro_endpoint(a, 100, 0, ["m"]),
+                  saguaro_endpoint(b, 50, 0, ["m"], join_at_percent=50, return_to_priority=False)], proxy={"queue": QUEUE})
+
+    def hold(n):
+        return [f.send([user(f"join {time.monotonic()}")], stream=True).endpoint for _ in range(n)]
+
+    got = hold(4)
+    f.check("the main host takes the first half of itself", got == ["a"] * 4, got)
+    r = f.send([user("the fifth")], stream=True)
+    f.check("at the mark the other takes its first place", r.endpoint == "b", r.endpoint)
+    got = hold(4)
+    f.check("its second place waits while the main one has room", got == ["a"] * 4, got)
+    r = f.send([user("the last")], stream=True)
+    f.check("and takes it once the main one is full", r.endpoint == "b", r.endpoint)
 
 
 def scenario_saguaro_reports(f):
@@ -3725,6 +3788,67 @@ def scenario_ranking(f):
     got = ranking_status(f)["error"], ask("coding")
     f.check("a bad file is reported and not used", "Nothing" in got[0] and got[1] == ("a", "Small"), got)
     f.check("and logged once", (f.dir / "olla.log").read_text().count("keeping the last good one") == 1)
+
+
+def scenario_soonest(f):
+    """An urgent request goes to the host that would give the first word soonest, and says so."""
+    # a takes a second to give the first word, b a twentieth of it. a is of the higher standing
+    # and holds two at a time, so four at a time put two on each.
+    slow, quick = Saguaro(f, "a", ["m"], 2, tps=3, chunks=6), Saguaro(f, "b", ["m"], 2, tps=60, chunks=6)
+    for host in (slow, quick):
+        host.set(settle=False, capacity=True, request_state="real")
+    f.start_olla([saguaro_endpoint(slow, 100, 2, ["m"]), saguaro_endpoint(quick, 90, 2, ["m"])],
+                 proxy={"queue": QUEUE, "rank_routing": {"enabled": True, "rank_header": "X-Test-Rank", "default_rank": 5}})
+
+    def counts():
+        seen = {}
+        for row in get_json(f.port, "/internal/stats/requests")[1].get("recent", []):
+            # A request of before the host said what it had read of the prompt measures nothing.
+            if row.get("cached_tokens") is None:
+                continue
+            seen[row["host"]] = seen.get(row["host"], 0) + 1
+        return seen
+
+    def ask(rank, path=OPENAI):
+        # The prompt has to be longer than the 400 tokens a Saguaro says it read from its own
+        # cache, or there is nothing of it left to measure the reading by.
+        return f.send([{"role": "system", "content": LONG_SYSTEM}, user(f"soon {time.monotonic()}")],
+                      "m", stream=True, path=path, headers={"X-Test-Rank": str(rank)})
+
+    # Each host needs five requests of its own before anything can be said about how soon it
+    # answers, and the order of the day is a, so the warm-up asks at the standing of the day.
+    for _ in range(8):
+        if counts().get("a", 0) >= 5 and counts().get("b", 0) >= 5:
+            break
+        begun = [threading.Thread(target=lambda i=i: ask(5).drain(), daemon=True) for i in range(4)]
+        for t in begun:
+            t.start()
+        for t in begun:
+            t.join(30)
+
+    def rank_nine(path=OPENAI):
+        r = ask(9, path)
+        return r.endpoint, r.headers.get("X-Olla-Routing-Reason"), r.drain()
+
+    host, reason, _ = rank_nine()
+    f.check("the urgent request goes to the host that would answer soonest", host == "b", (host, counts()))
+    f.check("and the answer says why", (reason or "").startswith("soonest_first_token:"), reason)
+    host, reason, _ = rank_nine(ANTHROPIC)
+    f.check("on the Anthropic route too", host == "b" and (reason or "").startswith("soonest_first_token:"), (host, reason))
+    r = ask(5)
+    host, reason = r.endpoint, r.headers.get("X-Olla-Routing-Reason")
+    f.check("a request of the standing of the day goes by the order", host == "a" and not (reason or "").startswith("soonest"), (host, reason))
+    r.drain()
+
+    # A host that has yet to load the model is not chosen for how quick its reading was.
+    quick.set(settle=False, unloaded=True)
+    time.sleep(3)
+    host, reason, _ = rank_nine()
+    f.check("one that must load the model is left alone", host == "a" and not (reason or "").startswith("soonest"), (host, reason))
+    quick.set(settle=False, unloaded=False)
+    time.sleep(3)
+    host, reason, _ = rank_nine()
+    f.check("and it takes the request once it holds the model", host == "b", (host, reason))
 
 
 def scenario_dashboard(f):
@@ -3868,6 +3992,47 @@ def scenario_load_failed(f):
 def scenario_engine_gone(f):
     """The server is up and healthy, and only its /capacity says that there is no engine."""
     unable_host(f, "dead")
+
+
+def scenario_no_room_on_the_card(f):
+    """A Saguaro of 1.4.5-beta.3 says that there is no room on its card for a conversation,
+    before any header, while the model is loaded. Another host is asked at once, and nothing is
+    concluded from the words: no load is expected, and the host keeps its health."""
+    about = {"slots": 4, "context": 4000}
+    a, b = Saguaro(f, "a", ["m"]), Saguaro(f, "b", ["m"])
+    for host in (a, b):
+        host.set(settle=False, capacity=True, installed={"m": about})
+    f.start_olla([saguaro_endpoint(a, 100, 0, ["m"]), saguaro_endpoint(b, 90, 0, ["m"])])
+
+    def ask(stream=False):
+        return f.send([user(f"a chat {time.monotonic()}")], stream=stream)
+
+    def refuse(code, started):
+        a.set(settle=False, fail={"status": 503, "retry_after": "5", "error": {
+            "code": code, "started": started, "retryable": True, "message": f"what {code} means, in words"}})
+
+    before = a.stats()
+    refuse("model_loading", False)
+    got = host_and_status(ask())
+    f.check("no room on the card goes to another host", got == ("b", 200), got)
+    got = host_and_status(ask(stream=True))
+    f.check("the same for a stream", got == ("b", 200), got)
+    f.close_streams()
+    after = a.stats()
+    f.check("and nothing is expected of the host that refused", after["loads"] == before["loads"] and after["swaps"] == before["swaps"],
+            (before, after))
+    f.check("it keeps its health and takes no hold", "a" in f.healthy(), sorted(f.healthy()))
+
+    refuse("model_loading", True)
+    got = host_and_status(ask())
+    f.check("one that came after the start is not repeated", got == ("a", 503), got)
+    refuse("engine_crashed", False)
+    got = host_and_status(ask())
+    f.check("nor one that says its engine crashed", got == ("a", 503), got)
+
+    a.set(settle=False, fail=None)
+    got = host_and_status(ask())
+    f.check("once it has room again it is used again", got == ("a", 200), got)
 
 
 def scenario_listed_models(f):

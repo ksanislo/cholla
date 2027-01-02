@@ -222,6 +222,119 @@ func TestWatchAnswer_PeerAnswer(t *testing.T) {
 	})
 }
 
+// A stream whose headers are already out can still end in a refusal, as 1.4.5-beta.3 says one
+// of its errors inside the stream. It passes on unchanged, and the record of the request ends
+// as an error, whether or not anything of the answer had gone before it.
+func TestWatchAnswer_StreamRefusal(t *testing.T) {
+	t.Parallel()
+	token := `data: {"choices":[{"delta":{"content":"a"},"finish_reason":null}]}` + "\n\n"
+	refusal := func(event string) string {
+		return "data: " + event + "\n\n"
+	}
+	for _, tt := range []struct {
+		name, body string
+		wantFirst  bool
+	}{{
+		name: "before anything, with a type",
+		body: refusal(`{"type":"error","error":{"code":"model_loading","message":"no room on the card","tokens_sent":0,"retryable":true,"started":false}}`),
+	}, {
+		name: "before anything, in the OpenAI shape",
+		body: refusal(`{"error":{"code":"model_loading","message":"no room on the card","tokens_sent":0,"retryable":true,"started":false}}`),
+	}, {
+		name: "after the start, as the host says it",
+		body: refusal(`{"type":"error","error":{"code":"server_stopping","message":"the server is stopping","tokens_sent":0,"retryable":true,"started":true}}`),
+	}, {
+		name:      "after a token",
+		body:      token + refusal(`{"type":"error","error":{"code":"model_switched","message":"the model was switched","tokens_sent":1,"retryable":false,"started":true}}`),
+		wantFirst: true,
+	}} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			progress := domain.NewRequestProgress(domain.RequestAbout{})
+			resp := &http.Response{Header: http.Header{"Content-Type": {sseAnswer}}, Body: io.NopCloser(strings.NewReader(tt.body))}
+			WatchAnswer(domain.WithRequestProgress(t.Context(), progress), resp, nil)
+			got, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			assert.Equal(t, tt.body, string(got), "the event passes on unchanged")
+
+			at := progress.Snapshot()
+			assert.Equal(t, domain.EndError, at.Answer.End, "the record ends as an error")
+			assert.Equal(t, domain.EndError, domain.RequestOutcome{Status: http.StatusOK, HostStatus: http.StatusOK}.End(at.Answer.End))
+			assert.Equal(t, tt.wantFirst, !at.FirstToken.IsZero())
+			assert.False(t, at.Answer.Output.Known, "no numbers of an answer that never came")
+		})
+	}
+}
+
+// The name in a peer's answer is brought to the spelling its report lists, when it differs only
+// by case or by a name the peer takes for the model. One that no host knows stays as it was said.
+func TestWatchAnswer_PeerAnswerSpelling(t *testing.T) {
+	t.Parallel()
+	// What a peer's report says about its hosts, as discovery keeps it: the models of a host
+	// with their aliases, and what another host says it has loaded.
+	reported := func(hosts ...domain.FleetHost) *domain.Endpoint {
+		peer := &domain.Endpoint{Name: "north", Peer: true, Availability: domain.NewAvailability(nil, false, 0)}
+		peer.Availability.SetPeerHosts(&domain.PeerHosts{At: time.Now(), Revision: "r1", Hosts: hosts})
+		return peer
+	}
+	listed := domain.FleetHost{
+		Name: "box-a", Revision: "d1",
+		Details: &domain.FleetHostDetails{Models: []domain.FleetHostModel{
+			{Model: "Qwen4-35B-A3B-UD-Q4_K_XL", Aliases: []string{"qwen4"}},
+		}},
+	}
+	loaded := domain.FleetHost{Name: "box-b", Revision: "d2", LoadedModels: []domain.LoadedModelStatus{{Model: "Big"}}}
+	asked := func(peer *domain.Endpoint, host, said string) string {
+		progress := domain.NewRequestProgress(domain.RequestAbout{Model: "asked"})
+		progress.Attempt(peer, "asked")
+		resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(""))}
+		resp.Header.Set(constants.HeaderXOllaEndpoint, host)
+		resp.Header.Set(constants.HeaderXOllaModel, said)
+		WatchAnswer(domain.WithRequestProgress(t.Context(), progress), resp, peer)
+		return progress.Snapshot().Model
+	}
+	t.Run("the names the report lists", func(t *testing.T) {
+		t.Parallel()
+		peer := reported(listed, loaded)
+		for _, tt := range []struct{ name, host, said, want string }{
+			{"another case of a listed name", "box-a", "qwen4-35b-a3b-ud-q4_k_xl", "Qwen4-35B-A3B-UD-Q4_K_XL"},
+			{"a name the peer takes for it", "box-a", "qwen4", "Qwen4-35B-A3B-UD-Q4_K_XL"},
+			{"the listed name itself", "box-a", "Qwen4-35B-A3B-UD-Q4_K_XL", "Qwen4-35B-A3B-UD-Q4_K_XL"},
+			{"what another host has loaded", "box-b", "big", "Big"},
+			{"a name no host knows", "box-a", "another-model", "another-model"},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+				assert.Equal(t, tt.want, asked(peer, tt.host, tt.said))
+			})
+		}
+	})
+	t.Run("a host the report does not name falls back to all of them", func(t *testing.T) {
+		t.Parallel()
+		peer := reported(listed, loaded)
+		assert.Equal(t, "Qwen4-35B-A3B-UD-Q4_K_XL", asked(peer, "", "qwen4"), "the peer does not say which machine answered")
+		assert.Equal(t, "Qwen4-35B-A3B-UD-Q4_K_XL", asked(peer, "box-z", "qwen4"), "a machine the report does not list")
+	})
+	t.Run("a host that names no model falls back to all of them", func(t *testing.T) {
+		t.Parallel()
+		peer := reported(listed, domain.FleetHost{Name: "box-b", Revision: "d2"})
+		assert.Equal(t, "Qwen4-35B-A3B-UD-Q4_K_XL", asked(peer, "box-b", "qwen4"))
+	})
+	t.Run("a peer that says nothing about its hosts folds nothing", func(t *testing.T) {
+		t.Parallel()
+		for name, peer := range map[string]*domain.Endpoint{
+			"no report at all":     reported(),
+			"hosts without names":  reported(domain.FleetHost{Name: "box-a", Revision: "d1"}),
+			"a host of an old one": {Name: "north", Peer: true, Availability: domain.NewAvailability(nil, false, 0)},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				assert.Equal(t, "qwen4", asked(peer, "box-a", "qwen4"), "the name stays as the gateway said it")
+			})
+		}
+	})
+}
+
 func TestWatchAnswer_KeepsOut(t *testing.T) {
 	t.Parallel()
 	body := io.NopCloser(strings.NewReader("x"))

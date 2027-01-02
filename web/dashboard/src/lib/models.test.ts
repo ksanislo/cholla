@@ -60,6 +60,10 @@ describe('what a host has', () => {
     expect(markText({ state: 'installed' }, on, { name: 'a', id: '1', quant: 'Q8_0', slots: 2, load_s: 40, error: { message: 'no room' } }).title).toBe(
       'Installed, not loaded · last load failed: no room · 2 places · Q8_0 · loads in 40s'
     );
+    // The mark for a failed load and its reason live here now that the fleet card no longer lists them.
+    expect(markText({ state: 'installed', kept_away: 'load_failed' }, on, { name: 'a', id: '1', error: { message: 'no room' } }).title).toBe(
+      'It could not be loaded lately · last load failed: no room'
+    );
   });
 
   it('describes the host', () => {

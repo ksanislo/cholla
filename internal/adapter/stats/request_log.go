@@ -41,9 +41,14 @@ type RequestLog struct {
 	live      map[*domain.RequestProgress]liveRequest
 	// chats finds the chat that a request continues, by the hashed keys of earlier turns.
 	chats map[uint64]chatTurn
+	// speeds is what each model took on each host, for choosing among hosts.
+	speeds map[speedKey]*hostSpeed
 	// awaited are ended requests that their host has not reported as ended yet, by the name
 	// that the host knows them by.
 	awaited map[string]awaitedReport
+	// recent holds the running sums of what each endpoint did over the last few minutes,
+	// by 10 second buckets, so that the overview never walks the records.
+	recent map[recentKey]*recentHost
 	// ended is a ring once it is full, with the oldest at next.
 	ended []endedRequest
 	// settled are the records that nothing will change any more, for whoever calls Settled.
@@ -95,6 +100,7 @@ func newRequestLog(limit int) *RequestLog {
 		awaited: make(map[string]awaitedReport),
 		live:    make(map[*domain.RequestProgress]liveRequest),
 		chats:   make(map[uint64]chatTurn),
+		speeds:  make(map[speedKey]*hostSpeed),
 		// With a new seed after each start, a chat's name tells nothing about its key.
 		seed:      maphash.MakeSeed(),
 		since:     time.Now(),
@@ -205,6 +211,9 @@ func (l *RequestLog) Finish(progress *domain.RequestProgress, outcome domain.Req
 	if reported {
 		record = withHostReport(record, entry.report)
 	}
+	if record.Host != "" {
+		l.recentOf(record.Host, record.Behind).addRecord(record, now)
+	}
 	place := l.file(endedRequest{record: record, keys: entry.keys})
 	if at.HostID == "" || reported || !l.await(at.HostID, awaitedReport{record: record, rank: at.Rank, place: place}) {
 		l.settle(record)
@@ -242,11 +251,13 @@ func (l *RequestLog) KeepSettled() {
 	l.settles = true
 }
 
-// settle notes that record is final. The caller holds the lock.
+// settle notes that record is final, and adds it to what the hosts have measured. The caller
+// holds the lock.
 func (l *RequestLog) settle(record *domain.RequestRecord) {
 	if l.settles && len(l.settled) < maxSettled {
 		l.settled = append(l.settled, record)
 	}
+	l.measure(record)
 }
 
 // Settled returns the requests that have ended since the last call, in no order, those that no

@@ -162,6 +162,15 @@ const MaxWaitedRank = 6
 // Sent is the rank as a backend is told it.
 func (r RequestRank) Sent() int { return max(MinSentRank, r.Rank) }
 
+// HostChoice names the host that a request went to although the order of the day said another,
+// and what that cost. The handler reads it to name the choice in X-Olla-Routing-Reason.
+type HostChoice struct {
+	// Host is the name of the endpoint that answered.
+	Host string
+	// Reason says in one word why it was chosen.
+	Reason string
+}
+
 // StickyOutcome carries the result of a sticky session selection back to the
 // handler layer via context. The handler allocates it, passes it in context,
 // and the proxy engine reads it to write response headers before WriteHeader.

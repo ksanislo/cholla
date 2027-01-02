@@ -216,13 +216,18 @@ func (srv *mockServer) handleOpenAIChat(w http.ResponseWriter, r *http.Request) 
 	stream := resolveStream(req.Stream, false) // OpenAI defaults to non-streaming
 
 	if stream {
-		srv.streamOpenAIChat(w, r, model)
+		srv.streamOpenAIChat(w, r, model, body)
 	} else {
-		srv.nonStreamOpenAIChat(w, model)
+		srv.nonStreamOpenAIChat(w, model, body)
 	}
 }
 
-func (srv *mockServer) nonStreamOpenAIChat(w http.ResponseWriter, model string) {
+// promptTokens is the mock's reckoning of how long a prompt is: a quarter of the bytes asked
+// for, the same as the Saguaro rows use. A host that says how much of the prompt it read from
+// its cache is measured against what the answer says the prompt was, so the two have to agree.
+func promptTokens(body []byte) int { return max(1, len(body)/4) }
+
+func (srv *mockServer) nonStreamOpenAIChat(w http.ResponseWriter, model string, body []byte) {
 	now := time.Now().Unix()
 	resp := map[string]any{
 		"id":      fmt.Sprintf("chatcmpl-mock-%s", srv.cfg.name),
@@ -240,15 +245,15 @@ func (srv *mockServer) nonStreamOpenAIChat(w http.ResponseWriter, model string) 
 			},
 		},
 		"usage": map[string]any{
-			"prompt_tokens":     10,
+			"prompt_tokens":     promptTokens(body),
 			"completion_tokens": 20,
-			"total_tokens":      30,
+			"total_tokens":      promptTokens(body) + 20,
 		},
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (srv *mockServer) streamOpenAIChat(w http.ResponseWriter, r *http.Request, model string) {
+func (srv *mockServer) streamOpenAIChat(w http.ResponseWriter, r *http.Request, model string, body []byte) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	rc := http.NewResponseController(w)
@@ -319,9 +324,9 @@ func (srv *mockServer) streamOpenAIChat(w http.ResponseWriter, r *http.Request, 
 		"model":   model,
 		"choices": []map[string]any{},
 		"usage": map[string]any{
-			"prompt_tokens":     10,
+			"prompt_tokens":     promptTokens(body),
 			"completion_tokens": 20,
-			"total_tokens":      30,
+			"total_tokens":      promptTokens(body) + 20,
 		},
 	}
 	usageData, _ := json.Marshal(usageChunk)
@@ -367,9 +372,9 @@ func (srv *mockServer) handleOpenAICompletion(w http.ResponseWriter, r *http.Req
 			},
 		},
 		"usage": map[string]any{
-			"prompt_tokens":     10,
+			"prompt_tokens":     promptTokens(body),
 			"completion_tokens": 20,
-			"total_tokens":      30,
+			"total_tokens":      promptTokens(body) + 20,
 		},
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -425,13 +430,13 @@ func (srv *mockServer) handleAnthropicMessages(w http.ResponseWriter, r *http.Re
 	stream := resolveStream(req.Stream, false)
 
 	if stream {
-		srv.streamAnthropic(w, r, model)
+		srv.streamAnthropic(w, r, model, body)
 	} else {
-		srv.nonStreamAnthropic(w, model)
+		srv.nonStreamAnthropic(w, model, body)
 	}
 }
 
-func (srv *mockServer) nonStreamAnthropic(w http.ResponseWriter, model string) {
+func (srv *mockServer) nonStreamAnthropic(w http.ResponseWriter, model string, body []byte) {
 	resp := map[string]any{
 		"id":    "msg_mock_001",
 		"type":  "message",
@@ -445,14 +450,14 @@ func (srv *mockServer) nonStreamAnthropic(w http.ResponseWriter, model string) {
 		},
 		"stop_reason": "end_turn",
 		"usage": map[string]any{
-			"input_tokens":  10,
+			"input_tokens":  promptTokens(body),
 			"output_tokens": 20,
 		},
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (srv *mockServer) streamAnthropic(w http.ResponseWriter, r *http.Request, model string) {
+func (srv *mockServer) streamAnthropic(w http.ResponseWriter, r *http.Request, model string, body []byte) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	rc := http.NewResponseController(w)
@@ -472,7 +477,7 @@ func (srv *mockServer) streamAnthropic(w http.ResponseWriter, r *http.Request, m
 			"role":  roleAssistant,
 			"model": model,
 			"usage": map[string]any{
-				"input_tokens":  10,
+				"input_tokens":  promptTokens(body),
 				"output_tokens": 0,
 			},
 		},

@@ -79,11 +79,37 @@ func filled(views []joinView, counts func(*joinView) bool) (used, places int64, 
 func heldBack(views []joinView) []*domain.Endpoint {
 	var held []*domain.Endpoint
 	for i := range views {
-		if e := views[i].endpoint; e.JoinAtPercent > 0 && !othersReach(e, views, e.JoinAtPercent) {
+		if e := views[i].endpoint; e.JoinAtPercent > 0 && !mayJoin(views[i], views) {
 			held = append(held, e)
 		}
 	}
 	return held
+}
+
+// mayJoin reports whether the usable endpoints with a higher priority than self are in use
+// to the share at which its next free place opens.
+//
+// An endpoint fills up one place at a time rather than all at once, since every further chat
+// makes a slow host slower for all of them. The first place opens at join_at_percent and each
+// further one halfway from there to full, so 50, 75 and 87.5 per cent, and the last one only
+// when the others are full. With a single place, or with no limit at all, there is only the
+// first mark.
+func mayJoin(self joinView, views []joinView) bool {
+	used, places, limited := filled(views, func(v *joinView) bool { return v.usable && v.endpoint.Priority > self.endpoint.Priority })
+	if !limited {
+		return false
+	}
+	taken := self.fill.used
+	if self.fill.unlimited || self.fill.places <= 1 {
+		taken = 0
+	}
+	// Beyond so many halves the mark is full for any number of places there is.
+	const mostHalves = 20
+	if taken > 0 && taken >= min(self.fill.places-1, mostHalves) {
+		return used >= places
+	}
+	// What is free may be (100-J) per cent, halved for each place taken, without rounding.
+	return (places-used)*100<<max(taken, 0) <= int64(100-self.endpoint.JoinAtPercent)*places
 }
 
 // holdBack blocks the candidates that may not join yet.

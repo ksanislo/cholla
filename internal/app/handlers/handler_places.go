@@ -84,6 +84,10 @@ func (a *Application) placesHandler(w http.ResponseWriter, r *http.Request) {
 		if client.MaxConcurrent > 0 {
 			response.PlacesForYou = min(response.PlacesForYou, int64(client.MaxConcurrent))
 		}
+		if group := client.Group; group != nil && group.MaxConcurrent > 0 {
+			// The group is one limit over all of its clients, so it caps this one too.
+			response.PlacesForYou = min(response.PlacesForYou, int64(group.MaxConcurrent))
+		}
 		response.PlacesForYou = max(0, response.PlacesForYou-int64(client.LeaveFree))
 	}
 
@@ -189,7 +193,12 @@ func capPlaces(places int64, client *domain.Client, endpoint *domain.Endpoint) i
 		return places
 	}
 	if limit := client.Keychain[endpoint.Name].MaxConcurrent; limit > 0 {
-		return min(places, int64(limit))
+		places = min(places, int64(limit))
+	}
+	if group := client.Group; group != nil {
+		if limit := group.Hosts[endpoint.Name]; limit > 0 {
+			places = min(places, int64(limit))
+		}
 	}
 	return places
 }

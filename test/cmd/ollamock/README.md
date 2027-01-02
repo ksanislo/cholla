@@ -117,6 +117,7 @@ go run ./test/cmd/ollamock --addr 127.0.0.1:19440 --name mock-tei-class  --model
 | `request_state` | Serve `GET /requests`, with this state for all requests that run, such as `writing` or `paused`, or with `real` for the state each one has. The token counts are fixed |
 | `strict_names` | With `installed`: a 404 `model_not_found` for a name that no installed model has |
 | `expires_in` | Seconds until the idle unload, `0` for never |
+| `fail` | An answer that replaces those to inference requests: `{"status": 503, "retry_after": "5", "error": {...}}`, where `error` is what goes under that name in the body and `retry_after` the header a refusal of a busy host carries, `""` for none |
 
 With `capacity: true` it behaves like version 1.4.5. It serves `GET /capacity` (format 1), a 404 otherwise, and says `started` in a 503. It never refuses a request because its slots are taken: that one waits until one ends, or takes the place of one with a lower `X-Saguaro-Rank`, which goes on later from where it was. A stream gets `: saguaro waiting started=false` (or `true`) every 2 seconds meanwhile, then `: saguaro running`. `X-Saguaro-Max-Wait` ends the wait with a 503. Without it, it is an older version, which marks its models at `/v1/models` with `"status": {"value": "unloaded"}` while unloaded, and lists nothing there while `loading` or `reloading`. `advised_slots`, `advised_context`, `context_total` and `context_active` add those numbers, `target` the model that is coming.
 
