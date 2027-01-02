@@ -41,6 +41,8 @@ type RequestLog struct {
 	live      map[*domain.RequestProgress]liveRequest
 	// chats finds the chat that a request continues, by the hashed keys of earlier turns.
 	chats map[uint64]chatTurn
+	// speeds is what each model took on each host, for choosing among hosts.
+	speeds map[speedKey]*hostSpeed
 	// awaited are ended requests that their host has not reported as ended yet, by the name
 	// that the host knows them by.
 	awaited map[string]awaitedReport
@@ -95,6 +97,7 @@ func newRequestLog(limit int) *RequestLog {
 		awaited: make(map[string]awaitedReport),
 		live:    make(map[*domain.RequestProgress]liveRequest),
 		chats:   make(map[uint64]chatTurn),
+		speeds:  make(map[speedKey]*hostSpeed),
 		// With a new seed after each start, a chat's name tells nothing about its key.
 		seed:      maphash.MakeSeed(),
 		since:     time.Now(),
@@ -242,11 +245,13 @@ func (l *RequestLog) KeepSettled() {
 	l.settles = true
 }
 
-// settle notes that record is final. The caller holds the lock.
+// settle notes that record is final, and adds it to what the hosts have measured. The caller
+// holds the lock.
 func (l *RequestLog) settle(record *domain.RequestRecord) {
 	if l.settles && len(l.settled) < maxSettled {
 		l.settled = append(l.settled, record)
 	}
+	l.measure(record)
 }
 
 // Settled returns the requests that have ended since the last call, in no order, those that no
