@@ -134,7 +134,7 @@ func (c *comparison) hosts(stage, live map[string]host) {
 		was := live[name].Status
 		switch {
 		case !there:
-			if other, ok := c.called(stage, live[name].URL); ok {
+			if other, ok := c.called(live, stage, live[name].URL); ok {
 				c.renamed[name] = other
 				c.notef("the host %s is now called %s", name, other)
 				if was == healthy && stage[other].Status != healthy {
@@ -170,12 +170,18 @@ func (c *comparison) hosts(stage, live map[string]host) {
 }
 
 // called is the name that a host has in the new settings now, when the same URL is there under
-// another one. An endpoint that was only renamed is no host that is gone.
-func (c *comparison) called(stage map[string]host, url string) (string, bool) {
+// another one. An endpoint that was only renamed is no host that is gone. A name the live one
+// already has is no new name: two hosts whose URLs differ only by a query string share one display
+// URL, and the match would then call the host that is there the new name of one that is gone, and
+// hide the loss.
+func (c *comparison) called(live, stage map[string]host, url string) (string, bool) {
 	if url == "" {
 		return "", false
 	}
 	for _, name := range slices.Sorted(maps.Keys(stage)) {
+		if _, there := live[name]; there {
+			continue
+		}
 		if stage[name].URL == url {
 			return name, true
 		}

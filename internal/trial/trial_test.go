@@ -39,6 +39,7 @@ type gateway struct {
 	rank    string
 	rename  map[string]string // a host by the name it has in the new settings
 	more    string            // a second host, with the model large-chat
+	url2    string            // the URL of the second host, default: http://host-2:19002
 	gone    string            // a name that is not there
 	clients []string          // who may use host-1, default: agents and home
 	full    bool
@@ -54,7 +55,7 @@ func (g gateway) status() string {
 	loaded := map[bool]string{false: `{"model":"small-chat"}`}[g.loaded == "-"]
 	hosts := fmt.Sprintf(`{"name":%q,"url":"http://host-1:19001","status":%q,"peer":%t,"model_count":%d,"loaded_models":[%s]}`, g.called("host-1"), cmp.Or(g.state, healthy), g.peer, g.models, loaded)
 	if g.more != "" {
-		hosts += fmt.Sprintf(`,{"name":%q,"url":"http://host-2:19002","status":%q,"model_count":1,"loaded_models":[]}`, g.called("host-2"), g.more)
+		hosts += fmt.Sprintf(`,{"name":%q,"url":%q,"status":%q,"model_count":1,"loaded_models":[]}`, g.called("host-2"), cmp.Or(g.url2, "http://host-2:19002"), g.more)
 	}
 	unknown := fmt.Sprintf(`,"unknown_names":{"answered_by":%q}`, g.unknown)
 	if g.unknown == "-" {
@@ -414,6 +415,17 @@ func TestTrial_ARenamedHost(t *testing.T) {
 	assert.Zero(t, trial.Run(t.Context()), out.String())
 	assert.Contains(t, out.String(), "note  "+note, out.String())
 	assert.NotContains(t, out.String(), "is gone", out.String())
+}
+
+// Two hosts whose URLs differ only by a query string share one display URL, so the rename match
+// must not take the host that is there for the new name of the one that is gone.
+func TestTrial_ARenameDoesNotHideAGoneHost(t *testing.T) {
+	t.Parallel()
+	live := gateway{models: 1, places: 2, more: healthy, url2: "http://host-1:19001"}
+	trial, _ := prepared(t, gateway{models: 1, places: 2}, live)
+	c := trial.compare(t.Context())
+	assert.Contains(t, c.wrong, "the host host-2 is gone")
+	assert.Empty(t, c.notes, "host-1 is no new name for host-2")
 }
 
 func TestTrial_Ranks(t *testing.T) {
