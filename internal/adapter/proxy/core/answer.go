@@ -78,11 +78,12 @@ func notePeerAnswer(progress *domain.RequestProgress, endpoint *domain.Endpoint,
 		host = ""
 	}
 	// The model is the one that answered, and an answer that failed had none, so its name
-	// is not taken: the record keeps the model that was asked for.
+	// is not taken: the record keeps the model that was asked for. The record takes the
+	// name as the gateway spells it, when it lists a name for it.
 	var model string
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		if said := resp.Header.Get(constants.HeaderXOllaModel); peerNameText(said) {
-			model = said
+			model = endpoint.Availability.PeerNames(host).Of(said)
 		}
 	}
 	if host != "" || model != "" {

@@ -82,6 +82,31 @@ func TestPeerHosts_DroppedOnesAreNotAskedForAgain(t *testing.T) {
 	assert.Contains(t, hear(`"hosts":[{"name":"a\u0000","revision":"d2","details":{}}]`), "details=d2&")
 }
 
+// The report of a peer is what folds the name of its answers: the names of the models that
+// its hosts list, with their aliases, and those they say they have loaded.
+func TestPeerNames_FromTheReport(t *testing.T) {
+	t.Parallel()
+	endpoint := &domain.Endpoint{Peer: true, Availability: domain.NewAvailability(nil, false, 0)}
+	hear := func(text string) {
+		report, err := parseFleet([]byte(`{"version":1,"hosts_revision":"h",`+text+`}`), http.StatusOK)
+		require.NoError(t, err)
+		notePeerHosts(endpoint, report)
+	}
+	hear(`"hosts":[
+		{"name":"a","status":"healthy","revision":"d1","details":{"models":[{"model":"Qwen4-35B-A3B-UD-Q4_K_XL","aliases":["qwen4"]}]}},
+		{"name":"b","status":"healthy","revision":"d2","loaded_models":[{"model":"Big"}]}]`)
+	names := endpoint.Availability.PeerNames
+	assert.Equal(t, "Qwen4-35B-A3B-UD-Q4_K_XL", names("a").Of("qwen4"), "an alias the host lists")
+	assert.Equal(t, "Qwen4-35B-A3B-UD-Q4_K_XL", names("a").Of("qwen4-35b-a3b-ud-q4_k_xl"), "another case of a listed name")
+	assert.Equal(t, "Big", names("b").Of("big"), "what the other host says it has loaded")
+	assert.Equal(t, "qwen4", names("b").Of("qwen4"), "the host that answered lists its own models, and folds by those")
+	assert.Equal(t, "Qwen4-35B-A3B-UD-Q4_K_XL", names("").Of("qwen4"), "the peer does not say which machine answered")
+	assert.Equal(t, "other-model", names("a").Of("other-model"), "a name that no host knows stays as it is")
+
+	hear(`"hosts":[{"name":"a","status":"healthy","revision":"d9"}]`)
+	assert.Equal(t, "qwen4", endpoint.Availability.PeerNames("a").Of("qwen4"), "a host that names no model folds nothing")
+}
+
 func TestPeerHosts_AreBounded(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("x", 5000)
