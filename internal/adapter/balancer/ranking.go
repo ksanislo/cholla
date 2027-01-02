@@ -16,6 +16,8 @@ import (
 type ranking struct {
 	rankedAt time.Time      // needs from before then went by other tiers
 	tiers    map[string]int // by config.QualityModelKey, 0 for the best
+	// recent holds the models that requests needed lately, by config.QualityModelKey.
+	recent map[string]recently
 	// tasks holds the models that may answer each task, by config.QualityModelKey.
 	tasks          []map[string]struct{}
 	worst          int // the last of these
@@ -23,14 +25,12 @@ type ranking struct {
 	// recentNeed is how far back a host looks for what requests needed when its better model
 	// has to make room. 0 goes to the default model alone.
 	recentNeed time.Duration
-	// recent holds the models that requests needed lately, by config.QualityModelKey.
-	recent map[string]recently
 }
 
 // recently is a model that requests needed, and when the last of them did.
 type recently struct {
-	name string
 	at   time.Time
+	name string
 }
 
 // maxRecent bounds the number of models remembered as needed lately. There are about as many as

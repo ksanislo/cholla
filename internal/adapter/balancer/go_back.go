@@ -23,9 +23,9 @@ type goingBack struct {
 	// model is the one it is to go back to, name as the endpoint spells it, or "" if it cannot have
 	// it. home is set when that is the default model there.
 	model, name string
-	home        bool
 	guard       returnGuard
 	tier        int
+	home        bool
 	// leaving is set from when the turn of the endpoint has come, which was at left. It had the
 	// models of had then.
 	leaving bool
