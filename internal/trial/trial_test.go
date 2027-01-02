@@ -629,6 +629,7 @@ func TestTrial_NewWarnings(t *testing.T) {
 		"with colours":           {"08:00 \x1b[33mWARN\x1b[0m something else", 1},
 		"accepted":               {"08:00 WARN all right, really", 0},
 		"by the trial's own key": {"08:00 WARN Client rejected", 0},
+		"by its own stranger":    {`{"level":"WARN","msg":"dashboard access denied","reason":"came through a proxy without the viewer key"}`, 0},
 		"another message":        {`{"timestamp":"2027-01-01 07:38:37","level":"WARN","msg":"Endpoint gone","ms":1200}`, 1},
 		"now an error":           {`{"timestamp":"2027-01-01 07:38:37","level":"ERROR","msg":"Endpoint slow","ms":1200}`, 1},
 		"the same, more to it":   {`{"timestamp":"2027-01-01 07:38:37","level":"WARN","msg":"Endpoint slow","ms":5,"host":"a"}`, 0},
