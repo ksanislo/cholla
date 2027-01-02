@@ -123,6 +123,10 @@ func (g *group) project(names []string) group {
 			to.Rank = g.Rank
 		case byHost:
 			to.Host = g.Host
+			// The host of a request through a link is the gateway, which answers nothing. Two
+			// endpoints of one machine behind one link are two groups, so the machine is part of
+			// the key wherever the host is.
+			to.Behind = g.Behind
 		case byModel:
 			to.Model = g.Model
 		}
@@ -200,6 +204,9 @@ type GroupNames struct {
 	Rank   *string `json:"rank,omitempty"`
 	Host   *string `json:"host,omitempty"`
 	Model  *string `json:"model,omitempty"`
+	// Behind names the endpoint that answered when the host is a linked gateway. It is left out
+	// while it is not known, which is the case for what was kept before it was told apart.
+	Behind *string `json:"behind,omitempty"`
 }
 
 func namesOf(g *group, by []string) (names GroupNames) {
@@ -214,6 +221,10 @@ func namesOf(g *group, by []string) (names GroupNames) {
 			names.Rank = &value
 		case byHost:
 			names.Host = &value
+			if g.Behind != "" {
+				behind := g.Behind
+				names.Behind = &behind
+			}
 		case byModel:
 			names.Model = &value
 		}
@@ -598,7 +609,7 @@ func (d *day) each(do func(hour time.Time, g *group, t *tally)) {
 }
 
 func (g *group) compare(other *group) int {
-	return cmp.Or(strings.Compare(g.Task, other.Task), strings.Compare(g.Client, other.Client), strings.Compare(g.Host, other.Host),
+	return cmp.Or(strings.Compare(g.Task, other.Task), strings.Compare(g.Client, other.Client), strings.Compare(g.Host, other.Host), strings.Compare(g.Behind, other.Behind),
 		strings.Compare(g.Model, other.Model), cmp.Compare(g.Rank, other.Rank))
 }
 
@@ -610,7 +621,7 @@ func (n *GroupNames) text() string {
 		words string
 		none  string
 	}{
-		{n.Task, "%s", "no task"}, {n.Client, "%s", "no client"}, {n.Rank, "rank %s", "no rank"}, {n.Model, "%s", "no model"}, {n.Host, "on %s", "on no host"},
+		{n.Task, "%s", "no task"}, {n.Client, "%s", "no client"}, {n.Rank, "rank %s", "no rank"}, {n.Model, "%s", "no model"},
 	} {
 		switch {
 		case part.name == nil:
@@ -619,6 +630,17 @@ func (n *GroupNames) text() string {
 		default:
 			parts = append(parts, fmt.Sprintf(part.words, *part.name))
 		}
+	}
+	// The endpoint that answered, and the link it was behind: a link never stands in the place of
+	// an endpoint.
+	switch {
+	case n.Behind != nil && *n.Behind != "" && n.Host != nil:
+		parts = append(parts, fmt.Sprintf("on %s via peer %s", *n.Behind, *n.Host))
+	case n.Host == nil:
+	case *n.Host == "":
+		parts = append(parts, "on no endpoint")
+	default:
+		parts = append(parts, fmt.Sprintf("on %s", *n.Host))
 	}
 	return strings.Join(parts, " ")
 }

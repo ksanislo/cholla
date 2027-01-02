@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { allowedText, endpointsUp, hostCards, installedText, isWebUrl, levelText, looseLinks, modelStateText, parseQueue, parseSettings, partyOf, partyText, places, rankingLevels, recentEmptyText, recentLastText, recentParts, recentTitle, shortWait, typeText, unansweredTasks } from './fleet';
+import { allowedText, endpointsUp, hostCards, installedText, isLink, isWebUrl, levelText, looseLinks, modelStateText, parseQueue, parseSettings, partyOf, partyText, places, rankingLevels, recentEmptyText, recentLastText, recentParts, recentTitle, shortWait, typeText, unansweredTasks } from './fleet';
 import type { EndpointSummary, ModelRanking, RecentPerf, SiteLink } from './types';
 
 const host = (name: string, extra: Partial<EndpointSummary> = {}): EndpointSummary => ({
@@ -149,6 +149,13 @@ describe('ranking', () => {
   });
 });
 
+describe('a name on its own', () => {
+  it('is a link only where the endpoints list says the peer is one', () => {
+    const all = [host('north', { peer: true }), host('gpu-1')];
+    expect([isLink('north', all), isLink('gpu-1', all), isLink('gone', all), isLink('', all)]).toEqual([true, false, false, false]);
+  });
+});
+
 describe('a linked gateway with one host', () => {
   const behind = (name: string) => ({ id: name, name, type: 'saguaro', status: 'healthy' });
 
@@ -159,7 +166,7 @@ describe('a linked gateway with one host', () => {
     expect(['north', 'south', 'own', 'gone'].map((n) => name(n))).toEqual(['gpu (via peer north)', 'south', 'own', 'gone']);
     expect(name('north', [one, host('north', { id: 'z' })])).toBe('north');
     expect(allowedText(one, load('north', { max_active: 2, running: 0 }))).toBe('you may use 2');
-    expect(allowedText(two, load('south', { max_active: 2, running: 1, reserved_slots: 1 }))).toBe('you may use 2, 1 in use, 1 reserved for higher ranks, shared by 2 hosts');
+    expect(allowedText(two, load('south', { max_active: 2, running: 1, reserved_slots: 1 }))).toBe('you may use 2, 1 in use, 1 reserved for higher ranks, shared by 2 endpoints');
     expect(allowedText(one, load('north', { max_active: 0 }))).toBe('');
     expect(allowedText(one, null)).toBe('');
   });

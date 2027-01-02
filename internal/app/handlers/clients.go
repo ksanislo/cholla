@@ -138,7 +138,7 @@ func (a *Application) forNamedHosts(w http.ResponseWriter, r *http.Request, patt
 
 // errNoNamedHost is the same for a host that does not exist and one that is not in the
 // client's keychain, so that names cannot be tried out.
-var errNoNamedHost = errors.New("this API key may use none of the hosts that the request is for")
+var errNoNamedHost = errors.New("this API key may use none of the endpoints that the request is for")
 
 // namedHosts reads which hosts a request is for. At least one has to be there for the client in
 // ctx, or it is refused with status: it must not go to any other instead.
@@ -148,8 +148,8 @@ func (a *Application) namedHosts(ctx context.Context, values []string) (names []
 	}
 	endpoints, err := a.repository.GetAll(ctx)
 	if err != nil {
-		a.logger.Error("Failed to list endpoints for a request that names its hosts", "error", err)
-		return nil, http.StatusServiceUnavailable, errors.New("the hosts are not known at the moment")
+		a.logger.Error("Failed to list endpoints for a request that names its endpoints", "error", err)
+		return nil, http.StatusServiceUnavailable, errors.New("the endpoints are not known at the moment")
 	}
 	if len(domain.AllowedEndpoints(domain.WithNamedHosts(ctx, names), endpoints)) == 0 {
 		return nil, http.StatusNotFound, errNoNamedHost

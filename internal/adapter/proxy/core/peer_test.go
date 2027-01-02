@@ -138,7 +138,7 @@ func TestNewPeerRefusal(t *testing.T) {
 	for size, want := range map[int]int{5: 5, maxRefusalBody: maxRefusalBody, maxRefusalBody + 1: 0} {
 		resp := &http.Response{StatusCode: 429, Body: io.NopCloser(strings.NewReader(strings.Repeat("x", size)))}
 		got := NewPeerRefusal(resp, &domain.Endpoint{Name: "p"})
-		if len(got.Body) != want || !errors.Is(got, ErrPeerUnserved) || got.Error() != "peer has no host for the request: p answered 429" {
+		if len(got.Body) != want || !errors.Is(got, ErrPeerUnserved) || got.Error() != "peer has no endpoint for the request: p answered 429" {
 			t.Errorf("size %d: got %d bytes, %v", size, len(got.Body), got)
 		}
 	}

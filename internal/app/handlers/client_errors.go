@@ -33,7 +33,7 @@ func failureMessage(requestID string, err error) string {
 // maxEchoedName bounds what an error repeats of a name that the client chose.
 const maxEchoedName = 200
 
-// unroutableError is what a client reads when no host can take its request for reason, and
+// unroutableError is what a client reads when no endpoint can take its request for reason, and
 // the code for it. The reason alone is a word for the log.
 func (pr *proxyRequest) unroutableError(status int, reason string) (code, message string) {
 	model := pr.model
@@ -42,11 +42,11 @@ func (pr *proxyRequest) unroutableError(status int, reason string) (code, messag
 	}
 	switch {
 	case model == "":
-		return reason, "no host can answer this request at the moment"
+		return reason, "no endpoint can answer this request at the moment"
 	case status == http.StatusServiceUnavailable && strings.HasPrefix(reason, constants.RoutingReasonModelUnavailable):
-		return reason, fmt.Sprintf("no host that has model '%s' can answer at the moment, its host may be off", model)
+		return reason, fmt.Sprintf("no endpoint that has model '%s' can answer at the moment, its host may be off", model)
 	case status != http.StatusNotFound:
-		return reason, fmt.Sprintf("no host can answer for model '%s' at the moment", model)
+		return reason, fmt.Sprintf("no endpoint can answer for model '%s' at the moment", model)
 	case pr.notForTask:
 		return constants.RoutingReasonModelNotFound, fmt.Sprintf("model '%s' not found, and only chats and completions may name any model", model)
 	default:
@@ -103,14 +103,14 @@ func copyRetryAfter(w http.ResponseWriter, refusal *core.RefusalError) {
 }
 
 // pausedError is the answer when only paused endpoints could have served a request.
-const pausedError = "every host for this request is paused, try again later"
+const pausedError = "every endpoint for this request is paused, try again later"
 
 // noModelNamed is the answer to a chat without a model where several could answer it.
 const noModelNamed = "the request names no model, and there are several to choose from"
 
-// newHostError is the answer when a model may be on a host that was added just now, or that has
+// newHostError is the answer when a model may be on an endpoint that was added just now, or that has
 // not answered since Olla started.
-const newHostError = "a host that may have this model has not been asked yet, try again shortly"
+const newHostError = "an endpoint that may have this model has not been asked yet, try again shortly"
 
 func (pr *proxyRequest) pausedText() string { return cmp.Or(pr.pausedWhy, pausedError) }
 

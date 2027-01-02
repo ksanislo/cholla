@@ -834,7 +834,7 @@ In that file:
 | `tasks.<name>.exclude` | []string | | Models that never answer |
 | `tasks.<name>.order` | []string | | Own order for this task, best first. Must contain `at_least` |
 | `tasks.<name>.requires` | []string | | `vision`, `tools`: leave out models listed under `lacks` |
-| `tasks.<name>.degrade` | bool | `false` | Use the best worse model, with `X-Olla-Degraded`, when no host has a suitable one |
+| `tasks.<name>.degrade` | bool | `false` | Use the best worse model, with `X-Olla-Degraded`, when no endpoint has a suitable one |
 | `tasks.<name>.swap_protect` | duration | client's | How long a chat of this task protects its model |
 | `tasks.<name>.aliases` | []string | | More names for the task. One that ends in `*` stands for all names that begin like it |
 | `tasks.<name>.prefer_hosts` | []string | | Endpoints to use first, in this order, while they have the model loaded and a free place. Requests of rank 8 and 9 also [go ahead of others](../concepts/queueing.md#preferred-first) there |
@@ -1319,7 +1319,7 @@ Ignored keys in config/config.yaml (2) - not read by Olla, no effect on the resu
 
 Each key is listed once, and at most 100 are shown, followed by `and N more` when there are others. The same keys are logged as a single WARN line when the server starts, capped the same way. Only the main config is checked, not `models.yaml` or profiles. Top-level keys starting with `x-` are skipped, so they can hold YAML anchors.
 
-Lines with `[NOTE]` name the [clients that may use all hosts](clients.md#all-hosts). They do not affect the result either.
+Lines with `[NOTE]` name the [clients that may use all endpoints](clients.md#all-hosts). They do not affect the result either.
 
 ## Next Steps
 

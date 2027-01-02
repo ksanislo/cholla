@@ -11,7 +11,7 @@ import (
 
 // hostsRemoved is the answer when the configuration no longer has any host that a waiting
 // request could go to.
-const hostsRemoved = "the hosts for this request have been removed, try again"
+const hostsRemoved = "the endpoints for this request have been removed, try again"
 
 // MembersChanged makes waiting requests go by the clients and endpoints that are configured
 // now. Requests of removed clients are refused, also those that wait at a peer. Running ones

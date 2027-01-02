@@ -87,7 +87,7 @@ func (h *RetryHandler) loadAhead(ctx context.Context, r *http.Request, selector 
 		if len(acceptingRequests(ctx, []*domain.Endpoint{endpoint}, model)) == 0 {
 			return // it was held or paused just now
 		}
-		h.logger.Info("Loading a model on an empty host before requests have to wait for it", "endpoint", endpoint.Name, "model", model)
+		h.logger.Info("Loading a model on an empty endpoint before requests have to wait for it", "endpoint", endpoint.Name, "model", model)
 		w := NewDiscardedAnswer()
 		err := proxyFunc(ctx, w, own, endpoint, &ports.RequestStats{StartTime: time.Now(), Model: model})
 		noteLoad(ctx, endpoint, model, err)
@@ -95,7 +95,7 @@ func (h *RetryHandler) loadAhead(ctx context.Context, r *http.Request, selector 
 		refusal, refused := errors.AsType[*RefusalError](err)
 		loading := refused && refusal.Status == http.StatusServiceUnavailable && !errors.Is(err, ErrCardsHeld)
 		if failed = err != nil && !loading || w.Failed(); failed {
-			h.logger.Warn("An empty host did not load a model when asked to, the next try is in 5 minutes at the earliest",
+			h.logger.Warn("An empty endpoint did not load a model when asked to, the next try is in 5 minutes at the earliest",
 				"endpoint", endpoint.Name, "model", model, "status", w.status, "error", err)
 		}
 	}()

@@ -186,9 +186,9 @@ func (w *rankingWatch) checkHosts(ctx context.Context) {
 	if time.Since(w.app.StartTime) < rankingGrace {
 		return
 	}
-	w.warnOnce("Task prefers a host that is not an endpoint here", "host", w.status.UnknownHosts)
+	w.warnOnce("Task prefers an endpoint that is not here", "host", w.status.UnknownHosts)
 	if !w.saidMissing && len(w.status.MissingModels) > 0 {
-		w.app.logger.Info("The ranking also has names that no host offers now", "models", strings.Join(w.status.MissingModels, ", "))
+		w.app.logger.Info("The ranking also has names that no endpoint offers now", "models", strings.Join(w.status.MissingModels, ", "))
 	}
 	w.saidMissing = true
 	w.warnOnce("Task has the name of a model, which can no longer be asked for", "model", w.status.ShadowedModels)

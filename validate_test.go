@@ -224,9 +224,9 @@ clients:
 	}
 	report := check(text)
 	for _, want := range []string{
-		"Client may use all hosts, also those added later: short\n",
-		"Client may use all hosts, also those added later: most, except old\n",
-		"Client may use all hosts WITHOUT A KEY, also those added later: home\n",
+		"Client may use all endpoints, also those added later: short\n",
+		"Client may use all endpoints, also those added later: most, except old\n",
+		"Client may use all endpoints WITHOUT A KEY, also those added later: home\n",
 		"[OK]   config.yaml",
 	} {
 		if !strings.Contains(report, want) {

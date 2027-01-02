@@ -21,19 +21,19 @@ import (
 
 var (
 	// ErrNotStarted means a host failed, but says that it had not begun with the request.
-	ErrNotStarted = errors.New("host failed before it started the request")
+	ErrNotStarted = errors.New("endpoint failed before it started the request")
 
 	// ErrNoSuchModel means a host does not have a model that it had listed.
-	ErrNoSuchModel = errors.New("host does not have the model")
+	ErrNoSuchModel = errors.New("endpoint does not have the model")
 
 	// ErrWontSwitch means a host has the model, but does not load it for a request.
-	ErrWontSwitch = errors.New("host does not switch to the model")
+	ErrWontSwitch = errors.New("endpoint does not switch to the model")
 
 	// ErrCardsHeld means a host's cards are reserved for a while, so that it loads nothing.
 	ErrCardsHeld = fmt.Errorf("%w, its cards are reserved", ErrUnavailable)
 
 	// ErrTooLong means a request does not fit into a host's context.
-	ErrTooLong = errors.New("request is too long for the host")
+	ErrTooLong = errors.New("request is too long for the endpoint")
 )
 
 const (

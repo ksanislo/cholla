@@ -575,7 +575,7 @@ func (a *Admission) number(w *waiter) {
 func (a *Admission) refusal(w *waiter, left time.Duration) error {
 	busy := &domain.AdmissionError{
 		Status: http.StatusServiceUnavailable, RetryAfter: a.cfg.RetryAfter, Waited: w.ticket.Waited, Code: domain.RefusedBusy,
-		Reason: "every host for this request is busy, try again later",
+		Reason: "every endpoint for this request is busy, try again later",
 	}
 	switch {
 	case a.closed:
@@ -1287,7 +1287,7 @@ func (a *Admission) logMove(w *waiter, from, to *domain.Endpoint, now time.Time)
 	if a.logger == nil {
 		return
 	}
-	a.logger.Info("Conversation moves to a free host instead of waiting on",
+	a.logger.Info("Conversation moves to a free endpoint instead of waiting on",
 		"from", from.Name, "to", to.Name, "waited", (w.ticket.Waited + now.Sub(w.since)).Round(time.Millisecond).String())
 }
 

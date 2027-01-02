@@ -211,7 +211,7 @@ func (c *Config) validateClients() error {
 		name := key.Path[strings.LastIndexByte(key.Path, '.')+1:]
 		if belongsToClient(name) && !strings.HasPrefix(key.Path, clientsKey+"[") {
 			// Only the name: what it stands under may be a key in the wrong place.
-			return fmt.Errorf("%s in line %d is not under a client, so it would limit nobody; check the indentation: keychain and hosts belong under an entry of %q, excluded under a host in a keychain", strings.ToLower(name), key.Line, clientsKey)
+			return fmt.Errorf("%s in line %d is not under a client, so it would limit nobody; check the indentation: keychain and hosts belong under an entry of %q, excluded under an endpoint in a keychain", strings.ToLower(name), key.Line, clientsKey)
 		}
 		if strings.HasPrefix(key.Path, clientsKey+"[") || strings.HasPrefix(key.Path, clientsKey+".") {
 			return fmt.Errorf("unknown key %s; nothing under clients may be misspelt", key)
@@ -298,7 +298,7 @@ func checkClientsAreClear(data []byte) error {
 			name string
 		}{{&c.Keychain, "keychain"}, {&c.Hosts, "hosts"}} {
 			if isBlank(setting.node) {
-				return fmt.Errorf("client %q: %s has no value, which is unclear; leave the line out to let the client use all hosts, or write keychain: {} for none", c.Name, setting.name)
+				return fmt.Errorf("client %q: %s has no value, which is unclear; leave the line out to let the client use all endpoints, or write keychain: {} for none", c.Name, setting.name)
 			}
 		}
 	}

@@ -132,6 +132,6 @@ func (p *PrioritySelector) logSoonest(best *domain.Endpoint, worst, quickest flo
 	if p.logger == nil {
 		return
 	}
-	p.logger.Info("Urgent request goes to the host that would answer soonest",
+	p.logger.Info("Urgent request goes to the endpoint that would answer soonest",
 		"endpoint", best.Name, "soonest_s", fmt.Sprintf("%.2f", quickest), "order_s", fmt.Sprintf("%.2f", worst))
 }

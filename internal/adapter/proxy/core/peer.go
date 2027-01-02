@@ -18,10 +18,10 @@ import (
 )
 
 // ErrPeerUnserved means another Olla refused a request without giving it to any host.
-var ErrPeerUnserved = errors.New("peer has no host for the request")
+var ErrPeerUnserved = errors.New("peer has no endpoint for the request")
 
 // ErrLostAtPeer means that the connection broke while a request waited at another Olla.
-var ErrLostAtPeer = errors.New("the connection to another Olla was lost while the request waited there, and a host may have begun it")
+var ErrLostAtPeer = errors.New("the connection to another Olla was lost while the request waited there, and an endpoint may have begun it")
 
 // IsPeerUnserved reports whether a peer marked its answer as never having reached a host.
 // Without the mark an error may come from a host that did run the request.

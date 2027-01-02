@@ -4,10 +4,12 @@
   // faster one with fewer tokens per second.
   import SortableTable, { type Column, type SortState } from '../components/SortableTable.svelte';
   import StatusBanner from '../components/StatusBanner.svelte';
+  import EndpointCell from '../components/EndpointCell.svelte';
   import { requests } from '../lib/stores/requests.svelte';
   import { endpoints } from '../lib/stores/endpoints.svelte';
   import { queue } from '../lib/stores/queue.svelte';
-  import { classesText, countText, DASH, endsText, endText, hostSortKey, hostText, leftOutText, notStartedByClient, notStartedText, promptText, secondsText, speedText, timesText, timesTitle } from '../lib/requests';
+  import { isLink } from '../lib/fleet';
+  import { classesText, countText, DASH, endsText, endText, hostSortKey, leftOutText, notStartedByClient, notStartedText, promptText, secondsText, speedText, timesText, timesTitle } from '../lib/requests';
   import { fmtAgo, fmtInt, fmtUntil } from '../lib/format';
   import { getNow } from '../lib/clock.svelte';
   import type { RequestSummary } from '../lib/types';
@@ -26,10 +28,6 @@
   const now = $derived(getNow());
   const data = $derived(requests.data);
   const known = $derived(endpoints.data?.endpoints ?? []);
-
-  // Whether a name is a linked gateway: the machine that answers is behind it, and the name
-  // is only ever a note, never the host. The endpoints list is what says which is which.
-  const isLink = (name: string): boolean => name !== '' && known.some((e) => e.name === name && e.peer);
 
   interface SummaryRow extends Record<string, unknown> {
     id: string;
@@ -66,7 +64,7 @@
     { key: 'median', label: 'Median', ...number, hideNarrow: true, title: 'Half of the turns took less' },
     { key: 'p90', label: '90%', ...number, hideNarrow: true, title: 'Nine of ten turns took less' },
     { key: 'output', label: 'Tokens per turn', ...number, title: 'Mean output, with thinking' },
-    { key: 'read', label: 'Read/s', ...number, hideNarrow: true, title: 'Prompt tokens per second, without those that were cached. Only from hosts that report how long they read' },
+    { key: 'read', label: 'Read/s', ...number, hideNarrow: true, title: 'Prompt tokens per second, without those that were cached. Only from endpoints that report how long they read' },
     { key: 'write', label: 'Write/s', ...number, hideNarrow: true, title: 'Output tokens per second' },
     { key: 'chat', label: 'Time per chat', ...number, hideNarrow: true, title: 'Mean of all turns of a chat together' },
   ];
@@ -74,7 +72,7 @@
     { key: 'name', label: 'Model', sortable: true, sticky: true },
     { key: 'host', label: 'Endpoint', sortable: true, title: 'The endpoint that answered, and the peer it was reached through' },
     ...shared,
-    { key: 'estimate', label: 'Estimate', ...number, hideNarrow: true, title: "A turn with the model's usual prompt, from this host's speeds" },
+    { key: 'estimate', label: 'Estimate', ...number, hideNarrow: true, title: "A turn with the model's usual prompt, from this endpoint's speeds" },
   ];
   const taskColumns: Column[] = [{ key: 'name', label: 'Task', sortable: true, sticky: true }, ...shared];
   const fastest: SortState = { key: 'turn', dir: 'asc' };
@@ -85,17 +83,12 @@
   {#each columns as [label, cls]}<th class={cls}><span class="sort-btn" style="cursor:default">{label}</span></th>{/each}
 {/snippet}
 
-{#snippet hostCell(link: string, behind: string)}
-  {@const linked = isLink(link)}
-  <td class="request-party" title={hostText(link, behind, linked)}>{behind || (!linked && link) || DASH}{' '}{#if behind || linked}<div class="request-dim request-via">via peer {link}</div>{/if}</td>
-{/snippet}
-
 {#snippet summaryTable(rows: SummaryRow[], columns: Column[], ofModels: boolean)}
   <SortableTable {columns} {rows} initialSort={fastest} rowId={(r) => r.id} tableClass="requests">
     {#snippet rowSnippet({ row, cellClass })}
       {@const s = row.summary}
       <td class="col-sticky request-name"><strong>{row.name}</strong></td>
-      {#if ofModels}{@render hostCell(s.host, s.behind)}{/if}
+      {#if ofModels}<EndpointCell link={s.host} behind={s.behind} linked={isLink(s.host, known)} />{/if}
       <td class={cellClass('count')} title={endsText(s.ends)}>{fmtInt(s.count)}{#if leftOutText(s.ends)}<div class="request-dim">{leftOutText(s.ends)}</div>{/if}</td>
       <td class={cellClass('turn')} title={classesText(s.classes)}>{secondsText(s.turn_s?.mean)}</td>
       <td class={cellClass('median')}>{secondsText(s.turn_s?.median)}</td>
@@ -126,7 +119,7 @@
                   <tr>
                     <td data-request-state={r.state}>{r.state}{#if r.waits_for}<div class="request-dim" title="What is loaded there cannot answer this request, and other chats have used it lately. It is replaced when they have been quiet for long enough">for recent chats with {r.waits_for.model} on {r.waits_for.host}, over {fmtUntil(r.waits_for.until, now)}</div>{/if}{#if r.attempts > 1}<div class="request-dim">attempt {r.attempts}</div>{/if}</td>
                     <td class="request-name"><strong>{r.model || DASH}</strong>{#if r.task}<div class="request-dim">for {r.task}</div>{/if}</td>
-                    {@render hostCell(r.host, r.behind)}
+                    <EndpointCell link={r.host} behind={r.behind} linked={isLink(r.host, known)} />
                     <td class="request-party" title={r.client}>{r.client || DASH}</td>
                     <td class="num align-right">{secondsText(r.total_s)}</td>
                     <td class="num align-right hide-narrow">{promptText(r)}</td>
@@ -139,7 +132,7 @@
           </div>
         {/if}
         {#if queue.data?.since}
-          <p class="request-refusals" data-testid="requests-refusals" title="Requests that never got to a host. They are in none of the tables">
+          <p class="request-refusals" data-testid="requests-refusals" title="Requests that never got to an endpoint. They are in none of the tables">
             Since {fmtAgo(queue.data.since, now)}: {notStartedText(queue.data) || 'none refused or given up while waiting'}{#each notStartedByClient(queue.data) as client}{' · '}{client}{/each}
           </p>
         {/if}
@@ -175,7 +168,7 @@
                   <tr>
                     <td>{fmtAgo(r.ended, now)}</td>
                     <td class="request-name"><strong>{r.model || DASH}</strong>{#if r.task}<div class="request-dim">for {r.task}</div>{/if}</td>
-                    {@render hostCell(r.host, r.behind)}
+                    <EndpointCell link={r.host} behind={r.behind} linked={isLink(r.host, known)} />
                     <td class="request-party" title={r.client}>{r.client || DASH}</td>
                     <td>{r.end === 'unknown' ? 'unknown' : endText(r.end)}</td>
                     <td class="num align-right">{secondsText(r.total_s)}</td>
@@ -211,10 +204,6 @@
   .request-dim {
     font-size: 0.65rem;
     color: var(--text-faint);
-  }
-  .request-via {
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
   .request-refusals {
     margin: var(--space-2) 0 0;
