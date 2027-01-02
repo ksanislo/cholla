@@ -21,8 +21,8 @@ import (
 )
 
 // Where a backend that goes away stops: before it answers at all, after it has sent the
-// headers, and in the middle of the answer. What came before that last point cannot be taken
-// back from the client, and what comes after it can be asked of another host.
+// headers, and in the middle of the answer. Only the first is asked of another host: the headers
+// are something sent to the client too, and an answer begun after them cannot be taken back.
 //
 // The host that goes away is one of Olla's own, so these cover the failover between Olla's own
 // hosts, which failed over correctly all along. A request that waited in the line of another Olla
