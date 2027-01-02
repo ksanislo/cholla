@@ -683,6 +683,21 @@ func TestGoBack_ANeedBeforeTheLoadPutsItOff(t *testing.T) {
 	})
 }
 
+// Rule 6: what the target would do for goes past the better model while the host is leaving it, as
+// it does for the default model, and the host loads the target and nothing else beside it.
+func TestGoBack_WhatGoesPastGoesToTheTarget(t *testing.T) {
+	inRecentFleet(t, 15*time.Minute, func(t *testing.T, f *goBackFleet) {
+		f.report("big", "", "")
+		f.after(20*time.Minute, "big", "", "")
+		f.askForIn(recentTiers, "a", needMid...)
+		f.after(11*time.Minute, "big", "", "")
+		require.Equal(t, "a:mid ready", f.lookFor(recentTiers, needTiny, nil), "mid is what it is on its way to")
+		assert.Equal(t, "a:mid", f.askForIn(recentTiers, "a", needTiny...), "the task that mid would do for")
+		assert.Equal(t, "a:mid", f.askForIn(recentTiers, "a", needMid...), "the task that needs mid")
+		assert.Equal(t, "a:mid loading", f.lookFor(recentTiers, needTiny, nil), "one load, and of the target")
+	})
+}
+
 // An instance that is only tried beside the live one has the same hosts, and must not change what
 // they have loaded.
 func TestGoBack_NotInATrial(t *testing.T) {

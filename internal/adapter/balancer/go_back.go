@@ -426,12 +426,13 @@ func (p *PrioritySelector) makeRoom(ctx context.Context, c *swapCandidate, host 
 		return
 	}
 	c.inUse = c.busy // a chat that was here a moment ago goes on with another model
-	choice := constants.GetModelChoice(ctx)
-	levels := choice.Levels()
+	levels := constants.GetModelChoice(ctx).Levels()
 	if !c.hot || levels == nil || l.loadsAlongside(c.model) || !wouldDo(enoughOn(ctx, c.endpoint), host.back.model) {
 		return
 	}
-	wanted, _, _ := choice.PickAmong(c.endpoint.URLString, func(string) bool { return false }, c.endpoint.Availability.MayLoad)
+	// The model the host is on its way to, and not the one another request for the default model
+	// would get: two different models there at once is the two loads this is meant to end.
+	wanted := host.back.name
 	if wanted == "" || levels.Level[wanted] >= levels.Level[c.model] {
 		c.blocked = true // it can only have the better one, so it waits for what comes after that
 		return
