@@ -97,10 +97,13 @@ func (s ShowHosts) View() domain.HostView {
 // as written, so that a change of the view is a change of the config.
 func ShowHostsFor(view domain.HostView) ShowHosts { return ShowHosts{view: view, said: true} }
 
+// showHostsWords names what show_hosts takes, so that a refusal says what would have worked.
+const showHostsWords = `true, false or "limited", or one of yes, no, on, off, full, none`
+
 // UnmarshalYAML takes the bool that show_hosts always was, and "limited".
 func (s *ShowHosts) UnmarshalYAML(node *yaml.Node) error {
 	if node.Kind != yaml.ScalarNode {
-		return fmt.Errorf("show_hosts must be true, false or %q", "limited")
+		return fmt.Errorf("show_hosts must be %s", showHostsWords)
 	}
 	var said bool
 	if err := node.Decode(&said); err == nil {
@@ -119,7 +122,7 @@ func (s *ShowHosts) UnmarshalYAML(node *yaml.Node) error {
 	case "none", "false", "no", "off", "":
 		*s = ShowHosts{said: true, view: domain.HostView{Access: domain.HostsNone}}
 	default:
-		return fmt.Errorf("show_hosts must be true, false or %q, got %q", "limited", node.Value)
+		return fmt.Errorf("show_hosts must be %s, got %q", showHostsWords, node.Value)
 	}
 	return nil
 }

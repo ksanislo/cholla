@@ -45,4 +45,10 @@ func TestParse_ShowHostsWrong(t *testing.T) {
 		var client ClientConfig
 		assert.ErrorContains(t, yaml.Unmarshal([]byte(text), &client), "show_hosts must be true, false or", text)
 	}
+	// The refusal names every word that is taken, since the others are as good as those two.
+	var client ClientConfig
+	err := yaml.Unmarshal([]byte("show_hosts: maybe"), &client)
+	for _, word := range []string{"yes", "no", "on", "off", "full", "none", "limited"} {
+		assert.ErrorContains(t, err, word)
+	}
 }
