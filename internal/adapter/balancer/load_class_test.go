@@ -384,3 +384,21 @@ func TestLoadClass_AllFiveTogether(t *testing.T) {
 		}
 	})
 }
+
+// Hosts without a class are all of one class, and there the priority still says which of them
+// count: one that stands behind the empty host is no reason to leave it empty.
+func TestDueToLoad_ALowerPriorityDoesNotCount(t *testing.T) {
+	l := NewLoadedModels(2, 10*time.Minute)
+	l.LoadEmptyAt(50)
+	view := func(priority int, used, places int64) joinView {
+		return joinView{endpoint: &domain.Endpoint{Priority: priority}, fill: newFill(used, places, 0), usable: true}
+	}
+	main, small := view(100, 3, 6), view(50, 0, 2)
+	empty := &domain.Endpoint{Priority: 100}
+	if !l.dueToLoad(empty, main.endpoint, []joinView{main, small}) {
+		t.Error("the one of its own priority is half full, so it is due")
+	}
+	if l.dueToLoad(empty, main.endpoint, []joinView{view(100, 2, 6), small}) {
+		t.Error("below half it is not")
+	}
+}
