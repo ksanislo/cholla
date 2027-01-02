@@ -1053,14 +1053,20 @@ func BenchmarkSetResponseHeaders(b *testing.B) {
 func TestSetHostChoiceHeaders(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
-		name string
-		rank int
-		want string
+		name  string
+		rank  int
+		said  string
+		want  string
+		after string
 	}{
-		{"an urgent request that went another way", 9, "soonest_first_token: 0.50s of 2.00s"},
-		{"an urgent request that the order decided", 9, ""},
-		{"a request of rank 7", 7, ""},
-		{"a request without a rank", 0, ""},
+		{"an urgent request that went another way", 9, "", "soonest_first_token: 0.50s of 2.00s", "soonest_first_token: 0.50s of 2.00s"},
+		{"an urgent request that the order decided", 9, "", "", ""},
+		{"a request of rank 7", 7, "", "", ""},
+		{"a request without a rank", 0, "", "", ""},
+		// The routing strategy of the registry names every request it routes "model_found", so
+		// the two do meet: the reason of the host choice is the one worth the reader's time.
+		{"over the reason of the routing decision", 9, constants.RoutingReasonModelFound, "soonest_first_token: 0.50s of 2.00s", "soonest_first_token: 0.50s of 2.00s"},
+		{"and a request it decided stays as it was", 9, constants.RoutingReasonModelFound, "", constants.RoutingReasonModelFound},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -1070,8 +1076,11 @@ func TestSetHostChoiceHeaders(t *testing.T) {
 				note.Host, note.Reason = "b", tt.want
 			}
 			w := httptest.NewRecorder()
+			if tt.said != "" {
+				w.Header().Set(constants.HeaderXOllaRoutingReason, tt.said)
+			}
 			SetHostChoiceHeaders(w, httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ctx))
-			assert.Equal(t, tt.want, w.Header().Get(constants.HeaderXOllaRoutingReason))
+			assert.Equal(t, tt.after, w.Header().Get(constants.HeaderXOllaRoutingReason))
 		})
 	}
 }
