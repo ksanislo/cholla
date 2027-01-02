@@ -92,6 +92,34 @@ func TestAdmission_LimitGroup(t *testing.T) {
 			}
 		})
 	})
+	// A request handed to a peer takes a place here by leaving that line, which adds nothing
+	// to the group's count, so the group at exactly its limit still has room for it.
+	t.Run("what waits at a peer takes a place here", func(t *testing.T) {
+		inBubble(t, func(t *testing.T) {
+			g := lineGate(t, queueConfig(), false, "a", "b")
+			defer g.Close()
+			g.endpoints[0].MaxActive = 2
+			group := shared(2, nil)
+			alice := as(modelCtx(t, "m"), &domain.Client{Name: "alice", Group: group, Keychain: everyHost()})
+			other := as(modelCtx(t, "m"), &domain.Client{Name: "other", Keychain: everyHost()})
+			bob := as(modelCtx(t, "m"), &domain.Client{Name: "bob", Group: group, Keychain: everyHost()})
+			first := g.take(alice, "a")
+			// Both of a's places are taken, so bob goes to wait at the peer, and the group is
+			// then at its limit.
+			second := g.take(other, "a")
+			away := g.inLine(bob, &domain.Ticket{})
+			second.Release() // a has a place again, and taking it leaves the group as it was
+			time.Sleep(aMoment)
+			if !away.asked() {
+				t.Error("the group at its limit will not take back a request that adds nothing to it")
+			}
+			away.Recalled(domain.RecallGivenBack)
+			away.Release()
+			first.Release()
+			time.Sleep(reservedFor + time.Second)
+			g.assertIdle()
+		})
+	})
 	t.Run("a change of the group takes effect", func(t *testing.T) {
 		g := newGate(t, config.QueueConfig{}, false, 9, 9, 9)
 		g.report("m", "m", "m")

@@ -366,7 +366,12 @@ func (c *clientLoad) full(w *waiter) bool {
 		return true
 	}
 	if group := c.group; group != nil && group.limits != nil && group.limits.MaxConcurrent > 0 {
-		return group.total+group.handed >= group.limits.MaxConcurrent
+		there := group.total + group.handed
+		if w != nil && w.handover != nil && w.handover.group == group {
+			// It leaves the peer's line to take a place here, so its own count does not grow.
+			there--
+		}
+		return there >= group.limits.MaxConcurrent
 	}
 	return false
 }
