@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { allowedText, hostCards, isWebUrl, levelText, looseLinks, modelStateText, parseQueue, parseSettings, partyOf, partyText, places, rankingLevels, shortWait, typeText, unansweredTasks } from './fleet';
-import type { EndpointSummary, ModelRanking, SiteLink } from './types';
+import { allowedText, hostCards, isWebUrl, levelText, looseLinks, modelStateText, parseQueue, parseSettings, partyOf, partyText, places, rankingLevels, recentEmptyText, recentLastText, recentParts, recentTitle, shortWait, typeText, unansweredTasks } from './fleet';
+import type { EndpointSummary, ModelRanking, RecentPerf, SiteLink } from './types';
 
 const host = (name: string, extra: Partial<EndpointSummary> = {}): EndpointSummary => ({
   name, id: name, type: 'openai', status: 'healthy', health_check: '', success_rate: 'N/A', url: '', priority: 1,
@@ -76,6 +76,34 @@ describe('modelStateText', () => {
     expect(modelStateText('failed', { installed_models: installed })).toBe('load failed: Big');
     expect(modelStateText('failed', {})).toBe('load failed');
     expect(modelStateText('blocked', { installed_models: installed })).toBe('blocked');
+  });
+});
+
+describe('recent numbers', () => {
+  const busy: RecentPerf = { window_s: 300, turns: 12, turns_per_min: 2.4, read_tps: 48.2, write_tps: 12, total_write_tps: 30 };
+  const twoHoursAgo = new Date(Date.now() - 2 * 3600e3).toISOString();
+
+  it('shows what the window did, strongest number first, and leaves out what was not measured', () => {
+    expect(recentParts(busy)).toEqual([
+      { number: '48', words: 'read tok/s' },
+      { number: '12', words: 'write tok/s' },
+      { number: '2.4', words: 'turns/min' },
+    ]);
+    expect(recentParts({ window_s: 90, turns: 3, turns_per_min: 0.6 })).toEqual([{ number: '0.6', words: 'turns/min' }]);
+  });
+
+  it('says which window it is and what the host wrote in all where the title asks', () => {
+    expect(recentTitle(busy)).toBe('over the last 5 min · wrote 30 tok/s in all, running answers included');
+    expect(recentTitle({ window_s: 90, turns: 3, turns_per_min: 0.6 })).toBe('since the start');
+  });
+
+  it('names the last speeds with their age when the window holds nothing', () => {
+    const idle: RecentPerf = { window_s: 300, turns: 0, turns_per_min: 0, last: { read_tps: 48, write_tps: null, at: twoHoursAgo } };
+    expect(recentEmptyText(idle)).toBe('no turns in the last 5 min');
+    expect(recentEmptyText({ window_s: 90, turns: 0, turns_per_min: 0 })).toBe('no turns since the start');
+    expect(recentLastText(idle, Date.now())).toBe('last 48 tok/s read, 2h ago');
+    expect(recentLastText({ ...idle, last: { read_tps: 48, write_tps: 12, at: twoHoursAgo } }, Date.now())).toBe('last 48 tok/s read and 12 tok/s write, 2h ago');
+    expect(recentLastText({ window_s: 300, turns: 0, turns_per_min: 0 }, Date.now())).toBe('');
   });
 });
 
