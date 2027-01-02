@@ -377,6 +377,8 @@ func TestMachinePage_StopsAtOnce(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	require.NoError(t, srv.Config.Shutdown(ctx), "nothing keeps the program from stopping")
+	// The client here may wait for the rest of its upload even after the connection has gone.
+	require.NoError(t, more.Close())
 	<-ended
 	<-ended
 }
