@@ -98,6 +98,7 @@ type RequestProgress struct {
 	rank       *SentRank
 	waitFor    *WaitFor
 	answer     AnswerFacts
+	faultless  bool // the answer says the host is not at fault for this request
 	attempts   int
 	hostStatus int
 	stream     bool
@@ -316,6 +317,28 @@ func (p *RequestProgress) NoteFirstToken(at time.Time) {
 	if p.firstToken.IsZero() {
 		p.firstToken = at
 	}
+}
+
+// NoteFaultless records that the answer says the host is not at fault for this request: its
+// engine crashed on it, or its own time for the request has run out. Another host would only
+// see the same, so the chat that sent it stays where it is.
+func (p *RequestProgress) NoteFaultless() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.faultless = true
+}
+
+// Faultless reports whether the last answer said the host is not at fault.
+func (p *RequestProgress) Faultless() bool {
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.faultless
 }
 
 // SaidAny reports whether any of the answer's own text was seen, which is when the first token

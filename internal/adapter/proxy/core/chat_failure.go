@@ -23,6 +23,10 @@ func (h *RetryHandler) NoteSettled(ctx context.Context, endpoint *domain.Endpoin
 // that sent it is concerned, and what of it to say. A 4xx is none: it is about the request.
 func chatFault(ctx context.Context, status int, breakErr error) (string, bool) {
 	progress := domain.RequestProgressFrom(ctx)
+	if progress.Faultless() {
+		// The host says the request itself is what went wrong, so another would do no better.
+		return "", false
+	}
 	switch {
 	case breakErr != nil:
 		// A connection that broke is the host's fault while none of the answer's text has

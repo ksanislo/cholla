@@ -79,6 +79,13 @@ func streamAnswer(events ...string) func(int32, http.ResponseWriter, *http.Reque
 	}
 }
 
+// saguaroHost is a host that answers refusals in its own format.
+func saguaroHost(name, url string) *domain.Endpoint {
+	endpoint := chatHost(name, url)
+	endpoint.Type = domain.ProfileSaguaro
+	return endpoint
+}
+
 // chatHost is a host of the kind the engines talk to most often.
 func chatHost(name, url string) *domain.Endpoint {
 	endpoint := createTestEndpoint(name, url, domain.StatusHealthy)
@@ -167,6 +174,20 @@ func TestFailingHost_BothEngines(t *testing.T) {
 				`{"type":"error","error":{"message":"stream cut"}}`,
 			),
 			status: http.StatusOK,
+			moves:  false,
+		},
+		{
+			// Rule 4: the request may have brought the engine down, so it must not be led to
+			// another host by Cholla.
+			name:     "an engine crash the host says so about",
+			endpoint: saguaroHost,
+			answer: func(_ int32, w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Retry-After", "5")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, `{"error":{"code":"engine_crashed","message":"engine stopped unexpectedly","retryable":true}}`)
+			},
+			status: http.StatusServiceUnavailable,
 			moves:  false,
 		},
 		{
