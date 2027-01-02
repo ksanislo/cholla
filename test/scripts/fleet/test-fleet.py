@@ -327,8 +327,13 @@ def endpoint(mock, priority, max_active, models, **extra):
 
 
 def saguaro_endpoint(mock, priority, max_active, models, **extra):
-    return {"name": mock.name, "url": f"http://127.0.0.1:{mock.port}", "type": "saguaro", "priority": priority,
-            "max_active": max_active, "check_interval": "2s", "check_timeout": "1s", "_models": models, **extra}
+    # A host of a class says when it gets new chats by its class, not by a number, so it has no
+    # priority in the config at all: one with both is an error at the start.
+    e = {"name": mock.name, "url": f"http://127.0.0.1:{mock.port}", "type": "saguaro", "priority": priority,
+         "max_active": max_active, "check_interval": "2s", "check_timeout": "1s", "_models": models, **extra}
+    if priority is None:
+        del e["priority"]
+    return e
 
 
 def trio(fleet, models=("m",), loaded="m", load_ms=0, caps=(8, 2, 2), priorities=(100, 90, 80), **kw):
@@ -3646,6 +3651,39 @@ def scenario_join_places(f):
     f.check("its second place waits while the main one has room", got == ["a"] * 4, got)
     r = f.send([user("the last")], stream=True)
     f.check("and takes it once the main one is full", r.endpoint == "b", r.endpoint)
+
+
+def scenario_classes(f):
+    """Three classes of hosts: the fast ones take every chat first, the slow ones join once
+    those before them are half full, and a class never leaves a request with nowhere to go."""
+    a, b, c = Saguaro(f, "a", ["m"], 2), Saguaro(f, "b", ["m"], 2), Saguaro(f, "c", ["m"], 4)
+    for s in (a, b, c):
+        s.set(settle=False, capacity=True)
+    f.start_olla([saguaro_endpoint(a, None, 2, ["m"], load_class="all-first"),
+                  saguaro_endpoint(b, None, 2, ["m"], load_class="normal"),
+                  saguaro_endpoint(c, None, 4, ["m"], load_class="rear-loaded")], proxy={"queue": QUEUE})
+
+    named = {e["name"]: e.get("load_class") for e in get_json(f.port, "/internal/status/endpoints")[1]["endpoints"]}
+    f.check("status names the class of each host", named == {"a": "all-first", "b": "normal", "c": "rear-loaded"}, named)
+
+    def hold(n):
+        return [f.send([user(f"class {time.monotonic()}")], stream=True).endpoint for _ in range(n)]
+
+    got = hold(4)
+    f.check("the fast host takes both of its places before the next class begins", got == ["a", "a", "b", "b"], got)
+    r = f.send([user("the fifth")], stream=True)
+    f.check("the rear-loaded host joins once those before it are half full", r.endpoint == "c", r.endpoint)
+    got = hold(2)
+    f.check("and then takes what is left while the others are full", got == ["c", "c"], got)
+    f.close_streams()
+
+    # Rule 2: a class never makes a request wait. With the fast ones full the request goes to
+    # the slow ones at once, rather than waiting for a place to open.
+    hold(4)
+    slow = Later(f, [user("only the slow ones")])
+    got = slow.result(20)
+    f.check("a request goes at once to a class that waits for those before it", got == ("c", 200), got)
+    f.close_streams()
 
 
 def scenario_saguaro_reports(f):
