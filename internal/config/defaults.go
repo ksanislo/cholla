@@ -12,6 +12,10 @@ const (
 	// defaultDowngradeAfter is long enough that a pause in the work on a better model does not
 	// cost two loads, which take minutes each.
 	defaultDowngradeAfter = 30 * time.Minute
+	// defaultRecentNeed is how far back a host looks for what was needed when its better model
+	// makes room. Half the usual downgrade_after, so that a task asked for now is still the one
+	// that takes the model's place.
+	defaultRecentNeed = 15 * time.Minute
 	// defaultLoadEmptyAtPercent leaves as much room again as is in use while the model loads.
 	defaultLoadEmptyAtPercent = 50
 	// defaultMaxWait has to outlast a load of a model, or requests are refused shortly before
@@ -74,6 +78,9 @@ func (c *Config) settleDefaults(w written) {
 		}
 	case (c.ModelRankingFile != "" || len(c.QualityTiers) > 0) && !w.has("quality.downgrade_after", ""):
 		c.Quality.DowngradeAfter = defaultDowngradeAfter
+		if !w.has("quality.recent_need", "") {
+			c.Quality.RecentNeed = defaultRecentNeed
+		}
 	}
 	// Without clients everybody who reaches the port gets in, so there the limits stay.
 	if len(c.Clients) == 0 {

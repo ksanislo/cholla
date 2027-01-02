@@ -36,6 +36,10 @@ type QualityConfig struct {
 	// DowngradeAfter lets a request replace a better model than it needs with the one it
 	// names, once nothing has needed the better one for this long. 0 never does.
 	DowngradeAfter time.Duration `yaml:"downgrade_after,omitempty"`
+	// RecentNeed is how far back a host looks for what a request needed when its better model
+	// has to make room: the model that would do for the best of those takes its place. 0 is the
+	// default model alone.
+	RecentNeed time.Duration `yaml:"recent_need,omitempty"`
 }
 
 // ValidateQuality checks the model ranking. Tier names match without regard to case,
@@ -91,6 +95,14 @@ func (q QualityConfig) validate() error {
 	default:
 		return fmt.Errorf("quality.degrade must be %q, %q or %q, got %q",
 			QualityDegradeMarker, QualityDegradeReject, QualityDegradeFallback, q.Degrade)
+	}
+	switch {
+	case q.RecentNeed < 0:
+		return fmt.Errorf("quality.recent_need must be >= 0, got %v", q.RecentNeed)
+	case q.DowngradeAfter > 0 && q.RecentNeed > q.DowngradeAfter:
+		// The model would have gone before anything could have been needed again.
+		return fmt.Errorf("quality.recent_need %v is longer than quality.downgrade_after %v; a need older than that has gone by the time the model makes room",
+			q.RecentNeed, q.DowngradeAfter)
 	}
 	return nil
 }
