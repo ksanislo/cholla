@@ -6,13 +6,6 @@ import "time"
 // that nothing was measured for is absent, because 0 would say "not measured" is a speed of
 // zero, which it is not.
 type RecentPerf struct {
-	// WindowS is the seconds the rates cover: the whole window, or the time since the start
-	// where that is less.
-	WindowS int `json:"window_s"`
-	// Turns is how many requests ended with an answer in the window, of every client.
-	Turns int `json:"turns"`
-	// TurnsPerMin is Turns over the minutes of the window.
-	TurnsPerMin float64 `json:"turns_per_min"`
 	// ReadTPS is the uncached prompt tokens per second of the time spent reading them over
 	// the window, summed rather than averaged over requests.
 	ReadTPS *float64 `json:"read_tps,omitempty"`
@@ -24,11 +17,18 @@ type RecentPerf struct {
 	// Last is the last known read and write speed, howsoever old, for a window with nothing
 	// in it.
 	Last *RecentLast `json:"last,omitempty"`
+	// WindowS is the seconds the rates cover: the whole window, or the time since the start
+	// where that is less.
+	WindowS int `json:"window_s"`
+	// Turns is how many requests ended with an answer in the window, of every client.
+	Turns int `json:"turns"`
+	// TurnsPerMin is Turns over the minutes of the window.
+	TurnsPerMin float64 `json:"turns_per_min"`
 }
 
 // RecentLast is the last speed that was measured for an endpoint, and when.
 type RecentLast struct {
+	At       time.Time      `json:"at"`
 	ReadTPS  Maybe[float64] `json:"read_tps,omitzero"`
 	WriteTPS Maybe[float64] `json:"write_tps,omitzero"`
-	At       time.Time      `json:"at"`
 }

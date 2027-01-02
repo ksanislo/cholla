@@ -24,16 +24,20 @@ type EndpointSummary struct {
 	LastModelSyncAt *time.Time `json:"last_model_sync_at,omitempty"`
 	// ModelsFrom is the day on which the endpoint last listed its models, if it has not since
 	// this Olla was started.
-	ModelsFrom    *time.Time `json:"models_from,omitempty"`
-	Name          string     `json:"name"`
-	Type          string     `json:"type"`
-	Status        string     `json:"status"`
-	LastModelSync string     `json:"last_model_sync,omitempty"`
-	HealthCheck   string     `json:"health_check"`
-	ResponseTime  string     `json:"response_time,omitempty"`
-	SuccessRate   string     `json:"success_rate"`
-	Issues        string     `json:"issues,omitempty"`
-	URL           string     `json:"url"`
+	ModelsFrom *time.Time `json:"models_from,omitempty"`
+	// Recent is what the endpoint did over the last few minutes, for the overview. It is
+	// absent for a client, which sees no request statistics of others, for a linked gateway,
+	// whose hosts carry their own, and where nothing is known yet.
+	Recent        *domain.RecentPerf `json:"recent,omitempty"`
+	Name          string             `json:"name"`
+	Type          string             `json:"type"`
+	Status        string             `json:"status"`
+	LastModelSync string             `json:"last_model_sync,omitempty"`
+	HealthCheck   string             `json:"health_check"`
+	ResponseTime  string             `json:"response_time,omitempty"`
+	SuccessRate   string             `json:"success_rate"`
+	Issues        string             `json:"issues,omitempty"`
+	URL           string             `json:"url"`
 	// ID is a stable, opaque identifier derived from the SANITISED endpoint
 	// URL (scheme+host+port+path) via buildEndpointIDs, so credentials in the
 	// query string cannot influence it and credential rotation leaves it
@@ -43,10 +47,10 @@ type EndpointSummary struct {
 	ID string `json:"id"`
 	// Page is where this visitor finds the host's own page here, if there is one for them.
 	Page string `json:"page,omitempty"`
+	PausedStatus
 	// LoadedModels is absent for an endpoint that does not report them, and empty for one
 	// that has none loaded.
 	LoadedModels []domain.LoadedModelStatus `json:"loaded_models,omitzero"`
-	PausedStatus
 	// Hosts are those behind a linked gateway, if it shows them.
 	Hosts []PeerHostStatus `json:"hosts,omitempty"`
 	// JoinAtPercent is the setting of that name. A client is not shown it.
@@ -63,10 +67,6 @@ type EndpointSummary struct {
 	ActiveConnections int64 `json:"active_connections"`
 	// Peer marks a linked gateway, which stands for all its hosts.
 	Peer bool `json:"peer,omitempty"`
-	// Recent is what the endpoint did over the last few minutes, for the overview. It is
-	// absent for a client, which sees no request statistics of others, for a linked gateway,
-	// whose hosts carry their own, and where nothing is known yet.
-	Recent *domain.RecentPerf `json:"recent,omitempty"`
 }
 
 type EndpointStatusResponse struct {

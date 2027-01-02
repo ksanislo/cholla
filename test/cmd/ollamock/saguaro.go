@@ -92,8 +92,8 @@ type mockChat struct {
 // RetryAfter the header that a refusal of a busy host carries, "" for none.
 type mockFailure struct {
 	Error      map[string]any `json:"error"`
-	Status     int            `json:"status"`
 	RetryAfter string         `json:"retry_after"`
+	Status     int            `json:"status"`
 }
 
 // UnmarshalJSON starts afresh, or an answer would keep the fields of the one set before.
