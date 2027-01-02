@@ -188,6 +188,16 @@ func TestRecent_StaysWithinItsBound(t *testing.T) {
 	assert.NotContains(t, models.recent, "m0", "the oldest is the one gone")
 }
 
+// A changed ranking file does not throw away what requests needed lately: a model is still the
+// model, whatever the new file says of the others.
+func TestRecent_SurvivesANewRanking(t *testing.T) {
+	models := NewLoadedModels(2, 10*time.Minute)
+	models.SetRanking(map[string]int{"big": 0, "small": 1}, time.Hour, 15*time.Minute)
+	models.noteRecent([]string{"small"}, time.Now())
+	models.SetRanking(map[string]int{"big": 0, "small": 1, "tiny": 2}, 20*time.Minute, 10*time.Minute)
+	assert.Contains(t, models.recent, "small")
+}
+
 func TestLevels_Downgrade(t *testing.T) {
 	const after = 20 * time.Minute
 	inBubble(t, func(t *testing.T) {

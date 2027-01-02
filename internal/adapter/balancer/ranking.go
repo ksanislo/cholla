@@ -40,12 +40,13 @@ const maxRecent = 64
 // SetRanking tells the tracker how models compare. With downgradeAfter, a request may
 // replace a better model than it needs once nothing has needed that one for so long, and with
 // recentNeed the model a host goes to is the best of those that requests needed within that time
-// rather than the default one alone. A new ranking starts that time again, because the needs
-// noted before went by the old one.
+// rather than the default one alone. A new ranking starts the needs of each host again, because
+// those went by the old ranking; what requests needed lately is kept, since a model is still the
+// model whatever the new file says of the others.
 func (l *LoadedModels) SetRanking(tiers map[string]int, downgradeAfter, recentNeed time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.ranking = ranking{tiers: tiers, tasks: l.tasks, downgradeAfter: downgradeAfter, recentNeed: recentNeed, rankedAt: time.Now()}
+	l.ranking = ranking{tiers: tiers, tasks: l.tasks, downgradeAfter: downgradeAfter, recentNeed: recentNeed, rankedAt: time.Now(), recent: l.recent}
 	for _, tier := range tiers {
 		l.worst = max(l.worst, tier)
 	}
