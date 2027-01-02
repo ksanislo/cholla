@@ -95,6 +95,8 @@ describe('recent numbers', () => {
   it('says which window it is and what the host wrote in all where the title asks', () => {
     expect(recentTitle(busy)).toBe('over the last 5 min · wrote 30 tok/s in all, running answers included');
     expect(recentTitle({ window_s: 90, turns: 3, turns_per_min: 0.6 })).toBe('since the start');
+    expect(recentTitle({ window_s: 300, turns: 0, turns_per_min: 0, total_write_tps: 30 })).toBe('over the last 5 min',
+      "the line says no turns, so the title claims no rate either");
   });
 
   it('names the last speeds with their age when the window holds nothing', () => {

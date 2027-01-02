@@ -177,7 +177,9 @@ const recentWindowS = 300;
 /** The title of a host's numbers: the window, and what the host wrote in all where several answers ran at once. */
 export function recentTitle(p: RecentPerf): string {
   const window = p.window_s >= recentWindowS ? 'over the last 5 min' : 'since the start';
-  return p.total_write_tps === undefined ? window : `${window} · wrote ${speedText(p.total_write_tps)} tok/s in all, running answers included`;
+  // Only where the line says it: a window of answers that all ended in error has write seconds
+  // but no turns, and a title claiming a rate there would contradict the line under it.
+  return p.total_write_tps === undefined || p.turns === 0 ? window : `${window} · wrote ${speedText(p.total_write_tps)} tok/s in all, running answers included`;
 }
 
 /** What the window has done: one strong number with its dimmed words, read, write, turns. */
