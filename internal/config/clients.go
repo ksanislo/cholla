@@ -75,7 +75,7 @@ type LimitGroupConfig struct {
 }
 
 // ShowHosts is show_hosts, which was a bool and may now also be "limited". It holds what the
-// operator wrote; the zero value means he wrote nothing.
+// operator wrote; the zero value means that nothing was written.
 type ShowHosts struct {
 	view domain.HostView
 	said bool
@@ -93,7 +93,7 @@ func (s ShowHosts) View() domain.HostView {
 	return s.view
 }
 
-// ShowHostsFor is show_hosts as the operator wrote it, at this view. What he wrote then counts
+// ShowHostsFor is show_hosts as the operator wrote it, at this view. What was written then counts
 // as written, so that a change of the view is a change of the config.
 func ShowHostsFor(view domain.HostView) ShowHosts { return ShowHosts{view: view, said: true} }
 
