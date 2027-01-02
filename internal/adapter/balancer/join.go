@@ -244,10 +244,12 @@ func sameTier(a, b *domain.Endpoint) bool {
 	return a.LoadClass.Rank() == b.LoadClass.Rank() && a.Priority == b.Priority
 }
 
-// selectJoined picks among endpoints of which some have joined those with a higher priority:
-// such a one is taken when it is emptier than the choice without it. Among several of them
-// the priority decides, as it does everywhere else, and also when the model has to be loaded.
-// sorted has the highest priority first.
+// selectJoined picks among endpoints of which some have joined those with a higher priority. One
+// that has joined with a join_at_percent is taken over the choice without one when it is emptier
+// than it. A classed endpoint carries no join_at_percent, so the replacement never fires for it
+// and the order of the classes decides among those. Among several of the joined the priority
+// decides, as it does everywhere else, and also when the model has to be loaded. sorted has the
+// highest priority first.
 func (p *PrioritySelector) selectJoined(sorted []*domain.Endpoint, model func(*domain.Endpoint) string, fillOf func(*domain.Endpoint) fill) *domain.Endpoint {
 	var chosen *domain.Endpoint
 	for len(sorted) > 0 {
