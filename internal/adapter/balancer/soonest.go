@@ -50,6 +50,13 @@ func (p *PrioritySelector) pickSoonest(ctx context.Context, candidates []swapCan
 			if candidates[i].endpoint != endpoint {
 				continue
 			}
+			// A host that has yet to load the model takes seconds to minutes before its first
+			// token, which no reading speed of a fraction of a second makes up for, and what
+			// was measured there may be of a model it does not hold any more. It is left out,
+			// so an urgent request stays with the order of the day rather than wait for a load.
+			if !candidates[i].hot {
+				return 0, false
+			}
 			seconds, samples := p.soonest.FirstToken(candidates[i].model, endpoint.Name, prompt, candidates[i].active)
 			return seconds, samples > 0 && seconds > 0
 		}

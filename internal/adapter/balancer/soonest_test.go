@@ -213,6 +213,29 @@ func TestSoonest_PrefersStayStronger(t *testing.T) {
 	})
 }
 
+// An urgent request is not sent to a host that has yet to load the model, however quick its
+// measured reading is: a load costs seconds to minutes, and what was measured there may be of
+// a model the host does not hold any more.
+func TestSoonest_NotYetLoaded(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		// The model is loaded nowhere, and both hosts read at different speeds from before.
+		g := soonestGate(t, measured{"a": 3, "b": 0.1}, 1, 1)
+		g.report()
+		ctx := constants.WithHostChoice(claims(modelCtx(t, "m"), 9))
+		place, err := g.Admit(ctx, &domain.Ticket{NoWait: true, PromptTokens: 1000}, g.endpoints)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer place.Release()
+		if place.Endpoint.Name != "a" {
+			t.Errorf("went to %s, want a: b has yet to load the model", place.Endpoint.Name)
+		}
+		if named := said(ctx); named != "" {
+			t.Errorf("the answer names %q, and the order of the day was kept", named)
+		}
+	})
+}
+
 // Nothing measured at all changes nothing, at any rank.
 func TestSoonest_NothingMeasured(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
