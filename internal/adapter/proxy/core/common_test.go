@@ -1053,23 +1053,29 @@ func BenchmarkSetResponseHeaders(b *testing.B) {
 func TestSetHostChoiceHeaders(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
-		name string
-		rank int
-		want string
+		name   string
+		rank   int
+		said   string // a reason the routing decision already named
+		depart string // the reason the routing departed from the order of the day
+		want   string
 	}{
-		{"an urgent request that went another way", 9, "soonest_first_token: 0.50s of 2.00s"},
-		{"an urgent request that the order decided", 9, ""},
-		{"a request of rank 7", 7, ""},
-		{"a request without a rank", 0, ""},
+		{"an urgent request that went another way", 9, "", "soonest_first_token: 0.50s of 2.00s", "soonest_first_token: 0.50s of 2.00s"},
+		{"an urgent request that the order decided", 9, "", "", ""},
+		{"a request of rank 7", 7, "", "", ""},
+		{"a request without a rank", 0, "", "", ""},
+		{"a reason the routing decision named", 9, "capability unavailable", "soonest_first_token: 0.50s of 2.00s", "capability unavailable"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			ctx := constants.WithRequestRank(t.Context(), domain.RequestRank{Rank: tt.rank})
 			ctx = constants.WithHostChoice(ctx)
-			if note := constants.GetHostChoice(ctx); note != nil && tt.want != "" {
-				note.Host, note.Reason = "b", tt.want
+			if note := constants.GetHostChoice(ctx); note != nil && tt.depart != "" {
+				note.Host, note.Reason = "b", tt.depart
 			}
 			w := httptest.NewRecorder()
+			if tt.said != "" {
+				w.Header().Set(constants.HeaderXOllaRoutingReason, tt.said)
+			}
 			SetHostChoiceHeaders(w, httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ctx))
 			assert.Equal(t, tt.want, w.Header().Get(constants.HeaderXOllaRoutingReason))
 		})
