@@ -69,6 +69,10 @@ type Endpoint struct {
 	// AuthHeaderValue is the fully composed header value (e.g. "Bearer tok", "Basic base64(...)").
 	// Never serialised; leaking credentials through logs or status endpoints would be a security issue.
 	AuthHeaderValue string `json:"-"`
+	// LoadClass says when this endpoint gets new chats by its class rather than by those two
+	// numbers. The normal one, which is what an endpoint that says nothing has, shares the
+	// work as it always has.
+	LoadClass LoadClass
 	// Since is the generation in which the endpoint was added, see Client.Generation.
 	Since               uint64 `json:"-"`
 	LastLatency         time.Duration
@@ -91,10 +95,6 @@ type Endpoint struct {
 	// JoinAtPercent is how full the endpoints with a higher priority must be before this one
 	// gets new conversations and shares the load with them. 0 waits until they are full.
 	JoinAtPercent int
-	// LoadClass says when this endpoint gets new chats by its class rather than by those two
-	// numbers. The normal one, which is what an endpoint that says nothing has, shares the
-	// work as it always has.
-	LoadClass LoadClass
 	// ContextSize is the operator's limit on a request's tokens here; 0 is none.
 	ContextSize int64
 	// Peer marks another Olla, which stands for all the hosts behind it.

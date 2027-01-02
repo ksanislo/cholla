@@ -47,6 +47,9 @@ type EndpointSummary struct {
 	ID string `json:"id"`
 	// Page is where this visitor finds the host's own page here, if there is one for them.
 	Page string `json:"page,omitempty"`
+	// LoadClass is the class of the endpoint: when it gets new chats by its class rather than
+	// by a priority and a mark. Every endpoint has one, the normal one by default.
+	LoadClass string `json:"load_class"`
 	PausedStatus
 	// LoadedModels is absent for an endpoint that does not report them, and empty for one
 	// that has none loaded.
@@ -54,13 +57,10 @@ type EndpointSummary struct {
 	// Hosts are those behind a linked gateway, if it shows them.
 	Hosts []PeerHostStatus `json:"hosts,omitempty"`
 	// JoinAtPercent is the setting of that name. A client is not shown it.
-	JoinAtPercent int `json:"join_at_percent,omitempty"`
-	// LoadClass is the class of the endpoint: when it gets new chats by its class rather than
-	// by a priority and a mark. Every endpoint has one, the normal one by default.
-	LoadClass    string `json:"load_class"`
-	Priority     int    `json:"priority"`
-	ModelCount   int    `json:"model_count"`
-	RequestCount int64  `json:"request_count"`
+	JoinAtPercent int   `json:"join_at_percent,omitempty"`
+	Priority      int   `json:"priority"`
+	ModelCount    int   `json:"model_count"`
+	RequestCount  int64 `json:"request_count"`
 	// Additive dashboard fields, existing fields above are unchanged.
 	// min/max latency follow the same plain-zero convention as RequestCount
 	// for no-traffic endpoints; avg_latency_ms is a pointer so a no-traffic
