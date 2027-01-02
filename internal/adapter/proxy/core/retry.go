@@ -240,7 +240,11 @@ func (h *RetryHandler) ExecuteWithRetry(
 	declined := declinedEndpoints{deadline: time.Now().Add(h.policy.UnavailableWait)}
 	turn := newTurn(ctx, r, selector, bodyBytes)
 	defer turn.leave()
-	availableEndpoints = h.fitting(ctx, availableEndpoints, requestedModel(stats), r, bodyBytes)
+	ctx = chatMemoryOf(ctx, selector)
+	// counted is what the body counts for, taken along when the fit of a context has the body
+	// read anyway, so that the answer can be measured against it for the next turn.
+	var counted textSize
+	availableEndpoints = h.fittingInto(ctx, availableEndpoints, requestedModel(stats), r, bodyBytes, &counted)
 	turn.measure(ctx, h, availableEndpoints, requestedModel(stats), bodyBytes)
 
 	for {
@@ -288,6 +292,7 @@ func (h *RetryHandler) ExecuteWithRetry(
 
 		noteActivity(endpoint, r, tracker.Status(), started, lastErr)
 		if lastErr == nil {
+			h.rememberPrompt(ctx, r, requestedModel(stats), bodyBytes, counted)
 			return nil
 		}
 
@@ -564,6 +569,11 @@ func (h *RetryHandler) afterRefusal(ctx context.Context, turn *turn, declined *d
 	endpoint *domain.Endpoint, model string, err error,
 ) (left []*domain.Endpoint, refunded int) {
 	if errors.Is(err, ErrTooLong) {
+		// The host says the request was longer than what was remembered of it could allow
+		// for, so that number is of no use to the next turn either.
+		if memory := domain.ChatMemoryFrom(ctx); memory != nil {
+			memory.ForgetPrompt(ctx)
+		}
 		return roomier(ctx, h.removeFailedEndpoint(endpoints, endpoint), model, err), 0
 	}
 	if errors.Is(err, ErrWontSwitch) {

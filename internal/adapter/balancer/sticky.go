@@ -67,8 +67,19 @@ type pin struct {
 	tags []string
 	// length is that of the request, 0 if nobody noted it.
 	length promptLength
+	// prompt is what the conversation's last answer said of its own prompt, zero if nothing
+	// was remembered. It goes on with the pin from turn to turn.
+	prompt domain.ChatPrompt
 	// degraded is set when model was not good enough for the request.
 	degraded bool
+}
+
+// stillAt says whether a pin is still where an older copy of it had it. A repin or a settling
+// answer by another turn of the conversation changes one of these, and then the older copy has
+// nothing to say of where the conversation is.
+func (p pin) stillAt(was pin) bool {
+	return p.url == was.url && p.model == was.model && p.ended == was.ended &&
+		p.moved.Equal(was.moved) && p.length == was.length && p.degraded == was.degraded
 }
 
 // leftPin is a pin whose backend went out of use at the given time.

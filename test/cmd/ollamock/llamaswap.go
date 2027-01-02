@@ -52,9 +52,12 @@ type swapSlots struct {
 	Models map[string]modelSlots `json:"models"`
 	mockCapacity
 	// Busy is how many are taken by requests that went to the model's server directly.
-	Busy    int `json:"busy"`
-	Slots   int `json:"slots"`
-	Context int `json:"context"`
+	Busy  int `json:"busy"`
+	Slots int `json:"slots"`
+	// CountPrompt makes the answer's usage say a token for every four bytes of the request,
+	// as /count_tokens does, instead of a fixed number.
+	CountPrompt bool `json:"count_prompt"`
+	Context     int  `json:"context"`
 }
 
 type modelSlots struct {

@@ -10,6 +10,9 @@ import (
 
 const roleAssistant = "assistant"
 
+// fixedPromptTokens is what an answer says its prompt took where the host is not told to count.
+const fixedPromptTokens = 10
+
 // inferenceRequest is the minimal request shape shared across all protocols.
 // Stream nil means "use protocol default" - true for Ollama, false for OpenAI.
 type inferenceRequest struct {
