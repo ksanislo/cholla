@@ -472,6 +472,9 @@ func TestTrial_Finds(t *testing.T) {
 		"no Anthropic": {gateway{models: 1, places: 2, refuses: refuse(http.StatusBadGateway, func(r *http.Request) bool {
 			return r.URL.Path == messagesPath
 		})}, "the Anthropic API: answered with 502"},
+		"the dashboard is open": {gateway{models: 1, places: 2, refuses: refuse(http.StatusOK, func(r *http.Request) bool {
+			return r.URL.Path == "/internal/stats/history"
+		})}, "/internal/stats/history without a right: 200, live 401"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -516,7 +519,8 @@ func pagesAs(t *testing.T, g gateway, local, reads bool, open string) string {
 
 // The staged one is asked on the machine, where every caller counts as one of it, and the live one
 // over the network, where none does. So both are asked as from outside, or the comparison says
-// nothing. Where the new one lets a stranger in, there is nothing to compare with.
+// nothing. Where the staged one lets a stranger in, the live one is asked the same way: its refusal
+// is a fault, and both letting one in is said and left out.
 func TestTrial_PagesAreAskedAlike(t *testing.T) {
 	t.Parallel()
 	same := gateway{models: 1, places: 2}
@@ -527,21 +531,32 @@ func TestTrial_PagesAreAskedAlike(t *testing.T) {
 	assert.Contains(t, out.String(), "ok    /internal/stats/history without a right: 403 as live", out.String())
 	assert.NotContains(t, out.String(), "without a right: 200", out.String())
 
+	// One that does not read the header lets a stranger in while the live one refuses: a fault,
+	// though it may be only an old version. The false alarm is taken on purpose.
 	trial, out = prepared(t, same, same)
 	trial.Stage, trial.Live = pagesAs(t, same, true, false, ""), pagesAs(t, same, false, true, "")
 	trial.pages(t.Context())
 	trial.sum()
-	assert.Zero(t, trial.faults, out.String())
-	assert.Contains(t, out.String(), "/internal/stats/history without a right: NOT compared", out.String())
-	assert.NotContains(t, out.String(), "ok    /internal/stats/history without a right", out.String())
+	assert.NotZero(t, trial.faults, out.String())
+	assert.Contains(t, out.String(), "BAD   /internal/stats/history without a right: 200, live 403", out.String())
 
-	// One that is open to a stranger, whatever the request says: there is no answer of it to
-	// compare with, so that is said and nothing is passed.
+	// The dashboard is open on the staged one while the live one refuses a stranger: a fault, so
+	// that a release that opens the dashboard does not pass the gate.
 	trial, out = prepared(t, same, same)
 	trial.Stage, trial.Live = pagesAs(t, same, true, true, "/internal/stats/history"), pagesAs(t, same, false, true, "")
 	trial.pages(t.Context())
 	trial.sum()
-	assert.Contains(t, out.String(), "/internal/stats/history without a right: NOT compared", out.String())
+	assert.NotZero(t, trial.faults, out.String())
+	assert.Contains(t, out.String(), "BAD   /internal/stats/history without a right: 200, live 403", out.String())
+
+	// Both let a stranger in: there is no answer to compare, and it is no fault of the new one
+	// alone, so that is said and nothing is passed as ok.
+	trial, out = prepared(t, same, same)
+	trial.Stage, trial.Live = pagesAs(t, same, false, true, "/internal/stats/history"), pagesAs(t, same, false, true, "/internal/stats/history")
+	trial.pages(t.Context())
+	trial.sum()
+	assert.Zero(t, trial.faults, out.String())
+	assert.Contains(t, out.String(), "/internal/stats/history without a right: NOT compared, a request from outside is let in by both", out.String())
 	assert.NotContains(t, out.String(), "ok    /internal/stats/history without a right", out.String())
 }
 

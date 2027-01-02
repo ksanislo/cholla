@@ -304,18 +304,20 @@ func (t *Trial) asLive(ctx context.Context, what, path string, header http.Heade
 		t.notef("%s: %d, look whether that is meant", what, a.status)
 		return
 	}
-	if a.status == http.StatusOK {
-		// It is let in though it says that it came from outside, so there is nothing here to
-		// compare with what the live one would say to a stranger.
-		t.leftOut(what + ": NOT compared, a request from outside is let in here")
-		return
-	}
 	l, err := t.ask(ctx, t.Live+path, header, nil)
 	switch {
 	case err != nil:
 		t.badf("%s: the live one: %v", what, err)
 	case a.status != l.status:
+		// A staged one that lets a stranger in is a fault when the live one refuses, since a
+		// release that opens the dashboard must not pass the gate. An old version that does not
+		// read the header at all is then flagged too, which is the false alarm that is taken on
+		// purpose: it is better than an open dashboard.
 		t.badf("%s: %d, live %d", what, a.status, l.status)
+	case a.status == http.StatusOK:
+		// Both let a stranger in, so there is nothing to compare, and it is no fault of the new
+		// one alone. It is said and left out, never ok.
+		t.leftOut(what + ": NOT compared, a request from outside is let in by both")
 	default:
 		t.okf("%s: %d as live", what, a.status)
 	}
