@@ -20,6 +20,9 @@ answers() { [[ $(ask "$1") == 200 ]]; }
 lists() { curl -sf -m 10 -H "Authorization: Bearer $(cat "${2:-/var/tmp/keys}/agents.key")" $P/olla/proxy/v1/models | grep -q "\"$1\""; }
 # runs VERSION: it is live, it is what runs, and a host answers through it
 runs() { [[ $(version $D) == "$1" && /proc/$(pid)/exe -ef $D/cholla ]] && systemctl is-active -q cholla && answers small-chat || { version $D; readlink "/proc/$(pid)/exe"; ask small-chat; grep -i ":9CB2 " /proc/net/tcp; journalctl -u cholla -n 5 --no-pager -o cat; false; }; }
+# runs_soon VERSION: runs VERSION, asking again for up to 20 s. After a power cut the service may
+# be just starting, and a single ask then is no answer.
+runs_soon() { for _ in $(seq 100); do runs "$1" && return 0; sleep 0.2; done; return 1; }
 only_three() { local all; all=$(cd /opt && ls -d cholla* | grep -vxE 'cholla|cholla-old|cholla-staging'); [[ -z $all ]] || { echo "$all"; false; }; }
 # folders STAGING LIVE OLD, each a version or -
 folders() {
@@ -376,7 +379,7 @@ part_power-before() {
 part_power-after() {
   for _ in $(seq 200); do answers small-chat && break; sleep 0.2; done
   # Nobody has called the tool yet.
-  if [[ $1 == r5 ]]; then ok "after $1: 1.0.1-rc.1 runs by itself" runs 1.0.1-rc.1; else ok "after $1: 1.0.1 runs by itself" runs 1.0.1; fi
+  if [[ $1 == r5 ]]; then ok "after $1: 1.0.1-rc.1 runs by itself" runs_soon 1.0.1-rc.1; else ok "after $1: 1.0.1 runs by itself" runs_soon 1.0.1; fi
   ok "only the three folders" only_three
   ok "the machine has put it right" settled # a call meanwhile is told to wait
   if [[ $1 == w* ]]; then nothing_open; ok "proven again by itself" folders - 1.0.1 1.0.8; return; fi
