@@ -151,7 +151,7 @@ func TestWatchAnswer_PeerAnswer(t *testing.T) {
 	answer := func(endpoint *domain.Endpoint, host, model string) *domain.RequestProgress {
 		progress := domain.NewRequestProgress(domain.RequestAbout{Model: "asked"})
 		progress.Attempt(endpoint, "asked")
-		resp := &http.Response{Header: http.Header{}, Body: io.NopCloser(strings.NewReader(""))}
+		resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(""))}
 		resp.Header.Set(constants.HeaderXOllaEndpoint, host)
 		resp.Header.Set(constants.HeaderXOllaModel, model)
 		WatchAnswer(domain.WithRequestProgress(t.Context(), progress), resp, endpoint)
@@ -205,6 +205,19 @@ func TestWatchAnswer_PeerAnswer(t *testing.T) {
 		assert.Equal(t, "box-a", progress.Snapshot().Behind)
 		progress.Attempt(peer("box-b"), "other")
 		assert.Empty(t, progress.Snapshot().Behind, "the machine of the attempt that failed over")
+	})
+
+	t.Run("a failed answer keeps the model that was asked for", func(t *testing.T) {
+		t.Parallel()
+		progress := domain.NewRequestProgress(domain.RequestAbout{Model: "asked"})
+		progress.Attempt(good, "asked")
+		resp := &http.Response{StatusCode: http.StatusInternalServerError, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(""))}
+		resp.Header.Set(constants.HeaderXOllaEndpoint, "box-a")
+		resp.Header.Set(constants.HeaderXOllaModel, "real-model")
+		WatchAnswer(domain.WithRequestProgress(t.Context(), progress), resp, good)
+		at := progress.Snapshot()
+		assert.Equal(t, "box-a", at.Behind, "the machine that gave the answer is still named")
+		assert.Equal(t, "asked", at.Model, "no model answered a request that failed")
 	})
 }
 

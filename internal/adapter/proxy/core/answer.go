@@ -74,9 +74,13 @@ func notePeerAnswer(progress *domain.RequestProgress, endpoint *domain.Endpoint,
 		// The gateway does not say which machine answered, or does not let us see it.
 		host = ""
 	}
-	model := resp.Header.Get(constants.HeaderXOllaModel)
-	if !peerNameText(model) {
-		model = ""
+	// The model is the one that answered, and an answer that failed had none, so its name
+	// is not taken: the record keeps the model that was asked for.
+	var model string
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		if said := resp.Header.Get(constants.HeaderXOllaModel); peerNameText(said) {
+			model = said
+		}
 	}
 	if host != "" || model != "" {
 		progress.NotePeerAnswer(host, model)
