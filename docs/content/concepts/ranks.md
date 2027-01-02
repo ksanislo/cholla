@@ -44,7 +44,7 @@ An urgent request (8 or 9) does not always go to the host that the order of the 
 
 The guess for one host is the time to read what is not already cached, at the speed the requests there have shown, plus the wait that a host of that busyness has shown. Nothing is guessed from a host's name, its priority or a setting: only what its own requests took, over the last ten minutes.
 
-The order of the day is kept unless the other host is clearly better: at least 0.3 seconds sooner and more than a quarter of what the order would have taken. Two hosts near one another would otherwise take turns with every request. Where fewer than five requests of that model have run on the host the order would have chosen, nothing is changed either, as there is not enough there to go by. A prompt that a host has cached costs it little, so a chat that goes back to the host it was on stays there.
+The order of the day is kept unless the other host is clearly better: more than 0.3 seconds sooner and more than a quarter of what the order would have taken. Two hosts near one another would otherwise take turns with every request. Where fewer than five requests of that model have run on the host the order would have chosen, nothing is changed either, as there is not enough there to go by. A prompt that a host has cached costs it little, so a chat that goes back to the host it was on stays there.
 
 `prefer_hosts` and a [client's](clients.md) own order of hosts still come first, and so does a host that is paused or held back: this only picks among the hosts the rest have already left. Ranks 0 to 7 are never affected.
 
