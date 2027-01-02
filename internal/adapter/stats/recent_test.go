@@ -1,6 +1,7 @@
 package stats
 
 import (
+	"strconv"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -102,6 +103,25 @@ func TestRecentPerf(t *testing.T) {
 
 		// A start after a restart knows nothing, until a request ends.
 		assert.Nil(t, NewRequestLog().RecentPerf("box-1", ""))
+	})
+}
+
+// The buckets are bounded by the number of hosts and the window, even where nobody ever reads
+// the numbers, so a node that serves traffic with the dashboard shut lets them slide out.
+func TestRecentPerf_BucketsArePruned(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		log := NewRequestLog()
+		for i := range 600 {
+			recentTurn(log, "t"+strconv.Itoa(i), "box-1", domain.AnswerFacts{End: domain.EndAnswer}, 0, 0)
+			time.Sleep(time.Second)
+		}
+
+		log.mu.Lock()
+		buckets := len(log.recent[recentKey{host: "box-1"}].buckets)
+		log.mu.Unlock()
+		assert.LessOrEqual(t, buckets, int(RecentWindow.Seconds())/recentBucketS+1,
+			"six buckets a minute for ten minutes would be 600")
 	})
 }
 

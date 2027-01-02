@@ -36,6 +36,9 @@ type recentHost struct {
 
 // addRecord takes in a request that ended. The caller holds the lock.
 func (h *recentHost) addRecord(record *domain.RequestRecord, now time.Time) {
+	// Prune here and not only on a look: a node that serves traffic with the dashboard shut
+	// would otherwise keep a bucket for every 10 second span in which a request ended.
+	h.prune(now)
 	b := h.bucket(now)
 	if record.End.Completed() {
 		b.turns++
@@ -73,6 +76,7 @@ func recordWriteSeconds(record *domain.RequestRecord) float64 {
 // addHostRow takes in a request of another client that a host says has ended. Its numbers are
 // the host's own, and there is no time for when it ended, so it lands in the bucket of now.
 func (h *recentHost) addHostRow(row *domain.HostRequest, now time.Time) {
+	h.prune(now)
 	b := h.bucket(now)
 	if domain.EndOf(row.Finish).Completed() {
 		b.turns++
