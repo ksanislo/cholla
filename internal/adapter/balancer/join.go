@@ -89,22 +89,27 @@ func heldBack(views []joinView) []*domain.Endpoint {
 // mayJoin reports whether the usable endpoints with a higher priority than self are in use
 // to the share at which its next free place opens.
 //
-// An endpoint fills up one place at a time rather than all at once, so that two chats at
-// once do not make a slow host slow for both: place k of n opens once those before it are
-// J + (100-J)*(k-1)/(n-1) full, k counting what runs there now plus this one. With a single
-// place, or with no limit at all, that mark is J alone, as it has always been.
+// An endpoint fills up one place at a time rather than all at once, since every further chat
+// makes a slow host slower for all of them. The first place opens at join_at_percent and each
+// further one halfway from there to full, so 50, 75 and 87.5 per cent, and the last one only
+// when the others are full. With a single place, or with no limit at all, there is only the
+// first mark.
 func mayJoin(self joinView, views []joinView) bool {
 	used, places, limited := filled(views, func(v *joinView) bool { return v.usable && v.endpoint.Priority > self.endpoint.Priority })
 	if !limited {
 		return false
 	}
-	steps := max(1, self.fill.places-1)
-	// The share as points over steps, so that n places of J compare without rounding.
-	points := int64(self.endpoint.JoinAtPercent) * steps
-	if taken := min(self.fill.used, steps); taken > 0 && self.fill.places > 1 && !self.fill.unlimited {
-		points += int64(100-self.endpoint.JoinAtPercent) * taken
+	taken := self.fill.used
+	if self.fill.unlimited || self.fill.places <= 1 {
+		taken = 0
 	}
-	return used*100*steps >= points*places
+	// Beyond so many halves the mark is full for any number of places there is.
+	const mostHalves = 20
+	if taken > 0 && taken >= min(self.fill.places-1, mostHalves) {
+		return used >= places
+	}
+	// What is free may be (100-J) per cent, halved for each place taken, without rounding.
+	return (places-used)*100<<max(taken, 0) <= int64(100-self.endpoint.JoinAtPercent)*places
 }
 
 // holdBack blocks the candidates that may not join yet.

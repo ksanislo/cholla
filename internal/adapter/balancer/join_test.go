@@ -337,10 +337,14 @@ func TestJoin_OnePlaceAtATime(t *testing.T) {
 		{"two places, the second waits for all of them", 2, [2]int{9, 1}, "a"},
 		{"two places, still waiting", 2, [2]int{17, 1}, "a"},
 		{"two places, the second at last", 2, [2]int{18, 1}, "b"},
-		{"four places, short of the second", 4, [2]int{11, 1}, "a"},
-		{"four places, the second at 67 %", 4, [2]int{12, 1}, "b"},
-		{"four places, short of the third", 4, [2]int{14, 2}, "a"},
-		{"four places, the third at 83 %", 4, [2]int{15, 2}, "b"},
+		{"three places, short of the second", 3, [2]int{13, 1}, "a"},
+		{"three places, the second at 75 %", 3, [2]int{14, 1}, "b"},
+		{"three places, the third waits", 3, [2]int{17, 2}, "a"},
+		{"three places, the third at last", 3, [2]int{18, 2}, "b"},
+		{"four places, short of the second", 4, [2]int{13, 1}, "a"},
+		{"four places, the second at 75 %", 4, [2]int{14, 1}, "b"},
+		{"four places, short of the third", 4, [2]int{15, 2}, "a"},
+		{"four places, the third at 87.5 %", 4, [2]int{16, 2}, "b"},
 		{"four places, the fourth waits", 4, [2]int{17, 3}, "a"},
 		{"four places, the fourth at last", 4, [2]int{18, 3}, "b"},
 	} {
@@ -492,4 +496,31 @@ func TestJoin_WithoutPlacesToCount(t *testing.T) {
 			t.Errorf("without a limit, one chat running there: %s, want b", got)
 		}
 	})
+}
+
+// However many places a slow host has, its last one is only for when the others are full, and no
+// place opens before the one below it.
+func TestJoin_TheLastPlaceIsForFullOthers(t *testing.T) {
+	others := func(used int64) joinView {
+		return joinView{endpoint: &domain.Endpoint{Priority: 100}, fill: newFill(used, 1000, 0), usable: true}
+	}
+	for _, percent := range []int{1, 20, 50, 90, 100} {
+		for _, places := range []int64{2, 3, 4, 8, 16, 64, 500} {
+			mark := int64(0)
+			for taken := range places {
+				self := joinView{endpoint: &domain.Endpoint{Priority: 50, JoinAtPercent: percent}, fill: newFill(taken, places, 0), usable: true}
+				opens := int64(0)
+				for opens < 1000 && !mayJoin(self, []joinView{others(opens), self}) {
+					opens++
+				}
+				if taken == 0 && opens != int64(percent)*10 || opens < mark || !mayJoin(self, []joinView{others(1000), self}) {
+					t.Fatalf("%d %%, %d places, %d taken: opens at %d of 1000, the one before at %d", percent, places, taken, opens, mark)
+				}
+				mark = opens
+			}
+			if mark != 1000 {
+				t.Errorf("%d %%: the last of %d places opens at %d of 1000", percent, places, mark)
+			}
+		}
+	}
 }
