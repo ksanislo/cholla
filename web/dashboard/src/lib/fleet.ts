@@ -107,7 +107,7 @@ export function allowedText(via: EndpointSummary, load: EndpointLoad | null | un
     `you may use ${load.max_active}`,
     load.running > 0 && `${load.running} in use`,
     load.reserved_slots > 0 && `${load.reserved_slots} reserved for higher ranks`,
-    hosts > 1 && `shared by ${hosts} hosts`,
+    hosts > 1 && `shared by ${hosts} endpoints`,
   ].filter(Boolean).join(', ');
 }
 

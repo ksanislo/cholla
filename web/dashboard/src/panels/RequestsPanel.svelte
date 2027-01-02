@@ -64,7 +64,7 @@
     { key: 'median', label: 'Median', ...number, hideNarrow: true, title: 'Half of the turns took less' },
     { key: 'p90', label: '90%', ...number, hideNarrow: true, title: 'Nine of ten turns took less' },
     { key: 'output', label: 'Tokens per turn', ...number, title: 'Mean output, with thinking' },
-    { key: 'read', label: 'Read/s', ...number, hideNarrow: true, title: 'Prompt tokens per second, without those that were cached. Only from hosts that report how long they read' },
+    { key: 'read', label: 'Read/s', ...number, hideNarrow: true, title: 'Prompt tokens per second, without those that were cached. Only from endpoints that report how long they read' },
     { key: 'write', label: 'Write/s', ...number, hideNarrow: true, title: 'Output tokens per second' },
     { key: 'chat', label: 'Time per chat', ...number, hideNarrow: true, title: 'Mean of all turns of a chat together' },
   ];
@@ -72,7 +72,7 @@
     { key: 'name', label: 'Model', sortable: true, sticky: true },
     { key: 'host', label: 'Endpoint', sortable: true, title: 'The endpoint that answered, and the peer it was reached through' },
     ...shared,
-    { key: 'estimate', label: 'Estimate', ...number, hideNarrow: true, title: "A turn with the model's usual prompt, from this host's speeds" },
+    { key: 'estimate', label: 'Estimate', ...number, hideNarrow: true, title: "A turn with the model's usual prompt, from this endpoint's speeds" },
   ];
   const taskColumns: Column[] = [{ key: 'name', label: 'Task', sortable: true, sticky: true }, ...shared];
   const fastest: SortState = { key: 'turn', dir: 'asc' };
@@ -132,7 +132,7 @@
           </div>
         {/if}
         {#if queue.data?.since}
-          <p class="request-refusals" data-testid="requests-refusals" title="Requests that never got to a host. They are in none of the tables">
+          <p class="request-refusals" data-testid="requests-refusals" title="Requests that never got to an endpoint. They are in none of the tables">
             Since {fmtAgo(queue.data.since, now)}: {notStartedText(queue.data) || 'none refused or given up while waiting'}{#each notStartedByClient(queue.data) as client}{' · '}{client}{/each}
           </p>
         {/if}

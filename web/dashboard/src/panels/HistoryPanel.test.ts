@@ -67,7 +67,7 @@ describe('HistoryPanel', () => {
   it('names changes, groups and where the time went', async () => {
     await show(body());
     expect(text('history-changes')).toContain('voice · b: p90 2.1 s, before 0.9 s, mostly reading, since');
-    expect(text('history-groups')).toContain('waiting at the host 1.0s, reading 2.0s, writing 3.0s');
+    expect(text('history-groups')).toContain('waiting at the endpoint 1.0s, reading 2.0s, writing 3.0s');
     expect(text('history-groups')).toContain('1 refused (busy 1)');
     expect(text('history-groups')).not.toContain('lost at a restart');
     expect(document.querySelector('td b')).toBeNull();
@@ -93,7 +93,7 @@ describe('HistoryPanel', () => {
     expect(slider.getAttribute('aria-valuetext')).toContain('no requests');
     slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
     flushSync();
-    expect(slider.getAttribute('aria-valuetext')).toContain('9 requests, 1 failed or refused. Median 5.0s, 90% below 9.0s. Mean: waiting at the host 1.0s');
+    expect(slider.getAttribute('aria-valuetext')).toContain('9 requests, 1 failed or refused. Median 5.0s, 90% below 9.0s. Mean: waiting at the endpoint 1.0s');
   });
 
   it('asks again for another time, other groups and only one of them', async () => {

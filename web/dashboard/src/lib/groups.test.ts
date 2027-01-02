@@ -52,7 +52,7 @@ describe('groups', () => {
   it('says what is not known, and what went wrong', () => {
     expect(groupText({ task: '', rank: '8', host: '' })).toBe('by model name · rank 8 · no endpoint');
     expect(groupText({})).toBe('all requests');
-    expect(splitText({ line: 0.01, queue: 2, read: 1, write: 0, pause: 0, unknown: 3 })).toBe('waiting at the host 2.0s, reading 1.0s, not known 3.0s');
+    expect(splitText({ line: 0.01, queue: 2, read: 1, write: 0, pause: 0, unknown: 3 })).toBe('waiting at the endpoint 2.0s, reading 1.0s, not known 3.0s');
     const g = { ends: { answer: 9, refused: 3 }, refused: { busy: 1, queue_full: 2 }, retried: 0, went_ahead: 1, paused: 0 } as unknown as HistoryGroup;
     expect(troubleText(g)).toEqual(['3 refused', '(queue_full 2, busy 1)', '1 went ahead']);
   });

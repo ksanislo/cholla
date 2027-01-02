@@ -166,7 +166,7 @@ describe('a linked gateway with one host', () => {
     expect(['north', 'south', 'own', 'gone'].map((n) => name(n))).toEqual(['gpu (via peer north)', 'south', 'own', 'gone']);
     expect(name('north', [one, host('north', { id: 'z' })])).toBe('north');
     expect(allowedText(one, load('north', { max_active: 2, running: 0 }))).toBe('you may use 2');
-    expect(allowedText(two, load('south', { max_active: 2, running: 1, reserved_slots: 1 }))).toBe('you may use 2, 1 in use, 1 reserved for higher ranks, shared by 2 hosts');
+    expect(allowedText(two, load('south', { max_active: 2, running: 1, reserved_slots: 1 }))).toBe('you may use 2, 1 in use, 1 reserved for higher ranks, shared by 2 endpoints');
     expect(allowedText(one, load('north', { max_active: 0 }))).toBe('');
     expect(allowedText(one, null)).toBe('');
   });

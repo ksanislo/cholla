@@ -177,7 +177,7 @@
                   <div class="split">
                     {#each PARTS as [part] (part)}{#if g.split[part] > 0}<div class="part-{part}" style="flex-grow:{g.split[part]}"></div>{/if}{/each}
                   </div>
-                  <div class="dim">{splitText(g.split)}{#if g.read_may_wait > 0}<span title="For {fmtInt(g.read_may_wait)} of them the host does not say how long they waited there"> (reading may include waiting)</span>{/if}</div>
+                  <div class="dim">{splitText(g.split)}{#if g.read_may_wait > 0}<span title="For {fmtInt(g.read_may_wait)} of them the endpoint does not say how long they waited there"> (reading may include waiting)</span>{/if}</div>
                 {/if}
               </td>
               <td class={cellClass('read')}>{speedText(g.read_tps)}</td>

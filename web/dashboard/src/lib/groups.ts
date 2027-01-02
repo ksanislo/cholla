@@ -12,7 +12,7 @@ export const HEADINGS: Record<GroupName, string> = { task: 'Task', client: 'Clie
 /** Parts of the time in the order in which they pass. The colours are in app.css. */
 export const PARTS: readonly (readonly [key: keyof Split, label: string])[] = [
   ['line', 'waiting here'],
-  ['queue', 'waiting at the host'],
+  ['queue', 'waiting at the endpoint'],
   ['read', 'reading'],
   ['write', 'writing'],
   ['pause', 'paused'],

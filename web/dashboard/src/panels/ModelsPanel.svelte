@@ -38,7 +38,7 @@
     { key: 'params', label: 'Params', sortable: true, num: true, hideNarrow: true },
     { key: 'size', label: 'Size', sortable: true, num: true, align: 'right', hideNarrow: true, title: 'Of its files' },
     { key: 'quant', label: 'Quant', sortable: true, hideNarrow: true },
-    { key: 'context', label: 'Context', sortable: true, num: true, align: 'right', hideNarrow: true, title: 'The longest chat in tokens, as a range where hosts differ' },
+    { key: 'context', label: 'Context', sortable: true, num: true, align: 'right', hideNarrow: true, title: 'The longest chat in tokens, as a range where endpoints differ' },
     { key: 'images', label: 'Images', sortable: true, num: true, hideNarrow: true, title: 'Whether it reads pictures' },
     ...hosts.map((h) => ({ key: `on:${h.id}`, label: h.name, note: columnNote(h), sortable: true, num: true, cls: 'model-host', title: h.via ? `A host behind the linked gateway ${h.via}` : h.peer ? 'A linked gateway, with all its hosts' : undefined })),
   ]);
@@ -121,17 +121,17 @@
 
     <p class="models-note">
       {#if anyGuess}<em class="guess">Values in italics</em> are read from the model's name. {/if}
-      {#if marks.has('unknown')}<strong>?</strong> means that the host does not say whether it has the model. {/if}
+      {#if marks.has('unknown')}<strong>?</strong> means that the endpoint does not say whether it has the model. {/if}
       {#if marks.has('absent')}<strong>no</strong> means that it does not have it.{/if}
     </p>
 
     <div class="section" data-testid="models-hosts">
-      <div class="section-head"><h3>Hosts</h3></div>
+      <div class="section-head"><h3>Endpoints</h3></div>
       <div class="table-scroll">
         <table class="model-hosts">
           <thead>
             <tr>
-              {#each ['Host', 'State', 'Its list of models has', ...(limited ? ['Settings'] : []), ...(keyed ? ['Clients that may use it'] : [])] as label}
+              {#each ['Endpoint', 'State', 'Its list of models has', ...(limited ? ['Settings'] : []), ...(keyed ? ['Clients that may use it'] : [])] as label}
                 <th><span class="sort-btn" style="cursor:default">{label}</span></th>
               {/each}
             </tr>
