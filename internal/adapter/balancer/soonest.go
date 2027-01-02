@@ -61,6 +61,11 @@ func (p *PrioritySelector) pickSoonest(ctx context.Context, candidates []swapCan
 				return 0, false
 			}
 			held := filed != "" && endpoint.URLString == filed
+			// active is what this Olla knows of the busyness of the host: the requests of ours
+			// on it and what it says runs beside them. A peer says nothing of the latter and
+			// reports no count of its own, and the requests we sent it carry no count of its
+			// others either, so every wait bucket of a peer holds the same average and this
+			// number cannot move what is estimated for it.
 			seconds, samples := p.soonest.FirstToken(candidates[i].model, endpoint.Name, prompt, candidates[i].active, held)
 			return seconds, samples > 0 && seconds > 0
 		}
