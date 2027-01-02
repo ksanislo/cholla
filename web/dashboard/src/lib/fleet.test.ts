@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { allowedText, endpointsUp, hostCards, isWebUrl, levelText, looseLinks, modelStateText, parseQueue, parseSettings, partyOf, partyText, places, rankingLevels, shortWait, typeText, unansweredTasks } from './fleet';
+import { allowedText, endpointsUp, hostCards, isLink, isWebUrl, levelText, looseLinks, modelStateText, parseQueue, parseSettings, partyOf, partyText, places, rankingLevels, shortWait, typeText, unansweredTasks } from './fleet';
 import type { EndpointSummary, ModelRanking, SiteLink } from './types';
 
 const host = (name: string, extra: Partial<EndpointSummary> = {}): EndpointSummary => ({
@@ -116,6 +116,13 @@ describe('ranking', () => {
   });
   it('shortens waits', () => {
     expect(['10m0s', '1h0m0s', '1h5m0s', '30s', '1m30s'].map(shortWait)).toEqual(['10m', '1h', '1h5m', '30s', '1m30s']);
+  });
+});
+
+describe('a name on its own', () => {
+  it('is a link only where the endpoints list says the peer is one', () => {
+    const all = [host('north', { peer: true }), host('gpu-1')];
+    expect([isLink('north', all), isLink('gpu-1', all), isLink('gone', all), isLink('', all)]).toEqual([true, false, false, false]);
   });
 });
 

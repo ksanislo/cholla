@@ -1,19 +1,27 @@
 <script lang="ts">
   // What groups of requests took over the last days: which one got slower, since when, on
-  // which host, and where the time went.
+  // which endpoint, and where the time went.
   import SortableTable, { type Column, type SortState } from '../components/SortableTable.svelte';
   import StatusBanner from '../components/StatusBanner.svelte';
   import GroupChart from '../components/GroupChart.svelte';
+  import EndpointCell from '../components/EndpointCell.svelte';
   import { groups, question } from '../lib/stores/groups.svelte';
-  import { GROUP_NAMES, groupId, groupText, namePart, niceMax, PARTS, RANGES, splitText, splitTotal, troubleText } from '../lib/groups';
-  import { countText, endsText, secondsText, speedText } from '../lib/requests';
+  import { endpoints } from '../lib/stores/endpoints.svelte';
+  import { GROUP_NAMES, groupId, groupText, HEADINGS, namePart, niceMax, PARTS, RANGES, splitText, splitTotal, troubleText } from '../lib/groups';
+  import { countText, endsText, hostSortKey, secondsText, speedText } from '../lib/requests';
+  import { isLink } from '../lib/fleet';
   import { fmtAgo, fmtInt } from '../lib/format';
   import { getNow } from '../lib/clock.svelte';
-  import type { HistoryGroup } from '../lib/types';
+  import type { GroupName, HistoryGroup } from '../lib/types';
 
   $effect(() => {
     groups.start();
-    return () => groups.stop();
+    // Which names are linked gateways, so that no page puts one in the place of an endpoint.
+    endpoints.start();
+    return () => {
+      groups.stop();
+      endpoints.stop();
+    };
   });
 
   // More would not be told apart on one screen.
@@ -21,15 +29,16 @@
 
   const now = $derived(getNow());
   const data = $derived(groups.data);
+  const known = $derived(endpoints.data?.endpoints ?? []);
 
   // Kept while the page refreshes. What was picked of other groups counts for nothing here.
   let picked: string[] = $state([]);
   const shown = $derived.by(() => {
     if (!data) return [];
-    const found = data.groups.filter((g) => picked.includes(groupId(g.names)));
+    const found = data.groups.filter((g) => picked.includes(groupId(g.names, g.behind)));
     return found.length ? found : data.groups.slice(0, 1);
   });
-  const shownIds = $derived(shown.map((g) => groupId(g.names)));
+  const shownIds = $derived(shown.map((g) => groupId(g.names, g.behind)));
   const maxTurn = $derived(niceMax(Math.max(0, ...shown.flatMap((g) => g.points.map((p) => p.p90)))));
   const maxSplit = $derived(niceMax(Math.max(0, ...shown.flatMap((g) => g.points.map((p) => (p.split ? splitTotal(p.split) : 0))))));
   const filters = $derived(GROUP_NAMES.flatMap((name) => (question.where[name] === undefined ? [] : [{ name, value: question.where[name] }])));
@@ -41,12 +50,18 @@
   interface Row extends Record<string, unknown> {
     id: string;
     group: HistoryGroup;
+    host: string;
   }
   const rows = $derived<Row[]>(
     (data?.groups ?? []).map((g) => ({
-      id: groupId(g.names),
+      id: groupId(g.names, g.behind),
       group: g,
-      name: groupText(g.names),
+      // The endpoint column is sorted by the machine shown, and by the peer only between two of the same name.
+      host: hostSortKey(g.names.host ?? '', g.behind ?? ''),
+      task: g.names.task,
+      client: g.names.client,
+      rank: g.names.rank,
+      model: g.names.model,
       count: g.count,
       median: g.turn_s?.median,
       p90: g.turn_s?.p90,
@@ -56,9 +71,17 @@
       output: g.output_tokens,
     })),
   );
+  // One column for each thing the answer is grouped by, and none for the rest.
+  const nameColumns = $derived.by((): { name: GroupName; col: Column }[] =>
+    GROUP_NAMES.filter((n) => (data?.by ?? []).includes(n)).map((name) => ({
+      name,
+      col: { key: name, label: HEADINGS[name], sortable: true, ...(name === 'host' ? { title: 'The endpoint that answered, and the peer it was reached through' } : {}) },
+    })),
+  );
   const number = { sortable: true, num: true, align: 'right' } as const;
-  const columns: Column[] = [
-    { key: 'name', label: 'Group', sortable: true, sticky: true },
+  const columns: Column[] = $derived([
+    { key: 'pick', label: '', sticky: true, title: 'Pick groups for the charts' },
+    ...nameColumns.map((n) => n.col),
     { key: 'count', label: 'Requests', ...number, title: 'All that ended or were refused. The times are of those that were answered' },
     { key: 'median', label: 'Median', ...number, title: 'Half of the turns took less' },
     { key: 'p90', label: '90%', ...number, title: 'Nine of ten turns took less' },
@@ -66,7 +89,7 @@
     { key: 'read', label: 'Read/s', ...number, hideNarrow: true, title: 'Prompt tokens per second, without those that were cached' },
     { key: 'write', label: 'Write/s', ...number, hideNarrow: true, title: 'Output tokens per second' },
     { key: 'output', label: 'Tokens per turn', ...number, hideNarrow: true, title: 'Mean output, with thinking' },
-  ];
+  ]);
   const most: SortState = { key: 'count', dir: 'desc' };
 </script>
 
@@ -97,7 +120,7 @@
           <p class="note">No group is clearly slower or fails more often. Groups with few requests are not judged.</p>
         {:else}
           <ul>
-            {#each data.changes as c (groupId(c.names) + c.kind)}
+            {#each data.changes as c (groupId(c.names, c.behind) + c.kind)}
               <li title="{fmtInt(c.now_samples)} requests against {fmtInt(c.before_samples)}"><strong>{groupText(c.names)}</strong>: {c.text}, since {fmtAgo(c.since, now)}</li>
             {/each}
           </ul>
@@ -114,7 +137,7 @@
             {#each PARTS as [part, label] (part)}<span><i class="part-{part}"></i>{label}</span>{/each}
             <span><i class="lost"></i>some failed or were refused</span>
           </p>
-          {#each shown as g (groupId(g.names))}<GroupChart history={data} group={g} {maxTurn} {maxSplit} />{/each}
+          {#each shown as g (groupId(g.names, g.behind))}<GroupChart history={data} group={g} {maxTurn} {maxSplit} />{/each}
         </div>
 
         <div class="section" data-testid="history-groups">
@@ -129,17 +152,24 @@
             {#snippet rowSnippet({ row, cellClass })}
               {@const g = row.group}
               {@const on = shownIds.includes(row.id)}
-              <td class="col-sticky name">
+              {@const trouble = troubleText(g)}
+              <td class="col-sticky pick-col">
                 <button class="pick" aria-pressed={on} aria-label="Chart of {groupText(g.names)}" title="Show this group in the charts" onclick={() => pick(row.id)}>{on ? '☑' : '☐'}</button>
-                {#each GROUP_NAMES as name (name)}
-                  {@const value = g.names[name]}
-                  {#if value !== undefined}
-                    <button class="part" title="Show only this {name}" onclick={() => question.only(name, value)}>{namePart(name, value)}</button>
-                  {/if}
-                {/each}
-                {#if troubleText(g).length}<div class="dim">{troubleText(g).join(', ').replaceAll(', (', ' (')}</div>{/if}
               </td>
-              <td class={cellClass('count')} title={endsText(g.ends)}>{fmtInt(g.count)}</td>
+              {#each nameColumns as nc (nc.name)}
+                {#if nc.name === 'host'}
+                  {@const value = g.names.host ?? ''}
+                  <EndpointCell link={value} behind={g.behind ?? ''} linked={isLink(value, known)} cls={cellClass('host')} filter={{ title: `Show only this ${HEADINGS.host.toLowerCase()}`, apply: () => question.only('host', value) }} />
+                {:else}
+                  {@const value = g.names[nc.name]}
+                  <td class={cellClass(nc.name)}>
+                    {#if value !== undefined}
+                      <button class="part" title={`Show only this ${HEADINGS[nc.name].toLowerCase()}`} onclick={() => question.only(nc.name, value)}>{namePart(nc.name, value)}</button>
+                    {/if}
+                  </td>
+                {/if}
+              {/each}
+              <td class={cellClass('count')} title={endsText(g.ends)}>{fmtInt(g.count)}{#if trouble.length}<div class="dim">{trouble.join(', ').replaceAll(', (', ' (')}</div>{/if}</td>
               <td class={cellClass('median')}>{secondsText(g.turn_s?.median)}</td>
               <td class={cellClass('p90')}>{secondsText(g.turn_s?.p90)}</td>
               <td class="time">
@@ -195,7 +225,6 @@
   }
   .legend .lost {
     height: 5px;
-    vertical-align: 1px;
     background: var(--red);
   }
   .note,
@@ -214,10 +243,9 @@
   li strong {
     color: var(--text);
   }
-  .name {
-    min-width: 150px;
-    max-width: 340px;
-    overflow-wrap: anywhere;
+  .pick-col {
+    width: 3rem;
+    text-align: center;
   }
   .pick,
   .part {
@@ -229,11 +257,6 @@
     cursor: pointer;
     text-align: left;
     overflow-wrap: anywhere;
-  }
-  .part + .part::before {
-    content: '·';
-    margin-right: 0.6ch;
-    color: var(--text-faint);
   }
   .part:hover {
     text-decoration: underline;
@@ -248,6 +271,13 @@
   }
   :global(table.history td.num) {
     white-space: nowrap;
+  }
+  /* What went wrong with the requests, under their count as on the Requests page. */
+  :global(table.history td.num .dim) {
+    white-space: normal;
+    max-width: 24ch;
+    margin-left: auto;
+    overflow-wrap: anywhere;
   }
   .time {
     min-width: 160px;

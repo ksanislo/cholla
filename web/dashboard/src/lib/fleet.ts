@@ -69,6 +69,12 @@ export interface HostCard {
   viaLoad?: EndpointLoad | null;
 }
 
+/**
+ * Whether a name is a linked gateway rather than an endpoint of our own. The endpoints list is
+ * the only thing that says which is which, so a name on its own is never taken for a link.
+ */
+export const isLink = (name: string, endpoints: EndpointSummary[]): boolean => name !== '' && endpoints.some((e) => e.name === name && e.peer);
+
 /** An endpoint's type. A linked gateway speaks like any other server, but is something else. */
 export const typeText = (e: Pick<EndpointSummary, 'type' | 'peer'>): string => (e.peer ? 'peer' : e.type);
 

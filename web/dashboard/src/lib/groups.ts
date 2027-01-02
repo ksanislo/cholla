@@ -6,6 +6,9 @@ import { endText, list, maybe, secondsText, spread, type Raw } from './requests'
 
 export const GROUP_NAMES: readonly GroupName[] = ['task', 'client', 'rank', 'host', 'model'];
 
+/** What each group is called on the page. The names in the API stay as they are. */
+export const HEADINGS: Record<GroupName, string> = { task: 'Task', client: 'Client', rank: 'Rank', host: 'Endpoint', model: 'Model' };
+
 /** Parts of the time in the order in which they pass. The colours are in app.css. */
 export const PARTS: readonly (readonly [key: keyof Split, label: string])[] = [
   ['line', 'waiting here'],
@@ -42,6 +45,9 @@ export function historyURL(range: Range, by: readonly GroupName[], where: GroupN
   return `/internal/stats/history?${params}`;
 }
 
+/** The endpoint behind a peer, or nothing while the answer does not say which it was. */
+const behindOf = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
+
 const names = (r: Raw): GroupNames => Object.fromEntries(GROUP_NAMES.filter((n) => typeof r[n] === 'string').map((n) => [n, str(r[n])]));
 const counts = (v: unknown): Record<string, number> => Object.fromEntries(Object.entries(isObj(v) ? v : {}).map(([k, n]) => [k, num(n)]));
 const split = (v: unknown): Split | undefined =>
@@ -57,6 +63,7 @@ export const parseHistory = guarded((raw: unknown): RequestHistory | null => {
     by: GROUP_NAMES.filter((n) => (raw.by as unknown[]).includes(n)),
     groups: list(raw.groups).map((g) => ({
       names: names(g),
+      behind: behindOf(g.behind),
       count: num(g.count),
       ends: counts(g.ends),
       refused: counts(g.refused),
@@ -76,18 +83,20 @@ export const parseHistory = guarded((raw: unknown): RequestHistory | null => {
     })),
     more_groups: num(raw.more_groups),
     changes: list(raw.changes).map((c) => ({
-      names: names(c), kind: str(c.kind), since: str(c.since), text: str(c.text), now_samples: num(c.now_samples), before_samples: num(c.before_samples),
+      names: names(c), behind: behindOf(c.behind), kind: str(c.kind), since: str(c.since), text: str(c.text), now_samples: num(c.now_samples), before_samples: num(c.before_samples),
     })),
     on_disk: raw.on_disk === true,
     problem: str(raw.problem),
   };
 });
 
-export const groupId = (n: GroupNames): string => JSON.stringify(GROUP_NAMES.map((name) => n[name] ?? null));
+/** What makes a group its own. Two endpoints behind one peer are two groups, so the endpoint counts too. */
+export const groupId = (n: GroupNames, behind?: string): string => JSON.stringify([...GROUP_NAMES.map((name) => n[name] ?? null), behind ?? null]);
 
 /** One part of a group's name, for people. */
 export function namePart(name: GroupName, value: string): string {
-  if (value === '') return name === 'host' ? 'no host' : `no ${name}`;
+  // Requests that named no task are told apart by the model they did name.
+  if (value === '') return name === 'task' ? 'by model name' : name === 'host' ? 'no endpoint' : `no ${name}`;
   return name === 'rank' ? `rank ${value}` : value;
 }
 

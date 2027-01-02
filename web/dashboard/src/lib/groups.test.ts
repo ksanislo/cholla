@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { groupText, historyURL, linePath, niceMax, parseHistory, RANGES, slotsOf, splitText, troubleText } from './groups';
+import { groupId, groupText, historyURL, linePath, niceMax, parseHistory, RANGES, slotsOf, splitText, troubleText } from './groups';
 import type { HistoryGroup } from './types';
 
 describe('groups', () => {
@@ -25,6 +25,14 @@ describe('groups', () => {
     expect(h?.changes).toEqual([]);
   });
 
+  it('keeps the endpoint behind a peer, and tells two of them apart', () => {
+    const h = parseHistory({ by: ['host'], groups: [{ host: 'north', behind: 'box-a', count: 1 }, { host: 'north', count: 2 }] });
+    expect(h?.groups.map((g) => g.behind)).toEqual(['box-a', undefined]);
+    expect(groupId({ host: 'north' }, 'box-a')).not.toBe(groupId({ host: 'north' }, 'box-b'));
+    expect(groupId({ host: 'north' }, 'box-a')).toBe(groupId({ host: 'north' }, 'box-a'));
+    expect(groupId({ host: 'north' })).not.toBe(groupId({ host: 'north' }, ''));
+  });
+
   it('puts points into their steps and leaves the others empty', () => {
     const p = { t: '2030-01-01T06:00:00Z', count: 1, turns: 1, lost: 0, median: 1, p90: 1 };
     const slots = slotsOf({ from: '2030-01-01T00:00:00Z', to: '2030-01-01T10:30:00Z', step_s: 3 * 3600 }, [p]);
@@ -42,7 +50,7 @@ describe('groups', () => {
   });
 
   it('says what is not known, and what went wrong', () => {
-    expect(groupText({ task: '', rank: '8', host: '' })).toBe('no task · rank 8 · no host');
+    expect(groupText({ task: '', rank: '8', host: '' })).toBe('by model name · rank 8 · no endpoint');
     expect(groupText({})).toBe('all requests');
     expect(splitText({ line: 0.01, queue: 2, read: 1, write: 0, pause: 0, unknown: 3 })).toBe('waiting at the host 2.0s, reading 1.0s, not known 3.0s');
     const g = { ends: { answer: 9, refused: 3 }, refused: { busy: 1, queue_full: 2 }, retried: 0, went_ahead: 1, paused: 0 } as unknown as HistoryGroup;

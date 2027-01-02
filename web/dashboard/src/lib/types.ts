@@ -567,6 +567,8 @@ export interface HistoryPoint {
 
 export interface HistoryGroup {
   names: GroupNames;
+  // The endpoint behind the peer named in `names.host`, when the answer says which it was.
+  behind?: string;
   count: number;
   ends: Record<string, number>;
   refused: Record<string, number>;
@@ -585,6 +587,7 @@ export interface HistoryGroup {
 
 export interface HistoryChange {
   names: GroupNames;
+  behind?: string;
   kind: string;
   since: string;
   text: string;
