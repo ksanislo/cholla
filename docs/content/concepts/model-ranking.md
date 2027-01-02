@@ -233,6 +233,15 @@ Anything that needs the better model before the load has begun puts it off for t
 
 These never go back: hosts with nothing loaded, held ones, those with `only_when_loaded`, models in `alongside_models`, models that are not in the ranking, and hosts behind a linked gateway, which has its own rule. The dashboard says when a host goes back and to what, and the log why.
 
+**With `quality.recent_need`,** the host goes back to the best model that requests needed within that time, and to the default model only when none was. That is 15 minutes with a ranking file, and `0s` goes to the default model alone:
+
+```yaml
+quality:
+  recent_need: 15m
+```
+
+A request needs the least capable model that would have done for it, since a better one was needed only because that one could not answer. Needs count across all hosts, not only those noted for the loaded model of this one. What that host cannot load is passed over, and so is a model that another of Olla's own hosts already has with a place free, for the next one down. The request for one token then names that model. Nothing else changes: a host never loads a model better than what it has, and a model that is loaded already means that nothing happens and its time runs on.
+
 **Without a default model** Olla does not change a better model by itself, except for one that [was named](#names). Then, and for a task below the default one, it takes the next request for a lesser task to load that task's model. In that case the host must be running nothing, and no chat may have used the model within `swap_protect`, which is the task's if set, else the [client's](../configuration/clients.md), else `proxy.model_affinity.swap_protect`. A chat that already has the better model keeps it then.
 
 ## Changing the File
