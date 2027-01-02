@@ -133,6 +133,11 @@ func (a *Application) endpointsStatusHandler(w http.ResponseWriter, r *http.Requ
 	}
 
 	slices.SortFunc(summaries, func(a, b EndpointSummary) int {
+		// The class decides the order the page shows, as it decides the order chats go, and the
+		// priority within it. A client is told no class, so for it the priority is all there is.
+		if c := cmp.Compare(domain.LoadClass(a.LoadClass).Rank(), domain.LoadClass(b.LoadClass).Rank()); c != 0 {
+			return c
+		}
 		if c := cmp.Compare(b.Priority, a.Priority); c != 0 {
 			return c
 		}

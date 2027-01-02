@@ -143,6 +143,37 @@ func TestEndpointsStatusHandler_LoadClass(t *testing.T) {
 	assert.Equal(t, map[string]string{"fast": "", "plain": ""}, classes(domain.WithClient(t.Context(), bob)))
 }
 
+// The list comes back in the order the page shows the hosts: by class, then by priority within
+// it, then by name.
+func TestEndpointsStatusHandler_SortedByClassThenPriority(t *testing.T) {
+	endpoints := []*domain.Endpoint{
+		{Name: "zz-last", Type: "ollama", URLString: "http://zz-last:11434", Status: domain.StatusHealthy, Priority: 100, LoadClass: domain.ClassAllLast},
+		{Name: "aa-first", Type: "ollama", URLString: "http://aa-first:11434", Status: domain.StatusHealthy, Priority: 10, LoadClass: domain.ClassAllFirst},
+		{Name: "mm", Type: "ollama", URLString: "http://mm:11434", Status: domain.StatusHealthy, Priority: 50},
+		{Name: "cc", Type: "ollama", URLString: "http://cc:11434", Status: domain.StatusHealthy, Priority: 90},
+		{Name: "bb", Type: "ollama", URLString: "http://bb:11434", Status: domain.StatusHealthy, Priority: 90},
+	}
+	app := &Application{
+		repository:     &mockStatusEndpointRepository{endpoints: endpoints},
+		statsCollector: &mockStatusStatsCollector{},
+		modelRegistry:  &mockStatusModelRegistry{},
+	}
+
+	var raw map[string]any
+	w := httptest.NewRecorder()
+	app.endpointsStatusHandler(w, httptest.NewRequest(http.MethodGet, "/internal/status/endpoints", nil))
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&raw))
+	list, _ := raw["endpoints"].([]any)
+	require.Len(t, list, len(endpoints))
+
+	var got []string
+	for _, entry := range list {
+		first, _ := entry.(map[string]any)
+		got = append(got, first["name"].(string))
+	}
+	assert.Equal(t, []string{"aa-first", "bb", "cc", "mm", "zz-last"}, got)
+}
+
 // The sanitised URL field must not echo userinfo or query strings even when
 // the configured endpoint URL contained them (defence in depth alongside the
 // config-time rejection in discovery.validateEndpointConfig).
