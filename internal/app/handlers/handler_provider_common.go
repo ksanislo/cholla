@@ -114,6 +114,8 @@ func (a *Application) providerProxyHandler(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
+	// After the rank, so that only the requests whose answer somebody waits for get a slot.
+	ctx = constants.WithHostChoice(ctx)
 
 	endpoints, err := a.getProviderEndpoints(ctx, providerType, pr)
 	if err != nil {

@@ -172,10 +172,10 @@ class Mock:
 class Saguaro(Mock):
     """A mock Saguaro. The first model is the real one, the others are aliases of it."""
 
-    def __init__(self, fleet, name, models, slots=2, tps=1):
+    def __init__(self, fleet, name, models, slots=2, tps=1, chunks=60):
         self.fleet, self.name, self.port = fleet, name, free_port()
         self.args = [fleet.mock_bin, "--addr", f"127.0.0.1:{self.port}", "--name", name, "--saguaro", str(slots),
-                     "--models", ",".join(models), "--tps", str(tps), "--stream-chunks", "60"]
+                     "--models", ",".join(models), "--tps", str(tps), "--stream-chunks", str(chunks)]
         self.start()
 
     control = "/_mock/saguaro"
@@ -3788,6 +3788,67 @@ def scenario_ranking(f):
     got = ranking_status(f)["error"], ask("coding")
     f.check("a bad file is reported and not used", "Nothing" in got[0] and got[1] == ("a", "Small"), got)
     f.check("and logged once", (f.dir / "olla.log").read_text().count("keeping the last good one") == 1)
+
+
+def scenario_soonest(f):
+    """An urgent request goes to the host that would give the first word soonest, and says so."""
+    # a takes a second to give the first word, b a twentieth of it. a is of the higher standing
+    # and holds two at a time, so four at a time put two on each.
+    slow, quick = Saguaro(f, "a", ["m"], 2, tps=3, chunks=6), Saguaro(f, "b", ["m"], 2, tps=60, chunks=6)
+    for host in (slow, quick):
+        host.set(settle=False, capacity=True, request_state="real")
+    f.start_olla([saguaro_endpoint(slow, 100, 2, ["m"]), saguaro_endpoint(quick, 90, 2, ["m"])],
+                 proxy={"queue": QUEUE, "rank_routing": {"enabled": True, "rank_header": "X-Test-Rank", "default_rank": 5}})
+
+    def counts():
+        seen = {}
+        for row in get_json(f.port, "/internal/stats/requests")[1].get("recent", []):
+            # A request of before the host said what it had read of the prompt measures nothing.
+            if row.get("cached_tokens") is None:
+                continue
+            seen[row["host"]] = seen.get(row["host"], 0) + 1
+        return seen
+
+    def ask(rank, path=OPENAI):
+        # The prompt has to be longer than the 400 tokens a Saguaro says it read from its own
+        # cache, or there is nothing of it left to measure the reading by.
+        return f.send([{"role": "system", "content": LONG_SYSTEM}, user(f"soon {time.monotonic()}")],
+                      "m", stream=True, path=path, headers={"X-Test-Rank": str(rank)})
+
+    # Each host needs five requests of its own before anything can be said about how soon it
+    # answers, and the order of the day is a, so the warm-up asks at the standing of the day.
+    for _ in range(8):
+        if counts().get("a", 0) >= 5 and counts().get("b", 0) >= 5:
+            break
+        begun = [threading.Thread(target=lambda i=i: ask(5).drain(), daemon=True) for i in range(4)]
+        for t in begun:
+            t.start()
+        for t in begun:
+            t.join(30)
+
+    def rank_nine(path=OPENAI):
+        r = ask(9, path)
+        return r.endpoint, r.headers.get("X-Olla-Routing-Reason"), r.drain()
+
+    host, reason, _ = rank_nine()
+    f.check("the urgent request goes to the host that would answer soonest", host == "b", (host, counts()))
+    f.check("and the answer says why", (reason or "").startswith("soonest_first_token:"), reason)
+    host, reason, _ = rank_nine(ANTHROPIC)
+    f.check("on the Anthropic route too", host == "b" and (reason or "").startswith("soonest_first_token:"), (host, reason))
+    r = ask(5)
+    host, reason = r.endpoint, r.headers.get("X-Olla-Routing-Reason")
+    f.check("a request of the standing of the day goes by the order", host == "a" and not (reason or "").startswith("soonest"), (host, reason))
+    r.drain()
+
+    # A host that has yet to load the model is not chosen for how quick its reading was.
+    quick.set(settle=False, unloaded=True)
+    time.sleep(3)
+    host, reason, _ = rank_nine()
+    f.check("one that must load the model is left alone", host == "a" and not (reason or "").startswith("soonest"), (host, reason))
+    quick.set(settle=False, unloaded=False)
+    time.sleep(3)
+    host, reason, _ = rank_nine()
+    f.check("and it takes the request once it holds the model", host == "b", (host, reason))
 
 
 def scenario_dashboard(f):

@@ -86,6 +86,11 @@ const (
 	// rewrite the forwarded request: the client's spelling is what the backend receives.
 	ContextCanonicalModelKey = contextKey("canonical-model")
 
+	// ContextHostChoiceKey carries the *domain.HostChoice that routing fills when it chose a
+	// host for a reason of its own, which the answer then names. Only the urgent requests get
+	// one, so that the others pay nothing for it.
+	ContextHostChoiceKey = contextKey("host-choice")
+
 	// ContextInputTokensKey carries a prompt token estimate through the translation
 	// pipeline so the streaming translator can populate input_tokens in message_start
 	// before the upstream usage chunk arrives (which only comes at the end of the stream).
@@ -111,6 +116,23 @@ func WithStickyOutcome(ctx context.Context, outcome *domain.StickyOutcome) conte
 func GetStickyOutcome(ctx context.Context) (*domain.StickyOutcome, bool) {
 	outcome, ok := ctx.Value(ContextStickyOutcomeKey).(*domain.StickyOutcome)
 	return outcome, ok
+}
+
+// WithHostChoice installs the slot where routing names the host it chose and why. Nothing is
+// installed for a request that no host would be chosen for any other reason than the order of
+// the day, so that those requests allocate nothing for it.
+func WithHostChoice(ctx context.Context) context.Context {
+	rank, ok := GetRequestRank(ctx)
+	if !ok || rank.Rank < domain.UrgentRank {
+		return ctx
+	}
+	return context.WithValue(ctx, ContextHostChoiceKey, &domain.HostChoice{})
+}
+
+// GetHostChoice reads the slot that routing names its choice in, or nil.
+func GetHostChoice(ctx context.Context) *domain.HostChoice {
+	choice, _ := ctx.Value(ContextHostChoiceKey).(*domain.HostChoice)
+	return choice
 }
 
 // WithStickyAffinity installs the affinity the balancer wrapper pins by.

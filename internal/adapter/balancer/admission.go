@@ -878,7 +878,8 @@ func (a *Admission) findPlace(w *waiter, live []*domain.Endpoint, now time.Time)
 		}
 		return endpoint
 	}
-	opts := placeOptions{live: live, look: look, arriving: w.modelArrives(), blocked: blocked, filed: w.home.filed}
+	opts := placeOptions{live: live, look: look, arriving: w.modelArrives(), blocked: blocked, filed: w.home.filed,
+		tokens: w.ticket.PromptTokens}
 	endpoint := a.priority.overtakePreferred(w.ctx, candidates, blocked, a.notAhead(blocked), look)
 	// With many waiting, most find everything full. Weighing up the models takes long then.
 	if endpoint == nil && a.mayHavePlace(w.ctx, candidates) {
