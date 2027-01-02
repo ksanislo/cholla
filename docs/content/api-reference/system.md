@@ -613,7 +613,8 @@ A number that is not known is left out.
 | `live[].state` | `waiting`, `reading`, `writing`, `paused`, or `running` where the host does not say more |
 | `live[].waits_for` | Only while a request waits for recent chats of others to be over: `host`, the `model` there that cannot answer it, and `until` when that is protected, unless one of them goes on. See [models in use](../concepts/load-balancing.md#avoid-swapping-models-that-are-in-use) |
 | `live[].write_tps` | Output tokens per second over the last seconds, from hosts that report it |
-| `models[]`, `tasks[]` | One entry per model and host, and per task. `turn_s` and the rest leave out requests that ended with `error`, `client_gone` or `unknown` |
+| `behind` | The machine that answered, when a linked gateway says which of its machines it was; `host` is then the gateway. Left out until the answer says so, and from a client's key. The dashboard names it, with the gateway below it |
+| `models[]`, `tasks[]` | One entry per model and host, and per task. Every machine behind a [linked gateway](../concepts/peers.md#hosts) has a line of its own. `turn_s` and the rest leave out requests that ended with `error`, `client_gone` or `unknown` |
 | `models[].estimate` | A turn with the model's usual prompt. `seconds` is missing with fewer than five samples |
 | `classes[]` | The same measures by how much of the prompt had to be read: `<8k`, `8-64k`, `>64k`, `unknown` |
 | `recent[]` | Newest first: the fields of a live request except `state`, and `ended`, `end`, `stream`, `read_s`, `write_s`, `paused_s`, `thinking_tokens`. `read_may_wait` is set when the host did not report `read_s`, which may then include waiting there. `write_may_pause` is set when `write_s` may include pauses that the host did not report; otherwise `read_s` and `write_s` do not include `paused_s`. From a Saguaro also `cached_from` (`card`, `ram` or `file`) and `others_running` |

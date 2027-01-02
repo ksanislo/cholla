@@ -17,6 +17,7 @@ Nothing is routed by these numbers yet.
 For each request that was sent to a host:
 
 - model, host, client name, and the [task](model-ranking.md) or alias it asked for
+- the machine that answered, when the request went to a [linked gateway](peers.md#hosts) and that gateway says which of its machines it was (`behind`)
 - time spent waiting, reading the prompt, writing, and paused
 - tokens of the prompt, how many of them were cached, and tokens of the output, with thinking apart where the backend reports it
 - how it ended: `answer`, `tool_call`, `token_limit`, `error`, `client_gone` or `unknown`
@@ -33,7 +34,7 @@ What is not known is left out and never counted as 0. Olla does not change a req
 
 ## How it is added up
 
-There is a line for each model on each host, and one for each task. Requests that failed, were given up, or whose end is not known are counted, and left out of everything else.
+There is a line for each model on each host, and one for each task. Every machine behind a [linked gateway](peers.md#hosts) has a line of its own. Requests that failed, were given up, or whose end is not known are counted, and left out of everything else.
 
 - **Time per turn** runs from the arrival of a request to the end of its answer.
 - **Waiting** ends when a host begins with the request, if the host says when that was. If not, it ends when the request is sent. It includes attempts on hosts that failed. Only requests that reached a host count, so when the queue is so full that requests are refused or given up, the real waiting is worse than shown here. How many those were, by client, and who waits now is at [`GET /internal/stats/queue`](queueing.md#watching-it).
