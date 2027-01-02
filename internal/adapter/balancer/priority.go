@@ -1,6 +1,7 @@
 package balancer
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"math/rand"
@@ -176,31 +177,36 @@ func isLowRank(ctx context.Context) bool {
 	return rank.Band == domain.RankBandLow
 }
 
-// lowestPriority returns the endpoints sharing the lowest priority.
+// lowestPriority returns the endpoints that come last in the order the classes and the
+// priorities give.
 func lowestPriority(endpoints []*domain.Endpoint) []*domain.Endpoint {
 	var lowest []*domain.Endpoint
 	for _, endpoint := range endpoints {
-		if len(lowest) > 0 && endpoint.Priority > lowest[0].Priority {
-			continue
-		}
-		if len(lowest) > 0 && endpoint.Priority < lowest[0].Priority {
+		switch {
+		case len(lowest) == 0:
+		case after(endpoint, lowest[0]):
 			lowest = lowest[:0]
+		case after(lowest[0], endpoint):
+			continue
 		}
 		lowest = append(lowest, endpoint)
 	}
 	return lowest
 }
 
-// selectByPriority picks from the highest-priority tier of a non-empty candidate
-// list, there the endpoint with the smallest share of its places in use. model names what
-// each would be asked for, and fillOf how full it is for this request. It reorders the slice
-// it is given.
+// selectByPriority picks from the first tier of a non-empty candidate list, the endpoints of
+// the earliest class and then of the highest priority, and there the endpoint with the
+// smallest share of its places in use. model names what each would be asked for, and fillOf
+// how full it is for this request. It reorders the slice it is given.
 func (p *PrioritySelector) selectByPriority(routable []*domain.Endpoint, model func(*domain.Endpoint) string, fillOf func(*domain.Endpoint) fill) *domain.Endpoint {
-	// Sort by priority (highest first). Unstable on purpose: an endpoint's
-	// position inside a tied tier does not change its share, because the
-	// weighted selection below gives every endpoint weight/total whatever
-	// the order, so a stable sort would only cost more.
+	// Sort by class and then by priority (the earliest and highest first). Unstable on
+	// purpose: an endpoint's position inside a tied tier does not change its share, because
+	// the weighted selection below gives every endpoint weight/total whatever the order, so a
+	// stable sort would only cost more.
 	slices.SortFunc(routable, func(a, b *domain.Endpoint) int {
+		if rank := cmp.Compare(a.LoadClass.Rank(), b.LoadClass.Rank()); rank != 0 {
+			return rank
+		}
 		switch {
 		case a.Priority > b.Priority:
 			return -1
@@ -210,30 +216,24 @@ func (p *PrioritySelector) selectByPriority(routable []*domain.Endpoint, model f
 		return 0
 	})
 
-	if anyJoins(routable) {
+	if anyWaits(routable) {
 		return p.selectJoined(routable, model, fillOf)
 	}
 
-	// Get the highest priority tier
-	highestPriority := routable[0].Priority
-	// Pre-allocate with capacity for all routable endpoints (worst case all have same priority)
-	highestPriorityEndpoints := make([]*domain.Endpoint, 0, len(routable))
+	// Get the first tier
+	n := slices.IndexFunc(routable, func(e *domain.Endpoint) bool { return !sameTier(e, routable[0]) })
+	if n < 0 {
+		n = len(routable)
+	}
+	tier := routable[:n]
 
-	for _, endpoint := range routable {
-		if endpoint.Priority == highestPriority {
-			highestPriorityEndpoints = append(highestPriorityEndpoints, endpoint)
-		} else {
-			break // Since sorted, we can break early
-		}
+	// If only one endpoint in the tier, return it
+	if len(tier) == 1 {
+		return tier[0]
 	}
 
-	// If only one endpoint at highest priority, return it
-	if len(highestPriorityEndpoints) == 1 {
-		return highestPriorityEndpoints[0]
-	}
-
-	// Multiple endpoints at same priority - use weighted selection
-	return p.weightedSelect(p.leastBusy(highestPriorityEndpoints, model))
+	// Several endpoints of one class and priority - use weighted selection
+	return p.weightedSelect(p.leastBusy(tier, model))
 }
 
 // leastBusy keeps the endpoints with the smallest share of their places in use, those of

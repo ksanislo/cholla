@@ -192,18 +192,25 @@ func aheadViews(candidates []swapCandidate) []joinView {
 }
 
 // dueToLoad reports whether the usable endpoints before e are filled so far that e is needed:
-// to its join_at_percent, or else to loadEmptyAt, where those with the same priority count as
-// well. If work goes past e because there is none before it, the others count. chosen is where
-// the work goes now.
+// to its join_at_percent, or to the first mark of its class, or else to loadEmptyAt, where
+// those of the same class count as well. If work goes past e because there is none before it,
+// those count. chosen is where the work goes now.
 func (l *LoadedModels) dueToLoad(e, chosen *domain.Endpoint, views []joinView) bool {
-	percent, least := l.loadEmptyAt, e.Priority
+	percent, alike := l.loadEmptyAt, false
 	switch {
 	case e.JoinAtPercent > 0:
-		percent, least = e.JoinAtPercent, e.Priority+1
-	case chosen.Priority > e.Priority:
-		return false // it would get nothing yet
+		percent = e.JoinAtPercent
+	case e.LoadClass.Waits():
+		percent = classMark(e.LoadClass)
+	default:
+		if after(e, chosen) {
+			return false // it would get nothing yet
+		}
+		alike = true
 	}
-	before := func(v *joinView) bool { return v.usable && v.endpoint.Priority >= least }
+	before := func(v *joinView) bool {
+		return v.usable && (alike && v.endpoint.LoadClass.Rank() == e.LoadClass.Rank() || after(e, v.endpoint))
+	}
 	if !slices.ContainsFunc(views, func(v joinView) bool { return before(&v) }) {
 		before = func(v *joinView) bool { return v.usable }
 	}
