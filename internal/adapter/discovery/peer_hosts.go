@@ -152,7 +152,7 @@ func cleanPeerHost(host domain.FleetHost) (clean domain.FleetHost, ok bool) {
 	}
 	if share := host.ForYou; share != nil {
 		host.ForYou = &domain.FleetShare{
-			Free: within(share.Free, maxPeerCount), Places: within(share.Places, maxPeerCount), Queued: max(0, share.Queued),
+			Free: within(share.Free, maxPeerCount), Places: within(share.Places, maxPeerCount), Queued: within(max(0, share.Queued), maxPeerCount),
 			ContextTotal: within(share.ContextTotal, maxPeerContext), ContextActive: within(share.ContextActive, maxPeerContext),
 		}
 	}

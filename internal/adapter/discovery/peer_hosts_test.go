@@ -161,7 +161,7 @@ func TestPeerHosts_ShareIsKept(t *testing.T) {
 	endpoint := &domain.Endpoint{Peer: true, Availability: domain.NewAvailability(nil, false, 0)}
 	report, err := parseFleet([]byte(`{"version":1,"hosts_revision":"r","hosts":[
 		{"name":"a","revision":"d1","for_you":{"places":3,"free":2,"queued":4,"overtake":[1,2],"context_total":100,"context_active":10}},
-		{"name":"b","revision":"d2","for_you":{"places":`+strconv.Itoa(1<<40)+`,"free":-7,"context_total":-1}}]}`), http.StatusOK)
+		{"name":"b","revision":"d2","for_you":{"places":`+strconv.Itoa(1<<40)+`,"free":-7,"queued":`+strconv.Itoa(1<<40)+`,"context_total":-1}}]}`), http.StatusOK)
 	require.NoError(t, err)
 	notePeerHosts(endpoint, report)
 
@@ -169,7 +169,7 @@ func TestPeerHosts_ShareIsKept(t *testing.T) {
 	require.Len(t, got, 2)
 	assert.Equal(t, &domain.FleetShare{Places: 3, Free: 2, Queued: 4, ContextTotal: 100, ContextActive: 10}, got[0].ForYou,
 		"what a host would take over its fullness is not for display")
-	assert.Equal(t, &domain.FleetShare{Places: maxPeerCount}, got[1].ForYou)
+	assert.Equal(t, &domain.FleetShare{Places: maxPeerCount, Queued: maxPeerCount}, got[1].ForYou)
 	assert.Empty(t, got[0].State)
 }
 
