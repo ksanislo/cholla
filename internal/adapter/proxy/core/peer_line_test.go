@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/thushan/olla/internal/adapter/proxy/config"
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
 	"github.com/thushan/olla/internal/core/ports"
@@ -66,8 +67,17 @@ func (*lineKeeper) Queues() bool { return true }
 
 func (*lineKeeper) Leave(*domain.Ticket) {}
 
-func (l *lineKeeper) Admit(_ context.Context, ticket *domain.Ticket, _ []*domain.Endpoint) (*domain.Place, error) {
+func (l *lineKeeper) Admit(_ context.Context, ticket *domain.Ticket, endpoints []*domain.Endpoint) (*domain.Place, error) {
 	l.tickets = append(l.tickets, *ticket)
+	// Once the peer is gone from the endpoints left, the request goes to another host, which
+	// has a place of its own and no line.
+	there := false
+	for _, endpoint := range endpoints {
+		there = there || endpoint == l.peer
+	}
+	if !there {
+		return domain.NewPlace(endpoints[0], func() {}), nil
+	}
 	line := ticket.JoinLine(l.peer.URLString, 20*time.Second)
 	place := domain.NewPlace(l.peer, func() {})
 	place.Line, place.Closing = &line, l.closing
@@ -223,24 +233,36 @@ func TestExecuteWithRetry_PeerLineCloses(t *testing.T) {
 	}
 }
 
-// A host may have begun at the peer, so only a request that never got there is sent again.
+// A host at the peer may have begun the request, but nothing of the answer has reached the
+// client and a request that generates has no side effects, so another host gets one more
+// attempt. Where there is none, the request ends there and says so.
 func TestExecuteWithRetry_PeerLineBreaks(t *testing.T) {
 	for _, tt := range []struct {
-		name  string
-		cause error
-		calls int
+		name   string
+		cause  error
+		alone  bool // no other host is left
+		calls  int
+		tries  int // attempts on the record
 	}{
-		{"lost", &net.OpError{Op: "read", Err: syscall.ECONNRESET}, 1},
-		{"closed", io.EOF, 1},
-		{"not reached", &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}, 2},
+		{"lost", &net.OpError{Op: "read", Err: syscall.ECONNRESET}, false, 2, 2},
+		{"closed", io.EOF, false, 2, 2},
+		{"lost, and no other host", &net.OpError{Op: "read", Err: syscall.ECONNRESET}, true, 1, 1},
+		{"closed, and no other host", io.EOF, true, 1, 1},
+		{"not reached", &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}, false, 2, 2},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			peer := &domain.Endpoint{Name: "peer", URLString: "http://peer", Peer: true, Status: domain.StatusHealthy}
 			host := &domain.Endpoint{Name: "host", URLString: "http://host", Status: domain.StatusHealthy}
+			endpoints := []*domain.Endpoint{peer, host}
+			if tt.alone {
+				endpoints = []*domain.Endpoint{peer}
+			}
 			disc, calls := &testDiscoveryService{}, 0
 			h := NewRetryHandler(disc, logger.NewPlainStyledLogger(slog.New(slog.DiscardHandler)))
 			r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{}`))
-			err := h.ExecuteWithRetry(t.Context(), httptest.NewRecorder(), r, []*domain.Endpoint{peer, host}, &lineKeeper{peer: peer}, &ports.RequestStats{},
+			progress := domain.NewRequestProgress(domain.RequestAbout{})
+			ctx := domain.WithRequestProgress(t.Context(), progress)
+			err := h.ExecuteWithRetry(ctx, httptest.NewRecorder(), r.WithContext(ctx), endpoints, &lineKeeper{peer: peer}, &ports.RequestStats{},
 				func(context.Context, http.ResponseWriter, *http.Request, *domain.Endpoint, *ports.RequestStats) error {
 					if calls++; calls == 1 {
 						return tt.cause
@@ -248,13 +270,35 @@ func TestExecuteWithRetry_PeerLineBreaks(t *testing.T) {
 					return nil
 				})
 			assert.Equal(t, tt.calls, calls)
-			assert.Equal(t, tt.calls == 1, errors.Is(err, ErrLostAtPeer), "%v", err)
+			assert.Equal(t, tt.tries, progress.Snapshot().Attempts, "the record says it was tried again")
+			if tt.calls == 1 {
+				assert.ErrorIs(t, err, ErrLostAtPeer, "%v", err)
+				_, more := errors.AsType[*ExhaustedError](err)
+				assert.False(t, more, "nor may the caller send it elsewhere")
+			} else {
+				require.NoError(t, err)
+			}
 			require.NotNil(t, disc.updatedEndpoint)
-			assert.Equal(t, "peer", disc.updatedEndpoint.Name)
-			_, more := errors.AsType[*ExhaustedError](err)
-			assert.False(t, more, "nor may the caller send it elsewhere")
+			assert.Equal(t, "peer", disc.updatedEndpoint.Name, "a lost link counts once, as ever")
 		})
 	}
+}
+
+// A policy that says a POST is not replayed elsewhere is kept: the request ends at the peer.
+func TestExecuteWithRetry_PeerLineBreaksNoReplay(t *testing.T) {
+	peer := &domain.Endpoint{Name: "peer", URLString: "http://peer", Peer: true, Status: domain.StatusHealthy}
+	host := &domain.Endpoint{Name: "host", URLString: "http://host", Status: domain.StatusHealthy}
+	disc, calls := &testDiscoveryService{}, 0
+	h := NewRetryHandler(disc, logger.NewPlainStyledLogger(slog.New(slog.DiscardHandler)),
+		WithRetryPolicy(config.RetryPolicy{NoNonIdempotent: true}))
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{}`))
+	err := h.ExecuteWithRetry(t.Context(), httptest.NewRecorder(), r, []*domain.Endpoint{peer, host}, &lineKeeper{peer: peer}, &ports.RequestStats{},
+		func(context.Context, http.ResponseWriter, *http.Request, *domain.Endpoint, *ports.RequestStats) error {
+			calls++
+			return &net.OpError{Op: "read", Err: syscall.ECONNRESET}
+		})
+	assert.Equal(t, 1, calls, "it may have begun at the peer, and a POST is not replayed")
+	assert.ErrorIs(t, err, ErrLostAtPeer, "%v", err)
 }
 
 // noPlace gives a place at the peer once, and then ends the wait with err.
