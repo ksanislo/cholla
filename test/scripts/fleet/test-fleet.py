@@ -4914,7 +4914,7 @@ def scenario_history(f):
         return lines
 
     def files():
-        return sorted(folder.glob("history-v1-*.jsonl"))
+        return sorted(folder.glob("history-v2-*.jsonl"))
 
     for i in range(3):
         f.send([user(f"my secret plan {i}")], headers={"X-Session-Id": "secret-session"})
@@ -4966,7 +4966,7 @@ def scenario_history(f):
     f.send([user("for systemd")])
     wait_for(lambda: count() == 1, 15, "the numbers")
     stop()
-    f.check("the folder that systemd gives is used", bool(list(state.glob("olla-history/history-v1-*.jsonl"))), list(state.rglob("*")))
+    f.check("the folder that systemd gives is used", bool(list(state.glob("olla-history/history-v2-*.jsonl"))), list(state.rglob("*")))
 
 
 def scenario_history_questions(f):
@@ -5031,7 +5031,7 @@ def scenario_history_questions(f):
     for conn in busy:
         conn.close()
     f.check("a stop does not wait for them", stopped < 1, f"{stopped:.1f}s")
-    written = folder / f"history-v1-{datetime.datetime.now(datetime.timezone.utc):%Y-%m-%d}.jsonl"
+    written = folder / f"history-v2-{datetime.datetime.now(datetime.timezone.utc):%Y-%m-%d}.jsonl"
     log = (f.dir / "olla.log").read_text()
     f.check("and writes all", written.exists() and '"m"' in written.read_text() and "not written completely" not in log)
     print(f"      history_questions: {size >> 20} MB of files read in {whole:.1f}s, {took:.2f}s after 20 that left, stopped in {stopped:.2f}s, at most {memory} MB of memory", flush=True)

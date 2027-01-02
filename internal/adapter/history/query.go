@@ -598,7 +598,7 @@ func (d *day) each(do func(hour time.Time, g *group, t *tally)) {
 }
 
 func (g *group) compare(other *group) int {
-	return cmp.Or(strings.Compare(g.Task, other.Task), strings.Compare(g.Client, other.Client), strings.Compare(g.Host, other.Host),
+	return cmp.Or(strings.Compare(g.Task, other.Task), strings.Compare(g.Client, other.Client), strings.Compare(g.Host, other.Host), strings.Compare(g.Behind, other.Behind),
 		strings.Compare(g.Model, other.Model), cmp.Compare(g.Rank, other.Rank))
 }
 
