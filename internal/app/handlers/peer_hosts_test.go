@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/thushan/olla/internal/adapter/balancer"
+	"github.com/thushan/olla/internal/adapter/stats"
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/domain"
 )
@@ -99,6 +100,46 @@ func TestPeerHostStatuses(t *testing.T) {
 	assert.Nil(t, hosts[0].Host.Hardware)
 	assert.Equal(t, "1.4.5", hosts[0].Host.Version)
 	assert.Empty(t, hosts[1].Paused)
+}
+
+// The numbers of a host behind a link are the gateway's own; where it says none, what our own
+// requests through the link showed of the machine that answered stands in.
+func TestPeerHostStatuses_Recent(t *testing.T) {
+	t.Parallel()
+	app, _, peer := newPeerHostsApp()
+	log := stats.NewRequestLog()
+	app.SetRequestLog(log)
+	progress := log.Begin(domain.RequestAbout{Started: time.Now(), ID: "t", Model: "Shared"}, domain.StickyAffinity{})
+	progress.Attempt(peer, "Shared")
+	progress.NotePeerAnswer("gpu", "Shared")
+	progress.NoteAnswer(domain.AnswerFacts{End: domain.EndAnswer, Prompt: domain.Known[int64](100), Output: domain.Known[int64](10)})
+	log.Finish(progress, domain.RequestOutcome{Status: http.StatusOK})
+
+	get := func() []PeerHostStatus {
+		r := httptest.NewRequest(http.MethodGet, "/internal/status/endpoints", http.NoBody)
+		w := httptest.NewRecorder()
+		app.endpointsStatusHandler(w, r)
+		var got EndpointStatusResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+		for _, e := range got.Endpoints {
+			if e.Peer {
+				return e.Hosts
+			}
+		}
+		return nil
+	}
+
+	hosts := get()
+	require.Len(t, hosts, 2)
+	require.NotNil(t, hosts[0].Recent, "the machine that answered is the one named in the report")
+	assert.Equal(t, 1, hosts[0].Recent.Turns)
+	assert.Nil(t, hosts[1].Recent, "no request of ours went to the other one")
+
+	said := peer.Availability.PeerHosts()
+	said.Hosts[0].Recent = &domain.RecentPerf{Turns: 9}
+	peer.Availability.SetPeerHosts(said)
+	hosts = get()
+	assert.Equal(t, 9, hosts[0].Recent.Turns, "what the gateway says stands over what we saw")
 }
 
 func TestModelCatalogue_HostsBehindPeers(t *testing.T) {

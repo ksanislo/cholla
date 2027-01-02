@@ -64,6 +64,9 @@ type FleetHost struct {
 	Revision string `json:"revision"`
 	// LoadedModels is absent for a host that does not report them.
 	LoadedModels []LoadedModelStatus `json:"loaded_models,omitzero"`
+	// Recent is what the host did over the last few minutes, as the gateway here knows it.
+	// It is absent when nothing is known, and an older gateway reports none.
+	Recent *RecentPerf `json:"recent,omitempty"`
 }
 
 // FleetHostDetails is what changes seldom about a host, and is most of what there is to say.

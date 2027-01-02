@@ -94,6 +94,10 @@ func TestPeerHosts_AreBounded(t *testing.T) {
 		map[string]any{
 			"name": "a\u202e\x1b[31m\n<b>", "type": long, "status": "<script>", "paused": "x\x00y", "revision": "r1", "lists": "all", "loaded_models": loaded,
 			"places": map[string]any{"name": "other", "running": -1, "max_active": 1 << 40},
+			"recent": map[string]any{
+				"window_s": -5, "turns": 1 << 40, "turns_per_min": 1e300, "read_tps": -1, "write_tps": 50, "total_write_tps": 1e300,
+				"last": map[string]any{"read_tps": 1e300, "write_tps": nil, "at": "2026-05-04T03:02:01Z"},
+			},
 			"details": map[string]any{"models": models, "host": map[string]any{
 				"program": long, "version_differs": true, "priority_range": []int{1, 2, 3}, "load": map[string]any{"share": 7, "eta_s": 1e300},
 				"hardware": map[string]any{"ram_total": -1, "cards": make([]struct{}, 99)},
@@ -125,6 +129,21 @@ func TestPeerHosts_AreBounded(t *testing.T) {
 	assert.Equal(t, []string{"unknown", "x y", ""}, []string{first.Status, first.Paused, first.Lists})
 	assert.LessOrEqual(t, len(first.Type), maxHoldNote+3)
 	assert.Equal(t, &domain.EndpointLoad{Name: first.Name, MaxActive: maxPeerCount}, first.Places)
+	require.NotNil(t, first.Recent, "the numbers of a peer's host are bounded, not dropped")
+	assert.Zero(t, first.Recent.WindowS)
+	assert.Equal(t, maxPeerCount, first.Recent.Turns)
+	assert.InDelta(t, float64(maxPeerCount), first.Recent.TurnsPerMin, 0)
+	require.NotNil(t, first.Recent.ReadTPS)
+	assert.Zero(t, *first.Recent.ReadTPS)
+	require.NotNil(t, first.Recent.WriteTPS)
+	assert.InDelta(t, 50, *first.Recent.WriteTPS, 0)
+	require.NotNil(t, first.Recent.TotalWriteTPS)
+	assert.InDelta(t, float64(maxPeerCount), *first.Recent.TotalWriteTPS, 0)
+	require.NotNil(t, first.Recent.Last)
+	assert.True(t, first.Recent.Last.ReadTPS.Known)
+	assert.InDelta(t, float64(maxPeerCount), first.Recent.Last.ReadTPS.Value, 0)
+	assert.False(t, first.Recent.Last.WriteTPS.Known, "null stands for not measured")
+	assert.Equal(t, time.Date(2026, 5, 4, 3, 2, 1, 0, time.UTC), first.Recent.Last.At)
 	assert.Len(t, first.LoadedModels, maxPeerLoaded)
 	assert.Len(t, first.Details.Models, domain.MaxFleetHostModels)
 	model := first.Details.Models[0]

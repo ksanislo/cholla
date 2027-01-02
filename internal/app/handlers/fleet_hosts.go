@@ -55,6 +55,12 @@ func (a *Application) addFleetHosts(ctx context.Context, report *domain.FleetRep
 	if seen.routes {
 		return addRoutedHosts(report, hosts, &seen)
 	}
+	// The numbers of every request that ended belong to the host, and move with them, so the
+	// revision that tells the caller what it already has must carry them, or they would stand
+	// still until something else changed.
+	for i := range hosts {
+		hosts[i].Recent = a.requestLog.RecentPerf(hosts[i].Name, "")
+	}
 	revisions := make([]domain.FleetHost, len(hosts))
 	for i := range hosts {
 		revisions[i] = hosts[i]
