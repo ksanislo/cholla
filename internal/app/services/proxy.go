@@ -124,6 +124,8 @@ func (s *ProxyServiceWrapper) Start(ctx context.Context) error {
 	if s.config.Queue.Enabled {
 		priorityOptions = append(priorityOptions, balancer.WithQueue())
 	}
+	// What each host took says who would give an urgent request its first token soonest.
+	priorityOptions = append(priorityOptions, balancer.WithSoonest(s.requestLog))
 	balancerFactory := balancer.NewFactory(s.statsCollector, priorityOptions...)
 	s.loadBalancer, err = balancerFactory.Create(s.config.LoadBalancer)
 	if err != nil {

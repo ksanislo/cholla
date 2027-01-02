@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
@@ -1046,5 +1047,32 @@ func BenchmarkSetResponseHeaders(b *testing.B) {
 	for range b.N {
 		w := httptest.NewRecorder()
 		SetResponseHeaders(w, stats, endpoint)
+	}
+}
+
+// The reason a request went where it did is named in the answer, and only when there is one.
+func TestSetHostChoiceHeaders(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		rank int
+		want string
+	}{
+		{"an urgent request that went another way", 9, "soonest_first_token: 0.50s of 2.00s"},
+		{"an urgent request that the order decided", 9, ""},
+		{"a request of rank 7", 7, ""},
+		{"a request without a rank", 0, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := constants.WithRequestRank(context.Background(), domain.RequestRank{Rank: tt.rank})
+			ctx = constants.WithHostChoice(ctx)
+			if note := constants.GetHostChoice(ctx); note != nil && tt.want != "" {
+				note.Host, note.Reason = "b", tt.want
+			}
+			w := httptest.NewRecorder()
+			SetHostChoiceHeaders(w, httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ctx))
+			assert.Equal(t, tt.want, w.Header().Get(constants.HeaderXOllaRoutingReason))
+		})
 	}
 }

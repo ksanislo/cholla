@@ -103,6 +103,8 @@ func (a *Application) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// After the rank, so that only the requests whose answer somebody waits for get a slot.
+	ctx = constants.WithHostChoice(ctx)
 
 	endpoints, err := a.getCompatibleEndpoints(ctx, pr)
 	if err != nil {

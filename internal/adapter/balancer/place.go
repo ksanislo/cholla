@@ -36,6 +36,8 @@ type placeOptions struct {
 	loadedOnly bool
 	// look only finds out what would be chosen. Nothing is noted, as nobody goes there yet.
 	look bool
+	// tokens is how long the prompt is, 0 if unknown.
+	tokens int64
 }
 
 func (o *placeOptions) mayChoose(endpoint *domain.Endpoint) bool {
@@ -93,7 +95,10 @@ func (p *PrioritySelector) selectPlace(ctx context.Context, endpoints []*domain.
 		}
 		return nil
 	}
-	chosen := p.selectByPriority(filedAmongEquals(preferred(ctx, candidates, picked), opts.filed), chosenModel(candidates), candidateFill(candidates))
+	// The preferences of the task and the order of the day come first: what is left is narrowed
+	// by who would speak soonest.
+	picked = p.pickSoonest(ctx, candidates, preferred(ctx, candidates, picked), opts.tokens, opts.look)
+	chosen := p.selectByPriority(filedAmongEquals(picked, opts.filed), chosenModel(candidates), candidateFill(candidates))
 	if opts.look {
 		return chosen
 	}
