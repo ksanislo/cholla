@@ -20,15 +20,32 @@ type ranking struct {
 	tasks          []map[string]struct{}
 	worst          int // the last of these
 	downgradeAfter time.Duration
+	// recentNeed is how far back a host looks for what requests needed when its better model
+	// has to make room. 0 goes to the default model alone.
+	recentNeed time.Duration
+	// recent holds the models that requests needed lately, by config.QualityModelKey.
+	recent map[string]recently
 }
 
+// recently is a model that requests needed, and when the last of them did.
+type recently struct {
+	name string
+	at   time.Time
+}
+
+// maxRecent bounds the number of models remembered as needed lately. There are about as many as
+// the ranking has models that requests ask for.
+const maxRecent = 64
+
 // SetRanking tells the tracker how models compare. With downgradeAfter, a request may
-// replace a better model than it needs once nothing has needed that one for so long. A new
-// ranking starts that time again, because the needs noted before went by the old one.
-func (l *LoadedModels) SetRanking(tiers map[string]int, downgradeAfter time.Duration) {
+// replace a better model than it needs once nothing has needed that one for so long, and with
+// recentNeed the model a host goes to is the best of those that requests needed within that time
+// rather than the default one alone. A new ranking starts that time again, because the needs
+// noted before went by the old one.
+func (l *LoadedModels) SetRanking(tiers map[string]int, downgradeAfter, recentNeed time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.ranking = ranking{tiers: tiers, tasks: l.tasks, downgradeAfter: downgradeAfter, rankedAt: time.Now()}
+	l.ranking = ranking{tiers: tiers, tasks: l.tasks, downgradeAfter: downgradeAfter, recentNeed: recentNeed, rankedAt: time.Now()}
 	for _, tier := range tiers {
 		l.worst = max(l.worst, tier)
 	}
@@ -94,8 +111,49 @@ func wouldDo(enough []string, model string) bool {
 	return slices.ContainsFunc(enough, func(m string) bool { return config.QualityModelKey(m) == config.QualityModelKey(model) })
 }
 
+// noteRecent remembers what the request needed, which is the least capable of the models that would
+// do for it: a better one was needed only because that one could not answer. The caller holds the
+// lock.
+func (l *LoadedModels) noteRecent(enough []string, now time.Time) {
+	needed, tier := "", -1
+	for _, name := range enough {
+		if rank, ranked := l.tierOf(name); ranked && rank > tier {
+			needed, tier = name, rank
+		}
+	}
+	if needed == "" {
+		return // nothing here has a tier, so no host goes anywhere on account of it
+	}
+	if l.recent == nil {
+		l.recent = make(map[string]recently, maxRecent)
+	}
+	l.recent[config.QualityModelKey(needed)] = recently{name: needed, at: now}
+	l.pruneRecent(now)
+}
+
+// pruneRecent drops what has gone by, and the oldest if there is still too much of it. The caller
+// holds the lock.
+func (l *LoadedModels) pruneRecent(now time.Time) {
+	maps.DeleteFunc(l.recent, func(_ string, r recently) bool { return now.Sub(r.at) > l.recentNeed })
+	for len(l.recent) >= maxRecent {
+		oldest, at := "", time.Time{}
+		for key, r := range l.recent {
+			if oldest == "" || r.at.Before(at) {
+				oldest, at = key, r.at
+			}
+		}
+		if oldest == "" {
+			return
+		}
+		delete(l.recent, oldest)
+	}
+}
+
 // noteNeed records that a request has used model, or wants to, which enough would do for.
 func (l *LoadedModels) noteNeed(h *hostModels, model string, enough []string, now time.Time) *need {
+	if l.recentNeed > 0 {
+		l.noteRecent(enough, now)
+	}
 	set := make(map[string]struct{}, len(enough))
 	floor := -1
 	for _, name := range enough {

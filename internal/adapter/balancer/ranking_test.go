@@ -17,7 +17,7 @@ var testTiers = map[string]int{"big": 0, "mid": 1, "mid2": 1, "small": 2}
 
 func newRankedFleet(downgradeAfter time.Duration) *swapFleet {
 	f := newSwapFleet()
-	f.models.SetRanking(testTiers, downgradeAfter)
+	f.models.SetRanking(testTiers, downgradeAfter, 0)
 	return f
 }
 
@@ -185,7 +185,7 @@ func TestLevels_Downgrade(t *testing.T) {
 		expect("no flapping", "a:big", wantMid...)
 
 		wait(after)
-		f.models.SetRanking(testTiers, after)
+		f.models.SetRanking(testTiers, after, 0)
 		expect("a new ranking starts the time again", "a:big", wantMid...)
 	})
 }
@@ -243,7 +243,7 @@ func TestLevels_WaitRatherThanSwap(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			inBubble(t, func(t *testing.T) {
 				g := newGate(t, queueConfig(), false, 2)
-				g.models.SetRanking(testTiers, 0)
+				g.models.SetRanking(testTiers, 0, 0)
 				g.report("small")
 				ctx, stop := context.WithCancel(t.Context())
 				defer stop()

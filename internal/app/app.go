@@ -77,7 +77,7 @@ func registerServices(manager *services.ServiceManager, cfg *config.Config, logg
 		&cfg.Proxy,
 		logger,
 	)
-	proxyService.SetModelRanking(cfg.Ranking(), cfg.Quality.DowngradeAfter)
+	proxyService.SetModelRanking(cfg.Ranking(), cfg.Quality.DowngradeAfter, cfg.Quality.RecentNeed)
 	logger.Info("Requests are shared out by these settings", cfg.RoutingInForce()...)
 	// The server would cut off a request that is still waiting for its turn.
 	if limit := cfg.Server.WriteTimeout; cfg.Proxy.Queue.Enabled && limit > 0 && limit <= cfg.Proxy.Queue.MaxWait {

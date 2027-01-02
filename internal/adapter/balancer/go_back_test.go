@@ -215,8 +215,8 @@ func TestGoBack_WhoIsLeftAlone(t *testing.T) {
 			f.report(due...)
 		}},
 		"its load has just failed": {loaded: due, want: "b:small ready", change: func(f *goBackFleet) { f.selector.GoBackFailed(f.endpoint("a")) }},
-		"not wanted":               {loaded: due, want: "none", change: func(f *goBackFleet) { f.models.SetRanking(testTiers, 0) }},
-		"another ranking":          {loaded: due, want: "none", change: func(f *goBackFleet) { f.models.SetRanking(testTiers, 30*time.Minute) }},
+		"not wanted":               {loaded: due, want: "none", change: func(f *goBackFleet) { f.models.SetRanking(testTiers, 0, 0) }},
+		"another ranking":          {loaded: due, want: "none", change: func(f *goBackFleet) { f.models.SetRanking(testTiers, 30*time.Minute, 0) }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			inGoBackFleet(t, func(t *testing.T, f *goBackFleet) {
@@ -293,7 +293,7 @@ func TestGoBack_ACallByNameEndsIt(t *testing.T) {
 		inBubble(t, func(t *testing.T) {
 			g := newGate(t, queueConfig(), false, 2, 2, 2)
 			f := &goBackFleet{swapFleet: g.swapFleet, t: t}
-			g.models.SetRanking(testTiers, 30*time.Minute)
+			g.models.SetRanking(testTiers, 30*time.Minute, 0)
 			g.report("big", "", "")
 			f.after(31*time.Minute, "big", "", "")
 			f.running("a", running)
