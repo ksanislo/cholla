@@ -43,7 +43,7 @@ There is a line for each model on each host, and one for each task. Every machin
 - **Speeds** are all tokens divided by all the time they took. Reading counts only the part of the prompt that was not cached.
 - **Classes** split a line by how much of the prompt had to be read: under 8k tokens, 8 to 64k, over 64k, and unknown.
 
-A request is recorded under the spelling the host that answered has for the model, not under the name a client asked for. Two names that differ only by case, or by a name the host takes for the model, count as one model; two that differ by more than that count as two.
+A request is recorded under the spelling the host that answered has for the model, not under the name a client asked for. Two names that differ only by case, or by a name the host takes for the model, count as one model; two that differ by more than that count as two. The lists of models follow the same spelling: `/olla/models`, and the hosts behind a linked gateway, name a model as the host that has it lists it.
 
 ## Estimate
 
