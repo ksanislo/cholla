@@ -69,26 +69,25 @@ describe('FleetCards', () => {
     await show(
       {
         endpoints: [
-          { ...base, id: 'first', name: 'host-first', load_class: 'all-first' },
-          { ...base, id: 'front', name: 'host-front', load_class: 'front-loaded' },
-          { ...base, id: 'normal', name: 'host-normal', load_class: 'normal' },
-          { ...base, id: 'rear', name: 'host-rear', load_class: 'rear-loaded' },
-          { ...base, id: 'last', name: 'host-last', load_class: 'all-last' },
+          { ...base, id: 'first', name: 'host-first', load_class: 'all-first', loaded_models: [] },
+          { ...base, id: 'front', name: 'host-front', load_class: 'front-loaded', loaded_models: [] },
+          { ...base, id: 'normal', name: 'host-normal', load_class: 'normal', loaded_models: [] },
+          { ...base, id: 'rear', name: 'host-rear', load_class: 'rear-loaded', loaded_models: [] },
+          { ...base, id: 'last', name: 'host-last', load_class: 'all-last', loaded_models: [] },
         ],
       },
       other,
       {}
     );
     const lines = [...part('hosts')!.querySelectorAll('article')].map((c) => c.textContent!.replace(/\s+/g, ' '));
-    const want = [
-      'gets every new chat while it has a place',
-      'gets new chats before the normal ones, one place at a time',
-      'gets a new chat only when every other host is full',
-    ];
-    for (const [i, text] of [[0, want[0]], [1, want[1]], [3, want[2]]] as [number, string][]) expect(lines[i]).toContain(text);
+    expect(lines[0]).toContain('gets every new chat while it has a place');
+    expect(lines[1]).toContain('gets new chats before the normal ones, one place at a time');
     expect(lines[2]).not.toContain('gets every new chat');
     expect(lines[2]).not.toContain('before the normal ones');
-    expect(part('hosts')!.textContent).not.toContain('once the hosts before it are');
+    expect(lines[2]).not.toContain('once the hosts before it are');
+    expect(lines[2]).not.toContain('only when every other host is full');
+    expect(lines[3]).toContain('gets new chats once the hosts before it are half full');
+    expect(lines[4]).toContain('gets a new chat only when every other host is full');
   });
 
   it('shows what each host did over the last minutes, where the can-load line was', async () => {
