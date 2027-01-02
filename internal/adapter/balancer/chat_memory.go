@@ -41,7 +41,7 @@ func (s *StickySessionWrapper) NotePrompt(ctx context.Context, prompt domain.Cha
 		if key == "" {
 			continue
 		}
-		s.changePrompt(key, func(to *pin) { to.prompt = prompt })
+		s.changePin(key, func(to *pin) { to.prompt = prompt })
 	}
 }
 
@@ -66,15 +66,15 @@ func (s *StickySessionWrapper) ForgetPrompt(ctx context.Context) {
 		if key == "" {
 			continue
 		}
-		s.changePrompt(key, func(to *pin) { to.prompt = domain.ChatPrompt{} })
+		s.changePin(key, func(to *pin) { to.prompt = domain.ChatPrompt{} })
 	}
 }
 
-// changePrompt changes what a pin remembers, but only while the pin is still the one that was
+// changePin changes what a pin remembers, but only while the pin is still the one that was
 // read. Another turn of the same conversation may have been answered elsewhere in between, by
 // its own repin or by settling, and writing the older value back would undo that and reset the
 // TTL it had just set.
-func (s *StickySessionWrapper) changePrompt(key string, change func(to *pin)) {
+func (s *StickySessionWrapper) changePin(key string, change func(to *pin)) {
 	item := s.store.Get(key)
 	if item == nil {
 		return

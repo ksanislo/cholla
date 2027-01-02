@@ -109,6 +109,15 @@ func mayRunElsewhere(body []byte) bool {
 		!strings.Contains(fields[2].String(), saguaroEngineCrashedText)
 }
 
+// noteFaultless records in the request's progress that the answer says the host is not at
+// fault for this request, so that the chat that sent it stays with it.
+func noteFaultless(r *http.Request) {
+	if r == nil {
+		return
+	}
+	domain.RequestProgressFrom(r.Context()).NoteFaultless()
+}
+
 // noteLoad tells apart a host that is busy from one that turned the request away because it
 // is now loading the model asked for, and remembers one that will not load it. It has to come
 // before the request's place is free.

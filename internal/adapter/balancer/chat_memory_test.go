@@ -125,7 +125,7 @@ func TestChatMemoryIsNotWrittenOverARepin(t *testing.T) {
 	w.NotePrompt(ctx, domain.ChatPrompt{Bytes: 1000, Tokens: 250, Model: "m"})
 
 	// The other turn is answered elsewhere between the read and the write of this number.
-	w.changePrompt("conv:one", func(to *pin) {
+	w.changePin("conv:one", func(to *pin) {
 		w.store.Set("conv:one", pin{url: elsewhere.URLString, length: promptLength{tokens: 250, counted: true}}, ttlcache.DefaultTTL)
 		to.prompt = domain.ChatPrompt{Bytes: 2000, Tokens: 500, Model: "m"}
 	})

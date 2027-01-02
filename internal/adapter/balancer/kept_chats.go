@@ -54,7 +54,7 @@ func (h *chatHome) movedTo(url string) time.Time {
 
 // next is the pin after the next turn has gone to chosen.
 func (h *chatHome) next(chosen *domain.Endpoint) pin {
-	to := pin{url: chosen.URLString, availability: chosen.Availability, moved: h.movedTo(chosen.URLString), left: h.left, prompt: h.prompt}
+	to := pin{url: chosen.URLString, availability: chosen.Availability, moved: h.movedTo(chosen.URLString), left: h.left, prompt: h.prompt, failed: h.pin.failed}
 	if to.left == nil && h.url != "" && h.url != to.url && h.pin.availability.BrieflyOut() {
 		to.left = &leftPin{at: time.Now(), pin: h.pin}
 	}

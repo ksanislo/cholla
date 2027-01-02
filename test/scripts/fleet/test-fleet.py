@@ -444,6 +444,78 @@ def scenario_sticky(f):
     f.check("stays on b once a is free again", set(hosts) == {"b"}, f"{hosts} {sticky}")
 
 
+def failing(message="non-finite logits"):
+    """The fault injection of a Saguaro: every request gets this error instead of an answer."""
+    return {"fail": {"status": 503, "error": {"message": message, "type": "server_error"}}}
+
+
+def scenario_failing_host(f):
+    """A host that answers a chat with a 5xx is left by that chat, while other chats still use
+    it. A linked gateway is not left out as a whole for a failure of one of its hosts: it applies
+    the same rule to them itself."""
+    a, b = Saguaro(f, "a", ["m"], slots=4), Saguaro(f, "b", ["m"], slots=4)
+    f.start_olla([saguaro_endpoint(a, 100, 4, ["m"]), saguaro_endpoint(b, 90, 4, ["m"])])
+
+    chat = Chat(f, "chat with a host that fails it")
+    hosts, _, statuses = run_turns(chat, 2)
+    f.check("the chat is at home on a", (set(hosts), set(statuses)) == ({"a"}, {200}), f"{hosts} {statuses}")
+
+    a.set(**failing())
+    r = chat.say()
+    f.check("the host answers the chat with a 5xx of its own", (r.status, r.endpoint) == (503, "a"), (r.status, r.endpoint))
+
+    hosts, sticky, statuses = run_turns(chat, 3)
+    f.check("the chat leaves it for b and stays there",
+            (hosts, set(statuses)) == (["b", "b", "b"], {200}) and set(sticky) == {"repin", "hit"},
+            f"{hosts} {sticky} {statuses}")
+
+    # Other chats are not kept off a: only the chat that was failed leaves it.
+    for i in range(3):
+        other = Chat(f, f"chat {i} that a also fails")
+        replies = [other.say() for _ in range(2)]
+        got = [(r.status, r.endpoint) for r in replies]
+        f.check("another chat is failed by a and moves on too", got == [(503, "a"), (200, "b")],
+                f"{[(r.status, r.endpoint, r.sticky) for r in replies]}")
+
+    # Rule 5: three different chats failed on one host within five minutes are said once, with
+    # what the answer said.
+    logged = [json.loads(line) for line in (f.dir / "olla.log").read_text().splitlines()
+              if line.startswith("{") and "multiple chats failed on host" in line]
+    f.check("three chats that a failed are said once in the log", len(logged) == 1, logged or "nothing")
+    if logged:
+        f.check("the log names the host and what it answered",
+                (logged[0].get("endpoint"), logged[0].get("endpoint_url"), logged[0].get("distinct_chats"),
+                 logged[0].get("error")) == ("a", f"http://127.0.0.1:{a.port}", 3, "non-finite logits"), logged[0])
+
+    a.set(fail=None)
+    hosts, _, statuses = run_turns(Chat(f, "a chat of its own"), 6)
+    f.check("a chat of its own is served by a again", "a" in hosts and set(statuses) == {200}, f"{hosts} {statuses}")
+    f.check("a was never taken out of rotation", "a" in f.healthy(), f.healthy())
+
+    # A gateway of its own is not left out as a whole for one of its hosts.
+    g = f.sibling("paired")
+    yfar, yspare = Saguaro(g, "yfar", ["far"], slots=4), Saguaro(g, "yspare", ["far"], slots=4)
+    home = Mock(g, "home", ["m"], "m")
+    y = pair(g, [endpoint(home, 100, 4, ["m"])],
+             [saguaro_endpoint(yfar, 100, 4, ["far"]), saguaro_endpoint(yspare, 90, 4, ["far"])])
+    wait_for(lambda: "far" in listed(g), 20, "the models of the gateway over there")
+
+    over = Chat(g, "chat through a gateway", "far")
+    hosts, _, statuses = run_turns(over, 2)
+    f.check("the chat goes through the gateway", (set(hosts), set(statuses)) == ({"peer"}, {200}), f"{hosts} {statuses}")
+
+    yfar.set(**failing("the far host has non-finite logits"))
+    r = over.say()
+    f.check("the failure comes back through the gateway as it is", (r.status, r.endpoint) == (503, "peer"),
+            (r.status, r.endpoint))
+    r = over.say()
+    f.check("the gateway answers it from another of its own hosts, and this side is still there",
+            (r.status, r.endpoint) == (200, "peer"), (r.status, r.endpoint))
+    hosts, _, statuses = run_turns(over, 2)
+    f.check("and goes on through it", (set(hosts), set(statuses)) == ({"peer"}, {200}), f"{hosts} {statuses}")
+    f.close_streams()
+
+
 def scenario_failover(f):
     a, _, c = trio(f)
     c.stop()

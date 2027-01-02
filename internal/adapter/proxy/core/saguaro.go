@@ -112,6 +112,12 @@ func (h *RetryHandler) saguaroRefusal(resp *http.Response, endpoint *domain.Endp
 		}
 		return hostRefusal(ErrCardsHeld, resp, endpoint, body), true
 	}
+	if status == http.StatusServiceUnavailable && !mayRunElsewhere(body) {
+		// The request itself may have brought the engine down, or its own time for it has run
+		// out. Another host would only see the same, so the answer goes to the client as it is
+		// and the chat that sent it stays where it is.
+		noteFaultless(resp.Request)
+	}
 	if status == http.StatusServiceUnavailable {
 		if !started.IsBool() && !held && begunUnlessSaid(fields[2].String()) {
 			return nil, true

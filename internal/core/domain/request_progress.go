@@ -98,13 +98,17 @@ type RequestProgress struct {
 	rank       *SentRank
 	waitFor    *WaitFor
 	answer     AnswerFacts
-	attempts   int
-	hostStatus int
-	stream     bool
-	mayPause   bool
-	wentAhead  bool
-	inLine     bool // in a peer's queue, as far as is known here
-	mu         sync.Mutex
+	faultless  bool // the answer says the host is not at fault for this request
+	// answerError is what the answer said went wrong. It is kept out of the snapshot, since a
+	// record of requests is never any text of one.
+	answerError string
+	attempts    int
+	hostStatus  int
+	stream      bool
+	mayPause    bool
+	wentAhead   bool
+	inLine      bool // in a peer's queue, as far as is known here
+	mu          sync.Mutex
 }
 
 // RequestSnapshot is a RequestProgress at one moment.
@@ -318,6 +322,74 @@ func (p *RequestProgress) NoteFirstToken(at time.Time) {
 	if p.firstToken.IsZero() {
 		p.firstToken = at
 	}
+}
+
+// NoteAnswerError remembers what the answer said went wrong, the first time it says so. It is
+// for the log of a host that fails several chats, which needs the text to name the fault.
+func (p *RequestProgress) NoteAnswerError(text string) {
+	if p == nil || text == "" {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.answerError == "" {
+		p.answerError = text
+	}
+}
+
+// AnswerError is what the answer said went wrong, or "" while it has said nothing.
+func (p *RequestProgress) AnswerError() string {
+	if p == nil {
+		return ""
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.answerError
+}
+
+// NoteFaultless records that the answer says the host is not at fault for this request: its
+// engine crashed on it, or its own time for the request has run out. Another host would only
+// see the same, so the chat that sent it stays where it is.
+func (p *RequestProgress) NoteFaultless() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.faultless = true
+}
+
+// Faultless reports whether the last answer said the host is not at fault.
+func (p *RequestProgress) Faultless() bool {
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.faultless
+}
+
+// SaidAny reports whether any of the answer's own text was seen, which is when the first token
+// of a stream arrived. An answer that has said that much is half delivered, so what happens to
+// it after is not the host's failure of the request.
+func (p *RequestProgress) SaidAny() bool {
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.firstToken.IsZero()
+}
+
+// EndedInError reports whether the answer said it had failed, as an error event of a stream
+// does, instead of ending with an answer.
+func (p *RequestProgress) EndedInError() bool {
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.answer.End == EndError
 }
 
 // NoteAnswer replaces what the answer has said about itself so far.

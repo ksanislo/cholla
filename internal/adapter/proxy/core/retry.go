@@ -30,6 +30,8 @@ type RetryHandler struct {
 	recalls          *http.Client // asks peers for waiting requests back
 	noLoadRight      sync.Map     // when each key without the right to load was last warned about
 	policy           proxyconfig.RetryPolicy
+	failureTracker   *FailureTracker
+	selector         domain.EndpointSelector
 }
 
 // RetryOption customises a RetryHandler at construction.
@@ -47,11 +49,17 @@ func NewRetryHandler(discoveryService ports.DiscoveryService, logger logger.Styl
 		discoveryService: discoveryService,
 		logger:           logger,
 		recalls:          newRecallClient(),
+		failureTracker:   NewFailureTracker(),
 	}
 	for _, opt := range opts {
 		opt(h)
 	}
 	return h
+}
+
+// WithSelector sets the endpoint selector for failure tracking.
+func WithSelector(selector domain.EndpointSelector) RetryOption {
+	return func(h *RetryHandler) { h.selector = selector }
 }
 
 // maxAttempts is the per-request attempt budget for the given candidate count.

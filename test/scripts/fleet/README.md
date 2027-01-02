@@ -18,6 +18,7 @@ to rejoin. The exit code is non-zero if any check fails, and logs are kept in th
 | `shared_prompt` | New chats sharing a long system prompt spread out |
 | `sticky` | OpenAI and Anthropic chats, with and without tool calls, stay on one host with no special headers, even above its cap |
 | `failover` | An idle dead host is noticed within 5s; its chats move once and stay moved |
+| `failing_host` | A host that answers a chat with a 5xx is left by that chat for a while and used by others again; three chats failed on one host are said once in the log, with what the answer said; a linked gateway is not left out as a whole for a failure of one of its hosts |
 | `dial_timeout` | A host that silently drops connections is skipped. Reported as `SKIP` if the network answers for unroutable addresses |
 | `swaps` | Interleaved chats on two models cause no swaps after the first loads |
 | `burst` | A burst for an unloaded model loads it on one host |

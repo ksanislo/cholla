@@ -194,6 +194,7 @@ func (s *Service) proxyToSingleEndpoint(ctx context.Context, w http.ResponseWrit
 		}
 		rlog.Error("streaming failed", "error", streamErr)
 		s.RecordFailure(ctx, endpoint, resolvedModel, time.Since(stats.StartTime), streamErr)
+		s.retryHandler.NoteSettled(ctx, endpoint, 0, streamErr)
 		return common.MakeUserFriendlyError(streamErr, time.Since(stats.StartTime), "streaming", s.configuration.GetResponseTimeout())
 	}
 
@@ -217,6 +218,7 @@ func (s *Service) proxyToSingleEndpoint(ctx context.Context, w http.ResponseWrit
 			},
 		})
 	}
+	s.retryHandler.NoteSettled(ctx, endpoint, resp.StatusCode, nil)
 
 	// Stats update
 	stats.EndTime = time.Now()
