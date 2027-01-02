@@ -240,7 +240,9 @@ func (s *StickySessionWrapper) tryHit(ctx context.Context, affinity domain.Stick
 		if ep.Status.IsRoutable() && ep.URLString == pinnedURL && (s.observer == nil || s.observer.mayStay(ctx, ep)) {
 			// A host that failed the chat is left out for a while, as long as another
 			// can serve it. engine_crashed never reaches here: the caller does not note it.
-			if recentlyFailed(pinned.pin, ep, time.Now()) {
+			if recentlyFailed(pinned.pin, ep.URLString, time.Now()) {
+				// Not here: the loop goes on only to find that there is no other copy of
+				// this host, so the caller picks among the rest.
 				break
 			}
 			if s.observer != nil {
@@ -259,20 +261,21 @@ func (s *StickySessionWrapper) tryHit(ctx context.Context, affinity domain.Stick
 	return nil
 }
 
-// candidatesFor returns the endpoints the inner selector should consider. When the pinned
-// host failed the chat, it is left out so another can be picked; if none is left, the failed
-// host is used anyway.
-func (s *StickySessionWrapper) candidatesFor(_ context.Context, pinned chatHome, endpoints []*domain.Endpoint) []*domain.Endpoint {
-	if pinned.url == "" {
+// candidatesFor returns the endpoints the inner selector should consider. A chat leaves the
+// host that failed it, but only while another of the hosts that may take this request can serve
+// it. With none, it goes there as before: this rule must never make a request wait, or fail,
+// that would have been served.
+func (s *StickySessionWrapper) candidatesFor(ctx context.Context, pinned chatHome, endpoints []*domain.Endpoint) []*domain.Endpoint {
+	if pinned.url == "" || !recentlyFailed(pinned.pin, pinned.url, time.Now()) {
 		return endpoints
 	}
-	if !recentlyFailed(pinned.pin, findEndpoint(endpoints, pinned.url), time.Now()) {
+	others := withoutURL(endpoints, pinned.url)
+	if len(domain.AcceptingRequests(others, func(endpoint *domain.Endpoint) []string {
+		return modelCandidates(ctx, endpoint)
+	})) == 0 {
 		return endpoints
 	}
-	if filtered := withoutURL(endpoints, pinned.url); len(filtered) > 0 {
-		return filtered
-	}
-	return endpoints
+	return others
 }
 
 // pin records to under every key the conversation may be looked for next time, and adds
@@ -428,22 +431,9 @@ func (s *StickySessionWrapper) NoteFailure(ctx context.Context, endpoint *domain
 	}
 }
 
-// recentlyFailed reports whether the chat's pin records a recent failure on endpoint.
-func recentlyFailed(p pin, endpoint *domain.Endpoint, now time.Time) bool {
-	if endpoint == nil {
-		return false
-	}
-	return p.failed != nil && p.failed.url == endpoint.URLString && now.Sub(p.failed.at) < failureCooldown
-}
-
-// findEndpoint returns the endpoint with the given URL, or nil.
-func findEndpoint(endpoints []*domain.Endpoint, url string) *domain.Endpoint {
-	for _, ep := range endpoints {
-		if ep.URLString == url {
-			return ep
-		}
-	}
-	return nil
+// recentlyFailed reports whether the chat's pin records a recent failure of the host at url.
+func recentlyFailed(p pin, url string, now time.Time) bool {
+	return p.failed != nil && p.failed.url == url && now.Sub(p.failed.at) < failureCooldown
 }
 
 // withoutURL returns endpoints that do not have the given URL.

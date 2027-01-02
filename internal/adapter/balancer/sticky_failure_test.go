@@ -303,3 +303,33 @@ func TestSticky_FleetCase(t *testing.T) {
 	// We just verify it got a valid endpoint.
 	assert.Contains(t, []string{ep1.URLString, ep2.URLString, ep3.URLString}, home3.URLString)
 }
+
+// A chat is never made to wait, or to fail, because a host failed it: when no other host that
+// may take the request can serve it, the chat goes to that host as before.
+func TestSticky_FailureStaysWhenNoOtherHostCanServe(t *testing.T) {
+	t.Parallel()
+
+	w := NewStickySessionWrapper(&mockEndpointSelector{name: "first"}, defaultStickyConfig())
+	w.Start()
+	t.Cleanup(w.Stop)
+
+	// unwell lists the model but has nothing loaded and will not load it, so it takes no
+	// request now. failed has the model and answered the chat with a 5xx.
+	unwell := makeEndpoint("unwell", "http://backend1:8080")
+	unwell.Availability = domain.NewAvailability(nil, true, 0)
+	failed := makeEndpoint("failed", "http://backend2:8080")
+	endpoints := []*domain.Endpoint{failed, unwell}
+
+	const key = "sess-sole-host:llama3"
+	ctx1, _ := injectKey(t.Context(), key, "session_header")
+	first, err := w.Select(ctx1, endpoints)
+	require.NoError(t, err)
+	require.Equal(t, failed.URLString, first.URLString)
+
+	w.NoteFailure(ctx1, first)
+
+	ctx2, _ := injectKey(t.Context(), key, "session_header")
+	second, err := w.Select(ctx2, endpoints)
+	require.NoError(t, err)
+	assert.Equal(t, failed.URLString, second.URLString, "the only host that can serve it still gets the request")
+}
