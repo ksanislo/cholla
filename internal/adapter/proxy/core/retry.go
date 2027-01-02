@@ -670,30 +670,6 @@ func (h *RetryHandler) sendOrGiveUp(ctx context.Context, w *ResponseStartedWrite
 	return false, err
 }
 
-// NoteChatFailure tells the sticky wrapper that endpoint failed the chat, so the next turn
-// goes elsewhere if another host can serve it. Also logs repeated failures across chats.
-func (h *RetryHandler) NoteChatFailure(ctx context.Context, endpoint *domain.Endpoint, errorText string) {
-	if endpoint == nil || h.selector == nil {
-		return
-	}
-	// Rule 6: a peer is not left out as a whole for a failure of one of its hosts.
-	if endpoint.Peer {
-		return
-	}
-	if notifier, ok := h.selector.(domain.FailureNotifier); ok {
-		notifier.NoteFailure(ctx, endpoint)
-	}
-	h.failureTracker.NoteFailure(ctx, endpoint, errorText, h.logger.Warn)
-}
-
-// NoteChatSuccess tells the failure tracker that a request succeeded on an endpoint.
-func (h *RetryHandler) NoteChatSuccess(endpoint *domain.Endpoint) {
-	if endpoint == nil {
-		return
-	}
-	h.failureTracker.NoteSuccess(endpoint)
-}
-
 // handleConnectionFailure processes connection failures and manages endpoint removal.
 //
 // This is one of two layers of failure protection, and it fires first: a

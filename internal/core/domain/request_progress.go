@@ -318,6 +318,29 @@ func (p *RequestProgress) NoteFirstToken(at time.Time) {
 	}
 }
 
+// SaidAny reports whether any of the answer's own text was seen, which is when the first token
+// of a stream arrived. An answer that has said that much is half delivered, so what happens to
+// it after is not the host's failure of the request.
+func (p *RequestProgress) SaidAny() bool {
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.firstToken.IsZero()
+}
+
+// EndedInError reports whether the answer said it had failed, as an error event of a stream
+// does, instead of ending with an answer.
+func (p *RequestProgress) EndedInError() bool {
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.answer.End == EndError
+}
+
 // NoteAnswer replaces what the answer has said about itself so far.
 func (p *RequestProgress) NoteAnswer(answer AnswerFacts) {
 	if p == nil {

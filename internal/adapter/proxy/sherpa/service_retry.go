@@ -193,11 +193,7 @@ func (s *Service) proxyToSingleEndpoint(ctx context.Context, w http.ResponseWrit
 		}
 		rlog.Error("streaming failed", "error", streamErr)
 		s.RecordFailure(ctx, endpoint, resolvedModel, time.Since(stats.StartTime), streamErr)
-		// A connection that broke before any of the answer's text reached the client
-		// is a failure: the next turn of this chat should go elsewhere.
-		if bytesWritten == 0 {
-			s.retryHandler.NoteChatFailure(ctx, endpoint, streamErr.Error())
-		}
+		s.retryHandler.NoteSettled(ctx, endpoint, 0, streamErr)
 		return common.MakeUserFriendlyError(streamErr, time.Since(stats.StartTime), "streaming", s.configuration.GetResponseTimeout())
 	}
 
@@ -206,13 +202,8 @@ func (s *Service) proxyToSingleEndpoint(ctx context.Context, w http.ResponseWrit
 	duration := time.Since(stats.StartTime)
 	if resp.StatusCode >= http.StatusInternalServerError {
 		s.RecordUpstreamError(ctx, endpoint, resolvedModel, resp.StatusCode, duration, int64(bytesWritten))
-		// A 5xx that Cholla passes on is a failure: the next turn of this chat
-		// should go elsewhere if another host can serve it.
-		errText := "HTTP " + http.StatusText(resp.StatusCode)
-		s.retryHandler.NoteChatFailure(ctx, endpoint, errText)
 	} else {
 		s.RecordSuccess(endpoint, resolvedModel, duration.Milliseconds(), int64(bytesWritten))
-		s.retryHandler.NoteChatSuccess(endpoint)
 
 		s.PublishEvent(core.ProxyEvent{
 			Type:      core.EventTypeProxySuccess,
@@ -226,6 +217,7 @@ func (s *Service) proxyToSingleEndpoint(ctx context.Context, w http.ResponseWrit
 			},
 		})
 	}
+	s.retryHandler.NoteSettled(ctx, endpoint, resp.StatusCode, nil)
 
 	// Stats update
 	stats.EndTime = time.Now()

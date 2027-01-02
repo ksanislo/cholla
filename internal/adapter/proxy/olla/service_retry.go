@@ -257,11 +257,7 @@ func (s *Service) settleAfterStream(ctx context.Context, resp *http.Response, en
 		}
 		rlog.Error("streaming failed", "error", streamErr)
 		s.RecordFailure(ctx, endpoint, resolvedModel, time.Since(stats.StartTime), streamErr)
-		// A connection that broke before any of the answer's text reached the client
-		// is a failure: the next turn of this chat should go elsewhere.
-		if bytesWritten == 0 {
-			s.retryHandler.NoteChatFailure(ctx, endpoint, streamErr.Error())
-		}
+		s.retryHandler.NoteSettled(ctx, endpoint, 0, streamErr)
 		return common.MakeUserFriendlyError(streamErr, time.Since(stats.StartTime), "streaming", cfg.GetResponseTimeout())
 	}
 
@@ -270,13 +266,8 @@ func (s *Service) settleAfterStream(ctx context.Context, resp *http.Response, en
 	duration := time.Since(stats.StartTime)
 	if resp.StatusCode >= http.StatusInternalServerError {
 		s.RecordUpstreamError(ctx, endpoint, resolvedModel, resp.StatusCode, duration, bytesWritten)
-		// A 5xx that Cholla passes on is a failure: the next turn of this chat
-		// should go elsewhere if another host can serve it.
-		errText := "HTTP " + http.StatusText(resp.StatusCode)
-		s.retryHandler.NoteChatFailure(ctx, endpoint, errText)
 	} else {
 		s.RecordSuccess(endpoint, resolvedModel, duration.Milliseconds(), bytesWritten)
-		s.retryHandler.NoteChatSuccess(endpoint)
 		s.PublishEvent(core.ProxyEvent{
 			Type:      core.EventTypeProxySuccess,
 			RequestID: stats.RequestID,
@@ -289,12 +280,8 @@ func (s *Service) settleAfterStream(ctx context.Context, resp *http.Response, en
 			},
 		})
 	}
+	s.retryHandler.NoteSettled(ctx, endpoint, resp.StatusCode, nil)
 	return nil
-}
-
-// logWarn is a helper for the failure tracker to log warnings.
-func (s *Service) logWarn(msg string, args ...any) {
-	s.Logger.Warn(msg, args...)
 }
 
 // stillAllowed is core.StillAllowed. It ends the breaker's probe when the answer is no, since

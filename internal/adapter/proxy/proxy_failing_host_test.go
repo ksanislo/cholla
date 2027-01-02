@@ -108,12 +108,17 @@ func failingHostProxy(t *testing.T, engine string, endpoints []*domain.Endpoint)
 func chatTurn(t *testing.T, svc ports.ProxyService, endpoints []*domain.Endpoint, key, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req, stats, rlog := createTestRequestWithBody(http.MethodPost, "/v1/chat/completions", body)
-	req = req.WithContext(constants.WithStickyAffinity(req.Context(), domain.StickyAffinity{
-		Key: key, Source: stickySource,
-	}))
+	req = req.WithContext(chatContext(req.Context(), key))
 	w := httptest.NewRecorder()
 	require.NoError(t, svc.ProxyRequestToEndpoints(req.Context(), w, req, endpoints, stats, rlog))
 	return w
+}
+
+// chatContext is what the HTTP handlers give a request: the chat it belongs to, and the
+// progress that follows the answer of each attempt.
+func chatContext(ctx context.Context, key string) context.Context {
+	ctx = constants.WithStickyAffinity(ctx, domain.StickyAffinity{Key: key, Source: stickySource})
+	return domain.WithRequestProgress(ctx, domain.NewRequestProgress(domain.RequestAbout{Model: "m"}))
 }
 
 // answeredBy is the name of the host that answered, from the header the engines set.
@@ -147,6 +152,12 @@ func TestFailingHost_BothEngines(t *testing.T) {
 			name:   "a 503 that says nothing of a refusal",
 			answer: plainAnswer(http.StatusServiceUnavailable, `{"error":{"message":"overloaded"}}`),
 			status: http.StatusServiceUnavailable,
+			moves:  true,
+		},
+		{
+			name:   "an error event as the first thing in a stream",
+			answer: streamAnswer(`{"type":"error","error":{"message":"non-finite logits"}}`),
+			status: http.StatusOK,
 			moves:  true,
 		},
 		{
@@ -283,7 +294,7 @@ func TestFailingHostClientGone_BothEngines(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			req, stats, rlog := createTestRequestWithBody(http.MethodPost, "/v1/chat/completions", `{"model":"m"}`)
-			req = req.WithContext(constants.WithStickyAffinity(ctx, domain.StickyAffinity{Key: "chat", Source: stickySource}))
+			req = req.WithContext(chatContext(ctx, "chat"))
 			over := make(chan error, 1)
 			go func() {
 				over <- svc.ProxyRequestToEndpoints(req.Context(), httptest.NewRecorder(), req, endpoints, stats, rlog)
