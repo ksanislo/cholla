@@ -124,6 +124,119 @@ func (n ModelNames) AliasesOf(model string) []string {
 	return n.aliases[strings.ToLower(model)]
 }
 
+// nameEntry is one name of one model as a listing or a report gives it: the name in lower
+// case, which is how it is looked up, and the spelling the host has for the model.
+type nameEntry struct {
+	key      string
+	spelling string
+}
+
+// foldOwn folds names into the one spelling each stands for. Two different spellings that
+// come to the same name in lower case fold to no spelling at all: there is no way to tell
+// which of them a name in another case stands for, so both stay as they were asked.
+func foldOwn(entries []nameEntry) map[string]string {
+	own := make(map[string]string, len(entries))
+	twice := make(map[string]struct{})
+	for _, entry := range entries {
+		if _, bad := twice[entry.key]; bad {
+			continue
+		}
+		if before, seen := own[entry.key]; seen && before != entry.spelling {
+			twice[entry.key] = struct{}{}
+			delete(own, entry.key)
+			continue
+		}
+		own[entry.key] = entry.spelling
+	}
+	for key := range twice {
+		delete(own, key)
+	}
+	return own
+}
+
+// peerNames is what a peer's report lists about the models of its hosts, by every name.
+// It is made once when the report is stored, so that the name of an answer is folded
+// without walking the report again per answer.
+type peerNames struct {
+	// all covers the names of every host of the report.
+	all map[string]string
+	// hosts covers the names of each host that names any model, by the name of the host.
+	hosts map[string]map[string]string
+}
+
+// PeerNames returns the names that a peer's report lists for its models, in the spellings
+// its hosts have for them. behind is the machine that answered, when the peer says which:
+// the names of that host are used, and those of all the hosts when it is not known or names
+// no model. The result is empty when the peer says nothing about its hosts, so Of leaves a
+// name as it is.
+func (a *Availability) PeerNames(behind string) ModelNames {
+	if a == nil {
+		return ModelNames{}
+	}
+	table := a.peerNames.Load()
+	if table == nil {
+		return ModelNames{}
+	}
+	if behind != "" {
+		if own, ok := table.hosts[behind]; ok {
+			return ModelNames{own: own}
+		}
+	}
+	return ModelNames{own: table.all}
+}
+
+// peerNamesOf folds what a peer's report says about its hosts' models. It is nil when the
+// report names no host or no model, so that the name of an answer stays as it was given.
+func peerNamesOf(said *PeerHosts) *peerNames {
+	if said == nil || len(said.Hosts) == 0 {
+		return nil
+	}
+	table := &peerNames{hosts: make(map[string]map[string]string)}
+	var all []nameEntry
+	for i := range said.Hosts {
+		entries := hostNames(&said.Hosts[i])
+		if len(entries) == 0 {
+			continue
+		}
+		table.hosts[said.Hosts[i].Name] = foldOwn(entries)
+		all = append(all, entries...)
+	}
+	if len(table.hosts) == 0 {
+		return nil
+	}
+	// Two hosts that spell one model differently leave it to the table of the host that
+	// answered, so the whole report folds only what its hosts agree on.
+	table.all = foldOwn(all)
+	return table
+}
+
+// hostNames lists every name the report gives for the models of one host: those the host
+// lists, with their aliases, and those it says it has loaded, since the model of an answer
+// is one that had been loaded there.
+func hostNames(host *FleetHost) []nameEntry {
+	var entries []nameEntry
+	if host.Details != nil {
+		for j := range host.Details.Models {
+			model := &host.Details.Models[j]
+			if model.Model == "" {
+				continue
+			}
+			entries = append(entries, nameEntry{strings.ToLower(model.Model), model.Model})
+			for _, alias := range model.Aliases {
+				if alias != "" {
+					entries = append(entries, nameEntry{strings.ToLower(alias), model.Model})
+				}
+			}
+		}
+	}
+	for j := range host.LoadedModels {
+		if name := host.LoadedModels[j].Model; name != "" {
+			entries = append(entries, nameEntry{strings.ToLower(name), name})
+		}
+	}
+	return entries
+}
+
 // ModelRoom is what is known of the places for one model on one endpoint.
 type ModelRoom struct {
 	// Loaded is whether a peer has it loaded somewhere. It is nil for other endpoints, and

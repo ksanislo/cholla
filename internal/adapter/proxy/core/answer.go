@@ -83,7 +83,7 @@ func notePeerAnswer(progress *domain.RequestProgress, endpoint *domain.Endpoint,
 	var model string
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		if said := resp.Header.Get(constants.HeaderXOllaModel); peerNameText(said) {
-			model = endpoint.Availability.ModelNames().Of(said)
+			model = endpoint.Availability.PeerNames(host).Of(said)
 		}
 	}
 	if host != "" || model != "" {

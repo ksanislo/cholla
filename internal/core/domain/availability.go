@@ -145,6 +145,7 @@ type Availability struct {
 	remembered      atomic.Pointer[time.Time]
 	rememberedShown atomic.Pointer[map[string]shownModel]
 	peerHosts       atomic.Pointer[PeerHosts]
+	peerNames       atomic.Pointer[peerNames] // folded from peerHosts when it is set
 	keyRanks        keyRanks
 	facts           sync.Map // modelFacts by model name in lower case
 	failedLoads     sync.Map // time.Time by model name in lower case
