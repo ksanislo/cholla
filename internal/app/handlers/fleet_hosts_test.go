@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/thushan/olla/internal/adapter/balancer"
+	"github.com/thushan/olla/internal/adapter/stats"
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
@@ -165,6 +166,47 @@ func TestFleetHosts(t *testing.T) {
 	nothing, body, _ := f.ask(t.Context(), &domain.Client{Name: "gateway", ShowHosts: true}, "?hosts=")
 	assert.NotEmpty(t, nothing.HostsRevision)
 	assert.Contains(t, body, `"hosts":[]`)
+}
+
+// The host's numbers travel with the report, and move the revision that tells the caller what
+// it has, so a peer sees them move. A caller that routes by host gets none of them: they are
+// for display, and its revision must stand still between changes that matter to routing.
+func TestFleetHosts_Recent(t *testing.T) {
+	t.Parallel()
+	f := newFleetOfHosts()
+	log := stats.NewRequestLog()
+	f.SetRequestLog(log)
+	turn := func() {
+		progress := log.Begin(domain.RequestAbout{Started: time.Now(), ID: "t", Model: "Big"}, domain.StickyAffinity{})
+		progress.Attempt(f.ready, "Big")
+		progress.NoteAnswer(domain.AnswerFacts{End: domain.EndAnswer, Prompt: domain.Known[int64](1000), Output: domain.Known[int64](100)})
+		log.Finish(progress, domain.RequestOutcome{Status: http.StatusOK})
+	}
+
+	report, body, _ := f.ask(t.Context(), gateway(true), "?hosts=")
+	require.Len(t, report.Hosts, 2)
+	assert.Nil(t, report.Hosts[0].Recent, "nothing ran on the held one")
+	assert.Nil(t, report.Hosts[1].Recent, "nothing is known before any request")
+	assert.NotContains(t, body, "recent")
+
+	turn()
+	report, _, _ = f.ask(t.Context(), gateway(true), "?hosts=")
+	require.NotNil(t, report.Hosts[1].Recent, "the numbers of the host that answered")
+	assert.Equal(t, 1, report.Hosts[1].Recent.Turns)
+	assert.Nil(t, report.Hosts[0].Recent)
+
+	have := "?hosts=" + string(report.HostsRevision)
+	turn()
+	again, _, _ := f.ask(t.Context(), gateway(true), have)
+	require.Len(t, again.Hosts, 2, "the numbers moved the revision")
+	assert.Equal(t, 2, again.Hosts[1].Recent.Turns)
+
+	routed, body, _ := f.ask(t.Context(), gateway(true), "?hosts=&states=")
+	require.Len(t, routed.Hosts, 2)
+	for _, host := range routed.Hosts {
+		assert.Nil(t, host.Recent)
+	}
+	assert.NotContains(t, body, "recent")
 }
 
 // What model_filter keeps away has no name in the report, whichever way the host tells of it.

@@ -25,6 +25,10 @@ const (
 	maxPeerSeconds  = 24 * 60 * 60
 )
 
+// earliestPeerTime is the earliest a peer may name for a time it reports: a time before this is
+// no time this program has ever seen.
+var earliestPeerTime = time.Date(2020, time.January, 1, 0, 0, 0, 0, time.UTC)
+
 // fleetHostsURL is where to ask for endpoint's report with its hosts, and says what is known
 // of those. A peer that is too old for that ignores it.
 func fleetHostsURL(endpoint *domain.Endpoint, query url.Values) (string, error) {
@@ -148,6 +152,9 @@ func cleanPeerHost(host domain.FleetHost) (clean domain.FleetHost, ok bool) {
 			MaxActive: within(host.Places.MaxActive, maxPeerCount), ReservedSlots: within(host.Places.ReservedSlots, maxPeerCount),
 		}
 	}
+	if host.Recent != nil {
+		host.Recent = cleanRecentPerf(host.Recent)
+	}
 	if host.LoadedModels != nil {
 		loaded := make([]domain.LoadedModelStatus, 0, min(len(host.LoadedModels), maxPeerLoaded))
 		for _, model := range host.LoadedModels[:min(len(host.LoadedModels), maxPeerLoaded)] {
@@ -161,6 +168,39 @@ func cleanPeerHost(host domain.FleetHost) (clean domain.FleetHost, ok bool) {
 		host.Details = &domain.FleetHostDetails{Host: cleanHostStatus(host.Details.Host), Models: cleanPeerModels(host.Details.Models)}
 	}
 	return host, true
+}
+
+// cleanRecentPerf bounds what a peer says of a host's recent speed, the way every other
+// number of a report is bounded.
+func cleanRecentPerf(perf *domain.RecentPerf) *domain.RecentPerf {
+	clean := &domain.RecentPerf{
+		WindowS:     within(perf.WindowS, maxPeerSeconds),
+		Turns:       within(perf.Turns, maxPeerCount),
+		TurnsPerMin: within(perf.TurnsPerMin, maxPeerCount),
+	}
+	rate := func(value *float64) *float64 {
+		if value == nil {
+			return nil
+		}
+		return new(within(*value, maxPeerCount))
+	}
+	clean.ReadTPS, clean.WriteTPS, clean.TotalWriteTPS = rate(perf.ReadTPS), rate(perf.WriteTPS), rate(perf.TotalWriteTPS)
+	if perf.Last != nil {
+		known := func(maybe domain.Maybe[float64]) domain.Maybe[float64] {
+			if !maybe.Known {
+				return maybe
+			}
+			return domain.Known(within(maybe.Value, maxPeerCount))
+		}
+		clean.Last = &domain.RecentLast{ReadTPS: known(perf.Last.ReadTPS), WriteTPS: known(perf.Last.WriteTPS), At: perf.Last.At}
+	}
+	// A last speed is only worth its age: a peer that names a time before this program existed
+	// or well after now would make the card read "205000d ago" or "0s ago". The clocks of two
+	// machines are never quite the same.
+	if clean.Last != nil && (clean.Last.At.Before(earliestPeerTime) || clean.Last.At.After(time.Now().Add(time.Minute))) {
+		clean.Last = nil
+	}
+	return clean
 }
 
 func cleanPeerModels(models []domain.FleetHostModel) []domain.FleetHostModel {

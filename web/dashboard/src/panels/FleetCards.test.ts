@@ -48,10 +48,10 @@ describe('FleetCards', () => {
       { title: EVIL, links: [{ name: EVIL, url: 'https://a.example', endpoint: 'host-a' }, { name: 'Docs', url: 'https://docs.example' }, { name: 'bad', url: 'javascript:alert(1)' }] }
     );
     const hosts = part('hosts')!.textContent!.replace(/\s+/g, ' ');
-    for (const want of [`paused from here, gets no new requests from this Cholla ${EVIL} · since 3h ago`, 'unranked', 'in use', '3 / 4 places busy', '1 from elsewhere', '1 reserved', 'switching Mid (35%)', `room for ${EVIL}`, `last load failed 2m ago: ${EVIL}`, 'cards 8.00 GB of 16.00 GB, 1.00 GB by others · memory 32.00 GB of 64.00 GB', `can load ${EVIL} (failed), Small`, 'no model loaded']) {
+    for (const want of [`paused from here, gets no new requests from this Cholla ${EVIL} · since 3h ago`, 'unranked', 'in use', '3 / 4 places busy', '1 from elsewhere', '1 reserved', 'switching Mid (35%)', `room for ${EVIL}`, `last load failed 2m ago: ${EVIL}`, `cards 8.00 GB of 16.00 GB, 1.00 GB by others · memory 32.00 GB of 64.00 GB`, 'no model loaded']) {
       expect(hosts).toContain(want);
     }
-    expect(part('hosts')!.querySelector('[title*="256K"]')!.getAttribute('title')).toBe('256K context · 4 places · no images · loads in 60s');
+    expect(hosts).not.toContain('can load');
     const clients = part('clients')!.textContent!.replace(/\s+/g, ' ');
     for (const want of ['2 waiting, longest 1m', 'up to 10m', '2 / 6 running', 'host-a: 2 / 3']) expect(clients).toContain(want);
     expect(part('ranking')!.textContent).toContain('last good one stays in force: line 3');
@@ -62,6 +62,46 @@ describe('FleetCards', () => {
     const anchors = [...document.querySelectorAll<HTMLAnchorElement>('a.site-link')];
     expect(anchors.map((a) => a.getAttribute('href'))).toEqual(['https://docs.example', 'https://a.example']);
     expect(anchors.every((a) => a.rel.includes('noopener'))).toBe(true);
+  });
+
+  it('shows what each host did over the last minutes, where the can-load line was', async () => {
+    const other = { enabled: false, clients: [], endpoints: [] };
+    const recent = { window_s: 300, turns: 12, turns_per_min: 2.4, read_tps: 48.2, write_tps: 12, total_write_tps: 30 };
+    await show({ endpoints: [{ ...base, recent, installed_models: [{ model: 'Small' }] }] }, other, {});
+    const line = part('hosts')!.querySelector('[data-testid="card-recent"]')!;
+    expect(line.textContent!.replace(/\s+/g, ' ')).toBe('48 read tok/s · 12 write tok/s · 2.4 turns/min');
+    expect(line.getAttribute('title')).toBe('over the last 5 min · wrote 30 tok/s in all, running answers included');
+    expect(part('hosts')!.textContent).not.toContain('can load');
+  });
+
+  it('shows two Saguaros of one machine behind one link as two hosts, each with its own numbers', async () => {
+    const other = { enabled: false, clients: [], endpoints: [] };
+    const behind = (name: string, read: number) => ({ id: name, name, type: 'saguaro', status: 'healthy', loaded_models: [{ model: 'Big', in_use: true }], recent: { window_s: 300, turns: 3, turns_per_min: 0.6, read_tps: read } });
+    const site = { ...base, id: 'p', name: 'box', peer: true, type: 'openai-compatible', hosts: [behind('box-1', 120), behind('box-2', 90)] };
+    await show({ endpoints: [site] }, other, {});
+    const rows = [...part('hosts')!.querySelectorAll('article')].map((c) => [c.getAttribute('aria-label'), c.querySelector('[data-testid="card-recent"]')!.textContent!.replace(/\s+/g, ' ')]);
+    expect(rows).toEqual([['box-1 (via peer box)', '120 read tok/s · 0.6 turns/min'], ['box-2 (via peer box)', '90 read tok/s · 0.6 turns/min']]);
+  });
+
+  it('says when the window holds nothing, and dims the last known speeds with their age', async () => {
+    const other = { enabled: false, clients: [], endpoints: [] };
+    const at = new Date(Date.now() - 2 * 3600e3 - 300e3).toISOString();
+    await show({ endpoints: [{ ...base, recent: { window_s: 300, turns: 0, turns_per_min: 0, last: { read_tps: 48, write_tps: null, at } } }] }, other, {});
+    const line = part('hosts')!.querySelector('[data-testid="card-recent"]')!;
+    expect(line.textContent!.replace(/\s+/g, ' ')).toBe('no turns in the last 5 min · last 48 tok/s read, 2h ago');
+  });
+
+  it('shows the numbers of a host behind a gateway, and none for the gateway itself', async () => {
+    const other = { enabled: false, clients: [], endpoints: [] };
+    const recent = { window_s: 300, turns: 3, turns_per_min: 0.6, read_tps: 120 };
+    const gpu = { id: 'x', name: 'gpu', type: 'saguaro', status: 'healthy', loaded_models: [{ model: 'Big', in_use: true }], recent };
+    const site = { ...base, id: 'p', name: 'site', peer: true, type: 'openai-compatible', hosts: [gpu], recent };
+    await show({ endpoints: [site] }, other, {});
+    const gateway = part('peers')!.querySelector('article')!;
+    expect(gateway.querySelector('[data-testid="card-recent"]')).toBeNull();
+    const line = part('hosts')!.querySelector('[data-testid="card-recent"]')!;
+    expect(line.textContent!.replace(/\s+/g, ' ')).toBe('120 read tok/s · 0.6 turns/min');
+    expect(line.getAttribute('title')).toBe('over the last 5 min');
   });
 
   it('says what is wrong with the config file, and nothing if it is fine', async () => {
@@ -151,7 +191,8 @@ describe('FleetCards', () => {
     for (const text of texts.slice(1)) {
       for (const want of ['paused from here, gets no new requests from this Cholla', `tests ${EVIL}`, 'you may use 3, 1 in use, shared by 2 hosts', 'gets new chats once the hosts before it are 50% full']) expect(text).toContain(want);
     }
-    for (const want of [`via peer ${site.name}`, '2 / 4 places busy', `Big-${EVIL}`, 'level 1 of 1 · in use', 'can load Small', `last load failed: ${EVIL}`, 'memory 32.00 GB of 64.00 GB', 'Saguaro 1.4.5']) expect(texts[1]).toContain(want);
+    for (const want of [`via peer ${site.name}`, '2 / 4 places busy', `Big-${EVIL}`, 'level 1 of 1 · in use', `last load failed: ${EVIL}`, 'memory 32.00 GB of 64.00 GB', 'Saguaro 1.4.5']) expect(texts[1]).toContain(want);
+    expect(texts[1]).not.toContain('can load');
     expect(texts[0]).not.toContain('via');
     expect(texts[2]).toContain('loading Mid');
     expect(cards[1].querySelector('a')!.getAttribute('href')).toBe('https://x.example');

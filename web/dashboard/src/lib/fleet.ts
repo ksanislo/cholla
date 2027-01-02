@@ -1,8 +1,8 @@
 // Pure view logic for the fleet cards: hosts, clients and the model ranking.
 // Every name in here comes from a host or a file, so it is only ever rendered
 // as text, and links are checked again although the backend has done so.
-import type { ClientLoad, DashboardSettings, EndpointLoad, EndpointSummary, HostReport, InstalledModel, ModelRanking, PeerHost, QueueStats, SiteLink } from './types';
-import { fmtBytes } from './format';
+import type { ClientLoad, DashboardSettings, EndpointLoad, EndpointSummary, HostReport, InstalledModel, ModelRanking, PeerHost, QueueStats, RecentPerf, SiteLink } from './types';
+import { fmtAgo, fmtBytes } from './format';
 import { guarded, isObj, num, str } from './runtime';
 
 const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter(isObj) : []);
@@ -160,7 +160,7 @@ export function hostCards(endpoints: EndpointSummary[], queue: QueueStats | null
     return [own, ...(endpoint.hosts ?? []).map((h) => peerHostCard(h, endpoint, own.load, links))];
   });
   const known = cards.some(
-    (c) => c.via || c.endpoint.loaded_models || c.endpoint.host?.version || c.endpoint.paused || c.links.length > 0 || (c.load && c.load.max_active > 0)
+    (c) => c.via || c.endpoint.loaded_models || c.endpoint.host?.version || c.endpoint.paused || c.endpoint.recent || c.links.length > 0 || (c.load && c.load.max_active > 0)
   );
   return known ? cards : cards.filter((c) => c.endpoint.peer);
 }
@@ -180,6 +180,44 @@ export function modelStateText(state: string, e: Pick<EndpointSummary, 'coming_m
   const model = e.coming_model || (state === 'failed' ? e.installed_models?.find((m) => m.error)?.model : undefined);
   if (state === 'failed') return model ? `load failed: ${model}` : 'load failed';
   return model ? `${state} ${model}` : state;
+}
+
+// The window the server measures the numbers over. The constant is the server's one; the page
+// only knows its length, to say whether the window is full or the clock since the start.
+const recentWindowS = 300;
+
+/** The title of a host's numbers: the window, and what the host wrote in all where several answers ran at once. */
+export function recentTitle(p: RecentPerf): string {
+  const window = p.window_s >= recentWindowS ? 'over the last 5 min' : 'since the start';
+  // Only where the line says it: a window of answers that all ended in error has write seconds
+  // but no turns, and a title claiming a rate there would contradict the line under it.
+  return p.total_write_tps === undefined || p.turns === 0 ? window : `${window} · wrote ${speedText(p.total_write_tps)} tok/s in all, running answers included`;
+}
+
+/** What the window has done: one strong number with its dimmed words, read, write, turns. */
+export function recentParts(p: RecentPerf): { number: string; words: string }[] {
+  const parts: { number: string; words: string }[] = [];
+  if (p.read_tps !== undefined) parts.push({ number: speedText(p.read_tps), words: 'read tok/s' });
+  if (p.write_tps !== undefined) parts.push({ number: speedText(p.write_tps), words: 'write tok/s' });
+  parts.push({ number: speedText(p.turns_per_min), words: 'turns/min' });
+  return parts;
+}
+
+/** The last known speeds of a host and how long ago, for a window with nothing in it, or "". */
+export function recentLastText(p: RecentPerf, now: number): string {
+  const last = p.last;
+  if (!last) return '';
+  const speeds: string[] = [];
+  if (last.read_tps != null) speeds.push(`${speedText(last.read_tps)} tok/s read`);
+  if (last.write_tps != null) speeds.push(`${speedText(last.write_tps)} tok/s write`);
+  if (speeds.length === 0) return '';
+  const ago = fmtAgo(last.at, now);
+  return `last ${speeds.join(' and ')}${ago ? `, ${ago}` : ''}`;
+}
+
+/** What a host says when the window has nothing in it. */
+export function recentEmptyText(p: RecentPerf): string {
+  return p.window_s >= recentWindowS ? 'no turns in the last 5 min' : 'no turns since the start';
 }
 
 /** Which linked gateways are from another release than this one, in words, or "". */

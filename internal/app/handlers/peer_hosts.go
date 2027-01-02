@@ -23,6 +23,9 @@ type PeerHostStatus struct {
 	// Status is "unknown" when the gateway has not said anything lately.
 	Status       string                     `json:"status"`
 	LoadedModels []domain.LoadedModelStatus `json:"loaded_models,omitzero"`
+	// Recent is what the gateway there says of the host's speed, or, where it says nothing,
+	// what our own requests through the link showed of the machine that answered.
+	Recent *domain.RecentPerf `json:"recent,omitempty"`
 	PausedStatus
 }
 
@@ -42,6 +45,11 @@ func (a *Application) peerHostStatuses(ctx context.Context, endpoint *domain.End
 			ID: peerHostID(endpointID, host.Name), Name: host.Name, Type: host.Type, Status: host.Status, Places: host.Places,
 			Paused: host.Paused, ComingModel: host.ComingModel,
 			LoadedModels: slices.Clone(host.LoadedModels),
+		}
+		// What the gateway there says of the host's speed. An older one says none, and then
+		// our own requests through the link are all there is, by the machine that answered.
+		if status.Recent = host.Recent; status.Recent == nil {
+			status.Recent = a.requestLog.RecentPerf(endpoint.Name, host.Name)
 		}
 		for j := range status.LoadedModels {
 			// The ranking here counts, as it decides what requests from here ask for.
@@ -101,6 +109,7 @@ func hashPeerHosts(h hash.Hash, hosts []PeerHostStatus) {
 		hashPausedStatus(h, &host.PausedStatus)
 		hashLoadedModels(h, host.LoadedModels)
 		hashReport(h, host.Places)
+		hashRecentPerf(h, host.Recent)
 	}
 }
 
