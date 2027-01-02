@@ -37,20 +37,24 @@ type gateway struct {
 	peer    bool
 	loaded  string // "-" for none
 	rank    string
-	more    string   // a second host, with the model large-chat
-	gone    string   // a name that is not there
-	clients []string // who may use host-1, default: agents and home
+	rename  map[string]string // a host by the name it has in the new settings
+	more    string            // a second host, with the model large-chat
+	gone    string            // a name that is not there
+	clients []string          // who may use host-1, default: agents and home
 	full    bool
 	state   string // of host-1, default: healthy
 	unknown string // what names that it does not know mean, "-" if it does not tell
 }
 
+// called is the name of a host in the settings of this gateway.
+func (g gateway) called(name string) string { return cmp.Or(g.rename[name], name) }
+
 // status is that of every endpoint. A second host is the same with another name.
 func (g gateway) status() string {
 	loaded := map[bool]string{false: `{"model":"small-chat"}`}[g.loaded == "-"]
-	hosts := fmt.Sprintf(`{"name":"host-1","status":%q,"peer":%t,"model_count":%d,"loaded_models":[%s]}`, cmp.Or(g.state, healthy), g.peer, g.models, loaded)
+	hosts := fmt.Sprintf(`{"name":%q,"url":"http://host-1:19001","status":%q,"peer":%t,"model_count":%d,"loaded_models":[%s]}`, g.called("host-1"), cmp.Or(g.state, healthy), g.peer, g.models, loaded)
 	if g.more != "" {
-		hosts += fmt.Sprintf(`,{"name":"host-2","status":%q,"model_count":1,"loaded_models":[]}`, g.more)
+		hosts += fmt.Sprintf(`,{"name":%q,"url":"http://host-2:19002","status":%q,"model_count":1,"loaded_models":[]}`, g.called("host-2"), g.more)
 	}
 	unknown := fmt.Sprintf(`,"unknown_names":{"answered_by":%q}`, g.unknown)
 	if g.unknown == "-" {
@@ -65,9 +69,9 @@ func (g gateway) catalogue() string {
 		clients = []string{"agents", "home"}
 	}
 	list, _ := json.Marshal(clients)
-	hosts, second, models := fmt.Sprintf(`{"name":"host-1","clients":%s}`, list), "", ""
+	hosts, second, models := fmt.Sprintf(`{"name":%q,"clients":%s}`, g.called("host-1"), list), "", ""
 	if g.more != "" {
-		hosts += `,{"name":"host-2","clients":["agents"]}`
+		hosts += fmt.Sprintf(`,{"name":%q,"clients":["agents"]}`, g.called("host-2"))
 		second = `,{"state":"absent"}`
 		models = `,{"name":"large-chat","marks":[{"state":"absent"},{"state":"installed"}]}`
 	}
@@ -378,6 +382,38 @@ func TestTrial_Compare(t *testing.T) {
 	assert.Equal(t, 1, trial.Run(t.Context()), out.String())
 	assert.Contains(t, out.String(), "BAD   the name old-name is gone", "accepting one thing hides no other")
 	assert.Contains(t, out.String(), "sum   NOT compared or tried: the host host-2: it is gone")
+}
+
+// A host that is only renamed is no host that is gone, and what it offers is still compared, under
+// the name it has now.
+func TestTrial_ARenamedHost(t *testing.T) {
+	t.Parallel()
+	two := gateway{models: 1, places: 2, more: healthy}
+	renamed := func(change func(*gateway)) gateway {
+		g := two
+		g.rename = map[string]string{"host-2": "host-9"}
+		change(&g)
+		return g
+	}
+	const note = "the host host-2 is now called host-9"
+	// Without the new name the models of host-2 would be looked for at a host that is not there.
+	trial, _ := prepared(t, renamed(func(*gateway) {}), two)
+	c := trial.compare(t.Context())
+	assert.Empty(t, c.wrong)
+	assert.Empty(t, c.left)
+	assert.Equal(t, []string{note}, c.notes)
+
+	// The new name hides nothing: what is wrong at it is still found.
+	trial, _ = prepared(t, renamed(func(g *gateway) { g.more = "offline" }), two)
+	c = trial.compare(t.Context())
+	assert.Equal(t, []string{"host-9 is offline", "no model large-chat"}, c.wrong)
+	assert.Equal(t, []string{note}, c.notes)
+
+	// What is said, and not only collected.
+	trial, out := prepared(t, renamed(func(*gateway) {}), two)
+	assert.Zero(t, trial.Run(t.Context()), out.String())
+	assert.Contains(t, out.String(), "note  "+note, out.String())
+	assert.NotContains(t, out.String(), "is gone", out.String())
 }
 
 func TestTrial_Ranks(t *testing.T) {

@@ -564,7 +564,8 @@ part_compare() { # a difference that would break clients
   finds "a host is missing, and an alias is misspelt" "BAD   the host host-2 is gone"
   ok "  the model" grep "BAD   no model large-chat" /tmp/last; ok "  the alias" grep "BAD   the name old-name is gone" /tmp/last
   again; without 's/name: host-2, \(.*\)19002/name: host-9, \119002/'; without 's/"old-name"/"typo-name"/' ranking.yaml
-  finds "a new host hides nothing" "BAD   the name old-name is gone"; ok "  it is named" grep "NOT compared or tried: the host host-9: it is new" /tmp/last
+  finds "a renamed host hides nothing" "BAD   the name old-name is gone"; ok "  it is said that it is only renamed" grep "note  the host host-2 is now called host-9" /tmp/last
+  ok "  and not taken for a new one" bash -c "! grep 'the host host-9: it is new' /tmp/last"
   again; without 's/{name: agents,/{name: another,/'
   finds "a client is missing" "BAD   the client agents is gone"
   again; without 's/{name: agents,/{name: agents, keychain: {host-1: {shared: true}},/'

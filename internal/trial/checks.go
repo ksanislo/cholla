@@ -26,6 +26,7 @@ import (
 // host is what an endpoint's status says, as far as two gateways can be compared by it.
 type host struct {
 	Name         string `json:"name"`
+	URL          string `json:"url"` // without any key of its own, as the status says it
 	Status       string `json:"status"`
 	LoadedModels []struct {
 		Model string `json:"model"`
@@ -102,6 +103,9 @@ func (t *Trial) hosts(ctx context.Context) {
 		t.leftOut("everything: there is no live one")
 	} else {
 		t.verdict("hosts, clients, models, names, places and contexts are as live", c.wrong)
+	}
+	for _, text := range c.notes {
+		t.notef("%s", text)
 	}
 	for _, text := range c.left {
 		t.leftOut(text)
