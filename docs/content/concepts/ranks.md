@@ -1,7 +1,7 @@
 ---
 title: Ranks - Which Request Goes First
 description: What the ranks 0 to 9 of a request mean in Olla and on its hosts, who sets them, and how 7 differs from 8 and 9.
-keywords: olla rank, priority, max_rank, urgent requests, pause, queue order
+keywords: olla rank, priority, max_rank, urgent requests, first token, pause, queue order
 ---
 
 # Ranks
@@ -30,12 +30,25 @@ Most of this needs the [queue](queueing.md). Without it nobody waits in Olla, an
 | Everything is full | [Goes ahead](queueing.md#overtake) of an answer with a lower rank, which is paused and goes on later | The same. 9 also pauses an 8, and nobody pauses a 9 |
 | Others have waited for a host for long | Comes before all that were sent with 6 or less, however long they have waited | The same. Nobody rises to 7, 8 or 9 by waiting |
 | An older Saguaro, without `priority_range` | Pauses nobody | Pause answers up to 7. 9 does not pause an 8 |
+| Several hosts have a free place and hold the model | The order of the day decides | The host that would give the first token soonest takes it. See [below](#soonest) |
 
 Waiting raises a request by one rank a minute ([`age_step`](queueing.md#the-queue)), but only up to 6. One of rank 2 that has waited for four minutes is therefore equal to a new 6 and comes first, while a new 7 comes before both. One that was sent with 7, 8 or 9 keeps its rank, so those three are only ever given on purpose. If enough requests of rank 7 to 9 come to keep every host busy, the others wait until `max_wait` is over and then get a `503`.
 
 Pausing needs a [Saguaro](../integrations/backend/saguaro.md#priority), where the key that Olla uses may reach that rank, and an answer that is streamed. Which answer pauses, and how soon after it has last gone on, is up to the host.
 
 Keep 8 and 9 for requests that somebody waits for. If everything is urgent, nothing is.
+
+## The host that answers soonest {#soonest}
+
+An urgent request (8 or 9) does not always go to the host that the order of the day would name. When several of them have a free place and hold the model, Olla asks what the requests that already ran on each host cost, and sends it where the first token would come soonest. Somebody waits for that answer, so there the time before it counts more than the order.
+
+The guess for one host is the time to read what is not already cached, at the speed the requests there have shown, plus the wait that a host of that busyness has shown. Nothing is guessed from a host's name, its priority or a setting: only what its own requests took, over the last ten minutes.
+
+The order of the day is kept unless the other host is clearly better: at least 0.3 seconds sooner and more than a quarter of what the order would have taken. Two hosts near one another would otherwise take turns with every request. Where fewer than five requests of that model have run on the host the order would have chosen, nothing is changed either, as there is not enough there to go by. A prompt that a host has cached costs it little, so a chat that goes back to the host it was on stays there.
+
+`prefer_hosts` and a [client's](clients.md) own order of hosts still come first, and so does a host that is paused or held back: this only picks among the hosts the rest have already left. Ranks 0 to 7 are never affected.
+
+The answer says which host took it, in `X-Olla-Routing-Reason`, as `soonest_first_token: 0.42s of 1.90s`: how soon the first token would have come there, and on the host the order named.
 
 ## Who sets it
 
