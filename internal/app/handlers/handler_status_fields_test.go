@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -95,11 +97,12 @@ func TestEndpointsStatusHandler_AdditiveFields(t *testing.T) {
 	assert.Equal(t, int64(0), idle.ActiveConnections)
 }
 
-// Every endpoint names its class, whether the config says one or not.
+// Every endpoint names its class to whoever runs Olla, whether the config says one or not, and
+// a client is told neither the class nor the mark that says the same about the capacity plan.
 func TestEndpointsStatusHandler_LoadClass(t *testing.T) {
 	endpoints := []*domain.Endpoint{
 		{Name: "fast", Type: "ollama", URLString: "http://fast:11434", Status: domain.StatusHealthy, Priority: 100, LoadClass: domain.ClassAllFirst},
-		{Name: "plain", Type: "ollama", URLString: "http://plain:11434", Status: domain.StatusHealthy, Priority: 100},
+		{Name: "plain", Type: "ollama", URLString: "http://plain:11434", Status: domain.StatusHealthy, Priority: 100, JoinAtPercent: 50},
 	}
 	app := &Application{
 		repository:     &mockStatusEndpointRepository{endpoints: endpoints},
@@ -107,19 +110,37 @@ func TestEndpointsStatusHandler_LoadClass(t *testing.T) {
 		modelRegistry:  &mockStatusModelRegistry{},
 	}
 
-	var raw map[string]any
-	w := httptest.NewRecorder()
-	app.endpointsStatusHandler(w, httptest.NewRequest(http.MethodGet, "/internal/status/endpoints", nil))
-	require.NoError(t, json.NewDecoder(w.Body).Decode(&raw))
-	list, _ := raw["endpoints"].([]any)
-	require.Len(t, list, 2)
+	classes := func(ctx context.Context) map[string]string {
+		var raw map[string]any
+		w := httptest.NewRecorder()
+		app.endpointsStatusHandler(w, httptest.NewRequest(http.MethodGet, "/internal/status/endpoints", nil).WithContext(ctx))
+		require.NoError(t, json.NewDecoder(w.Body).Decode(&raw))
+		list, _ := raw["endpoints"].([]any)
+		require.Len(t, list, 2)
 
-	classes := map[string]string{}
-	for _, entry := range list {
-		first, _ := entry.(map[string]any)
-		classes[first["name"].(string)], _ = first["load_class"].(string)
+		got := map[string]string{}
+		for _, entry := range list {
+			first, _ := entry.(map[string]any)
+			class, hasClass := first["load_class"].(string)
+			mark, hasMark := first["join_at_percent"]
+			name := first["name"].(string)
+			switch {
+			case hasClass && hasMark:
+				got[name] = class + "/" + fmt.Sprint(mark)
+			case hasClass:
+				got[name] = class
+			case hasMark:
+				got[name] = fmt.Sprint(mark)
+			default:
+				got[name] = ""
+			}
+		}
+		return got
 	}
-	assert.Equal(t, map[string]string{"fast": "all-first", "plain": "normal"}, classes)
+
+	assert.Equal(t, map[string]string{"fast": "all-first", "plain": "normal/50"}, classes(t.Context()))
+	bob := &domain.Client{Name: "bob", Keychain: map[string]domain.ClientCredential{"fast": {}, "plain": {}}}
+	assert.Equal(t, map[string]string{"fast": "", "plain": ""}, classes(domain.WithClient(t.Context(), bob)))
 }
 
 // The sanitised URL field must not echo userinfo or query strings even when

@@ -48,8 +48,9 @@ type EndpointSummary struct {
 	// Page is where this visitor finds the host's own page here, if there is one for them.
 	Page string `json:"page,omitempty"`
 	// LoadClass is the class of the endpoint: when it gets new chats by its class rather than
-	// by a priority and a mark. Every endpoint has one, the normal one by default.
-	LoadClass string `json:"load_class"`
+	// by a priority and a mark. Every endpoint has one, the normal one by default. It says the
+	// same as join_at_percent about the capacity plan, so a client is not shown it either.
+	LoadClass string `json:"load_class,omitempty"`
 	PausedStatus
 	// LoadedModels is absent for an endpoint that does not report them, and empty for one
 	// that has none loaded.
@@ -120,6 +121,7 @@ func (a *Application) endpointsStatusHandler(w http.ResponseWriter, r *http.Requ
 		summary.Page = a.machinePath(r, endpoint)
 		if domain.ClientFrom(ctx) == nil {
 			summary.JoinAtPercent = endpoint.JoinAtPercent
+			summary.LoadClass = endpoint.LoadClass.String()
 			// The records are kept by the endpoint's name, which two endpoints may share;
 			// a linked gateway has no line of its own, its hosts have theirs.
 			if !endpoint.Peer {
@@ -192,7 +194,6 @@ func (a *Application) buildEndpointSummaryOptimised(endpoint *domain.Endpoint, s
 		Type:              endpoint.Type,
 		Status:            endpoint.Status.String(),
 		Priority:          endpoint.Priority,
-		LoadClass:         endpoint.LoadClass.String(),
 		ID:                endpointID,
 		URL:               sanitiseDisplayURL(url),
 		Peer:              endpoint.Peer,
