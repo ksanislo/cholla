@@ -135,6 +135,66 @@ func TestDeclined_Saguaro(t *testing.T) {
 	}
 }
 
+// A refusal of one of the errors of 1.4.5-beta.3 keeps what the host said: its own status, its
+// Retry-After and its body, and no host having had the request, so that a gateway calling this
+// one may try elsewhere and its client gets one clear 503.
+func TestSaguaroRefusal_KeepsItsMeaning(t *testing.T) {
+	host := &domain.Endpoint{Name: "s", URLString: "http://s", Type: domain.ProfileSaguaro, Availability: domain.NewAvailability(nil, false, 0)}
+	host.Availability.SetInstalled([]domain.InstalledModel{{Name: "m", Loaded: true}})
+	// What the host reports of what it has loaded is what keeps this from being taken for a
+	// load of the model. A report older than backendMaxAge says nothing, and then a load is
+	// expected as for any other refusal (TestNoteLoad_NoRoomOnTheCard).
+	host.Availability.SetBackend(domain.BackendState{At: time.Now(), Loaded: []string{"m"}})
+	stats := &ports.RequestStats{Model: "m"}
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"m"}`))
+	err := retryHandlerWith(proxyconfig.RetryPolicy{}).ExecuteWithRetry(t.Context(), httptest.NewRecorder(), r,
+		[]*domain.Endpoint{host}, &firstSelector{}, stats,
+		func(_ context.Context, _ http.ResponseWriter, req *http.Request, e *domain.Endpoint, _ *ports.RequestStats) error {
+			resp := answer(http.StatusServiceUnavailable, "5", refusal(noRoomCode, saidFalse))
+			defer func() { _ = resp.Body.Close() }()
+			resp.Request = req
+			return retryHandlerWith(proxyconfig.RetryPolicy{}).Declined(resp, e)
+		})
+
+	refused, ok := errors.AsType[*RefusalError](err)
+	if !ok {
+		t.Fatalf("got %v, want the host's own refusal", err)
+	}
+	if !errors.Is(err, ErrUnavailable) || refused.Status != http.StatusServiceUnavailable {
+		t.Errorf("got %v at %d", err, refused.Status)
+	}
+	if got := refused.Header.Get(headerRetryAfter); got != "5" {
+		t.Errorf("Retry-After %q, want the one the host asked for", got)
+	}
+	if string(refused.Body) != refusal(noRoomCode, saidFalse) {
+		t.Errorf("the body is %q", refused.Body)
+	}
+	if stats.Attempted {
+		t.Error("no host had the request, so a calling gateway may try elsewhere")
+	}
+	if host.Availability.Swapping() || len(host.Availability.Holds()) > 0 {
+		t.Error("nothing is expected of the host now")
+	}
+
+	// The same, seen from the gateway that calls this one: its mark is what says that no host
+	// there had the request, and the wait it asked for is kept.
+	peer := &domain.Endpoint{Name: "p", URLString: "http://p", Peer: true}
+	got := answer(http.StatusServiceUnavailable, "9", `{"error":{"message":"every host is full"}}`)
+	defer func() { _ = got.Body.Close() }()
+	got.Header.Set(constants.HeaderXOllaUnserved, "true")
+	kept := retryHandlerWith(proxyconfig.RetryPolicy{}).Declined(got, peer)
+	if !errors.Is(kept, ErrPeerUnserved) {
+		t.Errorf("got %v, want the peer's refusal", kept)
+	}
+	peerRefusal, ok := errors.AsType[*RefusalError](kept)
+	if !ok {
+		t.Fatalf("got %v, want the peer's refusal", kept)
+	}
+	if after := peerRefusal.Header.Get(headerRetryAfter); after != "9" {
+		t.Errorf("Retry-After %q is lost", after)
+	}
+}
+
 // A Saguaro that does not switch for a request says so with a 409. Another host may have the
 // model, and waiting for this one does not help.
 func TestSaguaroWontSwitch(t *testing.T) {
