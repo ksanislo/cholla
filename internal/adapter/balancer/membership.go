@@ -23,6 +23,9 @@ func (a *Admission) MembersChanged() {
 		if load.limits = current; !valid {
 			load.end(domain.ErrClientRemoved())
 		}
+		// A client that has left its group leaves its counts now, and not at its next request,
+		// so that the group can be forgotten once what it held has ended.
+		a.setGroup(load, current, valid)
 	}
 	if a.cfg.Enabled {
 		now := time.Now()

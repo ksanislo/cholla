@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/thushan/olla/internal/config"
 	"github.com/thushan/olla/internal/core/domain"
@@ -120,6 +121,27 @@ func TestAdmission_LimitGroup(t *testing.T) {
 			g.assertIdle()
 		})
 	})
+	// A client that has left its group in the config leaves its counts there too, so that the
+	// group is forgotten once what it held has ended, and a group of the same name later does
+	// not take up where the old one left off.
+	t.Run("a client that leaves the group", func(t *testing.T) {
+		g := newGate(t, config.QueueConfig{}, false, 9, 9, 9)
+		g.report("m", "m", "m")
+		alice := &domain.Client{Name: "alice", Group: shared(2, nil), Keychain: everyHost()}
+		domain.NewClientAccount(alice)
+		running := g.take(as(modelCtx(t, "m"), alice), "a")
+		require.Contains(t, g.groups, "shared")
+
+		alone := &domain.Client{Name: "alice", Keychain: everyHost()}
+		domain.NewClientAccount(alone)
+		alice.Account().Update(alone)
+		g.MembersChanged()
+		require.Contains(t, g.groups, "shared", "what it runs still counts")
+		running.Release()
+		g.MembersChanged()
+		require.Empty(t, g.groups, "nothing of the group is left")
+	})
+
 	t.Run("a change of the group takes effect", func(t *testing.T) {
 		g := newGate(t, config.QueueConfig{}, false, 9, 9, 9)
 		g.report("m", "m", "m")

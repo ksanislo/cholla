@@ -339,6 +339,11 @@ func (a *Admission) load(client *domain.Client) *clientLoad {
 // of the one it was in when the client no longer names any. The caller holds the lock.
 func (a *Admission) bind(load *clientLoad, client *domain.Client) {
 	current, valid := client.Current()
+	a.setGroup(load, current, valid)
+}
+
+// setGroup is bind for a client that has already been looked up. The caller holds the lock.
+func (a *Admission) setGroup(load *clientLoad, current *domain.Client, valid bool) {
 	if !valid {
 		return // an old request must not move its group
 	}
