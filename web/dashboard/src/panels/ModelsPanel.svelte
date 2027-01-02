@@ -40,7 +40,7 @@
     { key: 'quant', label: 'Quant', sortable: true, hideNarrow: true },
     { key: 'context', label: 'Context', sortable: true, num: true, align: 'right', hideNarrow: true, title: 'The longest chat in tokens, as a range where endpoints differ' },
     { key: 'images', label: 'Images', sortable: true, num: true, hideNarrow: true, title: 'Whether it reads pictures' },
-    ...hosts.map((h) => ({ key: `on:${h.id}`, label: h.name, note: columnNote(h), sortable: true, num: true, cls: 'model-host', title: h.via ? `A host behind the linked gateway ${h.via}` : h.peer ? 'A linked gateway, with all its hosts' : undefined })),
+    ...hosts.map((h) => ({ key: `on:${h.id}`, label: h.name, note: columnNote(h), sortable: true, num: true, cls: 'model-host', title: h.via ? `An endpoint behind the linked gateway ${h.via}` : h.peer ? 'A linked gateway, with all its endpoints' : undefined })),
   ]);
 
   // undefined is what is not known, which the table puts last either way.
