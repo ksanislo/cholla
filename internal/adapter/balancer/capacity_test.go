@@ -57,7 +57,10 @@ func TestLeastBusy(t *testing.T) {
 	}{
 		{name: "the smaller share, not the smaller number", active: []int64{5, 0}, limits: []int{12, 2}, want: "b"},
 		{name: "share over number", active: []int64{4, 1}, limits: []int{12, 2}, want: "a"},
-		{name: "equal shares", active: []int64{6, 1}, limits: []int{12, 2}, want: "ab"},
+		{name: "equal shares", active: []int64{6, 1}, limits: []int{12, 2}, want: "b"},
+		{name: "equal shares, the smaller first in the list", active: []int64{1, 6}, limits: []int{2, 12}, want: "a"},
+		{name: "equal shares of equal size", active: []int64{1, 1}, limits: []int{2, 2}, want: "ab"},
+		{name: "all idle", active: []int64{0, 0}, limits: []int{12, 2}, want: "ab"},
 		{name: "an unknown limit", active: []int64{5, 0}, limits: []int{12, 0}, want: "ab"},
 	} {
 		p, endpoints, got := NewPrioritySelector(NewTestStatsCollector()), []*domain.Endpoint{}, ""

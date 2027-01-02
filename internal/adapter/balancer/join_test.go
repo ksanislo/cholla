@@ -43,9 +43,11 @@ func TestJoin_AtTheMark(t *testing.T) {
 		{"below the mark", []int{16, 2}, []int{0, 50}, []int{7, 0}, "a"},
 		{"at the mark", []int{16, 2}, []int{0, 50}, []int{8, 0}, "b"},
 		{"it is the fuller one then", []int{16, 2}, []int{0, 50}, []int{9, 2}, "a"},
-		{"and the emptier one again", []int{16, 2}, []int{0, 50}, []int{12, 1}, "b"},
+		// Its second place waits for all of a, although b is the emptier by share.
+		{"and the emptier one, but not its second place", []int{16, 2}, []int{0, 50}, []int{12, 1}, "a"},
 		{"equal shares", []int{16, 2}, []int{0, 50}, []int{8, 1}, "a"},
-		{"a small host with a big one behind it", []int{2, 16}, []int{0, 50}, []int{1, 7}, "b"},
+		// With 7 of 16 running, its next is the eighth place, which opens at 73 % of a.
+		{"a small host with a big one behind it", []int{2, 16}, []int{0, 50}, []int{1, 7}, "a"},
 		{"all places of the others count", []int{16, 2, 4}, []int{0, 0, 50}, []int{8, 0, 0}, "a"},
 		{"of two hosts", []int{16, 2, 4}, []int{0, 0, 50}, []int{9, 0, 0}, "c"},
 		{"without the setting", []int{16, 2}, nil, []int{15, 0}, "a"},
@@ -156,7 +158,8 @@ func TestJoin_Peer(t *testing.T) {
 		{"below the mark", 0, 2, 3, "a"},
 		{"at the mark", 0, 2, 4, "b"},
 		{"half of what it has for us is in use", 1, 1, 4, "a"},
-		{"and the main host is fuller", 1, 1, 5, "b"},
+		// What it has left is its second place, which waits for all of a.
+		{"and the main host is fuller", 1, 1, 5, "a"},
 		{"nothing left there", 0, 0, 7, "a"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -308,6 +311,164 @@ func TestJoin_NeverBelowTheMark(t *testing.T) {
 	})
 }
 
+// a holds the 18 places of the others in these tests, and b joins at 50, so b opens its
+// places at 50, 67, 83 and 100 % of a, one after the other.
+func joinStep(t *testing.T, places int) *gate {
+	t.Helper()
+	g := joinGate(t, []int{18, places, 0}, []int{0, 50, 0})
+	return g
+}
+
+// An endpoint fills up one place at a time, so that two chats at once do not make a slow
+// host slow for both.
+func TestJoin_OnePlaceAtATime(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		places  int
+		running [2]int // on a and on b
+		want    string
+	}{
+		{"one place, an empty a", 1, [2]int{0, 0}, "a"},
+		{"one place, below the mark", 1, [2]int{8, 0}, "a"},
+		{"one place, at the mark", 1, [2]int{9, 0}, "b"},
+		{"one place, the others nearly full", 1, [2]int{17, 0}, "b"},
+		{"one place, the others full", 1, [2]int{18, 0}, "b"},
+		{"two places, the first", 2, [2]int{9, 0}, "b"},
+		{"two places, the second waits for all of them", 2, [2]int{9, 1}, "a"},
+		{"two places, still waiting", 2, [2]int{17, 1}, "a"},
+		{"two places, the second at last", 2, [2]int{18, 1}, "b"},
+		{"four places, short of the second", 4, [2]int{11, 1}, "a"},
+		{"four places, the second at 67 %", 4, [2]int{12, 1}, "b"},
+		{"four places, short of the third", 4, [2]int{14, 2}, "a"},
+		{"four places, the third at 83 %", 4, [2]int{15, 2}, "b"},
+		{"four places, the fourth waits", 4, [2]int{17, 3}, "a"},
+		{"four places, the fourth at last", 4, [2]int{18, 3}, "b"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				g := joinStep(t, tt.places)
+				g.running(g.endpoints[0].Name, tt.running[0])
+				g.running(g.endpoints[1].Name, tt.running[1])
+				if got := g.next(modelCtx(t, "m")); got != tt.want {
+					t.Errorf("with the queue: %s, want %s", got, tt.want)
+				}
+				// The same when nobody says what is loaded.
+				g.selector.loadedModels = nil
+				live := g.live()
+				if got, err := g.selector.Select(modelCtx(t, "m"), live); err != nil || got.Name != tt.want {
+					t.Errorf("without reports: %v, %v, want %s", got, err, tt.want)
+				}
+			})
+		})
+	}
+}
+
+// A chat that is at home keeps going there for its second turn as well; the marks of the
+// higher places are for coming in, not for keeping a chat from where it is.
+func TestJoin_AChatAtHomeKeepsGoing(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := joinStep(t, 2)
+		g.running("a", 9) // at the mark, so that the chat may go to b
+		ctx := session(modelCtx(t, "m"), "k")
+		g.take(ctx, "b").Release()
+		g.running("b", 1)
+		if got := g.next(ctx); got != "b" {
+			t.Errorf("the chat is on %s, want b although its second place is not open", got)
+		}
+		if got := g.next(session(modelCtx(t, "m"), "other")); got != "a" {
+			t.Errorf("a new chat is on %s, want the emptier a", got)
+		}
+	})
+}
+
+// A request that only one endpoint can answer is never held back, whatever the others are
+// at: the place is open.
+func TestJoin_WhenTheOthersCannotAnswer(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := joinStep(t, 2)
+		g.endpoints[0].Availability = domain.NewAvailability(nil, false, 0)
+		g.endpoints[0].Availability.SetBackend(domain.BackendState{At: time.Now(), Loaded: []string{"m"}, ContextUse: &domain.ContextUse{AsOf: time.Now(), Total: 1000, Active: 900}})
+		place, err := g.Admit(modelCtx(t, "m"), &domain.Ticket{NoWait: true, Tokens: 500}, g.endpoints)
+		if err != nil || place.Endpoint.Name != "b" {
+			t.Errorf("%v, %v, want b although a is empty", place, err)
+			return
+		}
+		place.Release()
+	})
+}
+
+// One that is held back waits for its turn, and so does the one behind it; neither makes a
+// request wait or fail.
+func TestJoin_OneAfterAnother(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		running [2]int // on a and on b
+		want    string
+	}{
+		{"neither has joined", [2]int{8, 0}, "a"},
+		{"the first one", [2]int{9, 0}, "b"},
+		{"then the second, once the two together are half full", [2]int{9, 1}, "c"},
+		{"and the first again", [2]int{18, 0}, "b"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				g := joinGate(t, []int{18, 2, 2}, []int{0, 50, 50})
+				g.running("a", tt.running[0])
+				g.running("b", tt.running[1])
+				if got := g.next(modelCtx(t, "m")); got != tt.want {
+					t.Errorf("got %s, want %s", got, tt.want)
+				}
+			})
+		})
+	}
+}
+
+// The whole row from an empty fleet to a full one: a slow host with 16 places, a fast one
+// with 2 at the same priority beside it, and a third with 2 that joins at 50.
+func TestJoin_ARowOfChats(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := joinGate(t, []int{16, 2, 2}, []int{0, 0, 50})
+		g.endpoints[1].Priority = g.endpoints[0].Priority // the fast one is as good as the slow
+		var row []string
+		for range 20 {
+			place, err := g.Admit(modelCtx(t, "m"), &domain.Ticket{NoWait: true}, g.endpoints)
+			if err != nil {
+				t.Fatalf("only %d of 20 places went: %v", len(row), err)
+			}
+			row = append(row, place.Endpoint.Name)
+		}
+		t.Logf("the row: %v", row)
+		chats := map[string][]int{}
+		for i, name := range row {
+			chats[name] = append(chats[name], i)
+		}
+		// what was running on the slow and the fast one before chat number i
+		before := func(i int) (slow, fast int) {
+			for _, name := range row[:i] {
+				switch name {
+				case "a":
+					slow++
+				case "b":
+					fast++
+				}
+			}
+			return slow, fast
+		}
+		if len(chats["b"]) < 2 || chats["b"][0] > 1 {
+			t.Errorf("the fast one took %d chats early, want its first at once: %v", len(chats["b"]), chats["b"])
+		}
+		if slow, _ := before(chats["b"][1]); slow != 8 {
+			t.Errorf("the fast one took its second chat with %d of 16 on the slow one", slow)
+		}
+		if slow, fast := before(chats["c"][0]); slow+fast != 9 {
+			t.Errorf("the joiner took its first chat with %d of 18 on the others", slow+fast)
+		}
+		if slow, fast := before(chats["c"][1]); slow+fast != 18 {
+			t.Errorf("the joiner took its second chat with %d of 18 on the others", slow+fast)
+		}
+	})
+}
+
 func TestJoin_ALoadGoesByPriority(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		g := joinGate(t, []int{16, 2}, []int{0, 50})
@@ -315,6 +476,20 @@ func TestJoin_ALoadGoesByPriority(t *testing.T) {
 		g.running("a", 1) // something that is not in its list
 		if got := g.next(modelCtx(t, "m")); got != "a" {
 			t.Errorf("%s loads the model, want a", got)
+		}
+	})
+}
+
+// Without a limit there are no places to fill one by one, and with a single one there is only the first.
+func TestJoin_WithoutPlacesToCount(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		g := joinGate(t, []int{18, 9, 0}, []int{0, 50, 0})
+		b := g.endpoints[1]
+		b.MaxActive, b.ReservedSlots = 0, 0
+		g.running("a", 9)
+		g.running("b", 1)
+		if got := g.next(modelCtx(t, "m")); got != "b" {
+			t.Errorf("without a limit, one chat running there: %s, want b", got)
 		}
 	})
 }
