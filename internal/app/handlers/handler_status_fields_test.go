@@ -95,6 +95,33 @@ func TestEndpointsStatusHandler_AdditiveFields(t *testing.T) {
 	assert.Equal(t, int64(0), idle.ActiveConnections)
 }
 
+// Every endpoint names its class, whether the config says one or not.
+func TestEndpointsStatusHandler_LoadClass(t *testing.T) {
+	endpoints := []*domain.Endpoint{
+		{Name: "fast", Type: "ollama", URLString: "http://fast:11434", Status: domain.StatusHealthy, Priority: 100, LoadClass: domain.ClassAllFirst},
+		{Name: "plain", Type: "ollama", URLString: "http://plain:11434", Status: domain.StatusHealthy, Priority: 100},
+	}
+	app := &Application{
+		repository:     &mockStatusEndpointRepository{endpoints: endpoints},
+		statsCollector: &mockStatusStatsCollector{},
+		modelRegistry:  &mockStatusModelRegistry{},
+	}
+
+	var raw map[string]any
+	w := httptest.NewRecorder()
+	app.endpointsStatusHandler(w, httptest.NewRequest(http.MethodGet, "/internal/status/endpoints", nil))
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&raw))
+	list, _ := raw["endpoints"].([]any)
+	require.Len(t, list, 2)
+
+	classes := map[string]string{}
+	for _, entry := range list {
+		first, _ := entry.(map[string]any)
+		classes[first["name"].(string)], _ = first["load_class"].(string)
+	}
+	assert.Equal(t, map[string]string{"fast": "all-first", "plain": "normal"}, classes)
+}
+
 // The sanitised URL field must not echo userinfo or query strings even when
 // the configured endpoint URL contained them (defence in depth alongside the
 // config-time rejection in discovery.validateEndpointConfig).

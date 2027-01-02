@@ -57,4 +57,10 @@ func ParseLoadClass(word string) (LoadClass, bool) {
 	return ClassNormal, false
 }
 
-func (c LoadClass) String() string { return string(c) }
+// String names the class. An endpoint that says nothing is the normal one.
+func (c LoadClass) String() string {
+	if c == "" {
+		return string(ClassNormal)
+	}
+	return string(c)
+}

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { allowedText, endpointsUp, hostCards, installedText, isWebUrl, levelText, looseLinks, modelStateText, parseQueue, parseSettings, partyOf, partyText, places, rankingLevels, recentEmptyText, recentLastText, recentParts, recentTitle, shortWait, typeText, unansweredTasks } from './fleet';
+import { allowedText, classText, endpointsUp, hostCards, installedText, isWebUrl, levelText, looseLinks, modelStateText, parseQueue, parseSettings, partyOf, partyText, places, rankingLevels, recentEmptyText, recentLastText, recentParts, recentTitle, shortWait, typeText, unansweredTasks } from './fleet';
 import type { EndpointSummary, ModelRanking, RecentPerf, SiteLink } from './types';
 
 const host = (name: string, extra: Partial<EndpointSummary> = {}): EndpointSummary => ({
@@ -74,6 +74,17 @@ describe('places', () => {
     const over = places(load('a', { running: 6, others: 2, reserved_slots: 1 }));
     expect(over.own + over.others + over.reserved).toBe(100);
     expect(places(load('a', { max_active: 0, running: 2 })).text).toBe('2');
+  });
+});
+
+describe('classText', () => {
+  it('says when a classed host gets new chats, and nothing for the normal one', () => {
+    expect(classText({ load_class: 'all-first' })).toBe('gets every new chat while it has a place');
+    expect(classText({ load_class: 'front-loaded' })).toBe('gets new chats before the normal ones, one place at a time');
+    expect(classText({ load_class: 'rear-loaded' })).toBe('gets new chats once the hosts before it are half full');
+    expect(classText({ load_class: 'all-last' })).toBe('gets a new chat only when every other host is full');
+    expect(classText({ load_class: 'normal' })).toBe('');
+    expect(classText({})).toBe('');
   });
 });
 

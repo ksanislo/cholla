@@ -7,7 +7,7 @@
   import { overview } from '../lib/stores/overview.svelte';
   import { queue } from '../lib/stores/queue.svelte';
   import { settings } from '../lib/stores/settings.svelte';
-  import { allowedText, cardsText, clientLabel, hardwareText, hostCards, levelText, loadText, looseLinks, modelStateText, nameVia, partyOf, partyText, pausedText, places, rankingLevels, recentEmptyText, recentLastText, recentParts, recentTitle, shortWait, unansweredTasks, versionWarning, dayText, viaText } from '../lib/fleet';
+  import { allowedText, cardsText, classText, clientLabel, hardwareText, hostCards, levelText, loadText, looseLinks, modelStateText, nameVia, partyOf, partyText, pausedText, places, rankingLevels, recentEmptyText, recentLastText, recentParts, recentTitle, shortWait, unansweredTasks, versionWarning, dayText, viaText } from '../lib/fleet';
   import { fmtAgo, fmtClock, fmtDuration, fmtInt } from '../lib/format';
   import { issueList } from '../lib/herd';
   import { jumpToEndpoint } from '../lib/jump-to-endpoint';
@@ -182,6 +182,10 @@
 
           {#if (via ?? e).join_at_percent && !linkOnly}
             <div class="card-dim">gets new chats once the hosts before it are {(via ?? e).join_at_percent}% full</div>
+          {/if}
+
+          {#if classText(via ?? e) && !linkOnly}
+            <div class="card-dim">{classText(via ?? e)}</div>
           {/if}
 
           {#if hardwareText(e.host) && !linkOnly}

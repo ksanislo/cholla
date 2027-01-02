@@ -54,10 +54,13 @@ type EndpointSummary struct {
 	// Hosts are those behind a linked gateway, if it shows them.
 	Hosts []PeerHostStatus `json:"hosts,omitempty"`
 	// JoinAtPercent is the setting of that name. A client is not shown it.
-	JoinAtPercent int   `json:"join_at_percent,omitempty"`
-	Priority      int   `json:"priority"`
-	ModelCount    int   `json:"model_count"`
-	RequestCount  int64 `json:"request_count"`
+	JoinAtPercent int `json:"join_at_percent,omitempty"`
+	// LoadClass is the class of the endpoint: when it gets new chats by its class rather than
+	// by a priority and a mark. Every endpoint has one, the normal one by default.
+	LoadClass    string `json:"load_class"`
+	Priority     int    `json:"priority"`
+	ModelCount   int    `json:"model_count"`
+	RequestCount int64  `json:"request_count"`
 	// Additive dashboard fields, existing fields above are unchanged.
 	// min/max latency follow the same plain-zero convention as RequestCount
 	// for no-traffic endpoints; avg_latency_ms is a pointer so a no-traffic
@@ -189,6 +192,7 @@ func (a *Application) buildEndpointSummaryOptimised(endpoint *domain.Endpoint, s
 		Type:              endpoint.Type,
 		Status:            endpoint.Status.String(),
 		Priority:          endpoint.Priority,
+		LoadClass:         endpoint.LoadClass.String(),
 		ID:                endpointID,
 		URL:               sanitiseDisplayURL(url),
 		Peer:              endpoint.Peer,
@@ -413,6 +417,7 @@ func hashEndpointSummary(h hash.Hash, s *EndpointSummary) {
 	hashPausedStatus(h, &s.PausedStatus)
 	hashLoadedModels(h, s.LoadedModels)
 	hashPeerHosts(h, s.Hosts)
+	hashEtagString(h, s.LoadClass)
 	hashEtagInt64(h, int64(s.Priority))
 	hashEtagInt64(h, int64(s.ModelCount))
 	hashEtagInt64(h, s.RequestCount)
