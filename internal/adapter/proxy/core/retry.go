@@ -233,8 +233,8 @@ func (h *RetryHandler) ExecuteWithRetry(
 	// exhaustion as "circuit breaker open" and hide the network failures.
 	var cbOpenCount, connErrCount int
 	var refusal error // from an endpoint that did not take the request
-	// lost is set once a host at a peer has taken the connection with it. Nothing of the
-	// answer has reached the client by then, and the request may have begun there all the
+	// lost is set once a host at a peer has taken the connection with it, and stays set: nothing
+	// of the answer has reached the client by then, and the request may have begun there all the
 	// same, which is what the client is told if nothing else serves it.
 	var lost error
 	declined := declinedEndpoints{deadline: time.Now().Add(h.policy.UnavailableWait)}
@@ -326,7 +326,13 @@ func (h *RetryHandler) ExecuteWithRetry(
 		connErrCount++
 
 		var refunded int
-		availableEndpoints, refunded, err, lost = h.afterConnectionFailure(ctx, r, &turn, endpoint, started, lastErr, attemptCount, availableEndpoints, maxRetries)
+		// Kept apart from lost because every host of Olla's own hands back nil there: a later
+		// failure says nothing against a peer whose line already broke, and so must not clear it.
+		var lostHere error
+		availableEndpoints, refunded, err, lostHere = h.afterConnectionFailure(ctx, r, &turn, endpoint, started, lastErr, attemptCount, availableEndpoints, maxRetries)
+		if lostHere != nil {
+			lost = lostHere
+		}
 		if err != nil {
 			return err
 		}

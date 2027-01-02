@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -299,6 +300,59 @@ func TestExecuteWithRetry_PeerLineBreaksNoReplay(t *testing.T) {
 		})
 	assert.Equal(t, 1, calls, "it may have begun at the peer, and a POST is not replayed")
 	assert.ErrorIs(t, err, ErrLostAtPeer, "%v", err)
+}
+
+// lineOrder hands out a place at each of its endpoints in turn; the peer's carries a line.
+type lineOrder struct {
+	domain.EndpointSelector
+	left  []*domain.Endpoint
+	peer  *domain.Endpoint
+	asked []string
+}
+
+func (*lineOrder) Queues() bool { return true }
+
+func (*lineOrder) Leave(*domain.Ticket) {}
+
+func (l *lineOrder) Admit(_ context.Context, ticket *domain.Ticket, _ []*domain.Endpoint) (*domain.Place, error) {
+	if len(l.left) == 0 {
+		return nil, errors.New("no place left")
+	}
+	endpoint := l.left[0]
+	l.left, l.asked = l.left[1:], append(l.asked, endpoint.Name)
+	place := domain.NewPlace(endpoint, func() {})
+	if endpoint == l.peer {
+		line := ticket.JoinLine(endpoint.URLString, 20*time.Second)
+		place.Line = &line
+	}
+	return place, nil
+}
+
+// A line lost at a peer stays lost. What happens at another host afterwards says nothing against
+// the peer, and an attempt that was refunded (a breaker that is open, say) leaves the budget for
+// one more host, so the answer would otherwise become an ExhaustedError and lose the signal that
+// a host at the peer may have begun the request.
+func TestExecuteWithRetry_PeerLineBreaksStaysLost(t *testing.T) {
+	breaker := &domain.Endpoint{Name: "breaker", URLString: "http://breaker", Status: domain.StatusHealthy}
+	peer := &domain.Endpoint{Name: "peer", URLString: "http://peer", Peer: true, Status: domain.StatusHealthy}
+	host := &domain.Endpoint{Name: "host", URLString: "http://host", Status: domain.StatusHealthy}
+	order := &lineOrder{left: slices.Clone([]*domain.Endpoint{breaker, peer, host}), peer: peer}
+	disc := &testDiscoveryService{}
+	h := NewRetryHandler(disc, logger.NewPlainStyledLogger(slog.New(slog.DiscardHandler)))
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{}`))
+	err := h.ExecuteWithRetry(t.Context(), httptest.NewRecorder(), r, slices.Clone(order.left), order, &ports.RequestStats{},
+		func(_ context.Context, _ http.ResponseWriter, _ *http.Request, endpoint *domain.Endpoint, _ *ports.RequestStats) error {
+			if endpoint == breaker {
+				return cbOpenErr(endpoint.Name)
+			}
+			return &net.OpError{Op: "read", Err: syscall.ECONNRESET}
+		})
+	assert.Equal(t, []string{"breaker", "peer", "host"}, order.asked, "each host gets its one attempt")
+	assert.ErrorIs(t, err, ErrLostAtPeer, "%v", err)
+	_, more := errors.AsType[*ExhaustedError](err)
+	assert.False(t, more, "nor may the caller send it elsewhere")
+	require.NotNil(t, disc.updatedEndpoint)
+	assert.Equal(t, "host", disc.updatedEndpoint.Name, "the last host is the one counted against")
 }
 
 // noPlace gives a place at the peer once, and then ends the wait with err.
