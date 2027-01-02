@@ -25,6 +25,10 @@ const (
 	maxPeerSeconds  = 24 * 60 * 60
 )
 
+// earliestPeerTime is the earliest a peer may name for a time it reports: a time before this is
+// no time this program has ever seen.
+var earliestPeerTime = time.Date(2020, time.January, 1, 0, 0, 0, 0, time.UTC)
+
 // fleetHostsURL is where to ask for endpoint's report with its hosts, and says what is known
 // of those. A peer that is too old for that ignores it.
 func fleetHostsURL(endpoint *domain.Endpoint, query url.Values) (string, error) {
@@ -189,6 +193,11 @@ func cleanRecentPerf(perf *domain.RecentPerf) *domain.RecentPerf {
 			return domain.Known(within(maybe.Value, maxPeerCount))
 		}
 		clean.Last = &domain.RecentLast{ReadTPS: known(perf.Last.ReadTPS), WriteTPS: known(perf.Last.WriteTPS), At: perf.Last.At}
+	}
+	// A last speed is only worth its age: a peer that names a time before this program existed
+	// or after the clock has reached would make the card read "205000d ago" or "0s ago".
+	if clean.Last != nil && (clean.Last.At.Before(earliestPeerTime) || clean.Last.At.After(time.Now())) {
+		clean.Last = nil
 	}
 	return clean
 }

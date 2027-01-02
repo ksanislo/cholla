@@ -207,3 +207,19 @@ func TestPeerHosts_WhilePeerServesNothing(t *testing.T) {
 	poller.looking.Wait()
 	assert.False(t, endpoint.Availability.PeerHosts().Current(time.Now()))
 }
+
+// A last speed is only worth its age, so a peer that names a time this program has never seen
+// gets no last speed at all, rather than an age of 205000d or of none.
+func TestPeerHosts_LastSpeedWithoutAUsefulTime(t *testing.T) {
+	t.Parallel()
+	perf := func(at time.Time) *domain.RecentPerf {
+		return cleanRecentPerf(&domain.RecentPerf{
+			WindowS: 300, Turns: 2,
+			Last: &domain.RecentLast{ReadTPS: domain.Known(48.0), At: at},
+		})
+	}
+	assert.NotNil(t, perf(time.Now().Add(-time.Minute)).Last, "a time from a minute ago stands")
+	assert.NotNil(t, perf(time.Date(2020, time.January, 1, 0, 0, 0, 0, time.UTC)).Last)
+	assert.Nil(t, perf(time.Time{}).Last, "the year 1 would read as 205000d ago")
+	assert.Nil(t, perf(time.Now().Add(time.Hour)).Last, "a time the clock has not reached would read as 0s ago")
+}
