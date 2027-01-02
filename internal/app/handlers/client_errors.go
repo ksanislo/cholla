@@ -103,14 +103,14 @@ func copyRetryAfter(w http.ResponseWriter, refusal *core.RefusalError) {
 }
 
 // pausedError is the answer when only paused endpoints could have served a request.
-const pausedError = "every host for this request is paused, try again later"
+const pausedError = "every endpoint for this request is paused, try again later"
 
 // noModelNamed is the answer to a chat without a model where several could answer it.
 const noModelNamed = "the request names no model, and there are several to choose from"
 
-// newHostError is the answer when a model may be on a host that was added just now, or that has
+// newHostError is the answer when a model may be on an endpoint that was added just now, or that has
 // not answered since Olla started.
-const newHostError = "a host that may have this model has not been asked yet, try again shortly"
+const newHostError = "an endpoint that may have this model has not been asked yet, try again shortly"
 
 func (pr *proxyRequest) pausedText() string { return cmp.Or(pr.pausedWhy, pausedError) }
 

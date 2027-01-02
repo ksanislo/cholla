@@ -298,7 +298,7 @@ func checkClientsAreClear(data []byte) error {
 			name string
 		}{{&c.Keychain, "keychain"}, {&c.Hosts, "hosts"}} {
 			if isBlank(setting.node) {
-				return fmt.Errorf("client %q: %s has no value, which is unclear; leave the line out to let the client use all hosts, or write keychain: {} for none", c.Name, setting.name)
+				return fmt.Errorf("client %q: %s has no value, which is unclear; leave the line out to let the client use all endpoints, or write keychain: {} for none", c.Name, setting.name)
 			}
 		}
 	}

@@ -96,7 +96,7 @@ func (p *LoadedModelsPoller) pollRequests(ctx context.Context, endpoint *domain.
 		p.requests.NoteForeignRequests(endpoint.Name, answer.Ended)
 	}
 	for _, lowered := range p.requests.NoteHostRequests(endpoint.Name, answer.HostRequests) {
-		p.logger.Warn("Host gives requests a lower rank than they ask for, so they go ahead of fewer others there. Set \"max_priority\": 9 for the key in the host's settings",
+		p.logger.Warn("The endpoint gives requests a lower rank than they ask for, so they go ahead of fewer others there. Set \"max_priority\": 9 for the key in its settings",
 			"endpoint", endpoint.Name, "client", lowered.Client, "sent_rank", lowered.Sent, "used_rank", lowered.Used)
 	}
 	return true

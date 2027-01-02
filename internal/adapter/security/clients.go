@@ -340,7 +340,7 @@ func newAuthenticatedClient(c *config.ClientConfig, endpoints map[string]*config
 func fillKeychain(keychain map[string]domain.ClientCredential, c *config.ClientConfig, endpoints map[string]*config.EndpointConfig) error {
 	all := c.MayUseAll()
 	if c.Hosts != "" && c.Hosts != config.AllHosts {
-		return fmt.Errorf("hosts can only be %q; for certain hosts list them in the keychain", config.AllHosts)
+		return fmt.Errorf("hosts can only be %q; for certain endpoints list them in the keychain", config.AllHosts)
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Keychain)) {
 		entry := c.Keychain[name]
@@ -365,7 +365,7 @@ func fillKeychain(keychain map[string]domain.ClientCredential, c *config.ClientC
 		}
 		// Also for an entry that has only a limit: nobody wrote shared there either.
 		if entry.Shared && !c.Keychain[name].Shared && forwardsKeys(endpoints[name]) {
-			return fmt.Errorf("it may use all hosts, but endpoint %q has forward_client_key and so no auth of its own; with hosts: all, give the client a key for it in its keychain, or excluded: true there", name)
+			return fmt.Errorf("it may use all endpoints, but endpoint %q has forward_client_key and so no auth of its own; with hosts: all, give the client a key for it in its keychain, or excluded: true there", name)
 		}
 		credential, err := resolveKeychainEntry(entry, endpoints[name])
 		if err != nil {
@@ -471,9 +471,9 @@ type AllHostsAccess struct {
 // String is the message for the log and --validate-config.
 func (a AllHostsAccess) String() string {
 	if a.NoKey {
-		return "Client may use all hosts WITHOUT A KEY, also those added later"
+		return "Client may use all endpoints WITHOUT A KEY, also those added later"
 	}
-	return "Client may use all hosts, also those added later"
+	return "Client may use all endpoints, also those added later"
 }
 
 // AllHosts returns the clients that may use every endpoint, by name.

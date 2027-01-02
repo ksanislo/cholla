@@ -62,7 +62,7 @@ The **History** page of the dashboard and [`GET /internal/stats/history`](../api
 For each group there are, over 24 hours, 7 or 30 days:
 
 - median and 90 % of the time per turn
-- where the time of a mean turn went: **waiting here**, **waiting at the host**, **reading**, **writing** and **paused**. What no host and no answer tells is **not known**
+- where the time of a mean turn went: **waiting here**, **waiting at the endpoint**, **reading**, **writing** and **paused**. What no endpoint and no answer tells is **not known**
 - how the requests ended, and how many were refused and why, tried again on another host, [went ahead](queueing.md#overtake) or were paused. Unlike above, requests count that never got to a host. They are under "no host"
 
 **Changes** compares the running hour and the one before it with the week before. It names a group that is clearly slower, such as "p90 2.1 s, before 0.9 s, mostly reading", or that fails or is refused more often. It needs 20 requests now and 50 before, at least four that failed if it is about failures, and a difference that chance gives in hardly one of 700 looks. So a group with little to do is never named. The last day before is left out if the others say enough, since a change that began yesterday would otherwise soon look normal. A busy time that comes every day is not named slower: with 20 requests at the same time of the day on at least three days, it also has to be clearly slower than most of those. So a job that has become slow only at the same hours is named for about four days, and then counts as usual. Requests that fail are named all the same. Nobody is notified.

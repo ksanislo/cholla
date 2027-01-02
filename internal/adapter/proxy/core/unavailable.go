@@ -18,11 +18,11 @@ import (
 
 var (
 	// ErrUnavailable means a host declined a request for now, before starting it.
-	ErrUnavailable = errors.New("host is unavailable for now")
+	ErrUnavailable = errors.New("endpoint is unavailable for now")
 
 	// ErrEndpointsPaused means every endpoint left for a request was paused, by a hold or
 	// by the backend itself, so nothing was sent.
-	ErrEndpointsPaused = errors.New("every host for this request is paused")
+	ErrEndpointsPaused = errors.New("every endpoint for this request is paused")
 )
 
 const (

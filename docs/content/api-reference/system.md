@@ -674,9 +674,9 @@ Any other parameter is a `400`, and so is one that is given twice. An answer is 
 | `groups[]` | The 40 with the most requests, and `more_groups` that are not listed. An empty name means none, and `(other)` names that no host has or that were too many. A question adds up 200 groups, those of today first |
 | `behind` | The endpoint that answered, when `host` is a [linked gateway](../concepts/peers.md). Omitted while it is not known, which is also the case for what was kept before it was told apart. A gateway answers nothing itself, so two endpoints of one machine behind it are two rows |
 | `ends`, `refused` | How requests ended, as in [`/internal/stats/requests`](#get-internalstatsrequests), with `refused` for those that this Olla turned away, by reason |
-| `turn_s`, `line_s`, `queue_s`, `read_s`, `write_s`, `pause_s` | Of requests that ended with an answer: in all, waiting here, waiting at the host, reading, writing, and the pause of those that were paused |
+| `turn_s`, `line_s`, `queue_s`, `read_s`, `write_s`, `pause_s` | Of requests that ended with an answer: in all, waiting here, waiting at the endpoint, reading, writing, and the pause of those that were paused |
 | `split` | The same as shares of a mean turn, in seconds. `unknown` is what nobody reported |
-| `read_may_wait` | How many had a reading time that may include waiting at the host |
+| `read_may_wait` | How many had a reading time that may include waiting at the endpoint |
 | `points[]` | Steps in which something happened. `turns` is how many the times are of, `lost` how many failed or were refused |
 | `changes[]` | `kind` is `slower`, with the 90 % in seconds as `now` and `before`, or `failing`, with the shares of requests. They do not depend on `from` |
 

@@ -92,7 +92,7 @@ clients:
 - It works with `trusted_networks`. Everybody on them then reaches each new host without a key, so think of that when you add one.
 - A client with a keychain and no `hosts` gets exactly what is listed, and with `keychain: {}` nothing. A `keychain:` line without a value is an error, because it could mean either.
 - `keychain`, `hosts` and `excluded` anywhere but under a client are an error, since a client that has lost its keychain to a wrong indentation could use everything. Shared parts can be in a top-level key that begins with `x-`.
-- The log names each client that may use all hosts, at the start and when a change makes it so, with a warning if it needs no key. `--validate-config` lists them too.
+- The log names each client that may use all endpoints, at the start and when a change makes it so, with a warning if it needs no key. `--validate-config` lists them too.
 
 ## Limits a Side Shares {#limit-groups}
 

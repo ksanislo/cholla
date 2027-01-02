@@ -251,12 +251,12 @@ func TestLargestContextInTheError(t *testing.T) {
 		return profile.RoutingDecision
 	}
 	assert.EqualError(t, qualityUnavailable(ask(t.Context(), "coding-2000")),
-		"no host can give this model name the context size it stands for, the largest is 1024 (1048576 tokens)")
+		"no endpoint can give this model name the context size it stands for, the largest is 1024 (1048576 tokens)")
 	limited := domain.WithClient(t.Context(), &domain.Client{Name: "guest", Keychain: map[string]domain.ClientCredential{"a": {}}})
 	decision := ask(limited, "coding-512")
 	assert.Equal(t, http.StatusNotFound, decision.StatusCode)
 	assert.EqualError(t, qualityUnavailable(decision),
-		"no host can give this model name the context size it stands for, the largest is 384 (393216 tokens)")
+		"no endpoint can give this model name the context size it stands for, the largest is 384 (393216 tokens)")
 
 	secret.Status = domain.StatusOffline
 	decision = ask(t.Context(), "coding-512")

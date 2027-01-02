@@ -245,9 +245,9 @@ func (s *DiscoveryService) recallModels(ctx context.Context, endpoints []*domain
 	}
 	switch err := s.remembered.Restore(ctx, s.modelDiscovery, endpoints); {
 	case errors.Is(err, statefolder.ErrInUse):
-		s.logger.Warn("Another Olla uses the folder of the history, so this one only reads there which models the hosts had, and saves nothing until the other one has ended. Give each a history_folder of its own")
+		s.logger.Warn("Another Olla uses the folder of the history, so this one only reads there which models the endpoints had, and saves nothing until the other one has ended. Give each a history_folder of its own")
 	case err != nil:
-		s.logger.Warn("Cannot read which models the hosts had, so those of hosts that are off are not known", "error", err)
+		s.logger.Warn("Cannot read which models the endpoints had, so those of endpoints that are off are not known", "error", err)
 	}
 	go func() {
 		tick := time.NewTicker(rememberEvery)
@@ -275,7 +275,7 @@ func (s *DiscoveryService) saveModels(ctx context.Context) {
 	defer s.saves.Unlock()
 	err = s.remembered.Save(s.modelDiscovery, endpoints)
 	if err != nil && !s.saveFailed {
-		s.logger.Warn("Cannot save which models the hosts have, so after a restart those of hosts that are off are not known", "error", err)
+		s.logger.Warn("Cannot save which models the endpoints have, so after a restart those of endpoints that are off are not known", "error", err)
 	}
 	s.saveFailed = err != nil
 }
