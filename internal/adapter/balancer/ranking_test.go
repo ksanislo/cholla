@@ -5,8 +5,11 @@ import (
 	"errors"
 	"maps"
 	"math/rand/v2"
+	"strconv"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
 
 	"github.com/thushan/olla/internal/core/constants"
 	"github.com/thushan/olla/internal/core/domain"
@@ -166,6 +169,23 @@ func TestLevels_ChatKeepsItsModel(t *testing.T) {
 			t.Errorf("went to %s when its model was gone", got)
 		}
 	})
+}
+
+// What was needed lately is remembered for as long as recent_need says and no longer, and there is
+// no more of it than the bound allows, whatever is asked for.
+func TestRecent_StaysWithinItsBound(t *testing.T) {
+	tiers := make(map[string]int, maxRecent+10)
+	for i := range maxRecent + 10 {
+		tiers["m"+strconv.Itoa(i)] = i
+	}
+	models := NewLoadedModels(2, 10*time.Minute)
+	models.SetRanking(tiers, time.Hour, 15*time.Minute)
+	now := time.Now()
+	for i := range maxRecent + 10 {
+		models.noteRecent([]string{"m" + strconv.Itoa(i)}, now.Add(time.Duration(i)*time.Second))
+	}
+	assert.LessOrEqual(t, len(models.recent), maxRecent)
+	assert.NotContains(t, models.recent, "m0", "the oldest is the one gone")
 }
 
 func TestLevels_Downgrade(t *testing.T) {

@@ -128,7 +128,11 @@ func (l *LoadedModels) noteRecent(enough []string, now time.Time) {
 		l.recent = make(map[string]recently, maxRecent)
 	}
 	l.recent[config.QualityModelKey(needed)] = recently{name: needed, at: now}
-	l.pruneRecent(now)
+	// Only when there is too much of it: this is the request path, and bestRecent passes over
+	// what has gone by all the same.
+	if len(l.recent) >= maxRecent {
+		l.pruneRecent(now)
+	}
 }
 
 // pruneRecent drops what has gone by, and the oldest if there is still too much of it. The caller
