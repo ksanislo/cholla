@@ -37,13 +37,20 @@ func chatFault(ctx context.Context, status int, breakErr error) (string, bool) {
 		}
 		return breakErr.Error(), true
 	case status >= http.StatusInternalServerError:
-		// A 5xx that Cholla passes on. The refusal path never gets here.
+		// A 5xx that Cholla passes on. The refusal path never gets here. What the answer said
+		// is more than the status: it names the fault.
+		if text := progress.AnswerError(); text != "" {
+			return text, true
+		}
 		return "HTTP " + http.StatusText(status), true
 	case status >= http.StatusOK && status < http.StatusMultipleChoices && progress.EndedInError():
 		// An error event inside a stream that was otherwise answered, relayed to the client
 		// as it is. A 4xx says the same thing about the request, not the host.
 		if progress.SaidAny() {
 			return "", false
+		}
+		if text := progress.AnswerError(); text != "" {
+			return text, true
 		}
 		return "error event in the answer", true
 	}

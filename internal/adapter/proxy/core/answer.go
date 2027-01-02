@@ -28,6 +28,10 @@ const (
 	// 120 runes and domain.MaxFleetHosts keeps at most 64 hosts, so a name past those can
 	// never match the report, and the machine stays unknown however it is spelled here.
 	maxPeerAnswerName = 128
+
+	// maxAnswerError is how much of what an answer says went wrong is kept, in bytes. Only the
+	// log of a host that fails several chats reads it, and it cuts to 200 characters.
+	maxAnswerError = 512
 )
 
 // answerReader reads the numbers that an answer carries about itself while it passes
@@ -166,6 +170,9 @@ func (a *answerReader) readObject(object []byte) {
 	if wrote && a.stream {
 		a.progress.NoteFirstToken(a.at)
 	}
+	if text := a.facts.ErrText(); text != "" {
+		a.progress.NoteAnswerError(text)
+	}
 	if news {
 		a.progress.NoteAnswer(a.facts.summary())
 	}
@@ -178,6 +185,37 @@ type answerFacts struct {
 	// Anthropic counts the cached part of a prompt apart, in two fields.
 	input, cacheRead, cacheWrite domain.Maybe[int64]
 	calledTool                   bool
+	// errText is what the answer said went wrong, cut short. It stays out of the facts, which
+	// go into the record of the request, and is only for the log of a failing host.
+	errText string
+}
+
+// ErrText is the text of the error the answer carries, or "" while it carries none.
+func (f *answerFacts) ErrText() string { return f.errText }
+
+// noteError remembers what an event says went wrong, the first time.
+func (f *answerFacts) noteError(event gjson.Result) {
+	if f.errText != "" {
+		return
+	}
+	for _, field := range []string{"error.message", "message", "error"} {
+		if text := event.Get(field); text.Type == gjson.String && text.Str != "" {
+			f.errText = cutRunes(text.Str, maxAnswerError)
+			return
+		}
+	}
+}
+
+// cutRunes cuts text to at most limit runes, without splitting one.
+func cutRunes(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
+	}
+	return string(runes[:limit])
 }
 
 // summary returns the facts with those added that follow from several events.
@@ -205,6 +243,7 @@ func (f *answerFacts) read(event gjson.Result) (wrote, news bool) {
 	kind := event.Get("type").String()
 	if failed := event.Get("error"); kind == "error" || kind == "response.failed" || (failed.Exists() && failed.Type != gjson.Null) {
 		f.End = domain.EndError
+		f.noteError(event)
 		return false, true
 	}
 	wrote = f.readOutput(event, kind)
