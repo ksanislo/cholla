@@ -3138,7 +3138,7 @@ def scenario_context_fit(f):
 
 
 def scenario_chat_length(f):
-    """A chat that the estimate would take past its host's context stays on that host, because the host said how long its last turn was."""
+    """A chat that the estimate would take past its host's context stays on that host over twelve turns, because the host said how long its last turn was."""
     own, other = Mock(f, "own", ["m"], "m"), Mock(f, "other", ["m"], "m")
     own.set(settle=False, count_prompt=True)  # a token for every four bytes, as its own count says
     f.start_olla([endpoint(own, 100, 8, ["m"], context_size=15000), endpoint(other, 90, 8, ["m"], context_size=1048576)],
@@ -3170,6 +3170,15 @@ def scenario_chat_length(f):
     history += [{"role": "assistant", "content": "sure"}, user("again")]
     more += [f.send(history).endpoint]
     f.check("and so do the turns after it", more == ["own", "own"], more)
+
+    # Ten turns of it in all, each a little the longer. By the last the estimate would take the
+    # chat for over 26,000 tokens, past the host's 15,000, while each turn builds on what the
+    # host itself said of the one before it.
+    for turn in range(8):
+        history += [{"role": "assistant", "content": "sure"}, user("and on ")]
+        until(history, 36500 + (turn + 1) * 2000)
+        more += [f.send(history).endpoint]
+    f.check("and the chat stays over ten turns", more == ["own"] * 10, more)
 
 
 def scenario_bypass_load(f):
