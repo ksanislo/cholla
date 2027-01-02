@@ -244,7 +244,7 @@ func (h *RetryHandler) ExecuteWithRetry(
 	// counted is what the body counts for, taken along when the fit of a context has the body
 	// read anyway, so that the answer can be measured against it for the next turn.
 	var counted textSize
-	availableEndpoints = h.fittingInto(ctx, availableEndpoints, requestedModel(stats), r, bodyBytes, &counted)
+	availableEndpoints = h.fittingAndCount(ctx, availableEndpoints, requestedModel(stats), r, bodyBytes, &counted)
 	turn.measure(ctx, h, availableEndpoints, requestedModel(stats), bodyBytes)
 
 	for {

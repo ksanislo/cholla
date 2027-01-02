@@ -215,6 +215,47 @@ func TestExecuteWithRetry_RemembersWhatTheAnswerSaid(t *testing.T) {
 	}
 }
 
+// TestExecuteWithRetry_RemembersOnlyWhatIsWorthKeeping says where reading a body for its own
+// sake begins: a chat that fits everywhere is still counted, as its next turn may not fit, and
+// a short one is not read at all.
+func TestExecuteWithRetry_RemembersOnlyWhatIsWorthKeeping(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		words int
+		want  int
+	}{
+		{name: "a chat that fits everywhere", words: 2000, want: 1},
+		{name: "a short one", words: 40, want: 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := retryHandlerWith(proxyconfig.RetryPolicy{ContextBytesPerToken: 3.5})
+			memory := &remembering{}
+			body := chatBody(tt.words, "}")
+			progress := domain.NewRequestProgress(domain.RequestAbout{Model: "m"})
+			ctx := domain.WithRequestProgress(chatCtx(t, memory), progress)
+			err := h.ExecuteWithRetry(ctx, httptest.NewRecorder(),
+				httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body)),
+				[]*domain.Endpoint{{Name: "host", URLString: "http://host", ContextSize: 1048576}},
+				&firstSelector{}, &ports.RequestStats{Model: "m"},
+				func(_ context.Context, w http.ResponseWriter, _ *http.Request, _ *domain.Endpoint, _ *ports.RequestStats) error {
+					resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+						Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"x"}}],"usage":{"prompt_tokens":1000}}`))}
+					WatchAnswer(ctx, resp, nil)
+					_, _ = io.ReadAll(resp.Body)
+					_ = resp.Body.Close()
+					w.WriteHeader(http.StatusOK)
+					return nil
+				})
+			if err != nil {
+				t.Fatalf("%v", err)
+			}
+			if memory.notes != tt.want {
+				t.Errorf("noted %d times, want %d", memory.notes, tt.want)
+			}
+		})
+	}
+}
+
 // TestExecuteWithRetry_TooLongForgetsTheChat is rule 4: a host that refuses the request as too
 // long is passed by for one with more room, and what was remembered of the conversation is of
 // no use afterwards.

@@ -83,6 +83,24 @@ func (h *RetryHandler) fittingInto(ctx context.Context, endpoints []*domain.Endp
 	return kept
 }
 
+// rememberFrom is the least a body is read for its own sake. Below it the length decides
+// nothing, so there is nothing to remember, and a request that short costs nothing extra.
+const rememberFrom = 8 << 10
+
+// fittingAndCount leaves out the endpoints whose context is certainly too small, and keeps
+// what the body counts for when that number is worth having: the answer is measured against it
+// for the next turn of the same conversation. The body is read once at most, by whichever of
+// the two needs it first.
+func (h *RetryHandler) fittingAndCount(ctx context.Context, endpoints []*domain.Endpoint, model string, r *http.Request,
+	body []byte, counted *textSize,
+) []*domain.Endpoint {
+	left := h.fittingInto(ctx, endpoints, model, r, body, counted)
+	if counted.bytes == 0 && len(body) >= rememberFrom && Generates(r.Method, r.URL.Path) {
+		*counted = h.measureText(body)
+	}
+	return left
+}
+
 // allowNearest lets the nearest level that is left be loaded, when the length of the
 // request rules out one that may be.
 func allowNearest(ctx context.Context, endpoints []*domain.Endpoint, model string, before int) {

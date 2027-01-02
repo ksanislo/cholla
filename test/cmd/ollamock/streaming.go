@@ -10,6 +10,9 @@ import (
 
 const roleAssistant = "assistant"
 
+// fixedPromptTokens is what an answer says its prompt took where the host is not told to count.
+const fixedPromptTokens = 10
+
 // inferenceRequest is the minimal request shape shared across all protocols.
 // Stream nil means "use protocol default" - true for Ollama, false for OpenAI.
 type inferenceRequest struct {
@@ -216,13 +219,29 @@ func (srv *mockServer) handleOpenAIChat(w http.ResponseWriter, r *http.Request) 
 	stream := resolveStream(req.Stream, false) // OpenAI defaults to non-streaming
 
 	if stream {
-		srv.streamOpenAIChat(w, r, model)
+		srv.streamOpenAIChat(w, r, model, srv.promptTokens(body))
 	} else {
-		srv.nonStreamOpenAIChat(w, model)
+		srv.nonStreamOpenAIChat(w, model, srv.promptTokens(body))
 	}
 }
 
-func (srv *mockServer) nonStreamOpenAIChat(w http.ResponseWriter, model string) {
+// promptTokens is what the answer says its prompt took. A host that is told to count says a
+// token for every four bytes, as its /count_tokens and its strict context do; others keep the
+// fixed number they have always given.
+func (srv *mockServer) promptTokens(body []byte) int {
+	if srv.swap == nil {
+		return fixedPromptTokens
+	}
+	srv.swap.mu.Lock()
+	counting := srv.swap.slots.CountPrompt
+	srv.swap.mu.Unlock()
+	if !counting {
+		return fixedPromptTokens
+	}
+	return max(1, len(body)/4)
+}
+
+func (srv *mockServer) nonStreamOpenAIChat(w http.ResponseWriter, model string, prompt int) {
 	now := time.Now().Unix()
 	resp := map[string]any{
 		"id":      fmt.Sprintf("chatcmpl-mock-%s", srv.cfg.name),
@@ -240,7 +259,7 @@ func (srv *mockServer) nonStreamOpenAIChat(w http.ResponseWriter, model string) 
 			},
 		},
 		"usage": map[string]any{
-			"prompt_tokens":     10,
+			"prompt_tokens":     prompt,
 			"completion_tokens": 20,
 			"total_tokens":      30,
 		},
@@ -248,7 +267,7 @@ func (srv *mockServer) nonStreamOpenAIChat(w http.ResponseWriter, model string) 
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (srv *mockServer) streamOpenAIChat(w http.ResponseWriter, r *http.Request, model string) {
+func (srv *mockServer) streamOpenAIChat(w http.ResponseWriter, r *http.Request, model string, prompt int) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	rc := http.NewResponseController(w)
@@ -319,7 +338,7 @@ func (srv *mockServer) streamOpenAIChat(w http.ResponseWriter, r *http.Request, 
 		"model":   model,
 		"choices": []map[string]any{},
 		"usage": map[string]any{
-			"prompt_tokens":     10,
+			"prompt_tokens":     prompt,
 			"completion_tokens": 20,
 			"total_tokens":      30,
 		},

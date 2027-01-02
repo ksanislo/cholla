@@ -3137,6 +3137,41 @@ def scenario_context_fit(f):
     f.check("sizes that change are noticed", got == "a", got)
 
 
+def scenario_chat_length(f):
+    """A chat that the estimate would take past its host's context stays on that host, because the host said how long its last turn was."""
+    own, other = Mock(f, "own", ["m"], "m"), Mock(f, "other", ["m"], "m")
+    own.set(settle=False, count_prompt=True)  # a token for every four bytes, as its own count says
+    f.start_olla([endpoint(own, 100, 8, ["m"], context_size=15000), endpoint(other, 90, 8, ["m"], context_size=1048576)],
+                 proxy={"context_fit": {"enabled": True, "bytes_per_token": 2}})
+
+    def size(history):
+        return len(json.dumps({"model": "m", "messages": history, "stream": False}))
+
+    def until(history, target):
+        """Grows a conversation until a request of it would be target bytes."""
+        while size(history) < target:
+            history.append(user("more words here "))
+        return history
+
+    # The estimate takes two bytes for a token, so it takes the first turn of 28,000 for 14,000
+    # tokens, within the host's 15,000, and the host says it took 7,000. The next turn adds
+    # 8,500, which makes 36,500: the estimate would take that for 18,250, well past them, but
+    # 7,000 for what the host has read already leaves 8,500 to count afresh.
+    history = [user("many words here " * 1700)]
+    until(history, 28000)
+    got = [f.send(history).endpoint]
+    f.check("the first turn goes to its own host", got == ["own"], got)
+    history += [{"role": "assistant", "content": "sure"}, user("a good deal more to say ")]
+    until(history, 36500)
+    got = [f.send(history).endpoint]
+    f.check("the longer turn stays on the host that read the first", got == ["own"], got)
+    history += [{"role": "assistant", "content": "sure"}, user("and on")]
+    more = [f.send(history).endpoint]
+    history += [{"role": "assistant", "content": "sure"}, user("again")]
+    more += [f.send(history).endpoint]
+    f.check("and so do the turns after it", more == ["own", "own"], more)
+
+
 def scenario_bypass_load(f):
     a, b = Mock(f, "a", ["m", "n"], "m"), Mock(f, "b", ["m", "n"], "m")
     own = {"type": "bearer", "token": "swap-key"}
