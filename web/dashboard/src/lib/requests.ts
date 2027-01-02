@@ -86,9 +86,11 @@ export const DASH = '—';
 
 /**
  * The host cell in one line, for its tooltip: the machine that answered, and the link it was
- * behind. Until the answer says which machine it was, only the link is known.
+ * behind. A link never stands in the place of a host, so a link whose machine is not known yet
+ * is only the note; an own host is the machine itself.
  */
-export const hostText = (link: string, behind: string): string => (behind ? `${behind} via ${link}` : link);
+export const hostText = (link: string, behind: string, linked = false): string =>
+  behind ? `${behind} via ${link}` : linked && link ? `via ${link}` : link;
 
 /** How the host column sorts: by the machine shown, and the link only between two of the same name. */
 export const hostSortKey = (link: string, behind: string): string => (behind ? `${behind}\u0000${link}` : link);

@@ -5,6 +5,7 @@
   import SortableTable, { type Column, type SortState } from '../components/SortableTable.svelte';
   import StatusBanner from '../components/StatusBanner.svelte';
   import { requests } from '../lib/stores/requests.svelte';
+  import { endpoints } from '../lib/stores/endpoints.svelte';
   import { queue } from '../lib/stores/queue.svelte';
   import { classesText, countText, DASH, endsText, endText, hostSortKey, hostText, leftOutText, notStartedByClient, notStartedText, promptText, secondsText, speedText, timesText, timesTitle } from '../lib/requests';
   import { fmtAgo, fmtInt, fmtUntil } from '../lib/format';
@@ -14,14 +15,21 @@
   $effect(() => {
     requests.start();
     queue.start();
+    endpoints.start();
     return () => {
       requests.stop();
       queue.stop();
+      endpoints.stop();
     };
   });
 
   const now = $derived(getNow());
   const data = $derived(requests.data);
+  const known = $derived(endpoints.data?.endpoints ?? []);
+
+  // Whether a name is a linked gateway: the machine that answers is behind it, and the name
+  // is only ever a note, never the host. The endpoints list is what says which is which.
+  const isLink = (name: string): boolean => name !== '' && known.some((e) => e.name === name && e.peer);
 
   interface SummaryRow extends Record<string, unknown> {
     id: string;
@@ -78,7 +86,8 @@
 {/snippet}
 
 {#snippet hostCell(link: string, behind: string)}
-  <td class="request-party" title={hostText(link, behind)}>{behind || link || DASH}{#if behind}<div class="request-dim request-via">via {link}</div>{/if}</td>
+  {@const linked = isLink(link)}
+  <td class="request-party" title={hostText(link, behind, linked)}>{behind || (!linked && link) || DASH}{#if behind || linked}<div class="request-dim request-via">via {link}</div>{/if}</td>
 {/snippet}
 
 {#snippet summaryTable(rows: SummaryRow[], columns: Column[], ofModels: boolean)}

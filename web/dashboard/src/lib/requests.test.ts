@@ -30,7 +30,8 @@ describe('parseRequests', () => {
 describe('the host cell', () => {
   it('names the machine, with the link below it', () => {
     expect(hostText('north', 'gpu-1')).toBe('gpu-1 via north');
-    expect(hostText('north', '')).toBe('north'); // until the answer says which machine it was, only the link is known
+    expect(hostText('north', '', true)).toBe('via north'); // a link never stands in the place of a host, so until the machine is known only the note remains
+    expect(hostText('north', '')).toBe('north'); // an own host is the machine itself
     expect(hostText('', '')).toBe('');
   });
 

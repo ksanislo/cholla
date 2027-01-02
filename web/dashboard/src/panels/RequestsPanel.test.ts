@@ -1,6 +1,7 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { requests } from '../lib/stores/requests.svelte';
+import { endpoints } from '../lib/stores/endpoints.svelte';
 import { queue } from '../lib/stores/queue.svelte';
 import RequestsPanel from './RequestsPanel.svelte';
 
@@ -115,16 +116,21 @@ describe('RequestsPanel', () => {
         { id: '0', started: now, ended: now, end: 'answer', model: 'm', host: 'north', behind: 'gpu-1', attempts: 1, total_s: 1 },
         { id: '3', started: now, ended: now, end: 'answer', model: 'm', host: 'gone', attempts: 1, total_s: 1 },
       ],
+      endpoints: [{ name: 'north', id: 'p', peer: true, status: 'healthy', hosts: [{ id: 'x', name: 'gpu-1', type: 'saguaro', status: 'healthy' }] }],
     };
     await show(() => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }));
-    await vi.waitFor(() => expect(requests.data?.models.length).toBe(2));
+    endpoints.refresh();
+    await vi.waitFor(() => expect(endpoints.data?.endpoints?.length).toBe(1));
     flushSync();
     for (const id of ['requests-live', 'requests-models', 'requests-recent']) expect(text(id)).toContain('gpu-1via north');
     expect(text('requests-recent')).toContain('gone');
-    expect(document.querySelectorAll('.request-via')).toHaveLength(3); // one per row that knows the machine
+    // The link's name never stands in the place of a host: with no machine known yet the host
+    // is a dash with the link below, and an own host is its own name with no note.
+    expect(document.querySelectorAll('.request-via')).toHaveLength(5); // every row behind the link, known machine or not
     expect(document.querySelector('[title="gpu-1 via north"]')?.textContent).toBe('gpu-1via north');
+    expect(document.querySelector('[title="via north"]')?.textContent).toBe('—via north');
     const shown = () => [...document.querySelectorAll('[data-testid="requests-models"] tbody tr')].map((r) => r.querySelector('.request-party')?.textContent);
-    expect(shown()).toEqual(['gpu-1via north', 'north']); // two machines behind one link, two lines
+    expect(shown()).toEqual(['gpu-1via north', '—via north']); // two machines behind one link, two lines
   });
 
   it('sorts by the machine shown, and then by the link', async () => {
