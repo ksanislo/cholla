@@ -87,6 +87,17 @@ func classMark(class domain.LoadClass) int {
 	}
 }
 
+// joinMark is the share of the endpoints before it that an endpoint waits for before it takes a
+// new chat: the mark of a waiting rear class, or the endpoint's own join_at_percent. It is what
+// makes a class behave in every way as the number it stands in for would, so that swapping the
+// number for the word changes nothing.
+func joinMark(e *domain.Endpoint) int {
+	if mark := classMark(e.LoadClass); mark > 0 {
+		return mark
+	}
+	return e.JoinAtPercent
+}
+
 func anyWaits(endpoints []*domain.Endpoint) bool {
 	return slices.ContainsFunc(endpoints, waits)
 }
@@ -159,12 +170,7 @@ func mayJoin(self joinView, views []joinView) bool {
 		halves := min(max(self.fill.places-1-taken, 0), mostHalves)
 		return taken <= 0 || used<<(halves+1) >= places
 	}
-	percent := self.endpoint.JoinAtPercent
-	switch self.endpoint.LoadClass {
-	case domain.ClassRearLoaded, domain.ClassAllLast:
-		percent = classMark(self.endpoint.LoadClass)
-	default:
-	}
+	percent := joinMark(self.endpoint)
 	// Beyond so many halves the mark is full for any number of places there is.
 	if taken > 0 && taken >= min(self.fill.places-1, mostHalves) {
 		return used >= places
@@ -259,9 +265,11 @@ func (p *PrioritySelector) selectJoined(sorted []*domain.Endpoint, model func(*d
 }
 
 // maySendBack reports whether the endpoints with a higher priority than pinned have so much
-// room again that its conversations may go back to them.
+// room again that its conversations may go back to them. A pinned endpoint of a waiting class
+// is gated by its class's mark, as one with the matching join_at_percent is.
 func (p *PrioritySelector) maySendBack(ctx context.Context, pinned *domain.Endpoint, endpoints []*domain.Endpoint, blocked func(*domain.Endpoint) bool) bool {
-	if pinned.JoinAtPercent <= 0 {
+	mark := joinMark(pinned)
+	if mark <= 0 {
 		return true
 	}
 	l := p.loadedModels
@@ -277,5 +285,5 @@ func (p *PrioritySelector) maySendBack(ctx context.Context, pinned *domain.Endpo
 		c.blocked = blocked(endpoint)
 		candidates = append(candidates, c)
 	}
-	return !othersReach(pinned, joinViews(candidates), pinned.JoinAtPercent-goBackMargin)
+	return !othersReach(pinned, joinViews(candidates), mark-goBackMargin)
 }

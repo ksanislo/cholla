@@ -102,6 +102,147 @@ func classFleet(t *testing.T, places int, classes ...domain.LoadClass) *gate {
 	return g
 }
 
+// markFleet is a main endpoint of priority 100 and a marked one of priority 50 behind it, both
+// with m loaded unless the test says otherwise. The test sets the marked one as a class or as
+// the join_at_percent the class stands in for; the two must behave alike.
+func markFleet(t *testing.T, mainLimit, markLimit int, sticky bool, set func(*domain.Endpoint)) *gate {
+	t.Helper()
+	models := NewLoadedModels(2, 10*time.Minute)
+	f := &swapFleet{models: models, selector: NewPrioritySelector(NewTestStatsCollector(), WithLoadedModels(models))}
+	main := createPriorityEndpoint("main", 9001, domain.StatusHealthy, 100)
+	main.MaxActive = mainLimit
+	main.LoadedModelsURLString = main.URLString + "/running"
+	mark := createPriorityEndpoint("mark", 9002, domain.StatusHealthy, 50)
+	mark.MaxActive = markLimit
+	mark.LoadedModelsURLString = mark.URLString + "/running"
+	set(mark)
+	f.endpoints = []*domain.Endpoint{main, mark}
+	f.report("m", "m")
+	WithQueue()(f.selector)
+	WithReservedSlots(3)(f.selector)
+	var selector domain.EndpointSelector = f.selector
+	var wrapper *StickySessionWrapper
+	if sticky {
+		wrapper = NewStickySessionWrapper(f.selector, defaultStickyConfig())
+		selector = wrapper
+	}
+	g := &gate{swapFleet: f, t: t, down: map[string]bool{}}
+	g.Admission = NewAdmission(selector, f.selector, wrapper, queueConfig(), func() []*domain.Endpoint {
+		return slices.Clone(g.endpoints)
+	}, nil)
+	if sticky {
+		g.sticky.cfg.ReturnToPriority = true
+	}
+	return g
+}
+
+// A class opens its places, is held back, sends a chat back and is loaded ahead exactly as the
+// join_at_percent it stands in for would, so the word and the number are interchangeable.
+func TestLoadClass_BehavesAsTheNumber(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		class  domain.LoadClass
+		number int
+	}{
+		{"rear-loaded as join_at_percent 50", domain.ClassRearLoaded, 50},
+		{"all-last as join_at_percent 100", domain.ClassAllLast, 100},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				byClass := func(e *domain.Endpoint) { e.LoadClass = tt.class }
+				byNumber := func(e *domain.Endpoint) { e.JoinAtPercent = tt.number }
+				ways := [2]func(*domain.Endpoint){byClass, byNumber}
+				words := [2]string{"the class", "the number"}
+
+				// Selecting: each free place of the marked endpoint opens at the same fill of
+				// the main one, which is the mark the class and the number share.
+				for taken := range int64(2) {
+					for used := range int64(17) {
+						var got [2]bool
+						for i, set := range ways {
+							mark := &domain.Endpoint{Name: "mark", Priority: 50}
+							set(mark)
+							self := joinView{endpoint: mark, fill: newFill(taken, 2, 0), usable: true}
+							views := []joinView{
+								{endpoint: &domain.Endpoint{Name: "main", Priority: 100}, fill: newFill(used, 16, 0), usable: true},
+								self,
+							}
+							got[i] = mayJoin(self, views)
+						}
+						if got[0] != got[1] {
+							t.Errorf("with %d taken and %d of 16 on main: %s opens it %t, %s %t", taken, used, words[0], got[0], words[1], got[1])
+						}
+					}
+				}
+
+				// Holding back: the marked endpoint is held until the main one is as full as
+				// the mark says, and not before.
+				for _, used := range []int64{0, 4, 8, 12, 16} {
+					var got [2]bool
+					for i, set := range ways {
+						mark := &domain.Endpoint{Name: "mark", Priority: 50}
+						set(mark)
+						views := []joinView{
+							{endpoint: &domain.Endpoint{Name: "main", Priority: 100}, fill: newFill(used, 16, 0), usable: true},
+							{endpoint: mark, fill: newFill(0, 2, 0), usable: true},
+						}
+						got[i] = slices.ContainsFunc(heldBack(views), func(e *domain.Endpoint) bool { return e.Name == "mark" })
+					}
+					if got[0] != got[1] {
+						t.Errorf("with %d of 16 on main: %s held it back %t, %s %t", used, words[0], got[0], words[1], got[1])
+					}
+				}
+
+				// Going back: a chat pinned on the marked endpoint returns to the main one at
+				// the same fill of it, as the mark less the margin allows.
+				for _, running := range []int{0, 3, 6, 7, 12, 14, 15, 16} {
+					var got [2]string
+					for i, set := range ways {
+						g := markFleet(t, 16, 2, true, set)
+						g.report("", "m") // only the marked one has m, so the chat begins there
+						ctx := session(modelCtx(t, "m"), "k")
+						ask := func() string {
+							place, err := g.Admit(ctx, &domain.Ticket{NoWait: true, PromptTokens: 100_000}, g.endpoints)
+							if err != nil {
+								t.Fatal(err)
+							}
+							place.Release()
+							return place.Endpoint.Name
+						}
+						if began := ask(); began != "mark" {
+							t.Fatalf("the chat began on %s, want mark", began)
+						}
+						g.report("m", "m") // now the main one has m too
+						g.running("main", running)
+						got[i] = ask()
+					}
+					if got[0] != got[1] {
+						t.Errorf("with %d on main: %s sent the chat back to %s, %s to %s", running, words[0], got[0], words[1], got[1])
+					}
+				}
+
+				// Loading ahead: the empty marked endpoint is asked to load at the same fill of
+				// the main one.
+				l := NewLoadedModels(2, 10*time.Minute)
+				l.LoadEmptyAt(50)
+				for _, used := range []int64{0, 4, 8, 12, 16} {
+					var got [2]bool
+					for i, set := range ways {
+						mark := &domain.Endpoint{Name: "mark", Priority: 50}
+						set(mark)
+						main := &domain.Endpoint{Name: "main", Priority: 100}
+						views := []joinView{{endpoint: main, fill: newFill(used, 16, 0), usable: true}}
+						got[i] = l.dueToLoad(mark, main, views)
+					}
+					if got[0] != got[1] {
+						t.Errorf("with %d of 16 on main: %s is due to load %t, %s %t", used, words[0], got[0], words[1], got[1])
+					}
+				}
+			})
+		})
+	}
+}
+
 // All five classes at once, two places each: the whole row from an empty fleet to a full one.
 //
 // a takes both of its chats at once. b opens its first at once, and its second only once c has
