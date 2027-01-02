@@ -222,6 +222,30 @@ func TestWatchAnswer_PeerAnswer(t *testing.T) {
 	})
 }
 
+// The name in a peer's answer is brought to the spelling its report lists, when it differs only
+// by case or by a name the peer takes for the model. One that no host knows stays as it was said.
+func TestWatchAnswer_PeerAnswerSpelling(t *testing.T) {
+	t.Parallel()
+	peer := &domain.Endpoint{Name: "north", Peer: true, Availability: domain.NewAvailability(nil, false, 0)}
+	peer.Availability.SetInstalled([]domain.InstalledModel{{Name: "Qwen4-35B-A3B-UD-Q4_K_XL", Aliases: []string{"qwen4"}}})
+	for _, tt := range []struct{ name, said, want string }{
+		{"another case of a listed name", "qwen4-35b-a3b-ud-q4_k_xl", "Qwen4-35B-A3B-UD-Q4_K_XL"},
+		{"a name the peer takes for it", "qwen4", "Qwen4-35B-A3B-UD-Q4_K_XL"},
+		{"the listed name itself", "Qwen4-35B-A3B-UD-Q4_K_XL", "Qwen4-35B-A3B-UD-Q4_K_XL"},
+		{"a name no host knows", "another-model", "another-model"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			progress := domain.NewRequestProgress(domain.RequestAbout{Model: "asked"})
+			progress.Attempt(peer, "asked")
+			resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(""))}
+			resp.Header.Set(constants.HeaderXOllaModel, tt.said)
+			WatchAnswer(domain.WithRequestProgress(t.Context(), progress), resp, peer)
+			assert.Equal(t, tt.want, progress.Snapshot().Model)
+		})
+	}
+}
+
 func TestWatchAnswer_KeepsOut(t *testing.T) {
 	t.Parallel()
 	body := io.NopCloser(strings.NewReader("x"))
