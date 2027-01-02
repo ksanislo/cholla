@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jellydator/ttlcache/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/thushan/olla/internal/config"
@@ -109,6 +110,38 @@ func TestChatMemoryFollowsThePin(t *testing.T) {
 	time.Sleep(1100 * time.Millisecond) // past the idle TTL of the pin
 	_, ok = w.PromptOf(after, "m")
 	assert.False(t, ok, "a conversation that is forgotten has no number left")
+}
+
+// TestChatMemoryIsNotWrittenOverARepin tests that a number is not written back over a pin
+// that another turn of the same conversation has moved while it was being written.
+func TestChatMemoryIsNotWrittenOverARepin(t *testing.T) {
+	t.Parallel()
+	w := makeWrapper(t, config.StickySessionConfig{Enabled: true, IdleTTLSeconds: 60, MaxSessions: 100,
+		KeySources: []string{StickySourceConversation}})
+	here, elsewhere := makeEndpoint("a", "http://a"), makeEndpoint("b", "http://b")
+	ctx := withChat(t.Context(), "conv:one", "alice")
+	_, err := w.Select(ctx, []*domain.Endpoint{here})
+	require.NoError(t, err)
+	w.NotePrompt(ctx, domain.ChatPrompt{Bytes: 1000, Tokens: 250, Model: "m"})
+
+	// The other turn is answered elsewhere between the read and the write of this number.
+	w.changePrompt("conv:one", func(to *pin) {
+		w.store.Set("conv:one", pin{url: elsewhere.URLString, length: promptLength{tokens: 250, counted: true}}, ttlcache.DefaultTTL)
+		to.prompt = domain.ChatPrompt{Bytes: 2000, Tokens: 500, Model: "m"}
+	})
+
+	item := w.store.Get("conv:one")
+	require.NotNil(t, item)
+	got := item.Value()
+	assert.Equal(t, elsewhere.URLString, got.url, "the repin stands")
+	assert.Equal(t, domain.ChatPrompt{}, got.prompt, "and the older number does not go back over it")
+
+	// A number written after the repin still lands.
+	w.NotePrompt(ctx, domain.ChatPrompt{Bytes: 3000, Tokens: 750, Model: "m"})
+	item = w.store.Get("conv:one")
+	require.NotNil(t, item)
+	assert.Equal(t, elsewhere.URLString, item.Value().url)
+	assert.Equal(t, int64(750), item.Value().prompt.Tokens)
 }
 
 // TestAdmissionChatMemory tests that the queue, which stands in front of the balancer, passes
