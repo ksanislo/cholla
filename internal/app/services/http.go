@@ -285,7 +285,7 @@ func (s *HTTPService) watchRanking(ctx context.Context) {
 	})
 }
 
-// watchModels has hosts go back to the default model, and load what was asked for by its name.
+// watchModels has hosts load the model they go back to, and what was asked for by its name.
 func (s *HTTPService) watchModels(ctx context.Context) {
 	if s.proxySvc != nil {
 		go s.application.WatchModels(ctx, s.proxySvc, s.fullConfig.Quality.DowngradeAfter)

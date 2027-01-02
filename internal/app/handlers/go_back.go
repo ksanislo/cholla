@@ -23,8 +23,8 @@ const (
 	goBackPoll = time.Second
 )
 
-// ModelsToLoad has the balancer say which endpoint is to load the default model again, or one that
-// was asked for by its name.
+// ModelsToLoad has the balancer say which endpoint is to load the model it goes back to, or one
+// that was asked for by its name.
 type ModelsToLoad interface {
 	GoBack(ctx context.Context, endpoints []*domain.Endpoint, asked ...*domain.Endpoint) balancer.GoingBack
 	IsNeeded(endpoint *domain.Endpoint) bool
@@ -44,9 +44,9 @@ func isOwnRequest(ctx context.Context) bool {
 	return own
 }
 
-// WatchModels brings each endpoint back to the default model once nothing has needed the better one
-// there for after, unless that is 0, and has free ones load what was asked for by its name. It
-// returns when ctx ends, and what it has sent then ends with it.
+// WatchModels brings each endpoint back to the model it goes back to once nothing has needed the
+// better one there for after, unless that is 0, and has free ones load what was asked for by its
+// name. It returns when ctx ends, and what it has sent then ends with it.
 func (a *Application) WatchModels(ctx context.Context, models ModelsToLoad, after time.Duration) {
 	interval := goBackInterval
 	if after > 0 {
@@ -269,8 +269,8 @@ func (a *Application) requestForOne(ctx context.Context, model string) (*http.Re
 	return r, nil
 }
 
-// nextToGoBack tells the balancer which endpoints could answer for the default model, and with
-// what, as they would for any request.
+// nextToGoBack tells the balancer which endpoints could go back, and with what, as a request for
+// the default model would find out.
 func (a *Application) nextToGoBack(ctx context.Context, models ModelsToLoad, asked ...*domain.Endpoint) balancer.GoingBack {
 	none := func() balancer.GoingBack { return models.GoBack(ctx, nil) }
 	if a.naming(context.Background()).fallback == "" {
