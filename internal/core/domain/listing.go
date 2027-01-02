@@ -77,32 +77,37 @@ type ModelNames struct {
 	aliases map[string][]string // by model, all in lower case
 }
 
-// ModelNames returns the names that the backend has for its models now.
+// ModelNames returns the names that the backend has for its models now. The table is
+// folded once when the listing is set, in SetInstalled and KeepInstalled, so that the
+// request path looks a name up and does not build the maps again per attempt.
 func (a *Availability) ModelNames() ModelNames {
-	var names ModelNames
 	if a == nil {
-		return names
+		return ModelNames{}
 	}
-	known := a.aliases.Load()
-	models := a.installedModels()
-	if (known == nil || len(*known) == 0) && len(models) == 0 {
+	if names := a.names.Load(); names != nil {
+		return *names
+	}
+	return ModelNames{}
+}
+
+// namesOf folds one listing of the backend's models into the table.
+func namesOf(models []InstalledModel, known map[string]string) ModelNames {
+	var names ModelNames
+	if len(known) == 0 && len(models) == 0 {
 		return names
 	}
 	spelling := make(map[string]string, len(models))
 	for _, model := range models {
 		spelling[strings.ToLower(model.Name)] = model.Name
 	}
-	size := len(spelling)
-	if known != nil {
-		size += len(*known)
-	}
+	size := len(spelling) + len(known)
 	// A model's own name stands in the map too, under the lower case it is looked up by, so
 	// that a request under another case finds the spelling the backend lists for it.
 	names.own = make(map[string]string, size)
 	maps.Copy(names.own, spelling)
-	if known != nil && len(*known) > 0 {
-		names.aliases = make(map[string][]string, len(*known))
-		for alias, model := range *known {
+	if len(known) > 0 {
+		names.aliases = make(map[string][]string, len(known))
+		for alias, model := range known {
 			names.own[alias] = cmp.Or(spelling[model], model)
 			names.aliases[model] = append(names.aliases[model], alias)
 		}
