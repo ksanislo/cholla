@@ -79,7 +79,6 @@ func chatClient(ctx context.Context) string {
 
 // PromptOf, NotePrompt and ForgetPrompt pass on to the sticky sessions, which keep the pins
 // that these numbers belong to. Without them there is nothing to remember.
-
 func (a *Admission) PromptOf(ctx context.Context, model string) (domain.ChatPrompt, bool) {
 	if a.sticky == nil {
 		return domain.ChatPrompt{}, false
