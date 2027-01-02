@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -113,6 +114,22 @@ type requestStatsResponse struct {
 	Limit int `json:"limit"`
 }
 
+// hideBehind takes the machines behind the links out of a report, as the endpoints list does
+// for the hosts of a peer: a client sees the link, not what answers behind it.
+func hideBehind(report *requestStatsResponse) {
+	for i := range report.Live {
+		report.Live[i].Behind = ""
+	}
+	for i := range report.Recent {
+		report.Recent[i].Behind = ""
+	}
+	// The kept summaries are shared, so their own copy is taken before it is changed.
+	report.Models = slices.Clone(report.Models)
+	for i := range report.Models {
+		report.Models[i].Behind = ""
+	}
+}
+
 // requestStatsHandler shows a client its own requests, and everybody's to whoever else may
 // read the status API.
 func (a *Application) requestStatsHandler(w http.ResponseWriter, r *http.Request) {
@@ -134,6 +151,9 @@ func (a *Application) requestStatsHandler(w http.ResponseWriter, r *http.Request
 		log = stats.NewRequestLog() // an empty one has the same form
 	}
 	report := requestStatsResponse{Live: log.Live(only), RequestSummaries: log.KeptSummaries(only), Recent: log.Recent(only, recent)}
+	if only != nil {
+		hideBehind(&report)
+	}
 	report.Since, report.Limit = log.Since()
 	w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
 	w.Header().Set("Cache-Control", "no-store")
