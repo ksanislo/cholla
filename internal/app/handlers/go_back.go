@@ -226,7 +226,7 @@ func wentBackTo(load *ownLoad) string {
 	if load.home {
 		return "the default model"
 	}
-	return "a model that requests needed lately"
+	return "the best model that requests needed lately"
 }
 
 // end waits for what is running, whose context has ended.
