@@ -129,7 +129,8 @@ func (d dayFile) order() int {
 // file has none. Lines that are damaged are left out. An error of each ends it.
 //
 // Where a day has files of both formats, only the newer is read: it was written from what was
-// read of the older one, so that day is added up once.
+// read of the older one, so that day is added up once. The one exception is an older program run
+// after the upgrade that appended to the older file for that day: what it added is then missed.
 func (f *folder) read(day time.Time, each func(e *entry, line []byte, pure bool) error) (damaged int, err error) {
 	file, err := os.Open(f.fileOf(day))
 	if errors.Is(err, fs.ErrNotExist) {
