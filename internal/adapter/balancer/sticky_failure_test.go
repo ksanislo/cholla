@@ -231,3 +231,75 @@ func TestSticky_FailureCooldownExpires(t *testing.T) {
 	// We verify by checking that the pin's failed field is stale.
 	assert.True(t, time.Since(p.failed.at) >= failureCooldown, "failure should be expired")
 }
+
+// TestSticky_FleetCase verifies that when one host in a fleet fails, the chat moves
+// to another host and stays there, even as the fleet continues to serve other chats.
+func TestSticky_FleetCase(t *testing.T) {
+	t.Parallel()
+
+	w := makeWrapper(t, defaultStickyConfig())
+	ep1 := makeEndpoint("ep1", "http://backend1:8080")
+	ep2 := makeEndpoint("ep2", "http://backend2:8080")
+	ep3 := makeEndpoint("ep3", "http://backend3:8080")
+	fleet := []*domain.Endpoint{ep1, ep2, ep3}
+
+	const chat1 = "sess-chat1:llama3"
+	const chat2 = "sess-chat2:llama3"
+
+	// Chat1 pins to one endpoint.
+	ctx1, _ := injectKey(t.Context(), chat1, "session_header")
+	home1, err := w.Select(ctx1, fleet)
+	require.NoError(t, err)
+
+	// Chat2 pins to a different endpoint.
+	ctx2, _ := injectKey(t.Context(), chat2, "session_header")
+	home2, err := w.Select(ctx2, fleet)
+	require.NoError(t, err)
+	// Force chat2 to a different endpoint if it landed on the same one.
+	if home2.URLString == home1.URLString {
+		w.unpin(domain.StickyAffinity{Key: chat2, Source: "session_header"})
+		for range 20 {
+			ctx2b, _ := injectKey(t.Context(), chat2, "session_header")
+			choice, _ := w.Select(ctx2b, fleet)
+			if choice.URLString != home1.URLString {
+				home2 = choice
+				break
+			}
+			w.unpin(domain.StickyAffinity{Key: chat2, Source: "session_header"})
+		}
+	}
+	require.NotEqual(t, home1.URLString, home2.URLString, "chats should be on different hosts")
+
+	// Chat1's host fails.
+	w.NoteFailure(ctx1, home1)
+
+	// Chat1 moves away from the failed host.
+	ctx3, outcome3 := injectKey(t.Context(), chat1, "session_header")
+	newHome1, err := w.Select(ctx3, fleet)
+	require.NoError(t, err)
+	assert.NotEqual(t, home1.URLString, newHome1.URLString, "chat1 should leave the failed host")
+	assert.Equal(t, "repin", outcome3.Result)
+
+	// Chat2 is unaffected and stays on its host.
+	ctx4, outcome4 := injectKey(t.Context(), chat2, "session_header")
+	sameHome2, err := w.Select(ctx4, fleet)
+	require.NoError(t, err)
+	assert.Equal(t, home2.URLString, sameHome2.URLString, "chat2 should be unaffected")
+	assert.Equal(t, "hit", outcome4.Result)
+
+	// Chat1 stays on its new host.
+	ctx5, outcome5 := injectKey(t.Context(), chat1, "session_header")
+	stillNew1, err := w.Select(ctx5, fleet)
+	require.NoError(t, err)
+	assert.Equal(t, newHome1.URLString, stillNew1.URLString, "chat1 should stay on new host")
+	assert.Equal(t, "hit", outcome5.Result)
+
+	// A new chat can go to the failed host (it's only excluded for the chat that failed).
+	const chat3 = "sess-chat3:llama3"
+	ctx6, _ := injectKey(t.Context(), chat3, "session_header")
+	home3, err := w.Select(ctx6, fleet)
+	require.NoError(t, err)
+	// The new chat could land on any endpoint, including the failed one.
+	// We just verify it got a valid endpoint.
+	assert.Contains(t, []string{ep1.URLString, ep2.URLString, ep3.URLString}, home3.URLString)
+}
