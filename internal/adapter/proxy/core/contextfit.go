@@ -65,10 +65,13 @@ func (h *RetryHandler) fittingInto(ctx context.Context, endpoints []*domain.Endp
 	if counted != nil {
 		*counted = text
 	}
-	need := h.promptTokens(ctx, model, h.policy.ContextBytesPerToken, text) + answer
+	// What the conversation's last answer said is the same for every endpoint; only the ratio
+	// is not, so it is read once here rather than once per endpoint.
+	said, saidOK := h.promptOf(ctx, model)
+	need := grownTokens(said, saidOK, text, h.policy.ContextBytesPerToken) + answer
 	mayLoad := nearestLevel(ctx, endpoints, model)
 	kept := keepContexts(ctx, endpoints, model, func(endpoint *domain.Endpoint, name string, size int64) bool {
-		return size == 0 || size >= h.promptTokens(ctx, model, h.bytesPerToken(endpoint, name), text)+answer
+		return size == 0 || size >= grownTokens(said, saidOK, text, h.bytesPerToken(endpoint, name))+answer
 	})
 	if len(kept) == 0 {
 		h.logger.Debug("Request looks too long for every endpoint, trying the largest", "estimated_tokens", need, "context", largest)
@@ -195,12 +198,23 @@ const minBytesPerToken = 6
 // is the start and only what the body has grown since is added; otherwise the ratio is all
 // there is to go by.
 func (h *RetryHandler) promptTokens(ctx context.Context, model string, perToken float64, text textSize) int64 {
-	guess := text.tokens(perToken)
-	memory := domain.ChatMemoryFrom(ctx)
-	if memory == nil {
-		return guess
+	said, ok := h.promptOf(ctx, model)
+	return grownTokens(said, ok, text, perToken)
+}
+
+// promptOf is what the conversation's last answer said of its own prompt, for model. The
+// selector that knows the conversations keeps it with its pins, so there is none without one.
+func (h *RetryHandler) promptOf(ctx context.Context, model string) (domain.ChatPrompt, bool) {
+	if memory := domain.ChatMemoryFrom(ctx); memory != nil {
+		return memory.PromptOf(ctx, model)
 	}
-	said, ok := memory.PromptOf(ctx, model)
+	return domain.ChatPrompt{}, false
+}
+
+// grownTokens is how many tokens text takes on a host with perToken bytes for each token,
+// building on what said says its prompt took where that may be.
+func grownTokens(said domain.ChatPrompt, ok bool, text textSize, perToken float64) int64 {
+	guess := text.tokens(perToken)
 	// Only a body that has grown may build on what was counted before. A shorter one has
 	// been cut or rewritten, and then nothing of the old number stands.
 	if !ok || text.bytes < said.Bytes {
