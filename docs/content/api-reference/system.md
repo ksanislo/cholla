@@ -635,7 +635,7 @@ curl "http://localhost:40114/internal/stats/history?from=2026-12-24T00:00:00Z&st
 |-----------|---------|-------------|
 | `from` | 24 hours ago | RFC 3339, rounded down to the hour. Files go back 90 days |
 | `step` | `1h` | Length of a point in time, in full hours. At most 200 points |
-| `by` | `task,host` | What a group is made of: `task`, `client`, `rank`, `host`, `model` |
+| `by` | `task,host` | What a group is made of: `task`, `client`, `rank`, `host`, `model`. Grouping by `host` tells the endpoints behind one [linked gateway](peers.md) apart, and each such row says which one answered in `behind` |
 | `task`, `client`, `rank`, `host`, `model` | | Only requests with this value. An empty one means those without any |
 
 Any other parameter is a `400`, and so is one that is given twice. An answer is at most 30 seconds old. Two questions are answered at once, and whoever asks the same as one of them gets its answer. Others wait for up to three seconds and then get a `503` with `Retry-After`, as does everybody while Olla stops.
@@ -653,7 +653,9 @@ Any other parameter is a `400`, and so is one that is given twice. An answer is 
      "split": {"line": 0.02, "queue": 0.05, "read": 0.6, "write": 0.43, "pause": 0, "unknown": 0},
      "uncached_tokens": 610, "output_tokens": 38, "read_tps": 1010, "write_tps": 88,
      "points": [{"t": "2026-12-24T00:00:00Z", "count": 15, "turns": 15, "lost": 0, "median": 0.9, "p90": 1.9,
-                 "split": {"line": 0.02, "queue": 0.05, "read": 0.6, "write": 0.4, "pause": 0, "unknown": 0}}]}
+                 "split": {"line": 0.02, "queue": 0.05, "read": 0.6, "write": 0.4, "pause": 0, "unknown": 0}}]},
+    {"host": "north", "behind": "box-gtx1080", "rank": "5", "count": 310, "ends": {"answer": 310},
+     "turn_s": {"mean": 2.4, "median": 2.2, "p90": 4.1, "samples": 310}, "points": []}
   ],
   "changes": [
     {"host": "gpu-1", "rank": "9", "kind": "slower", "since": "2026-12-31T07:00:00Z", "now": 2.1, "before": 0.9,
@@ -670,6 +672,7 @@ Any other parameter is a `400`, and so is one that is given twice. An answer is 
 | `since` | The oldest day or hour that anything is known of |
 | `on_disk`, `problem` | `false` while everything is lost at a restart, and why, if something is wrong |
 | `groups[]` | The 40 with the most requests, and `more_groups` that are not listed. An empty name means none, and `(other)` names that no host has or that were too many. A question adds up 200 groups, those of today first |
+| `behind` | The endpoint that answered, when `host` is a [linked gateway](../concepts/peers.md). Omitted while it is not known, which is also the case for what was kept before it was told apart. A gateway answers nothing itself, so two endpoints of one machine behind it are two rows |
 | `ends`, `refused` | How requests ended, as in [`/internal/stats/requests`](#get-internalstatsrequests), with `refused` for those that this Olla turned away, by reason |
 | `turn_s`, `line_s`, `queue_s`, `read_s`, `write_s`, `pause_s` | Of requests that ended with an answer: in all, waiting here, waiting at the host, reading, writing, and the pause of those that were paused |
 | `split` | The same as shares of a mean turn, in seconds. `unknown` is what nobody reported |

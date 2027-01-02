@@ -251,8 +251,12 @@ func TestHistory_ReadsTheOldFormat(t *testing.T) {
 		assert.Empty(t, again.log.String(), again.log.String())
 
 		answer := ask(t, again.History, Query{By: []string{"host"}})
-		require.Len(t, answer.Groups, 1)
-		assert.EqualValues(t, 3, answer.Groups[0].Count, "the two of the older file and the new one, and nothing twice")
+		require.Len(t, answer.Groups, 2, "the endpoint behind the link is told apart from what was kept before it was known")
+		assert.EqualValues(t, 2, answer.Groups[0].Count, "the two of the older file, and nothing twice")
+		assert.Nil(t, answer.Groups[0].Behind, "what was kept before behind was known says nothing about it")
+		require.NotNil(t, answer.Groups[1].Behind)
+		assert.Equal(t, "box-b", *answer.Groups[1].Behind)
+		assert.EqualValues(t, 1, answer.Groups[1].Count)
 
 		kept, err := os.ReadFile(earlier.folder.olderFileOf(dayOf(now)))
 		require.NoError(t, err)
@@ -323,8 +327,44 @@ func TestHistory_KeepsTheEndpointBehindALink(t *testing.T) {
 	})
 }
 
-// Two endpoints of one machine behind one link are two groups, and an hour still has its bound.
+// Two endpoints of one machine behind one link are two groups, each saying which one it was.
 func TestHistory_EndpointsBehindOneLink(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := newBook(Place{})
+		now := time.Now()
+		for range 2 {
+			record := turn(now, "voice", "north", 2)
+			record.Behind = "box-a"
+			b.note(record)
+		}
+		other := turn(now, "voice", "north", 3)
+		other.Behind = "box-b"
+		b.note(other)
+		own := turn(now, "voice", "south", 2)
+		b.note(own)
+
+		answer := ask(t, b.History, Query{By: []string{"host"}})
+		require.Len(t, answer.Groups, 3)
+		var named []string
+		var counted int64
+		for _, g := range answer.Groups {
+			counted += g.Count
+			if g.Behind != nil {
+				named = append(named, *g.Behind)
+			}
+		}
+		assert.ElementsMatch(t, []string{"box-a", "box-b"}, named, "the endpoints behind the link, and the link on its own says nothing")
+		assert.EqualValues(t, 4, counted, "an endpoint is counted where it answered, and never the link")
+
+		byModel := ask(t, b.History, Query{By: []string{"model"}})
+		require.Len(t, byModel.Groups, 1)
+		assert.EqualValues(t, 4, byModel.Groups[0].Count, "a question that does not name the host says nothing of it")
+	})
+}
+
+// An hour still has its bound on the groups, each endpoint behind a link being one of them.
+func TestHistory_TooManyEndpointsBehindOneLink(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		b := newBook(Place{})
@@ -334,20 +374,13 @@ func TestHistory_EndpointsBehindOneLink(t *testing.T) {
 			record.Behind = "box-" + strconv.Itoa(i)
 			b.note(record)
 		}
-		hour := now.UTC().Truncate(time.Hour)
-		groups := b.days[dayOf(now)].entries[hour]
-		assert.Len(t, groups, maxGroups+1, "the bound is on the groups, each endpoint behind a link is one, and the rest are together")
+		groups := b.days[dayOf(now)].entries[now.UTC().Truncate(time.Hour)]
+		assert.Len(t, groups, maxGroups+1, "the bound is on the groups, and the rest are together")
 		var counted int64
 		for _, tall := range groups {
 			counted += tall.count()
 		}
 		assert.EqualValues(t, 2*maxGroups, counted, "none is lost")
-
-		var all int64
-		for _, g := range ask(t, b.History, Query{By: []string{"host"}}).Groups {
-			all += g.Count
-		}
-		assert.EqualValues(t, 2*maxGroups, all, "what the bound put together is still counted")
 	})
 }
 

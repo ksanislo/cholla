@@ -57,7 +57,7 @@ Pauses are not part of it. How much a model writes per turn is taken from all ho
 
 ## History {#history}
 
-The **History** page of the dashboard and [`GET /internal/stats/history`](../api-reference/system.md#get-internalstatshistory) say which group of requests got slower, since when, on which host, and where the time went. A group is any combination of task, client, [rank](ranks.md), host and model: voice on one host against voice on the other, or rank 2 against rank 9.
+The **History** page of the dashboard and [`GET /internal/stats/history`](../api-reference/system.md#get-internalstatshistory) say which group of requests got slower, since when, on which host, and where the time went. A group is any combination of task, client, [rank](ranks.md), host and model: voice on one host against voice on the other, or rank 2 against rank 9. Grouping by host tells the endpoints behind one [linked gateway](peers.md) apart, each on a row of its own: a gateway answers nothing itself, so counting it would count a machine twice over and hide the one that answered.
 
 For each group there are, over 24 hours, 7 or 30 days:
 
