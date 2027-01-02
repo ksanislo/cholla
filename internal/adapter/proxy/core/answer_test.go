@@ -222,6 +222,50 @@ func TestWatchAnswer_PeerAnswer(t *testing.T) {
 	})
 }
 
+// A stream whose headers are already out can still end in a refusal, as 1.4.5-beta.3 says one
+// of its errors inside the stream. It passes on unchanged, and the record of the request ends
+// as an error, whether or not anything of the answer had gone before it.
+func TestWatchAnswer_StreamRefusal(t *testing.T) {
+	t.Parallel()
+	token := `data: {"choices":[{"delta":{"content":"a"},"finish_reason":null}]}` + "\n\n"
+	refusal := func(event string) string {
+		return "data: " + event + "\n\n"
+	}
+	for _, tt := range []struct {
+		name, body string
+		wantFirst  bool
+	}{{
+		name: "before anything, with a type",
+		body: refusal(`{"type":"error","error":{"code":"model_loading","message":"no room on the card","tokens_sent":0,"retryable":true,"started":false}}`),
+	}, {
+		name: "before anything, in the OpenAI shape",
+		body: refusal(`{"error":{"code":"model_loading","message":"no room on the card","tokens_sent":0,"retryable":true,"started":false}}`),
+	}, {
+		name: "after the start, as the host says it",
+		body: refusal(`{"type":"error","error":{"code":"server_stopping","message":"the server is stopping","tokens_sent":0,"retryable":true,"started":true}}`),
+	}, {
+		name:      "after a token",
+		body:      token + refusal(`{"type":"error","error":{"code":"model_switched","message":"the model was switched","tokens_sent":1,"retryable":false,"started":true}}`),
+		wantFirst: true,
+	}} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			progress := domain.NewRequestProgress(domain.RequestAbout{})
+			resp := &http.Response{Header: http.Header{"Content-Type": {sseAnswer}}, Body: io.NopCloser(strings.NewReader(tt.body))}
+			WatchAnswer(domain.WithRequestProgress(t.Context(), progress), resp, nil)
+			got, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			assert.Equal(t, tt.body, string(got), "the event passes on unchanged")
+
+			at := progress.Snapshot()
+			assert.Equal(t, domain.EndError, at.Answer.End, "the record ends as an error")
+			assert.Equal(t, domain.EndError, domain.RequestOutcome{Status: http.StatusOK, HostStatus: http.StatusOK}.End(at.Answer.End))
+			assert.Equal(t, tt.wantFirst, !at.FirstToken.IsZero())
+			assert.False(t, at.Answer.Output.Known, "no numbers of an answer that never came")
+		})
+	}
+}
+
 func TestWatchAnswer_KeepsOut(t *testing.T) {
 	t.Parallel()
 	body := io.NopCloser(strings.NewReader("x"))
