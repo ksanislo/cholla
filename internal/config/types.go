@@ -513,6 +513,10 @@ type EndpointConfig struct {
 	// JoinAtPercent lets the endpoint take new requests once those with a higher priority are
 	// this full, and not only when they have no place left. 0 is off.
 	JoinAtPercent int `yaml:"join_at_percent"`
+	// LoadClass says when the endpoint takes new chats by its class: all-first, front-loaded,
+	// normal, rear-loaded or all-last. It stands in for priority and join_at_percent, which
+	// may not be set beside it. An endpoint that says nothing is normal.
+	LoadClass string `yaml:"load_class,omitempty"`
 	// ContextSize is the largest context to send here, in tokens, for proxy.context_fit. A
 	// smaller one that the backend reports wins. 0 relies on that report alone.
 	ContextSize int64 `yaml:"context_size"`

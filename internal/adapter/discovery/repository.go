@@ -253,6 +253,7 @@ func (r *StaticEndpointRepository) build(configs []config.EndpointConfig) (map[s
 			MaxActive:             cfg.MaxActive,
 			ReservedSlots:         cfg.ReservedSlots,
 			JoinAtPercent:         cfg.JoinAtPercent,
+			LoadClass:             loadClass(cfg),
 			ReturnToPriority:      cfg.ReturnToPriority,
 			MaxOtherVRAM:          int64(cfg.PauseWhenVRAMOtherGB * (1 << 30)),
 			ContextSize:           cfg.ContextSize,
@@ -291,6 +292,13 @@ func (r *StaticEndpointRepository) build(configs []config.EndpointConfig) (map[s
 	r.warnJoinsUnseen(newEndpoints)
 
 	return newEndpoints, nil
+}
+
+// loadClass is the class the endpoint names, or the normal one. The config has already said
+// whether the word is one of the five.
+func loadClass(cfg config.EndpointConfig) domain.LoadClass {
+	class, _ := domain.ParseLoadClass(cfg.LoadClass)
+	return class
 }
 
 // warnJoinsNobody warns about endpoints that wait for others to fill, when there are none.

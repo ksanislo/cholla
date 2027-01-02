@@ -265,6 +265,32 @@ func TestLoadFromConfig_WithMinimalEndpoints(t *testing.T) {
 	}
 }
 
+// TestLoadFromConfig_LoadClass says that the word an endpoint gives reaches the balancer as
+// its class, and that one that says nothing is the normal one.
+func TestLoadFromConfig_LoadClass(t *testing.T) {
+	t.Parallel()
+
+	repo := NewStaticEndpointRepository()
+	endpoints := []config.EndpointConfig{
+		{Name: "fast", URL: "http://fast", LoadClass: "all-first"},
+		{Name: "front", URL: "http://front", LoadClass: "front-loaded"},
+		{Name: "plain", URL: "http://plain"},
+		{Name: "slow", URL: "http://slow", LoadClass: "rear-loaded"},
+		{Name: "last", URL: "http://last", LoadClass: "all-last"},
+	}
+	require.NoError(t, repo.LoadFromConfig(t.Context(), endpoints))
+	got, err := repo.GetAll(t.Context())
+	require.NoError(t, err)
+	require.Len(t, got, len(endpoints))
+	slices.SortFunc(got, func(a, b *domain.Endpoint) int { return strings.Compare(a.Name, b.Name) })
+	want := []domain.LoadClass{domain.ClassAllFirst, domain.ClassFrontLoaded, domain.ClassAllLast, domain.ClassNormal, domain.ClassRearLoaded}
+	for i, class := range want {
+		if got[i].LoadClass != class {
+			t.Errorf("%s is %q, want %q", got[i].Name, got[i].LoadClass, class)
+		}
+	}
+}
+
 // TestLoadFromConfig_ZeroPriorityRoundTrip is a regression test ensuring that an
 // endpoint configured with priority: 0 reaches the domain layer with Priority == 0,
 // not silently upgraded to the default (100).

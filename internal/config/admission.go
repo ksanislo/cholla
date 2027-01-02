@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/thushan/olla/internal/core/constants"
+	"github.com/thushan/olla/internal/core/domain"
 )
 
 // queueLoadBalancer is the only balancer that knows which endpoints have a free place.
@@ -139,6 +140,12 @@ func (c *Config) validateAdmission() error {
 		if ep.JoinAtPercent > 0 && c.Proxy.LoadBalancer != queueLoadBalancer {
 			return fmt.Errorf("endpoint %q: join_at_percent needs proxy.load_balancer %q, got %q", ep.Name, queueLoadBalancer, c.Proxy.LoadBalancer)
 		}
+		if err := ep.validateLoadClass(); err != nil {
+			return err
+		}
+		if ep.LoadClass != "" && c.Proxy.LoadBalancer != queueLoadBalancer {
+			return fmt.Errorf("endpoint %q: load_class needs proxy.load_balancer %q, got %q", ep.Name, queueLoadBalancer, c.Proxy.LoadBalancer)
+		}
 		if ep.ReservedSlots < 0 {
 			return fmt.Errorf("endpoint %q: reserved_slots must be >= 0, got %d", ep.Name, ep.ReservedSlots)
 		}
@@ -151,6 +158,21 @@ func (c *Config) validateAdmission() error {
 		if ep.ReservedSlots > 0 && ep.ReservedSlots >= limit && (limit > 0 || !ep.reportsSlots()) {
 			return fmt.Errorf("endpoint %q: reserved_slots (%d) must be less than its max_active (%d)", ep.Name, ep.ReservedSlots, limit)
 		}
+	}
+	return nil
+}
+
+// validateLoadClass says whether the endpoint's class is one of the five, and whether it is
+// left to the two numbers it stands in for.
+func (e *EndpointConfig) validateLoadClass() error {
+	if e.LoadClass == "" {
+		return nil
+	}
+	if _, ok := domain.ParseLoadClass(e.LoadClass); !ok {
+		return fmt.Errorf("endpoint %q: load_class must be one of all-first, front-loaded, normal, rear-loaded, all-last, got %q", e.Name, e.LoadClass)
+	}
+	if e.Priority != nil || e.JoinAtPercent > 0 {
+		return fmt.Errorf("endpoint %q: load_class cannot be set with priority or join_at_percent", e.Name)
 	}
 	return nil
 }
