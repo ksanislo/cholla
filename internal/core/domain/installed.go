@@ -200,11 +200,24 @@ func (a *Availability) Queued() int64 {
 func (a *Availability) ExpectLoad(model string) {
 	installed := a.installedModels()
 	key := a.canonicalOf(model)
-	if !slices.ContainsFunc(installed, func(m InstalledModel) bool { return strings.ToLower(m.Name) == key }) {
+	var listed *InstalledModel
+	for i := range installed {
+		if strings.ToLower(installed[i].Name) == key {
+			listed = &installed[i]
+			break
+		}
+	}
+	if listed == nil {
 		return
 	}
-	if state := a.backendState(backendMaxAge); state != nil &&
-		(slices.Contains(state.Loaded, key) || (state.Coming != "" && a.canonicalOf(state.Coming) != key)) {
+	if state := a.backendState(backendMaxAge); state != nil {
+		if slices.Contains(state.Loaded, key) || (state.Coming != "" && a.canonicalOf(state.Coming) != key) {
+			return
+		}
+	} else if listed.Loaded {
+		// With no fresh report the installed list's own Loaded word stands in for one, as
+		// NotLoaded reads it: a refusal for a model the list already says is loaded is no
+		// load to wait for, so the host is not paused for one.
 		return
 	}
 	a.swapMu.Lock()

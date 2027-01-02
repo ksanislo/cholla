@@ -142,8 +142,8 @@ func TestSaguaroRefusal_KeepsItsMeaning(t *testing.T) {
 	host := &domain.Endpoint{Name: "s", URLString: "http://s", Type: domain.ProfileSaguaro, Availability: domain.NewAvailability(nil, false, 0)}
 	host.Availability.SetInstalled([]domain.InstalledModel{{Name: "m", Loaded: true}})
 	// What the host reports of what it has loaded is what keeps this from being taken for a
-	// load of the model. A report older than backendMaxAge says nothing, and then a load is
-	// expected as for any other refusal (TestNoteLoad_NoRoomOnTheCard).
+	// load of the model. When the report is older than backendMaxAge the installed list's
+	// own Loaded word stands in for it (TestNoteLoad_NoRoomOnTheCard).
 	host.Availability.SetBackend(domain.BackendState{At: time.Now(), Loaded: []string{"m"}})
 	stats := &ports.RequestStats{Model: "m"}
 	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"m"}`))
@@ -553,23 +553,28 @@ func TestSaguaro_GetsTheRankOnce(t *testing.T) {
 }
 
 // No room on the card for a conversation is no load of the model: the host has it already, so
-// nothing of it may be expected, remembered or waited for. A report of the host that is older
-// than backendMaxAge cannot say what is loaded, and then a load is expected as for any other
-// refusal.
+// nothing of it may be expected, remembered or waited for. When the host's report is older than
+// backendMaxAge the installed list's own Loaded word says the same, so a load is expected only
+// where that word does not say the model is loaded.
 func TestNoteLoad_NoRoomOnTheCard(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
 		age     time.Duration
+		loaded  bool
 		swaps   bool
 		paused  bool
 		decline bool
 	}{
-		{name: "the host says it has the model", age: 0},
-		{name: "its report is too old to count", age: 11 * time.Second, swaps: true, paused: true},
+		{name: "the host says it has the model", age: 0, loaded: true},
+		// The installed list is the only word left when the report is too old, and it says
+		// the model is loaded, so the refusal is not taken for a load. Before, an old report
+		// made the host pause for up to 5 minutes for a refusal that says nothing loads.
+		{name: "its report is too old, but its list says it has the model", age: 11 * time.Second, loaded: true},
+		{name: "its report is too old and its list says the model is not loaded", age: 11 * time.Second, swaps: true, paused: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			host := &domain.Endpoint{Name: "s", URLString: "http://s", Type: domain.ProfileSaguaro, Availability: domain.NewAvailability(nil, false, 0)}
-			host.Availability.SetInstalled([]domain.InstalledModel{{Name: "m", Loaded: true}})
+			host.Availability.SetInstalled([]domain.InstalledModel{{Name: "m", Loaded: tt.loaded}})
 			host.Availability.SetBackend(domain.BackendState{At: time.Now().Add(-tt.age), Loaded: []string{"m"}})
 			noteLoad(t.Context(), host, "m", &RefusalError{Cause: ErrUnavailable})
 			if got := host.Availability.Swapping(); got != tt.swaps {

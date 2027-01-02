@@ -46,6 +46,10 @@ type namingContextKey struct{}
 // inspectionMetaNamingKey is where a request's profile has its modelNaming.
 const inspectionMetaNamingKey = "model_naming"
 
+// inspectionMetaLoadedWait is where a request's profile has the deadline for waiting on a host
+// that may hold a better model but has not said what it holds.
+const inspectionMetaLoadedWait = "loaded_report_wait"
+
 // withNaming has everything that ctx is used for go by what names stand for now.
 func (a *Application) withNaming(ctx context.Context) context.Context {
 	return context.WithValue(ctx, namingContextKey{}, a.naming(context.Background()))
@@ -303,6 +307,9 @@ func (a *Application) resolveNamed(ctx context.Context, profile *domain.RequestP
 	}
 	better := a.candidatesWithRoom(ctx, candidates, a.modelsWithRoom(ctx, slices.Clone(rule.Models[1:]), &room), &room)
 	up := slices.ContainsFunc(endpoints, func(e *domain.Endpoint) bool { return e.Status.IsRoutable() })
+	if !up {
+		a.awaitLoadedReports(ctx, profile, candidates, better)
+	}
 	levels := &domain.ModelLevels{Level: make(map[string]int, len(rule.Models)), Floor: floor.rank}
 	for _, model := range rule.Models[1:] {
 		levels.Level[model] = rule.Level[model] + 1 // its equals, too, are not what was asked for
@@ -356,6 +363,35 @@ func (a *Application) loadedOf(endpoint *domain.Endpoint, models []string) []str
 	return slices.DeleteFunc(slices.Clone(models), func(model string) bool {
 		return !slices.ContainsFunc(loaded, func(s balancer.ModelStatus) bool { return strings.EqualFold(s.Model, model) })
 	})
+}
+
+// awaitLoadedReports waits, as at the start for a host that has not been asked, for a host that
+// may hold a better model but has not said what it holds yet. The host with the named model is
+// down, and one that has just come back has not been asked what it holds, so its better model may
+// be loaded and free. Unlike waiting for a load, which this request does not cause and could take
+// forever, the host answers what it holds within a poll or two. A request waits once, and no
+// longer than firstLookWait.
+func (a *Application) awaitLoadedReports(ctx context.Context, profile *domain.RequestProfile, candidates []*domain.Endpoint, better map[string][]string) {
+	if a.modelsOnFn == nil {
+		return
+	}
+	silent := func() bool {
+		return slices.ContainsFunc(candidates, func(e *domain.Endpoint) bool {
+			return !e.Peer && e.Status.IsRoutable() && e.ReportsLoaded() && len(better[e.URLString]) > 0 && a.modelsOnFn(e) == nil
+		})
+	}
+	if !silent() {
+		return
+	}
+	deadline, ok := profile.InspectionMeta.Load(inspectionMetaLoadedWait)
+	if !ok {
+		deadline = time.Now().Add(firstLookWait)
+		profile.SetInspectionMeta(inspectionMetaLoadedWait, deadline)
+	}
+	until, _ := deadline.(time.Time)
+	for ctx.Err() == nil && time.Now().Before(until) && silent() {
+		time.Sleep(firstLookPoll)
+	}
 }
 
 // taskOf returns the task that a request is for, or nil. Another Olla has settled the model

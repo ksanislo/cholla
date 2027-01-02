@@ -126,6 +126,39 @@ func TestResolveNamed_HostDown(t *testing.T) {
 	assert.Empty(t, ask(), "no load is caused for it, and the client hears that at once")
 }
 
+// A host that has just come back may hold the better model, but Olla has not asked what it holds
+// yet. The request waits for that answer, as at the start for a host that has not been asked,
+// instead of hearing the model is unavailable at once.
+func TestResolveNamed_WaitsForHostThatCameBack(t *testing.T) {
+	t.Parallel()
+	app := rankedApp(t, "ranking: [Big, Small]\ntasks: {any: Small}\n")
+	other := &domain.Endpoint{Name: "b", URLString: "http://b", Status: domain.StatusHealthy, LoadedModelsURLString: "http://b/running"}
+	app.modelRegistry = &fleetRegistry{models: map[string][]string{"http://a": {"Small"}, "http://b": {"Big"}}}
+	asked := make(chan struct{})
+	app.modelsOnFn = func(e *domain.Endpoint) []balancer.ModelStatus {
+		if e != other {
+			return nil
+		}
+		select {
+		case <-asked:
+			return []balancer.ModelStatus{{Model: "Big"}}
+		default:
+			return nil // it has not said what it holds yet
+		}
+	}
+	named := app.naming(t.Context())
+	ask := func() []*domain.Endpoint {
+		profile := domain.NewRequestProfile("/v1/chat/completions")
+		floor := &qualityFloor{ranking: named.quality, rule: named.betterRuleFor(t.Context(), "Small"), rank: 1, asked: 2, named: true}
+		return app.resolveNamed(t.Context(), profile, floor, []*domain.Endpoint{other}, func() []*domain.Endpoint { return []*domain.Endpoint{} })
+	}
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		close(asked)
+	}()
+	assert.Equal(t, []*domain.Endpoint{other}, ask(), "waits for the host to say it holds the better model")
+}
+
 func TestWatchRanking(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "ranking.yaml")
